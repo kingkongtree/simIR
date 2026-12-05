@@ -13,7 +13,7 @@ sim/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --blocks
 sim/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --limit 32
 CODE_BYTES=32 ./scripts/golden-decode.sh temps/rv64gc-cross.bin 0x80200000
 ./scripts/check-w1.sh    # build + golden + limit + W1.5 全量验收
-./scripts/manual-w15.sh  # 手动测试：blocks/text/stats/dot + CFG 渲染
+./scripts/manual-w15.sh  # 手动测试：blocks/text/stats/dot + stats/CFG 渲染
 ```
 
 ## Git 与 lab patch
