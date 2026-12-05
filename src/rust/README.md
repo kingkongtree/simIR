@@ -22,7 +22,8 @@ CODE_BYTES=32 ./scripts/golden-decode.sh temps/rv64gc-cross.bin 0x80200000
 ```text
 w15-prework       W1.5 pre-work baseline
 w15-phase2-90     W1.5 Phase 2 90% (BlockId/end_pc/ir_version/diagnostics)
-w15-10-tests      W1.5 10% A+B UT 加入 main 的标记（7 ignored tests）
+w15-10-tests      W1.5 10% A+B UT 加入 main 的标记
+w15-10            W1.5 10% 实现（--stats / --dot）
 ```
 
 代码走读 patch：
@@ -35,16 +36,18 @@ git diff w15-prework w15-phase2-90
 less patches/w15-phase2-90.patch
 ```
 
-10% 的 A+B UT 已经在 **main**（不需要新 branch）：
+10% 的 A+B UT 已在 **main**（不需要新 branch），且已实现：
 
 ```bash
-cargo test -p sim-core -- --ignored   # 7 个 ignored UT；实现前 6 failed / 1 passed
+cargo test --workspace                 # 20 + 2 passed，无 ignored
+less patches/w15-10.patch              # 10% 实现 patch（4 files, +115/-50）
 ```
 
 重新生成：
 
 ```bash
 ./scripts/make-patch.sh w15-prework w15-phase2-90
+git diff 82e8886 w15-10 > patches/w15-10.patch
 ```
 
 注意：patch 只含 `sim/` 源码；`scripts/`、`learn/`、`docs/` 在仓库外。
@@ -56,6 +59,8 @@ cargo test -p sim-core -- --ignored   # 7 个 ignored UT；实现前 6 failed / 
 - W1.5：basic block IR（Block/Exit/fallthrough）+ 文本 simIR
   - `--blocks` 输出 `{ir_version, blocks:[{id,pc,end_pc,ops,exit,fallthrough}]}`
   - `--diagnostics` 把 CFG 诊断 JSON 打到 stderr
+  - `--stats` 输出 block/exit 统计（stderr）
+  - `--dot` 输出 Graphviz CFG（stdout）
 - 不做：解释器、ELF loader、MLIR C++、SystemC
 
 ## 构建来源
