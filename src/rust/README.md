@@ -6,11 +6,11 @@
 source scripts/env.sh
 ./scripts/install-env.sh
 ./scripts/bootstrap.sh
-sim/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000
-sim/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --blocks
-sim/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --text
-sim/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --blocks --diagnostics
-sim/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --limit 32
+src/rust/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000
+src/rust/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --blocks
+src/rust/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --text
+src/rust/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --blocks --diagnostics
+src/rust/target/debug/simctl decode temps/rv64gc-cross.bin --base 0x80200000 --limit 32
 CODE_BYTES=32 ./scripts/golden-decode.sh temps/rv64gc-cross.bin 0x80200000
 ./scripts/check-w1.sh    # build + golden + limit + W1.5 全量验收
 ./scripts/manual-w15.sh  # 手动测试：blocks/text/stats/dot + stats/CFG 渲染
@@ -18,7 +18,7 @@ CODE_BYTES=32 ./scripts/golden-decode.sh temps/rv64gc-cross.bin 0x80200000
 
 ## Git 与 lab patch
 
-`sim/` 是独立 git 仓库（`target/` 已忽略）。W1.5 的基线/90% 提交：
+`src/rust/` 是独立 git 仓库（`target/` 已忽略）。W1.5 的基线/90% 提交：
 
 ```text
 w15-prework       W1.5 pre-work baseline
@@ -31,7 +31,7 @@ w15               W1.5 complete（90% + 10% + review）
 代码走读 patch：
 
 ```bash
-cd sim
+cd src/rust
 git diff w15-prework w15-phase2-90 --stat
 git diff w15-prework w15-phase2-90
 # 或看已生成的 patch
@@ -52,7 +52,7 @@ less patches/w15-10.patch              # 10% 实现 patch（4 files, +118/-50）
 git diff 82e8886 w15-10 -- sim-core sim-ctl > patches/w15-10.patch
 ```
 
-注意：patch 只含 `sim/` 源码；`scripts/`、`learn/`、`docs/` 在仓库外。
+注意：patch 只含 `src/rust/` 源码；`scripts/`、`learn/`、`docs/` 在仓库外。
 
 ## 当前范围
 
@@ -69,10 +69,10 @@ git diff 82e8886 w15-10 -- sim-core sim-ctl > patches/w15-10.patch
 
 `simctl` 在运行时定位仓库根（可执行文件祖先 -> cwd 祖先 -> 编译期路径），
 可用 `SIM_ROOT` / `SIM_OBJCOPY` / `SIM_LLVM_OBJDUMP` 覆盖。
-如果 `sim/target` 是从别的工作区复制来的，先：
+如果 `src/rust/target` 是从别的工作区复制来的，先：
 
 ```bash
-cd sim && cargo clean -p sim-core -p sim-ctl && cargo build -p sim-ctl
+cd src/rust && cargo clean -p sim-core -p sim-ctl && cargo build -p sim-ctl
 ```
 
 ## decode feature flags
@@ -89,7 +89,7 @@ V/Zicond/vendor 扩展用 `--mattr` 追加。漏掉 mattr 会把 M/A/F/D 指令�
 ## 布局
 
 ```text
-sim/
+src/rust/
   sim-core/   decode / ir / 后续 functional
   sim-ctl/    CLI（simctl）
 ```
