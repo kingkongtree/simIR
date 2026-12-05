@@ -18,15 +18,18 @@ CODE_BYTES=32 ./scripts/golden-decode.sh temps/rv64gc-cross.bin 0x80200000
 
 ## Git 与 lab patch
 
-`src/rust/` 是独立 git 仓库（`target/` 已忽略）。W1.5 的基线/90% 提交：
+`src/rust/` 是独立 git 仓库（`target/` 已忽略）。F1 的 feature tags：
 
 ```text
-w15-prework       W1.5 pre-work baseline
-w15-phase2-90     W1.5 Phase 2 90% (BlockId/end_pc/ir_version/diagnostics)
-w15-10-tests      W1.5 10% A+B UT 加入 main 的标记
-w15-10            W1.5 10% 实现（--stats / --dot）
-w15               W1.5 complete（90% + 10% + review）
+f1.1-decode       decode CLI + golden
+f1.2-limit        decode --limit
+f1.3-block        Block/Exit IR（90%）
+f1.4-stats        --stats / --dot（10%）
+f1.5-viz          stats 可视化（Rust 侧收尾）
 ```
+
+历史周 tags（别名，保留可追溯）：`w15-prework`、`w15-phase2-90`、
+`w15-10-tests`、`w15-10`、`w15`。
 
 代码走读 patch：
 
