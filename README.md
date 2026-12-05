@@ -43,7 +43,7 @@ source scripts/env.sh
 本项目只有**本地 Git 仓库**（根在 `projects/simir`），不配置 remote、不 push。
 只有 `main` 分支；历史已重写到 `src/rust/` 前缀。
 
-feature tags：`f2-phase2-90`、`f1.1-decode`、`f1.2-limit`、`f1.3-block`、`f1.4-stats`、`f1.5-viz`；  
+feature tags：`f2`、`f1.1-decode`、`f1.2-limit`、`f1.3-block`、`f1.4-stats`、`f1.5-viz`；  
 历史 tags：`w15-prework`、`w15-phase2-90`、`w15-10-tests`、`w15-10`、`w15`；
 monorepo tag：`monorepo-v1`。
 
