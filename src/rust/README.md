@@ -22,6 +22,7 @@ CODE_BYTES=32 ./scripts/golden-decode.sh temps/rv64gc-cross.bin 0x80200000
 ```text
 w15-prework       W1.5 pre-work baseline
 w15-phase2-90     W1.5 Phase 2 90% (BlockId/end_pc/ir_version/diagnostics)
+w15-10-tests      W1.5 10% A+B #[test] scaffold (7 ignored UT)
 ```
 
 代码走读 patch：
@@ -34,10 +35,19 @@ git diff w15-prework w15-phase2-90
 less patches/w15-phase2-90.patch
 ```
 
+10% 测试脚手架：
+
+```bash
+git checkout w15-10-scaffold
+cargo test -p sim-core -- --ignored   # 7 个 ignored UT（实现前会失败）
+git apply --check patches/w15-10-tests.patch
+```
+
 重新生成：
 
 ```bash
 ./scripts/make-patch.sh w15-prework w15-phase2-90
+git diff w15-phase2-90 w15-10-tests > patches/w15-10-tests.patch
 ```
 
 注意：patch 只含 `sim/` 源码；`scripts/`、`learn/`、`docs/` 在仓库外。
