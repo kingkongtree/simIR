@@ -41,14 +41,14 @@ less patches/w15-phase2-90.patch
 
 ```bash
 cargo test --workspace                 # 20 + 2 passed，无 ignored
-less patches/w15-10.patch              # 10% 实现 patch（4 files, +115/-50）
+less patches/w15-10.patch              # 10% 实现 patch（4 files, +118/-50）
 ```
 
 重新生成：
 
 ```bash
 ./scripts/make-patch.sh w15-prework w15-phase2-90
-git diff 82e8886 w15-10 > patches/w15-10.patch
+git diff 82e8886 w15-10 -- sim-core sim-ctl > patches/w15-10.patch
 ```
 
 注意：patch 只含 `sim/` 源码；`scripts/`、`learn/`、`docs/` 在仓库外。
