@@ -15,6 +15,33 @@ CODE_BYTES=32 ./scripts/golden-decode.sh temps/rv64gc-cross.bin 0x80200000
 ./scripts/check-w1.sh    # build + golden + limit + W1.5 全量验收
 ```
 
+## Git 与 lab patch
+
+`sim/` 是独立 git 仓库（`target/` 已忽略）。W1.5 的基线/90% 提交：
+
+```text
+w15-prework       W1.5 pre-work baseline
+w15-phase2-90     W1.5 Phase 2 90% (BlockId/end_pc/ir_version/diagnostics)
+```
+
+代码走读 patch：
+
+```bash
+cd sim
+git diff w15-prework w15-phase2-90 --stat
+git diff w15-prework w15-phase2-90
+# 或看已生成的 patch
+less patches/w15-phase2-90.patch
+```
+
+重新生成：
+
+```bash
+./scripts/make-patch.sh w15-prework w15-phase2-90
+```
+
+注意：patch 只含 `sim/` 源码；`scripts/`、`learn/`、`docs/` 在仓库外。
+
 ## 当前范围
 
 - W1：raw binary -> LLVM MC decode -> JSON（pc/raw/len/mnemonic/operands）
