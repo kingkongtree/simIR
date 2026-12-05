@@ -1,0 +1,10 @@
+# generated/scratch inside this project
+/temps/
+/logs/
+/assets/
+/vendor/
+/src/rust/target/
+/learn/rag/index.json
+*.tmp
+*.swp
+.DS_Store
