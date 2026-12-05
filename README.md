@@ -35,6 +35,7 @@ source scripts/env.sh
 - 手动 + 可视化：`./scripts/manual-f1.sh`
   - `temps/manual-w15/stats.html` / `stats-static.html`
   - `temps/manual-w15/cfg.html`
+- F2 核心：`./scripts/check-f2.sh`
 - RAG：`./scripts/rag-ingest.sh`
 
 ## Git（仅本地）
@@ -42,7 +43,7 @@ source scripts/env.sh
 本项目只有**本地 Git 仓库**（根在 `projects/simir`），不配置 remote、不 push。
 只有 `main` 分支；历史已重写到 `src/rust/` 前缀。
 
-feature tags：`f1.1-decode`、`f1.2-limit`、`f1.3-block`、`f1.4-stats`、`f1.5-viz`；  
+feature tags：`f2-phase2-90`、`f1.1-decode`、`f1.2-limit`、`f1.3-block`、`f1.4-stats`、`f1.5-viz`；  
 历史 tags：`w15-prework`、`w15-phase2-90`、`w15-10-tests`、`w15-10`、`w15`；
 monorepo tag：`monorepo-v1`。
 
@@ -66,5 +67,5 @@ git log --oneline --decorate
 
 ## 下一课
 
-F1 已完成；下一 feature **F2（W2）**：M2 Q&A → Decoder trait + ir 拆分 +
-Exit/DomainEvent → Top v0 + ELF + RV64I interpreter。见 `learn/features/F2-core.md`。
+F1 已完成；F2 已进入 phase2-90；剩余 ir split/timing/QEMU cosim：M2 Q&A → Decoder trait + ir 拆分 +
+Exit/DomainEvent → Top v0 + ELF + RV64I interpreter 已落地核心。见 `learn/features/F2-core.md`。
