@@ -130,3 +130,8 @@ exec_one 不再手写 A/FP/M/CSR 分支链，改为扩展表 dispatch。
 
 exec_one 只按 IsaProfile 选择已启用 ExecExtension，不写 arch 分支。
 Arm64 需要另外实现 Arm64ExecExtension/解码层，不复用 RISC-V Insn。
+
+## exec base 细分
+
+exec_base 已拆为 exec_alu / exec_branch / exec_mem / exec_control；
+exec_external 提供 Vendor/NonIsa 的真实执行 hook。
