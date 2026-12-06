@@ -108,3 +108,13 @@ W2：ELF loader + 最小解释器 + QEMU 逐指令对拍。
 - sim-ffi：C++/Rust FFI 微基准
 
 后续新增扩展优先放 exec_ext.rs，不再把 match 堆回 exec_one。
+
+## exec 分层（v2）
+
+- exec.rs：RunOpts/RunResult/run loop/dispatch（318 行）
+- exec_isa.rs：IsaProfile + ExecExtension trait
+- exec_base.rs：base ISA（199 行）
+- exec_csr.rs：CSR（80 行）
+- exec_ext.rs：M/A/FP（246 行）
+
+exec_one 不再手写 A/FP/M/CSR 分支链，改为扩展表 dispatch。
