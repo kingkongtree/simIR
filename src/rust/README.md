@@ -135,3 +135,19 @@ Arm64 需要另外实现 Arm64ExecExtension/解码层，不复用 RISC-V Insn。
 
 exec_base 已拆为 exec_alu / exec_branch / exec_mem / exec_control；
 exec_external 提供 Vendor/NonIsa 的真实执行 hook。
+
+## exec 目录
+
+src/exec/
+  mod.rs        dispatch/run
+  isa.rs        Arch/Profile/Extension 抽象
+  riscv/
+    alu.rs
+    branch.rs
+    mem.rs
+    control.rs
+    csr.rs
+    ext.rs      M/A/FP
+    external.rs Vendor/NonIsa hook
+
+后续 arm64/ 与 riscv/ 平级，不再把 ISA 实现散在 sim-core 根目录。
