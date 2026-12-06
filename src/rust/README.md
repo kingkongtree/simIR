@@ -118,3 +118,15 @@ W2：ELF loader + 最小解释器 + QEMU 逐指令对拍。
 - exec_ext.rs：M/A/FP（246 行）
 
 exec_one 不再手写 A/FP/M/CSR 分支链，改为扩展表 dispatch。
+
+## ISA 抽象
+
+- Arch：RiscV64 / Arm64
+- Profile：Rva20 / Rva22 / Rva23 / Custom
+- Extension：Rv64I/M/A/F/D/C/Zicsr/Zifencei/B/V/H/Zk
+- Vendor(String)：后续 XuanTie/TT 等 vendor ext
+- NonIsa(String)：debug/trace/IOMMU 等非 ISA 能力
+- CSR name/index 定义在 exec_csr.rs，不再散落在 exec.rs
+
+exec_one 只按 IsaProfile 选择已启用 ExecExtension，不写 arch 分支。
+Arm64 需要另外实现 Arm64ExecExtension/解码层，不复用 RISC-V Insn。
