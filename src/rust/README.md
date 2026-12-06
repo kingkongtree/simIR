@@ -100,3 +100,11 @@ src/rust/
 ## 下一步
 
 W2：ELF loader + 最小解释器 + QEMU 逐指令对拍。
+## exec 拆分
+
+- exec.rs：RunOpts/RunResult/ELF run loop/base dispatch
+- exec_ext.rs：M/A/FP 扩展执行
+- timing.rs：linear/wide/latch 模型
+- sim-ffi：C++/Rust FFI 微基准
+
+后续新增扩展优先放 exec_ext.rs，不再把 match 堆回 exec_one。
