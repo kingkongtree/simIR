@@ -10,3 +10,4 @@ __pycache__/
 *.tmp
 *.swp
 .DS_Store
+golden/simir-blocks-v1/*.cp
