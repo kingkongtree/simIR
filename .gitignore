@@ -12,3 +12,4 @@ __pycache__/
 .DS_Store
 golden/simir-blocks-v1/*.cp
 golden/simir-blocks-v2/*.cp
+golden/simir-blocks-v4/*.cp
