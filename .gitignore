@@ -14,3 +14,11 @@ golden/simir-blocks-v1/*.cp
 golden/simir-blocks-v2/*.cp
 golden/simir-blocks-v4/*.cp
 .migrate-backup-*/
+/temps
+/logs
+/assets
+/src/rust/target
+/golden/simir-blocks-v1/*.cp
+/golden/simir-blocks-v2/*.cp
+/golden/simir-blocks-v3/*.cp
+/golden/simir-blocks-v4/*.cp
