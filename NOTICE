@@ -39,12 +39,15 @@ for dynamically linked host runtime libraries.
   are NOT bundled by this release: simctl needs libc.so.6 (glibc,
   LGPL-2.1-or-later) and libgcc_s.so.1 (GCC GPLv3+ WITH GCC Runtime Library
   Exception); QEMU additionally needs libpng, zlib, pixman, GLib/GIO/GObject/
-  GModule (LGPL-2.1+), ncurses/tinfo, libmount/libblkid (Debian GPL-2+),
+  GModule (LGPL-2.1+), ncurses/tinfo, libmount/libblkid (LGPL-2.1+; task-420 H-1 corrected),
   libselinux (public domain), libffi, pcre2, libatomic and glibc. See
-  HOST-RUNTIME-INVENTORY.md for versions/notices; if these libraries are
-  bundled or statically linked, additional LGPL/GPL source/relink obligations
-  apply. A static-musl simctl and dynamic-QEMU-with-host-deps plan is
-  documented; no release claim.
+  HOST-RUNTIME-INVENTORY.md for versions/notices. Dynamic host-provided
+  LGPL libraries are NOT automatically obligation-free; whether dynamic
+  simctl/QEMU triggers LGPL notice/source/relink duties is an open legal
+  question for D-LIC-4 (task-420 H-2). If these libraries are bundled or
+  statically linked, LGPL/GPL source/relink obligations apply. A static-musl
+  simctl variant (adds musl MIT notice) and dynamic-QEMU-with-host-deps plan
+  are documented; no release claim.
 
 Release owner: Lead. The copyright holder is "simIR contributors"; this
 notice may be updated by Lead if a legal entity is established. No release or
