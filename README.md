@@ -76,9 +76,12 @@ simIR 采用 Apache License 2.0 授权，版权为 Copyright 2026 simIR contribu
 
 - 许可证全文：[LICENSE](LICENSE)
 - 项目声明：[NOTICE](NOTICE)
-- 第三方组件与工具链声明：
+- 发布范围与第三方声明（D-LIC-3=1+2+3）：
+  - [docs/agent/RELEASE-ARTIFACT-SCOPE.md](docs/agent/RELEASE-ARTIFACT-SCOPE.md) — simIR、Option C guest、golden Linux/OpenSBI/QEMU 的 notice/source-offer 清单
   - [docs/agent/optionc-notices/THIRD-PARTY-NOTICES.md](docs/agent/optionc-notices/THIRD-PARTY-NOTICES.md)
   - [docs/agent/optionc-notices/RUST-DEPENDENCIES.md](docs/agent/optionc-notices/RUST-DEPENDENCIES.md)
+  - [docs/agent/optionc-notices/HOST-RUNTIME-INVENTORY.md](docs/agent/optionc-notices/HOST-RUNTIME-INVENTORY.md) — simctl/QEMU 动态宿主库（当前不随包分发）
+- golden Linux Image 与 QEMU 为 GPLv2，分发时需按 RELEASE-ARTIFACT-SCOPE 提供对应源码/源码要约；OpenSBI 为 BSD-2-Clause（保留版权/许可声明）；详见上述清单。
 - 发布负责人（release owner）：Lead；如后续成立法律实体，版权声明可由 Lead 更新。
 
 当前尚未发布 release/tag；本节仅说明许可证与声明文件位置，不构成发布声明。
