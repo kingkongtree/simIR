@@ -69,3 +69,16 @@ git log --oneline --decorate
 
 F1 已完成；F2 已进入 phase2-90；剩余 ir split/timing/QEMU cosim：M2 Q&A → Decoder trait + ir 拆分 +
 Exit/DomainEvent → Top v0 + ELF + RV64I interpreter 已落地核心。见 `learn/features/F2-core.md`。
+
+## License / 许可证
+
+simIR 采用 Apache License 2.0 授权，版权为 Copyright 2026 simIR contributors。
+
+- 许可证全文：[LICENSE](LICENSE)
+- 项目声明：[NOTICE](NOTICE)
+- 第三方组件与工具链声明：
+  - [docs/agent/optionc-notices/THIRD-PARTY-NOTICES.md](docs/agent/optionc-notices/THIRD-PARTY-NOTICES.md)
+  - [docs/agent/optionc-notices/RUST-DEPENDENCIES.md](docs/agent/optionc-notices/RUST-DEPENDENCIES.md)
+- 发布负责人（release owner）：Lead；如后续成立法律实体，版权声明可由 Lead 更新。
+
+当前尚未发布 release/tag；本节仅说明许可证与声明文件位置，不构成发布声明。
