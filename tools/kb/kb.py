@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""Local knowledge base (RAG baseline) for simIR.
+
+Stdlib only. Markdown corpus -> chunks -> SQLite FTS5 index -> BM25 query with metadata
+filters and citations. Docs are truth; the index is derived and gitignored.
+
+Usage:
+  python3 tools/kb/kb.py ingest
+  python3 tools/kb/kb.py query "typed decoder" --track isa --kind architecture --limit 5
+  python3 tools/kb/kb.py stats
+  python3 tools/kb/kb.py list
+  python3 tools/kb/kb.py eval [--min 0.8]
+Global: --root DIR (repo root), --db FILE (index path).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+ROOT_DEFAULT = Path(__file__).resolve().parents[2]
+CORPUS_ROOTS = ["PLAN.md", "STATUS.md", "README.md", "track", "docs", "learn"]
+TOP_MD = {"PLAN.md", "STATUS.md", "README.md"}
+EXCLUDE_RE = re.compile(r"(^|/)(\.git|target|temps|logs|assets|vendor|__pycache__)(/|$)")
+SKIP_NAMES = {"index.sqlite", "index.sqlite-journal", "index.sqlite-wal", "index.sqlite-shm"}
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+FENCE_RE = re.compile(r"^\s*(~~~|\x60\x60\x60)")
+
+TRACK_WORDS = {
+    "isa": ["isa", "rv64", "decoder", "instruction", "csr", "extension", "rvc", "pmp", "mmu"],
+    "ir": ["ir", "cfg", "ssa", "lift"],
+    "timing": ["timing", "pipeline", "cache", "perf", "ipc", "cpi", "amat", "hazard"],
+    "system": ["system", "device", "bus", "checkpoint", "boot", "linux", "smp", "plic", "clint", "uart"],
+    "tests": ["test", "oracle", "qemu", "guest", "coverage", "differential"],
+    "kb": ["knowledge", "rag", "kb", "glossary", "reading", "reference"],
+    "cli": ["cli", "config", "script", "command"],
+}
+
+
+def die(msg: str, code: int = 2) -> "NoReturn":
+    print("kb: " + msg, file=sys.stderr)
+    raise SystemExit(code)
+
+
+def slug(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return s[:64] or "section"
+
+
+def parse_front_matter(text: str):
+    if not text.startswith("---"):
+        return {}, text
+    lines = text.splitlines()
+    if lines[0].strip() != "---":
+        return {}, text
+    end = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end = i
+            break
+    if end is None:
+        return {}, text
+    meta = {}
+    for line in lines[1:end]:
+        if ":" not in line or line.lstrip().startswith("#"):
+            continue
+        k, v = line.split(":", 1)
+        k, v = k.strip(), v.strip()
+        if v.startswith("[") and v.endswith("]"):
+            meta[k] = [x.strip().strip("'\"") for x in v[1:-1].split(",") if x.strip()]
+        else:
+            meta[k] = v.strip("'\"")
+    return meta, "\n".join(lines[end + 1:])
+
+
+def infer_kind(path: str) -> str:
+    p = path.replace("\\", "/")
+    if p.startswith("track/"):
+        return "tracker"
+    if p.startswith("docs/architecture/"):
+        return "architecture"
+    if p.startswith("docs/interfaces/"):
+        return "interface"
+    if p.startswith("docs/adr/"):
+        return "adr"
+    if p.startswith("docs/features/"):
+        return "feature"
+    if p.startswith("docs/isa/"):
+        return "isa"
+    if p.startswith("learn/notes/"):
+        return "note"
+    if p.startswith("learn/papers/"):
+        return "paper"
+    if p.startswith("learn/rag/"):
+        return "learning"
+    if p in ("PLAN.md", "STATUS.md"):
+        return p[:-3].lower()
+    if p.startswith("learn/"):
+        return "learning"
+    return "doc"
+
+
+def infer_audience(path: str, kind: str):
+    p = path.replace("\\", "/")
+    if p.startswith("docs/interfaces/"):
+        name = Path(p).stem
+        if "owner-human" in name:
+            return ["owner"]
+        if "owner-agent" in name:
+            return ["agent"]
+        if "maintainer" in name:
+            return ["maintainer"]
+        if "beta" in name:
+            return ["user"]
+    if p.startswith("docs/architecture/"):
+        return ["owner", "agent", "maintainer"]
+    if p.startswith("track/") or p in ("PLAN.md", "STATUS.md"):
+        return ["owner", "agent", "maintainer"]
+    if p.startswith("learn/"):
+        return ["owner", "agent", "maintainer"]
+    return ["owner", "agent", "maintainer", "user"]
+
+
+def infer_tracks(path: str, text: str, meta: dict):
+    if "tracks" in meta:
+        return meta["tracks"] if isinstance(meta["tracks"], list) else [meta["tracks"]]
+    p = path.replace("\\", "/").lower()
+    found = []
+    for track, words in TRACK_WORDS.items():
+        if any(w in p for w in words):
+            found.append(track)
+    if not found:
+        low = text.lower()
+        for track, words in TRACK_WORDS.items():
+            if sum(1 for w in words if w in low) >= 2:
+                found.append(track)
+    return sorted(set(found)) or ["general"]
+
+
+def infer_tags(path: str, kind: str):
+    tags = [kind]
+    parts = [x for x in Path(path).with_suffix("").parts if x not in (".", "")]
+    for part in parts[-2:]:
+        if part.lower() not in ("readme", "docs", "learn"):
+            tags.append(part.lower())
+    return sorted(set(tags))
+
+
+def iter_corpus(root: Path):
+    out = []
+    for rel in CORPUS_ROOTS:
+        p = root / rel
+        if p.is_file():
+            if p.suffix == ".md":
+                out.append(rel)
+            continue
+        if not p.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(p):
+            dirnames[:] = [d for d in dirnames if d not in (".git", "target", "temps", "logs", "assets", "vendor", "__pycache__")]
+            for fn in sorted(filenames):
+                if not fn.endswith(".md") or fn in SKIP_NAMES:
+                    continue
+                full = Path(dirpath) / fn
+                relp = full.relative_to(root).as_posix()
+                if EXCLUDE_RE.search(relp):
+                    continue
+                if relp.startswith("learn/rag/") and fn != "README.md":
+                    continue
+                out.append(relp)
+    return sorted(set(out))
+
+
+def split_chunks(text: str, title: str):
+    """Split markdown by headings, respecting fences; return [(heading_path, anchor, body)]."""
+    lines = text.splitlines()
+    chunks = []
+    stack = []  # (level, heading)
+    cur_heading = title
+    cur_anchor = slug(title)
+    cur_lines = []
+    in_fence = False
+    fence = ""
+    seen_heading = False
+
+    def flush():
+        nonlocal cur_lines
+        body = "\n".join(cur_lines).strip()
+        if body:
+            # split overly long bodies on blank lines
+            if len(body) > 1600:
+                parts, buf = [], []
+                for para in re.split(r"\n\s*\n", body):
+                    if buf and sum(len(x) + 2 for x in buf) + len(para) > 1600:
+                        parts.append("\n\n".join(buf))
+                        buf = []
+                    buf.append(para)
+                if buf:
+                    parts.append("\n\n".join(buf))
+                for part in parts:
+                    chunks.append((cur_heading, cur_anchor, part.strip()))
+            else:
+                chunks.append((cur_heading, cur_anchor, body))
+        cur_lines = []
+
+    for line in lines:
+        if FENCE_RE.match(line):
+            token = line.strip()[:3]
+            if not in_fence:
+                in_fence, fence = True, token
+            elif token == fence:
+                in_fence, fence = False, ""
+        m = None if in_fence else HEADING_RE.match(line)
+        if m:
+            flush()
+            level, htext = len(m.group(1)), m.group(2).strip()
+            if level == 1 and not seen_heading:
+                seen_heading = True
+                cur_heading, cur_anchor = htext, slug(htext)
+                continue
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            stack.append((level, htext))
+            cur_heading = " / ".join(x[1] for x in stack)
+            cur_anchor = slug(htext)
+            cur_lines = [line]
+        else:
+            cur_lines.append(line)
+    flush()
+    return chunks
+
+
+def load_docs(root: Path):
+    docs, chunks = [], []
+    for rel in iter_corpus(root):
+        p = root / rel
+        try:
+            raw = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        meta, body = parse_front_matter(raw)
+        m = re.search(r"^#\s+(.+)$", body, re.M)
+        title = meta.get("title") or (m.group(1).strip() if m else p.stem)
+        kind = meta.get("kind") or infer_kind(rel)
+        audience = meta.get("audience") or infer_audience(rel, kind)
+        if isinstance(audience, str):
+            audience = [audience]
+        tracks = infer_tracks(rel, body, meta)
+        tags = meta.get("tags") or infer_tags(rel, kind)
+        if isinstance(tags, str):
+            tags = [tags]
+        status = meta.get("status") or "active"
+        updated = meta.get("updated") or ""
+        doc = {
+            "path": rel, "title": title, "kind": kind,
+            "audience": ",".join(audience), "tracks": ",".join(tracks),
+            "tags": ",".join(tags), "status": status, "updated": updated,
+            "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            "mtime": p.stat().st_mtime,
+        }
+        docs.append(doc)
+        for heading, anchor, body_text in split_chunks(body, title):
+            chunks.append({"path": rel, "doc_title": title, "kind": kind,
+                           "audience": doc["audience"], "tracks": doc["tracks"],
+                           "tags": doc["tags"], "heading": heading,
+                           "anchor": anchor, "text": body_text})
+    return docs, chunks
+
+
+def connect(db: Path):
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(db))
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def cmd_ingest(args, root: Path, db: Path, quiet=False):
+    docs, chunks = load_docs(root)
+    tmp = db.with_suffix(db.suffix + ".tmp")
+    if tmp.exists():
+        tmp.unlink()
+    con = connect(tmp)
+    con.executescript("""
+    CREATE TABLE docs (
+      id INTEGER PRIMARY KEY, path TEXT UNIQUE, title TEXT, kind TEXT,
+      audience TEXT, tracks TEXT, tags TEXT, status TEXT, updated TEXT,
+      sha256 TEXT, mtime REAL
+    );
+    CREATE TABLE chunks (
+      id INTEGER PRIMARY KEY, doc_path TEXT, title TEXT, kind TEXT,
+      audience TEXT, tracks TEXT, tags TEXT, heading TEXT, anchor TEXT, body TEXT
+    );
+    CREATE VIRTUAL TABLE chunks_fts USING fts5(
+      body, heading, title, doc_path UNINDEXED, kind UNINDEXED,
+      tracks UNINDEXED, audience UNINDEXED, tags UNINDEXED, anchor UNINDEXED,
+      chunk_id UNINDEXED, tokenize='unicode61'
+    );
+    """)
+    idmap = {}
+    for i, d in enumerate(docs, 1):
+        con.execute(
+            "INSERT INTO docs(id,path,title,kind,audience,tracks,tags,status,updated,sha256,mtime) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (i, d["path"], d["title"], d["kind"], d["audience"], d["tracks"], d["tags"], d["status"], d["updated"], d["sha256"], d["mtime"]),
+        )
+        idmap[d["path"]] = i
+    for i, c in enumerate(chunks, 1):
+        con.execute(
+            "INSERT INTO chunks(id,doc_path,title,kind,audience,tracks,tags,heading,anchor,body) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (i, c["path"], c["doc_title"], c["kind"], c["audience"], c["tracks"], c["tags"], c["heading"], c["anchor"], c["text"]),
+        )
+        con.execute(
+            "INSERT INTO chunks_fts(rowid,body,heading,title,doc_path,kind,tracks,audience,tags,anchor,chunk_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (i, c["text"], c["heading"], c["doc_title"], c["path"], c["kind"], c["tracks"], c["audience"], c["tags"], c["anchor"], i),
+        )
+    con.commit()
+    con.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')")
+    con.commit()
+    con.close()
+    os.replace(tmp, db)
+    if not quiet:
+        print(f"[kb] indexed {len(docs)} docs, {len(chunks)} chunks -> {db}")
+    return len(docs), len(chunks)
+
+
+def fts_query(q: str) -> str:
+    terms = re.findall(r"[A-Za-z0-9_./+-]+", q)
+    if not terms:
+        die("empty query")
+    seen, parts = set(), []
+    for t in terms:
+        tl = t.lower()
+        if tl in seen or tl in ("and", "or", "not", "the", "a", "an", "of", "to", "in", "is", "for", "on", "with"):
+            continue
+        seen.add(tl)
+        parts.append('"' + t.replace('"', '') + '"')
+    if not parts:
+        parts = ['"' + terms[0].replace('"', '') + '"']
+    return " OR ".join(parts)
+
+
+def run_query(db: Path, q: str, args):
+    if not db.exists():
+        die("index missing; run: scripts/kb.sh ingest")
+    con = connect(db)
+    match = fts_query(q)
+    where, params = ["chunks_fts MATCH ?"], [match]
+    if getattr(args, "kind", None):
+        where.append("kind = ?"); params.append(args.kind)
+    if getattr(args, "audience", None):
+        where.append("audience LIKE ?"); params.append("%" + args.audience + "%")
+    if getattr(args, "track", None):
+        where.append("tracks LIKE ?"); params.append("%" + args.track + "%")
+    if getattr(args, "status", None):
+        where.append("status = ?"); params.append(args.status)
+    if getattr(args, "tag", None):
+        where.append("tags LIKE ?"); params.append("%" + args.tag + "%")
+    if getattr(args, "path", None):
+        where.append("doc_path LIKE ?"); params.append(args.path + "%")
+    limit = max(1, min(int(getattr(args, "limit", 8)), 50))
+    sql = ("SELECT chunk_id, doc_path, title, heading, anchor, kind, tracks, audience, tags, "
+           "snippet(chunks_fts, 0, '[', ']', '...', 16) AS snip, "
+           "bm25(chunks_fts, 1.0, 4.0, 6.0) AS score "
+           "FROM chunks_fts WHERE " + " AND ".join(where) +
+           " ORDER BY score LIMIT ?")
+    params.append(limit)
+    rows = con.execute(sql, params).fetchall()
+    out = []
+    for r in rows:
+        item = {
+            "score": round(float(r["score"]), 4),
+            "path": r["doc_path"], "anchor": r["anchor"],
+            "citation": f"{r['doc_path']}#{r['anchor']}",
+            "title": r["title"], "heading": r["heading"],
+            "kind": r["kind"], "tracks": r["tracks"],
+            "audience": r["audience"], "tags": r["tags"],
+            "snippet": re.sub(r"\s+", " ", r["snip"]).strip(),
+        }
+        if getattr(args, "full", False):
+            row = con.execute("SELECT body FROM chunks WHERE id = ?", (r["chunk_id"],)).fetchone()
+            item["text"] = row["body"] if row else ""
+        out.append(item)
+    con.close()
+    return out
+
+
+def cmd_query(args, root: Path, db: Path):
+    if not args.query:
+        die("query text required")
+    hits = run_query(db, " ".join(args.query), args)
+    if args.json:
+        print(json.dumps(hits, ensure_ascii=False, indent=2))
+        return 0
+    if not hits:
+        print("[kb] no hits")
+        return 1
+    for i, h in enumerate(hits, 1):
+        print(f"{i}. [{h['kind']}] {h['title']} — {h['citation']}")
+        print(f"   {h['snippet']}")
+        if args.full and h.get("text"):
+            print("   ---")
+            for line in h["text"].splitlines():
+                print("   " + line)
+    print(f"[kb] {len(hits)} hits")
+    return 0
+
+
+def cmd_stats(args, root: Path, db: Path):
+    if not db.exists():
+        die("index missing; run: scripts/kb.sh ingest")
+    con = connect(db)
+    docs = con.execute("SELECT COUNT(*) FROM docs").fetchone()[0]
+    chunks = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    print(f"docs: {docs}  chunks: {chunks}  db: {db}")
+    print("by kind:")
+    for r in con.execute("SELECT kind, COUNT(*) n FROM docs GROUP BY kind ORDER BY n DESC"):
+        print(f"  {r['kind']:<14} {r['n']}")
+    print("by track:")
+    counts = {}
+    for r in con.execute("SELECT tracks FROM docs"):
+        for t in (r["tracks"] or "").split(","):
+            if t:
+                counts[t] = counts.get(t, 0) + 1
+    for k in sorted(counts, key=lambda x: -counts[x]):
+        print(f"  {k:<14} {counts[k]}")
+    con.close()
+    return 0
+
+
+def cmd_list(args, root: Path, db: Path):
+    if not db.exists():
+        die("index missing; run: scripts/kb.sh ingest")
+    con = connect(db)
+    for r in con.execute("SELECT path, kind, title FROM docs ORDER BY path"):
+        print(f"{r['path']}\t{r['kind']}\t{r['title']}")
+    con.close()
+    return 0
+
+
+def cmd_eval(args, root: Path, db: Path):
+    qfile = root / "learn/rag/eval/questions.json"
+    if not qfile.exists():
+        die(f"missing {qfile}")
+    data = json.loads(qfile.read_text(encoding="utf-8"))
+    items = data.get("questions", data if isinstance(data, list) else [])
+    total = hits = 0
+    results = []
+    for item in items:
+        q = item.get("question", "")
+        ns = argparse.Namespace(limit=item.get("top_k", 5), kind=None, audience=None, track=None,
+                                status=None, tag=None, path=None, full=False)
+        for k, v in (item.get("filters") or {}).items():
+            setattr(ns, k, v)
+        rows = run_query(db, q, ns)
+        got = [r["path"] for r in rows]
+        expect = item.get("expect_paths", [])
+        ok = any(p in got for p in expect) if expect else bool(rows)
+        total += 1
+        hits += 1 if ok else 0
+        results.append({"id": item.get("id"), "ok": ok, "got": got, "expect": expect})
+        if not args.json:
+            print(("PASS" if ok else "FAIL") + f" {item.get('id', '?')}: {q}")
+            print("   got: " + ", ".join(got[:5]))
+            if not ok:
+                print("   expected one of: " + ", ".join(expect))
+    acc = hits / total if total else 0.0
+    if args.json:
+        print(json.dumps({"hits": hits, "total": total, "accuracy": round(acc, 3), "results": results}, ensure_ascii=False, indent=2))
+    else:
+        print(f"[kb] eval: {hits}/{total} = {acc:.0%}")
+    if args.min is not None and acc < args.min:
+        return 1
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="simIR knowledge base (FTS5 RAG baseline)")
+    ap.add_argument("--root", default=None, help="repo root (default: auto)")
+    ap.add_argument("--db", default=None, help="index path (default: ROOT/learn/rag/index.sqlite)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("ingest")
+    q = sub.add_parser("query")
+    q.add_argument("query", nargs="+")
+    q.add_argument("--limit", type=int, default=8)
+    q.add_argument("--kind"); q.add_argument("--audience"); q.add_argument("--track")
+    q.add_argument("--status"); q.add_argument("--tag"); q.add_argument("--path")
+    q.add_argument("--json", action="store_true"); q.add_argument("--full", action="store_true")
+    sub.add_parser("stats")
+    sub.add_parser("list")
+    ev = sub.add_parser("eval")
+    ev.add_argument("--min", type=float, default=None)
+    ev.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    root = Path(args.root).resolve() if args.root else ROOT_DEFAULT
+    db = Path(args.db).resolve() if args.db else root / "learn/rag/index.sqlite"
+    if args.cmd == "ingest":
+        cmd_ingest(args, root, db)
+        return 0
+    if args.cmd == "query":
+        return cmd_query(args, root, db)
+    if args.cmd == "stats":
+        return cmd_stats(args, root, db)
+    if args.cmd == "list":
+        return cmd_list(args, root, db)
+    if args.cmd == "eval":
+        return cmd_eval(args, root, db)
+    die("unknown command")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
