@@ -1,5 +1,11 @@
 # sim skeleton
 
+> **Historical W1 notes** (decode/CFG course work). Current build and code walkthrough:
+> [../../docs/beta/MAINTAINER-GUIDE.md](../../docs/beta/MAINTAINER-GUIDE.md); user workflows:
+> [../../docs/beta/USER-GUIDE.md](../../docs/beta/USER-GUIDE.md). Verified build (2026-12-16):
+> from this directory `CARGO_TARGET_DIR="$WS/.m4-ws2/target" cargo build --release -p sim-ctl`
+> after `source ../../scripts/env.sh`; do not use the stale `src/rust/target/release/simctl`.
+
 ## 快速开始
 
 ```bash

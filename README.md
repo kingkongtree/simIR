@@ -1,6 +1,17 @@
 # simIR
 
-当前项目：RISC-V simIR 学习/仿真器（F1 done；下一 F2）。
+> **当前状态（2026-12-16）：closed technical beta 准备中 — 不是 release/tag。**
+> 当前测试范围、beta 就绪度与 P0 清单见 [docs/beta/README.md](docs/beta/README.md)；
+> 端用户指南 [docs/beta/USER-GUIDE.md](docs/beta/USER-GUIDE.md)、维护者构建/代码走读
+> [docs/beta/MAINTAINER-GUIDE.md](docs/beta/MAINTAINER-GUIDE.md)、重构计划
+> [docs/beta/REFACTOR-PLAN.md](docs/beta/REFACTOR-PLAN.md)。当前范围：RV64 QEMU-virt；
+> Linux SMP / U-mode / H8 / D1 root ECAM / checkpoint v8（P1）；RV32、H、F14/F18-A、
+> virtio-pci、checkpoint P2 等未覆盖。M-3/M-4 frozen 记录保持历史、未 re-pin。
+> 已知问题与规避：[docs/beta/KNOWN-ISSUES.md](docs/beta/KNOWN-ISSUES.md)。
+>
+> **历史内容（F1/F2 课程阶段）：** 下面 README 主体与 `learn/` 是早期课程/阶段记录，
+> 不代表当前 beta 状态；当前状态以上面 beta 文档与 `docs/features/` 为准。
+
 旧 FVP Workbench 在 `../fvp/`；nightly 资产在 `assets/nightly/`；
 课程按 feature 组织：`learn/features/INDEX.md`。
 
