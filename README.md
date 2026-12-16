@@ -10,6 +10,7 @@
 > 已知问题与规避：[docs/beta/KNOWN-ISSUES.md](docs/beta/KNOWN-ISSUES.md)。
 > Beta 分发模式：**external kit**（[docs/beta/BETA-KIT.md](docs/beta/BETA-KIT.md)）；`scripts/build-simctl.sh`、`scripts/run_tests.py fast|smoke|full`、`scripts/make-beta-kit.sh`、`scripts/quickstart.sh`；T12/B3/B4 法律审查未关闭，外发前需填 contact 并获 Lead/T12 签核。
 > Pinned beta artifact（P0 CLI）：`.m4-ws2/artifacts/ws2-p0-beta-18cb2853`，sha256 `18cb2853…`，artifact_id `1238a2648bf66e5e`；旧 A/B `ws2-g5-v8-*` 为 pre-beta artifact（`cli_beta` 预期 fail）。
+> **Closed beta kickoff APPROVED 2026-12-16（owner）**；contact：`kingkongtree@icloud.com`；中文文档：[docs/beta/zh-CN/README.md](docs/beta/zh-CN/README.md)。GitHub remote（SHA-256 镜像）转换说明见 [docs/beta/SHA256-MIRROR.md](docs/beta/SHA256-MIRROR.md)。
 >
 > **历史内容（F1/F2 课程阶段）：** 下面 README 主体与 `learn/` 是早期课程/阶段记录，
 > 不代表当前 beta 状态；当前状态以上面 beta 文档与 `docs/features/` 为准。
