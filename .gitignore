@@ -11,6 +11,7 @@ __pycache__/
 .DS_Store
 /learn/rag/index.sqlite
 /learn/rag/index.sqlite-*
+/.stage/
 /.m4-ws2/
 /.m4-ws2-zh-scratch/
 /.pytest_cache/
