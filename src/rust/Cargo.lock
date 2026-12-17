@@ -3,20 +3,33 @@
 version = 4
 
 [[package]]
-name = "sim-core"
+name = "hart"
 version = "0.2.0"
 dependencies = [
- "sim-isa",
+ "isa",
 ]
 
 [[package]]
-name = "sim-ctl"
+name = "isa"
+version = "0.2.0"
+
+[[package]]
+name = "machine"
 version = "0.2.0"
 dependencies = [
- "sim-core",
- "sim-isa",
+ "hart",
+ "isa",
 ]
 
 [[package]]
-name = "sim-isa"
+name = "simctl"
+version = "0.2.0"
+dependencies = [
+ "isa",
+ "machine",
+ "testkit",
+]
+
+[[package]]
+name = "testkit"
 version = "0.2.0"

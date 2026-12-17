@@ -6,5 +6,5 @@ source "$ROOT/scripts/env.sh"
 MODE="debug"
 if [ "${1:-}" = "--release" ]; then MODE="release"; shift; fi
 cd "$ROOT/src/rust"
-if [ "$MODE" = "release" ]; then cargo build --release -p sim-ctl "$@"; else cargo build -p sim-ctl "$@"; fi
+if [ "$MODE" = "release" ]; then cargo build --release -p simctl "$@"; else cargo build -p simctl "$@"; fi
 echo "binary: $CARGO_TARGET_DIR/$MODE/simctl"

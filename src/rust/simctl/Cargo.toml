@@ -1,0 +1,16 @@
+[package]
+name = "simctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+isa = { path = "../isa" }
+machine = { path = "../machine" }
+
+[dev-dependencies]
+testkit = { path = "../testkit" }
+
+[[bin]]
+name = "simctl"
+path = "src/main.rs"

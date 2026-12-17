@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Local knowledge base (RAG baseline) for simIR.
 
-Stdlib only. Markdown corpus -> chunks -> SQLite FTS5 index -> BM25 query with metadata
-filters and citations. Docs are truth; the index is derived and gitignored.
+Stdlib only. Mixed corpus (Markdown docs + Rust/C/asm/scripts) -> chunks -> SQLite FTS5
+index -> BM25 query with metadata filters and line/heading citations. Code is indexed with
+exact line ranges (path#Lstart-Lend); docs use path#section anchors. Sources are truth; the
+index is derived and gitignored.
 
 Usage:
   python3 tools/kb/kb.py ingest
   python3 tools/kb/kb.py query "typed decoder" --track isa --kind architecture --limit 5
+  python3 tools/kb/kb.py query "decode_imm" --kind code --lang rust --limit 5
+  python3 tools/kb/kb.py query "test exit code" --crate machine
   python3 tools/kb/kb.py stats
   python3 tools/kb/kb.py list
   python3 tools/kb/kb.py eval [--min 0.8]
@@ -24,8 +28,10 @@ import sys
 import time
 from pathlib import Path
 
+from codeindex import chunk_code, code_crate, code_lang, iter_code
+
 ROOT_DEFAULT = Path(__file__).resolve().parents[2]
-CORPUS_ROOTS = ["PLAN.md", "STATUS.md", "README.md", "track", "docs", "learn"]
+CORPUS_ROOTS = ["PLAN.md", "STATUS.md", "README.md", "src/rust/README.md", "tests/guest/README.md", "tools/kb/README.md", "track", "docs", "learn"]
 TOP_MD = {"PLAN.md", "STATUS.md", "README.md"}
 EXCLUDE_RE = re.compile(r"(^|/)(\.git|target|temps|logs|assets|vendor|__pycache__)(/|$)")
 SKIP_NAMES = {"index.sqlite", "index.sqlite-journal", "index.sqlite-wal", "index.sqlite-shm"}
@@ -33,13 +39,13 @@ HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 FENCE_RE = re.compile(r"^\s*(~~~|\x60\x60\x60)")
 
 TRACK_WORDS = {
-    "isa": ["isa", "rv64", "decoder", "instruction", "csr", "extension", "rvc", "pmp", "mmu"],
+    "isa": ["isa", "rv64", "decoder", "instruction", "csr", "extension", "rvc", "pmp", "mmu", "hart", "trap", "execute", "decode"],
     "ir": ["ir", "cfg", "ssa", "lift"],
     "timing": ["timing", "pipeline", "cache", "perf", "ipc", "cpi", "amat", "hazard"],
-    "system": ["system", "device", "bus", "checkpoint", "boot", "linux", "smp", "plic", "clint", "uart"],
-    "tests": ["test", "oracle", "qemu", "guest", "coverage", "differential"],
+    "system": ["system", "device", "bus", "checkpoint", "boot", "linux", "smp", "plic", "clint", "uart", "machine", "elf", "memory", "fabric", "test-exit"],
+    "tests": ["test", "oracle", "qemu", "guest", "coverage", "differential", "testkit", "negative"],
     "kb": ["knowledge", "rag", "kb", "glossary", "reading", "reference"],
-    "cli": ["cli", "config", "script", "command"],
+    "cli": ["cli", "config", "script", "command", "simctl"],
 }
 
 
@@ -93,6 +99,8 @@ def infer_kind(path: str) -> str:
         return "feature"
     if p.startswith("docs/isa/"):
         return "isa"
+    if p.startswith("learn/code/"):
+        return "code-guide"
     if p.startswith("learn/notes/"):
         return "note"
     if p.startswith("learn/papers/"):
@@ -203,8 +211,9 @@ def split_chunks(text: str, title: str):
                     buf.append(para)
                 if buf:
                     parts.append("\n\n".join(buf))
-                for part in parts:
-                    chunks.append((cur_heading, cur_anchor, part.strip()))
+                for idx, part in enumerate(parts):
+                    anchor = cur_anchor if idx == 0 else f"{cur_anchor}-{idx + 1}"
+                    chunks.append((cur_heading, anchor, part.strip()))
             else:
                 chunks.append((cur_heading, cur_anchor, body))
         cur_lines = []
@@ -261,6 +270,7 @@ def load_docs(root: Path):
             "path": rel, "title": title, "kind": kind,
             "audience": ",".join(audience), "tracks": ",".join(tracks),
             "tags": ",".join(tags), "status": status, "updated": updated,
+            "lang": "", "crate": "",
             "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
             "mtime": p.stat().st_mtime,
         }
@@ -269,7 +279,36 @@ def load_docs(root: Path):
             chunks.append({"path": rel, "doc_title": title, "kind": kind,
                            "audience": doc["audience"], "tracks": doc["tracks"],
                            "tags": doc["tags"], "heading": heading,
-                           "anchor": anchor, "text": body_text})
+                           "anchor": anchor, "text": body_text,
+                           "lang": "", "crate": "", "start_line": 0, "end_line": 0,
+                           "status": doc["status"]})
+    for rel in iter_code(root):
+        full = root / rel
+        try:
+            raw = full.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        lang = code_lang(rel)
+        crate = code_crate(rel)
+        tracks = infer_tracks(rel, raw, {})
+        tags = sorted({"code", lang, crate, Path(rel).suffix.lstrip(".") or "code"})
+        doc = {
+            "path": rel, "title": rel, "kind": "code",
+            "audience": "owner,agent,maintainer", "tracks": ",".join(tracks),
+            "tags": ",".join(tags), "status": "active", "updated": "",
+            "lang": lang, "crate": crate,
+            "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            "mtime": full.stat().st_mtime,
+        }
+        docs.append(doc)
+        for c in chunk_code(rel, raw):
+            chunks.append({"path": rel, "doc_title": rel, "kind": "code",
+                           "audience": doc["audience"], "tracks": doc["tracks"],
+                           "tags": doc["tags"], "heading": c["heading"],
+                           "anchor": c["anchor"], "text": c["text"],
+                           "lang": lang, "crate": crate,
+                           "start_line": c["start_line"], "end_line": c["end_line"],
+                           "status": doc["status"]})
     return docs, chunks
 
 
@@ -290,33 +329,34 @@ def cmd_ingest(args, root: Path, db: Path, quiet=False):
     CREATE TABLE docs (
       id INTEGER PRIMARY KEY, path TEXT UNIQUE, title TEXT, kind TEXT,
       audience TEXT, tracks TEXT, tags TEXT, status TEXT, updated TEXT,
-      sha256 TEXT, mtime REAL
+      lang TEXT, crate TEXT, sha256 TEXT, mtime REAL
     );
     CREATE TABLE chunks (
       id INTEGER PRIMARY KEY, doc_path TEXT, title TEXT, kind TEXT,
-      audience TEXT, tracks TEXT, tags TEXT, heading TEXT, anchor TEXT, body TEXT
+      audience TEXT, tracks TEXT, tags TEXT, heading TEXT, anchor TEXT, body TEXT,
+      lang TEXT, crate TEXT, start_line INTEGER, end_line INTEGER
     );
     CREATE VIRTUAL TABLE chunks_fts USING fts5(
       body, heading, title, doc_path UNINDEXED, kind UNINDEXED,
       tracks UNINDEXED, audience UNINDEXED, tags UNINDEXED, anchor UNINDEXED,
-      chunk_id UNINDEXED, tokenize='unicode61'
+      lang UNINDEXED, crate UNINDEXED, status UNINDEXED, chunk_id UNINDEXED, tokenize='unicode61'
     );
     """)
     idmap = {}
     for i, d in enumerate(docs, 1):
         con.execute(
-            "INSERT INTO docs(id,path,title,kind,audience,tracks,tags,status,updated,sha256,mtime) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (i, d["path"], d["title"], d["kind"], d["audience"], d["tracks"], d["tags"], d["status"], d["updated"], d["sha256"], d["mtime"]),
+            "INSERT INTO docs(id,path,title,kind,audience,tracks,tags,status,updated,lang,crate,sha256,mtime) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i, d["path"], d["title"], d["kind"], d["audience"], d["tracks"], d["tags"], d["status"], d["updated"], d.get("lang", ""), d.get("crate", ""), d["sha256"], d["mtime"]),
         )
         idmap[d["path"]] = i
     for i, c in enumerate(chunks, 1):
         con.execute(
-            "INSERT INTO chunks(id,doc_path,title,kind,audience,tracks,tags,heading,anchor,body) VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (i, c["path"], c["doc_title"], c["kind"], c["audience"], c["tracks"], c["tags"], c["heading"], c["anchor"], c["text"]),
+            "INSERT INTO chunks(id,doc_path,title,kind,audience,tracks,tags,heading,anchor,body,lang,crate,start_line,end_line) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i, c["path"], c["doc_title"], c["kind"], c["audience"], c["tracks"], c["tags"], c["heading"], c["anchor"], c["text"], c.get("lang", ""), c.get("crate", ""), c.get("start_line", 0), c.get("end_line", 0)),
         )
         con.execute(
-            "INSERT INTO chunks_fts(rowid,body,heading,title,doc_path,kind,tracks,audience,tags,anchor,chunk_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (i, c["text"], c["heading"], c["doc_title"], c["path"], c["kind"], c["tracks"], c["audience"], c["tags"], c["anchor"], i),
+            "INSERT INTO chunks_fts(rowid,body,heading,title,doc_path,kind,tracks,audience,tags,anchor,lang,crate,status,chunk_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (i, c["text"], c["heading"], c["doc_title"], c["path"], c["kind"], c["tracks"], c["audience"], c["tags"], c["anchor"], c.get("lang", ""), c.get("crate", ""), c.get("status", "active"), i),
         )
     con.commit()
     con.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')")
@@ -329,9 +369,9 @@ def cmd_ingest(args, root: Path, db: Path, quiet=False):
 
 
 def fts_query(q: str) -> str:
-    terms = re.findall(r"[A-Za-z0-9_./+-]+", q)
+    terms = [t for t in re.findall(r"[A-Za-z0-9_./+-]+", q) if any(c.isalnum() for c in t)]
     if not terms:
-        die("empty query")
+        die("empty query (no searchable terms)")
     seen, parts = set(), []
     for t in terms:
         tl = t.lower()
@@ -344,6 +384,11 @@ def fts_query(q: str) -> str:
     return " OR ".join(parts)
 
 
+def like_pattern(value: str) -> str:
+    """Escape LIKE wildcards; pair with ESCAPE '!'."""
+    return "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+
+
 def run_query(db: Path, q: str, args):
     if not db.exists():
         die("index missing; run: scripts/kb.sh ingest")
@@ -353,17 +398,21 @@ def run_query(db: Path, q: str, args):
     if getattr(args, "kind", None):
         where.append("kind = ?"); params.append(args.kind)
     if getattr(args, "audience", None):
-        where.append("audience LIKE ?"); params.append("%" + args.audience + "%")
+        where.append("audience LIKE ? ESCAPE '!'") ; params.append(like_pattern(args.audience))
     if getattr(args, "track", None):
-        where.append("tracks LIKE ?"); params.append("%" + args.track + "%")
+        where.append("tracks LIKE ? ESCAPE '!'"); params.append(like_pattern(args.track))
     if getattr(args, "status", None):
         where.append("status = ?"); params.append(args.status)
     if getattr(args, "tag", None):
-        where.append("tags LIKE ?"); params.append("%" + args.tag + "%")
+        where.append("tags LIKE ? ESCAPE '!'"); params.append(like_pattern(args.tag))
     if getattr(args, "path", None):
-        where.append("doc_path LIKE ?"); params.append(args.path + "%")
+        where.append("doc_path LIKE ? ESCAPE '!'"); params.append(args.path.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
+    if getattr(args, "lang", None):
+        where.append("lang = ?"); params.append(args.lang)
+    if getattr(args, "crate", None):
+        where.append("crate = ?"); params.append(args.crate)
     limit = max(1, min(int(getattr(args, "limit", 8)), 50))
-    sql = ("SELECT chunk_id, doc_path, title, heading, anchor, kind, tracks, audience, tags, "
+    sql = ("SELECT chunk_id, doc_path, title, heading, anchor, kind, tracks, audience, tags, lang, crate, "
            "snippet(chunks_fts, 0, '[', ']', '...', 16) AS snip, "
            "bm25(chunks_fts, 1.0, 4.0, 6.0) AS score "
            "FROM chunks_fts WHERE " + " AND ".join(where) +
@@ -379,6 +428,7 @@ def run_query(db: Path, q: str, args):
             "title": r["title"], "heading": r["heading"],
             "kind": r["kind"], "tracks": r["tracks"],
             "audience": r["audience"], "tags": r["tags"],
+            "lang": r["lang"], "crate": r["crate"],
             "snippet": re.sub(r"\s+", " ", r["snip"]).strip(),
         }
         if getattr(args, "full", False):
@@ -393,12 +443,15 @@ def cmd_query(args, root: Path, db: Path):
     if not args.query:
         die("query text required")
     hits = run_query(db, " ".join(args.query), args)
+    if not hits:
+        if args.json:
+            print("[]")
+        else:
+            print("[kb] no hits")
+        return 1
     if args.json:
         print(json.dumps(hits, ensure_ascii=False, indent=2))
         return 0
-    if not hits:
-        print("[kb] no hits")
-        return 1
     for i, h in enumerate(hits, 1):
         print(f"{i}. [{h['kind']}] {h['title']} — {h['citation']}")
         print(f"   {h['snippet']}")
@@ -420,6 +473,9 @@ def cmd_stats(args, root: Path, db: Path):
     print("by kind:")
     for r in con.execute("SELECT kind, COUNT(*) n FROM docs GROUP BY kind ORDER BY n DESC"):
         print(f"  {r['kind']:<14} {r['n']}")
+    print("by language:")
+    for r in con.execute("SELECT lang, COUNT(*) n FROM docs WHERE kind = 'code' GROUP BY lang ORDER BY n DESC"):
+        print(f"  {r['lang']:<14} {r['n']}")
     print("by track:")
     counts = {}
     for r in con.execute("SELECT tracks FROM docs"):
@@ -442,6 +498,29 @@ def cmd_list(args, root: Path, db: Path):
     return 0
 
 
+def valid_citation(root: Path, row, line_cache: dict) -> str:
+    """Return an error string if a hit citation is malformed/missing, else empty."""
+    path = row["path"]
+    p = root / path
+    if not p.is_file():
+        return f"missing path {path}"
+    if row["kind"] == "code":
+        m = re.match(r"^L(\d+)-L(\d+)$", row["anchor"] or "")
+        if not m:
+            return f"bad code anchor {path}#{row['anchor']}"
+        start, end = int(m.group(1)), int(m.group(2))
+        if start < 1 or end < start:
+            return f"bad line range {path}#{row['anchor']}"
+        if path not in line_cache:
+            line_cache[path] = len(p.read_text(encoding="utf-8", errors="replace").splitlines())
+        if end > line_cache[path]:
+            return f"line range beyond EOF {path}#{row['anchor']} (lines={line_cache[path]})"
+        return ""
+    if not row["anchor"]:
+        return f"empty anchor {path}"
+    return ""
+
+
 def cmd_eval(args, root: Path, db: Path):
     qfile = root / "learn/rag/eval/questions.json"
     if not qfile.exists():
@@ -450,24 +529,46 @@ def cmd_eval(args, root: Path, db: Path):
     items = data.get("questions", data if isinstance(data, list) else [])
     total = hits = 0
     results = []
+    line_cache = {}
     for item in items:
         q = item.get("question", "")
         ns = argparse.Namespace(limit=item.get("top_k", 5), kind=None, audience=None, track=None,
-                                status=None, tag=None, path=None, full=False)
+                                status=None, tag=None, path=None, lang=None, crate=None, full=False)
         for k, v in (item.get("filters") or {}).items():
             setattr(ns, k, v)
         rows = run_query(db, q, ns)
-        got = [r["path"] for r in rows]
+        valid, invalid, seen = [], [], set()
+        for r in rows:
+            err = valid_citation(root, r, line_cache)
+            if err:
+                invalid.append(err)
+                continue
+            if r["citation"] in seen:
+                continue
+            seen.add(r["citation"])
+            valid.append(r)
+        got = [r["path"] for r in valid]
         expect = item.get("expect_paths", [])
-        ok = any(p in got for p in expect) if expect else bool(rows)
+        if item.get("expect_empty"):
+            ok = len(rows) == 0
+        elif expect:
+            ok = any(p in got for p in expect)
+        else:
+            ok = bool(valid)
         total += 1
         hits += 1 if ok else 0
-        results.append({"id": item.get("id"), "ok": ok, "got": got, "expect": expect})
+        results.append({"id": item.get("id"), "ok": ok, "got": got, "expect": expect,
+                        "invalid": invalid})
         if not args.json:
             print(("PASS" if ok else "FAIL") + f" {item.get('id', '?')}: {q}")
-            print("   got: " + ", ".join(got[:5]))
+            print("   got: " + (", ".join(got[:5]) if got else "(no hits)"))
+            if invalid:
+                print("   invalid citations: " + "; ".join(invalid[:3]))
             if not ok:
-                print("   expected one of: " + ", ".join(expect))
+                if item.get("expect_empty"):
+                    print("   expected no hits")
+                else:
+                    print("   expected one of: " + ", ".join(expect))
     acc = hits / total if total else 0.0
     if args.json:
         print(json.dumps({"hits": hits, "total": total, "accuracy": round(acc, 3), "results": results}, ensure_ascii=False, indent=2))
@@ -489,6 +590,7 @@ def main(argv=None):
     q.add_argument("--limit", type=int, default=8)
     q.add_argument("--kind"); q.add_argument("--audience"); q.add_argument("--track")
     q.add_argument("--status"); q.add_argument("--tag"); q.add_argument("--path")
+    q.add_argument("--lang"); q.add_argument("--crate")
     q.add_argument("--json", action="store_true"); q.add_argument("--full", action="store_true")
     sub.add_parser("stats")
     sub.add_parser("list")

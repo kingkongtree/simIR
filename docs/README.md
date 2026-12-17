@@ -7,30 +7,43 @@ release and the old learn tree) are archived in git history at 796a6b4c and are 
 ## Four interfaces (one per audience)
 | Audience | Entry | What it answers |
 |---|---|---|
-| Owner (human) | [interfaces/owner-human.md](interfaces/owner-human.md) | what you decide, what you learn, what to read, how progress is shown |
-| Owner (AI agents) | [interfaces/owner-agent.md](interfaces/owner-agent.md) | how agents work, task/review rules, boundaries, how to report |
-| Maintainer / contributor | [interfaces/maintainer.md](interfaces/maintainer.md) | build/test, architecture map, style, how to add ISA/tests/docs |
-| Beta / 3rd-party user | [interfaces/beta-user.md](interfaces/beta-user.md) | current status (reset, not ready), future scope, reporting path |
+| Owner (human) | [interfaces/owner-human.md](interfaces/owner-human.md) | decisions, learning, what to read, how progress is shown |
+| Owner (AI agents) | [interfaces/owner-agent.md](interfaces/owner-agent.md) | how agents work, review rules, boundaries, reporting |
+| Maintainer / contributor | [interfaces/maintainer.md](interfaces/maintainer.md) | build/test, crate map, style, how to add ISA/tests/docs |
+| Beta / 3rd-party user | [interfaces/beta-user.md](interfaces/beta-user.md) | current status (reset, not ready), future scope, reporting |
 
-## Architecture (top-level design, P0)
-Start with [architecture/README.md](architecture/README.md). Design notes:
-- [architecture/isa-ir.md](architecture/isa-ir.md) — typed ISA, decoder/encoder, CSR model, IR
-- [architecture/core-system-runtime.md](architecture/core-system-runtime.md) — core, MMU/traps,
-  system, runtime, checkpoint, errors
-- [architecture/timing-perf.md](architecture/timing-perf.md) — pipeline/timing/cache design and
-  experiment protocol
-- [architecture/cli-config-testing.md](architecture/cli-config-testing.md) — CLI taxonomy,
-  config/env injection, scripts, guest-binary test system
+## Architecture (reviewed 2026-12-17; C1 implemented)
+Start with [architecture/README.md](architecture/README.md) — goals, crate map, decisions,
+open questions per cycle.
+- [architecture/isa-ir.md](architecture/isa-ir.md) — typed ISA, decoder/encoder, CSR, bytes/
+  typed/text, IR and LLVM/MLIR boundaries.
+- [architecture/core-system-runtime.md](architecture/core-system-runtime.md) — hart, MMU/traps,
+  fabric/devices, machine runtime, checkpoint, security/H hooks.
+- [architecture/timing-perf.md](architecture/timing-perf.md) — 5-stage in-order + cache,
+  timing IR, experiments, validation (OOO deferred).
+- [architecture/cli-config-testing.md](architecture/cli-config-testing.md) — CLI/config,
+  scripts, testkit/guest protocol, KB/RAG code indexing.
+- [architecture/future-tracks.md](architecture/future-tracks.md) — LLVM/MLIR role, ARMv9/
+  RISC-V H/security/coherence pre-embedding, Fast Models/AMBA PV/LISA cosim, Verilator/formal,
+  host acceleration/SMP/SIMD/SMT, NPU/GPU/AI (IREE/Coral/EQueue), timing IR/dialect.
+
+## Learning and code
+- [learn/code/](../learn/code/README.md) — guided walkthroughs of key code and main flows;
+  source, guest tests and scripts are in the KB/RAG with line citations.
+- [learn/README.md](../learn/README.md), [ROADMAP.md](../learn/ROADMAP.md),
+  [REFERENCES.md](../learn/REFERENCES.md) — 12 h/week plan, reading, notes, KB.
+- [learn/rag/README.md](../learn/rag/README.md) — knowledge base config/eval (code+docs).
 
 ## Subdocs
 - Feature details: docs/features/<feature>/ (created with the feature; updated when done)
-- ISA details: docs/isa/<extension>/ (created with the extension; status lives in track/ISA.md)
-- Learning notes/papers: learn/ (see learn/README.md and learn/ROADMAP.md)
-- ADRs: docs/adr/ (short, only for decisions that constrain future work)
+- ISA details: docs/isa/<extension>/ (created with the extension; status in track/ISA.md)
+- ADRs: docs/adr/ (short, only decisions that constrain future work)
+- Architecture evolution: update the relevant architecture doc + ADR when a decision changes;
+  no dual truth.
 
 ## Update rules
-1. One fact, one place: status lives in track/; design rationale in architecture/; learning
-   material in learn/; never copy status tables into several docs.
+1. One fact, one place: status in track/; design rationale in architecture/; learning in
+   learn/; never copy status tables into several docs.
 2. A doc is done only when its code/tests are done; update both in the same change.
 3. No reports, checksums, exit/acceptance/audit files, or per-task dashboards.
 4. Link files, don't restate them. Keep top-level docs within one screen where possible.

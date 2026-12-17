@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quality gate: fmt, clippy -D warnings, tests (Rust UTs + guest/QEMU differential), KB ingest.
+# Quality gate: fmt, clippy -D warnings, Rust UTs + guest/QEMU differential, KB ingest/tests/eval.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/env.sh"
@@ -12,3 +12,8 @@ echo "[check] cargo test (Rust UTs + guest/QEMU differential)"
 cargo test --workspace --release
 echo "[check] kb ingest"
 python3 "$ROOT/tools/kb/kb.py" ingest
+echo "[check] kb unit tests"
+python3 "$ROOT/tools/kb/test_kb.py"
+python3 "$ROOT/tools/kb/test_codeindex.py"
+echo "[check] kb eval"
+python3 "$ROOT/tools/kb/kb.py" eval --min 1.0

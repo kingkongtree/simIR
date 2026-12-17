@@ -1,5 +1,5 @@
 [workspace]
-members = ["sim-isa", "sim-core", "sim-ctl"]
+members = ["isa", "hart", "machine", "testkit", "simctl"]
 resolver = "3"
 
 [workspace.package]
