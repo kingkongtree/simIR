@@ -6,6 +6,14 @@ version = 4
 name = "hart"
 version = "0.2.0"
 dependencies = [
+ "ir",
+ "isa",
+]
+
+[[package]]
+name = "ir"
+version = "0.2.0"
+dependencies = [
  "isa",
 ]
 
@@ -18,6 +26,7 @@ name = "machine"
 version = "0.2.0"
 dependencies = [
  "hart",
+ "ir",
  "isa",
 ]
 
@@ -25,11 +34,21 @@ dependencies = [
 name = "simctl"
 version = "0.2.0"
 dependencies = [
+ "ir",
  "isa",
  "machine",
  "testkit",
+ "timing",
 ]
 
 [[package]]
 name = "testkit"
 version = "0.2.0"
+
+[[package]]
+name = "timing"
+version = "0.2.0"
+dependencies = [
+ "ir",
+ "isa",
+]

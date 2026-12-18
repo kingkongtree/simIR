@@ -17,6 +17,8 @@ scripts/kb.sh query "typed decoder" --track isa --kind architecture --limit 5
 scripts/kb.sh query "decode_system csr funct3" --kind code --lang rust --crate isa
 scripts/kb.sh query "test exit code QEMU" --crate machine
 scripts/kb.sh query "how to add a guest test" --kind code-guide
+scripts/kb.sh query "load-use forwarding pipeline" --kind code --crate timing
+scripts/kb.sh query "effects CFG event schema" --kind code --crate ir
 scripts/kb.sh query "PMP" --json --full
 scripts/kb.sh stats
 scripts/kb.sh list
@@ -55,7 +57,8 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
 - chunks_fts: body, heading, title indexed; metadata + anchor + lang + crate + chunk_id
   unindexed.
 Kinds: architecture, code-guide, code, interface, tracker, plan, status, learning, note,
-paper, adr, feature, isa, doc. Code crates: isa, hart, machine, testkit, simctl, guest, scripts.
+paper, adr, feature, isa, doc. Code crates: isa, ir, hart, timing, machine, testkit, simctl,
+guest, scripts.
 
 ## Limitations / deliberate scope
 - Lexical retrieval only: synonyms/paraphrase need query terms or front-matter tags; the

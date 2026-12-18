@@ -12,7 +12,7 @@ release and the old learn tree) are archived in git history at 796a6b4c and are 
 | Maintainer / contributor | [interfaces/maintainer.md](interfaces/maintainer.md) | build/test, crate map, style, how to add ISA/tests/docs |
 | Beta / 3rd-party user | [interfaces/beta-user.md](interfaces/beta-user.md) | current status (reset, not ready), future scope, reporting |
 
-## Architecture (reviewed 2026-12-17; C1 implemented)
+## Architecture (reviewed 2026-12-17; C1/C2 implemented)
 Start with [architecture/README.md](architecture/README.md) — goals, crate map, decisions,
 open questions per cycle.
 - [architecture/isa-ir.md](architecture/isa-ir.md) — typed ISA, decoder/encoder, CSR, bytes/
@@ -37,7 +37,7 @@ open questions per cycle.
 ## Subdocs
 - Feature details: docs/features/<feature>/ (created with the feature; updated when done)
 - ISA details: docs/isa/<extension>/ (created with the extension; status in track/ISA.md)
-- ADRs: docs/adr/ (short, only decisions that constrain future work)
+- ADRs: docs/adr/ (short, only decisions that constrain future work; C2: 0001-ir-events-timing)
 - Architecture evolution: update the relevant architecture doc + ADR when a decision changes;
   no dual truth.
 

@@ -5,8 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ir = { path = "../ir" }
 isa = { path = "../isa" }
 machine = { path = "../machine" }
+timing = { path = "../timing" }
 
 [dev-dependencies]
 testkit = { path = "../testkit" }

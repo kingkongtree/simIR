@@ -1,18 +1,24 @@
-# src/rust — workspace (C1)
+# src/rust — workspace (C2)
 
 | Crate | Responsibility | Read |
 |---|---|---|
-| [isa](isa/) | typed ISA, decoder/encoder, formatter, CSR metadata, profiles | [02](../learn/code/02-isa-decoder.md) |
-| [hart](hart/) | State, CSR rules, traps, Bus trait, step + execute | [03](../learn/code/03-hart-execution.md) |
-| [machine](machine/) | sparse RAM, test-exit, ELF loader, run loop | [04](../learn/code/04-machine-guest-tests.md) |
-| [testkit](testkit/) | guest discovery/build, QEMU + simctl runners | [04](../learn/code/04-machine-guest-tests.md) |
-| [simctl](simctl/) | typed CLI, exit codes, diagnostics | [04](../learn/code/04-machine-guest-tests.md) |
+| [isa](isa/) | typed ISA, decoder/encoder, formatter, CSR metadata, profiles | [02](../../learn/code/02-isa-decoder.md) |
+| [ir](ir/) | typed IR/CFG, effects, render-only text, commit/access/trap event schema | [06](../../learn/code/06-ir-timing.md) |
+| [hart](hart/) | State, CSR rules, traps, Bus trait + memory attrs, step + execute, optional events | [03](../../learn/code/03-hart-execution.md) |
+| [timing](timing/) | trace-driven 5-stage in-order + LRU cache model, typed config/report | [06](../../learn/code/06-ir-timing.md) |
+| [machine](machine/) | sparse RAM, test-exit, ELF loader, run loop, observed runs | [04](../../learn/code/04-machine-guest-tests.md) |
+| [testkit](testkit/) | guest discovery/build, QEMU + simctl runners | [04](../../learn/code/04-machine-guest-tests.md) |
+| [simctl](simctl/) | typed CLI (run/timing), exit codes, diagnostics | [04](../../learn/code/04-machine-guest-tests.md), [06](../../learn/code/06-ir-timing.md) |
 
-Dependency direction: isa <- hart <- machine <- simctl; testkit is tests-only. hart knows only
-the Bus trait; machine owns platform policy; isa has no state/memory/I/O/env. C2 adds ir and
-timing (read-only observer); C4/C5 split fabric/machine runtime; future tracks in
-docs/architecture/future-tracks.md.
+Dependency direction: isa <- ir; isa+ir <- hart; isa+hart+ir <- machine; isa+ir <- timing;
+testkit is tests-only; simctl is top. hart uses the Bus trait it defines and the pure
+isa/ir event schema; machine owns platform policy; isa has no state/memory/I/O/env; timing
+is a read-only observer of EventTrace and never changes functional state. C4/C5 split
+fabric/machine runtime; future tracks in docs/architecture/future-tracks.md.
 
-Scope: RV64IM + Zicsr + Zifencei, 32-bit, M-mode, sparse RAM + QEMU test-exit. No RVC/A/F/D/B,
-no interrupts/MMU/PMP, no S/U guests yet (track/ISA.md). Design: docs/architecture/.
-Build/test: scripts/build.sh, scripts/test.sh, scripts/check.sh. Learn: learn/code/.
+Scope: RV64IM + Zicsr + Zifencei, 32-bit, M-mode, sparse RAM + QEMU test-exit; C2 adds
+typed IR/CFG/effects + optional typed events and a trace-driven single-issue 5-stage
+in-order + LRU cache timing model with 4 timing guest microbenchmarks. No RVC/A/F/D/B,
+interrupts/MMU/PMP, S/U guests, OOO/multi-issue/live timing or TLB/coherence yet
+(track/ISA.md, track/PERF.md). Build/test: scripts/build.sh, scripts/test.sh,
+scripts/check.sh. Learn: learn/code/.
