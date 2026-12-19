@@ -2,13 +2,13 @@
 
 | Crate | Responsibility | Read |
 |---|---|---|
-| [isa](isa/) | typed ISA, decoder/encoder, formatter, CSR metadata, profiles | [02](../../learn/code/02-isa-decoder.md) |
-| [ir](ir/) | typed IR/CFG, effects, render-only text, commit/access/trap event schema | [06](../../learn/code/06-ir-timing.md) |
-| [hart](hart/) | State, CSR rules, traps, Bus trait + memory attrs, step + execute, optional events | [03](../../learn/code/03-hart-execution.md) |
-| [timing](timing/) | trace-driven 5-stage in-order + LRU cache model, typed config/report | [06](../../learn/code/06-ir-timing.md) |
-| [machine](machine/) | sparse RAM, test-exit, ELF loader, run loop, observed runs | [04](../../learn/code/04-machine-guest-tests.md) |
-| [testkit](testkit/) | guest discovery/build, QEMU + simctl runners | [04](../../learn/code/04-machine-guest-tests.md) |
-| [simctl](simctl/) | typed CLI (run/timing), exit codes, diagnostics | [04](../../learn/code/04-machine-guest-tests.md), [06](../../learn/code/06-ir-timing.md) |
+| [isa](isa/) | typed ISA, decoder/encoder, formatter, CSR metadata, profiles | [isa-decoder](../../learn/code/isa-decoder.md) |
+| [ir](ir/) | typed IR/CFG, effects, render-only text, commit/access/trap event schema | [ir-timing](../../learn/code/ir-timing.md) |
+| [hart](hart/) | State, CSR rules, traps, Bus trait + memory attrs, step + execute, optional events | [hart-execution](../../learn/code/hart-execution.md) |
+| [timing](timing/) | trace-driven 5-stage in-order + LRU cache model, typed config/report | [ir-timing](../../learn/code/ir-timing.md) |
+| [machine](machine/) | sparse RAM, test-exit, ELF loader, run loop, observed runs | [machine-guest-tests](../../learn/code/machine-guest-tests.md) |
+| [testkit](testkit/) | guest discovery/build, QEMU + simctl runners | [machine-guest-tests](../../learn/code/machine-guest-tests.md) |
+| [simctl](simctl/) | typed CLI (run/timing), exit codes, diagnostics | [machine-guest-tests](../../learn/code/machine-guest-tests.md), [ir-timing](../../learn/code/ir-timing.md) |
 
 Dependency direction: isa <- ir; isa+ir <- hart; isa+hart+ir <- machine; isa+ir <- timing;
 testkit is tests-only; simctl is top. hart uses the Bus trait it defines and the pure

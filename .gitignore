@@ -1,7 +1,9 @@
 /target/
 /src/rust/target/
 /temps
+/toolchain/
 /logs
+/evidence/
 /assets/
 /vendor/
 __pycache__/

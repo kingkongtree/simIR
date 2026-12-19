@@ -33,7 +33,7 @@ from codeindex import chunk_code, code_crate, code_lang, iter_code
 ROOT_DEFAULT = Path(__file__).resolve().parents[2]
 CORPUS_ROOTS = ["PLAN.md", "STATUS.md", "README.md", "src/rust/README.md", "tests/guest/README.md", "tools/kb/README.md", "track", "docs", "learn"]
 TOP_MD = {"PLAN.md", "STATUS.md", "README.md"}
-EXCLUDE_RE = re.compile(r"(^|/)(\.git|target|temps|logs|assets|vendor|__pycache__)(/|$)")
+EXCLUDE_RE = re.compile(r"(^|/)(\.git|target|temps|toolchain|logs|evidence|assets|vendor|__pycache__)(/|$)")
 SKIP_NAMES = {"index.sqlite", "index.sqlite-journal", "index.sqlite-wal", "index.sqlite-shm"}
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 FENCE_RE = re.compile(r"^\s*(~~~|\x60\x60\x60)")
@@ -171,7 +171,7 @@ def iter_corpus(root: Path):
         if not p.is_dir():
             continue
         for dirpath, dirnames, filenames in os.walk(p):
-            dirnames[:] = [d for d in dirnames if d not in (".git", "target", "temps", "logs", "assets", "vendor", "__pycache__")]
+            dirnames[:] = [d for d in dirnames if d not in (".git", "target", "temps", "toolchain", "logs", "evidence", "assets", "vendor", "__pycache__")]
             for fn in sorted(filenames):
                 if not fn.endswith(".md") or fn in SKIP_NAMES:
                     continue

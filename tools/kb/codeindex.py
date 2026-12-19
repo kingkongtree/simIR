@@ -14,7 +14,7 @@ from pathlib import Path
 
 CODE_ROOTS = ["src/rust", "tests/guest", "scripts"]
 CODE_EXTS = {".rs": "rust", ".c": "c", ".h": "c", ".S": "asm", ".ld": "linker", ".sh": "bash"}
-SKIP_DIRS = {".git", "target", "temps", "logs", "assets", "vendor", "__pycache__"}
+SKIP_DIRS = {".git", "target", "temps", "toolchain", "logs", "evidence", "assets", "vendor", "__pycache__"}
 
 RUST_ITEM = re.compile(
     r"^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?"
