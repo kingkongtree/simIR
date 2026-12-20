@@ -32,13 +32,14 @@ claims, one coherent commit per capability.
    present. Unimplemented B subextensions remain illegal.
 5. **Profile/oracle:** one coordinated profile
    `rv64imafdc_zicsr_zifencei_zba_zbb_zbs` is used by the CLI default and QEMU
-   (`-cpu rv64,zicsr=true,zifencei=true,a=true,f=true,d=true,c=true,zba=true,zbb=true,zbs=true`).
+   (`-cpu rv64,zicsr=true,zifencei=true,a=true,f=true,d=true,c=true,zba=true,zbb=true,zbs=true`;
+   historical C3 oracle, superseded by the frozen C4/C5 `testkit::ORACLE_CPU`).
    C1/C2 timing guests pin `.option norvc`; C2 timing rows must remain bit-identical.
 6. **IR/timing compatibility:** RegSet widens to u64 (X low, F high; f0 normal, x0 excluded);
    rs3 feeds effects for FMA; CFG contiguity uses variable raw lengths; timing trap
    fallthrough uses fetch width; failed SC has zero data events; AMO is Load+Store.
 7. **Not in C3:** aq/rl ordering, multi-hart atomics, S/U/MMU/PMP, interrupts, board/machine
-   extensibility (typed BoardSpec later delivered as the C5 board slice), host-acceleration
+   extensibility (typed BoardSpec later delivered as the C5-BOARD), host-acceleration
    fast paths (deferred; track/HOST-ACCEL.md), generated ISA tables / LLVM MC cross-check
    (deferred). QEMU parity remains exit-code
    parity; FP/RVC edge coverage is a mix of guests, hart UTs, and the softfloat worker's
