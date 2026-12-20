@@ -47,7 +47,7 @@ Zihint*/Zawrs/Zfa/Zbc/Svvptc/Sdtrig off; A/F/D/C/Zba/Zbb/Zbs/Zicsr/Zifencei on; 
    value (C5-BOOT adds Sv57 and the QEMU oracle accepts 10). PPN is 44 bits, ASID 16 bits.
    M-mode data/fetch bypass translation (unless MPRV redirects data); Bare bypasses
    translation for S/U. Canonical-VA checks, reserved PTE bits 63..54, invalid PTEs,
-   W-without-R and W|X leaves, non-leaf A/D/U bits and misaligned superpages raise page
+   W-without-R leaves (R|W|X is legal; C5-BOOT erratum), non-leaf A/D/U bits and misaligned superpages raise page
    faults. Walk PTE reads are S-mode physical accesses subject to PMP; PMP/PMA failures on
    PTE reads, A/D writes or final accesses become access faults; invalid PTEs and permission
    failures become page faults. tval is the original VA. Hardware A/D updates (QEMU
@@ -89,7 +89,7 @@ Zihint*/Zawrs/Zfa/Zbc/Svvptc/Sdtrig off; A/F/D/C/Zba/Zbb/Zbs/Zicsr/Zifencei on; 
 10. **Guest harness is part of the contract.** `tests/guest/priv/` tests are M-mode
     programs that program PMP, build identity Sv39/Sv48 maps in static BSS, install a
     full-register-save M/S trap harness and enter S/U. `priv_link.ld` page-separates R|X
-    code from R|W data so no PTE ever has W|X; `priv.h` builds 4 KiB leaves and PMP rules;
+    code from R|W data; `priv.h` builds 4 KiB leaves and PMP rules;
     tests arm resume labels for expected traps so the harness can restore all GPRs. An
     unarmed M-handler trap from S/U restores the S/U frame and returns to the source mode at
     the skip PC (`unarmed_skip.c`); delegated U->S traps still require an armed S resume or

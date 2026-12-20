@@ -65,7 +65,7 @@ As of C5-BOARD, simIR is M-mode only and cannot boot Linux yet (C4 later deliver
      7c8cadf127f3a0cc; L3 15891 ms, digest c728478ae6d12669; L2 cache hit 0.19 s. Earlier
      local qwen4 subagent trials remain in evidence/log/qwen4-linux/; qwen output is input
      only, Rust marker assertions are the gate.
-6. **Linux boot is gated on C5-BOOT (simIR not claimed yet).** C4 = S/U + delegation,
+6. **Linux boot was gated on C5-BOOT (historical C5-BOARD decision; C5-BOOT now implements the simIR minimal-init gate).** C4 = S/U + delegation,
    Sv39+Sv48, PMP; C5-BOOT = Sv57, raw boot/ABI, ACLINT MSWI/MTIMER @10 MHz, PLIC, UART8250,
    Goldfish RTC, syscon/test-exit, DTB, SBI/OpenSBI, simIR UP Linux gate. C5-SMP (multi-hart/
    HSM/IPI/scheduler/SMP Linux) depends on C4 aq/rl + C5-BOOT; C5-PLATFORM (checkpoint/CLI

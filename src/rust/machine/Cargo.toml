@@ -8,3 +8,4 @@ license.workspace = true
 ir = { path = "../ir" }
 isa = { path = "../isa" }
 hart = { path = "../hart" }
+fabric = { path = "../fabric" }
