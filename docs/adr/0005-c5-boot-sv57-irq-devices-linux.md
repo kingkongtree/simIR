@@ -1,6 +1,6 @@
 # ADR 0005 — C5-BOOT: Sv57, asynchronous interrupts, fabric devices, boot and UP Linux
 
-**Status:** Implemented (C5-BOOT, 2026-12-20; owner review pending)
+**Status:** Implemented and pushed (C5-BOOT, 2026-12-20, `6b9c89fb`)
 **Supersedes:** none. Extends ADRs 0003 and 0004 and the frozen C4/C5 decisions.
 
 ## Context

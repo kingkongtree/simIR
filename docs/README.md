@@ -12,7 +12,7 @@ release and the old learn tree) are archived in git history at 796a6b4c and are 
 | Maintainer / contributor | [interfaces/maintainer.md](interfaces/maintainer.md) | build/test, crate map, style, how to add ISA/tests/docs |
 | Beta / 3rd-party user | [interfaces/beta-user.md](interfaces/beta-user.md) | current status (reset, not ready), future scope, reporting |
 
-## Architecture (reviewed 2026-12-17; C5-BOOT implemented 2026-12-20, owner review pending; C4 194b1e1a, C3 + C5-BOARD pushed; next C5-SMP)
+## Architecture (reviewed 2026-12-17; C5-SMP pushed 2026-12-21; C5-BOOT 6b9c89fb, C4 194b1e1a, C3 + C5-BOARD pushed; next C5-PLATFORM)
 Start with [architecture/README.md](architecture/README.md) — goals, crate map, decisions,
 open questions per cycle.
 - [architecture/isa-ir.md](architecture/isa-ir.md) — typed ISA, decoder/encoder, CSR, bytes/
@@ -40,8 +40,8 @@ open questions per cycle.
 - ADRs: docs/adr/ (short, only decisions that constrain future work; C2: 0001-ir-events-timing;
   C3: 0002-c3-isa-breadth; C5-BOARD/Linux boot + frozen C4/C5 oracle + milestone split:
   0003-board-machine-linux-boot; C4: 0004-c4-privilege-mmu-pmp; C5-BOOT:
-  0005-c5-boot-sv57-irq-devices-linux; all fast paths (DMI/JIT/fast fetch/memory) are tracked as
-  host acceleration in track/HOST-ACCEL.md and deferred)
+  0005-c5-boot-sv57-irq-devices-linux; C5-SMP: 0006-c5-smp-multi-hart; all fast paths
+  (DMI/JIT/fast fetch/memory) are tracked as host acceleration in track/HOST-ACCEL.md and deferred)
 - Architecture evolution: update the relevant architecture doc + ADR when a decision changes;
   no dual truth.
 

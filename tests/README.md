@@ -2,17 +2,19 @@
 
 Policy: docs/architecture/cli-config-testing.md and track/COVERAGE.md.
 - tests/guest/ — primary ISA/feature tests: small bare-metal RISC-V ELF binaries built from
-  source, self-checking, run on simIR and QEMU/Spike/Sail. C1 builds this harness; C4 adds
-  tests/guest/priv/ and tests/guest/c5/ (C5-BOOT adds Sv57, W|X parity and M-mode
-  ACLINT/PLIC/UART interrupts). 31 guest binaries total (30 pass + 1 expected negative).
+  source, self-checking, run on simIR and QEMU/Spike/Sail. C4 adds tests/guest/priv/,
+  C5-BOOT adds tests/guest/c5/ (Sv57, W|X parity, M-mode ACLINT/PLIC/UART IRQs), C5-SMP adds
+  tests/guest/smp/ (N-hart harness (default 2, `SMP_HARTS` 1..=8) + 4 guests; QEMU -smp 2
+  vs simctl --harts 2; common/smp_probe.c built `-DSMP_HARTS=8` by guest.rs).
+  35 guest binaries total (34 pass + 1 expected negative).
 - Rust #[test] — module/interface guards only (decoder, IR/events, board/memory, MMU/PMP,
   CSR/traps, bus, config, checkpoint, timing math); timing integration tests use real guest
-  traces and print TIMING_ROW data. C4 adds 158 Rust UTs; C5-BOOT brings the workspace to 246 Rust UTs. C5-BOARD adds board/Machine UTs, a
-  board probe guest, default L0 Linux-layout fit, and ignored QEMU L2/L3 + minimal-init real-Linux boot
-  gates (external SIM_LINUX_* assets, cache/logs in gitignored evidence/log; background/local
-  qwen4 for expensive boots; frozen testkit::ORACLE_CPU markers). Linux boot is gated on
-  qwen4 for expensive boots; frozen testkit::ORACLE_CPU markers). C5-BOOT adds the simIR UP
-  gate and the QEMU minimal-init differential; no golden logs in git.
-  tables, PMP, mapped test-exit, full-GPR-save M/S trap handlers); see tests/guest/README.md
-  and ADR 0004. All fast paths are tracked as host acceleration in track/HOST-ACCEL.md.
+  traces and print TIMING_ROW data. C4 adds privilege/MMU/PMP UTs; C5-BOOT adds fabric/boot/
+  DTB/CLI/IRQ UTs; C5-SMP adds SmpMachine/multi-hart DTB/CLI/per-hart ACLINT/PLIC/reservation
+  UTs and the N-hart guest harness (default 2 harts, 1..=8, plus an 8-hart probe). Workspace UT/gate counts are in STATUS.md. Linux boot
+  gates live in simctl/tests/linux_boot.rs: default L0 layout fit + cache-key test, plus
+  ignored/cached/background QEMU L2/L3 full-rootfs, QEMU minimal-init UP/SMP and simIR
+  minimal-init UP/SMP gates (external SIM_LINUX_FW/KERNEL, +INITRD for full L2/L3; logs in
+  gitignored evidence/log; frozen testkit::ORACLE_CPU markers; ADR 0005/0006). No golden logs
+  in git. All fast paths are tracked as host acceleration in track/HOST-ACCEL.md.
 - No legacy harness (archived at 796a6b4c), no report dirs/checksums, no golden log files.

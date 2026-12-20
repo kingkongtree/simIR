@@ -1,6 +1,6 @@
 # ADR 0004 — C4 privilege, Sv39+Sv48, PMP and synchronous traps
 
-**Status:** Accepted (C4 implementation, 2026-12-20; owner review pending)
+**Status:** Accepted (C4 implementation, 2026-12-20; reviewed and pushed 194b1e1a)
 **Supersedes:** none. Extends ADR 0003 and the frozen C4/C5 decisions recorded in PLAN.md.
 
 ## Context
