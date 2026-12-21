@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "devices"
+version = "0.2.0"
+dependencies = [
+ "fabric",
+]
+
+[[package]]
 name = "fabric"
 version = "0.2.0"
 
@@ -29,6 +36,7 @@ version = "0.2.0"
 name = "machine"
 version = "0.2.0"
 dependencies = [
+ "devices",
  "fabric",
  "hart",
  "ir",

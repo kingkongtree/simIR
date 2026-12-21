@@ -1,7 +1,7 @@
 # ADR 0007 — C6-PLATFORM: kernel-centred layers, device libraries and external seams
 
-Status: accepted for C6-ARCH, 2026-12-22. Implementation is split into independently
-reviewable milestones; no default guest-visible behaviour changes in ARCH.
+Status: accepted 2026-12-22; C6-ARCH and C6-DEVICE-CORE implemented. Implementation remains
+split into independently reviewable milestones; CORE preserves default guest-visible behaviour.
 
 ## Context
 
