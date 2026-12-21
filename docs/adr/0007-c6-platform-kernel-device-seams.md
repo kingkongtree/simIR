@@ -1,7 +1,8 @@
 # ADR 0007 — C6-PLATFORM: kernel-centred layers, device libraries and external seams
 
-Status: accepted 2026-12-22; C6-ARCH and C6-DEVICE-CORE implemented. Implementation remains
-split into independently reviewable milestones; CORE preserves default guest-visible behaviour.
+Status: accepted 2026-12-22; C6-ARCH, C6-DEVICE-CORE and C6-DEVICE-IR implemented. Implementation
+remains split into independently reviewable milestones; CORE/IR preserve default guest-visible
+behaviour (IR is opt-in only).
 
 ## Context
 
@@ -109,6 +110,16 @@ DEVICE-IR therefore delivers the dialect/verifier/renderer, construction-time lo
 test-exit frontend and IR/native equivalence as a teaching/exploration path. Native remains
 the production frontend. Failure of later equivalence or verifier work shrinks IR rather than
 blocking DEVICE-CORE/EXT.
+
+Delivered: `dialect` (id/version/VerifyError/Stage + Verify/Render), `platform-ir`
+(PlatformIr/DeviceIr/DeviceTxn/PassthroughContract with verify and render-only text; DeviceIr holds
+offsets and abstract ports, never physical addresses/PLIC/ISA/SDK types) and `devir`
+(`lower_device` -> numeric register/port indices, pre-sorted rules, compact action enums; no
+schema/string/IR traversal or allocation per access). `DeviceEffect` lives in `platform-ir` and is
+re-exported by `fabric`. `devices::test_exit_ir()` + `Memory::with_frontends`/`FrontendPlan` select
+IR explicitly; the default path stays native. `machine/tests/device_ir_equiv.rs` pins IR/native
+equivalence and fail-closed construction. The lowering/access microbenchmark is evidence only and
+shows IR access slower than native, consistent with the teaching positioning.
 
 ### 8. Host acceleration is a mechanism probe, not a speed promise
 

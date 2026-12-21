@@ -10,3 +10,5 @@ isa = { path = "../isa" }
 hart = { path = "../hart" }
 fabric = { path = "../fabric" }
 devices = { path = "../devices" }
+devir = { path = "../devir" }
+platform-ir = { path = "../platform-ir" }

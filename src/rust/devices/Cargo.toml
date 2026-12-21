@@ -6,3 +6,7 @@ license.workspace = true
 
 [dependencies]
 fabric = { path = "../fabric" }
+platform-ir = { path = "../platform-ir" }
+
+[dev-dependencies]
+dialect = { path = "../dialect" }

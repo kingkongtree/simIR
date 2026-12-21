@@ -1,0 +1,10 @@
+[package]
+name = "devir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dialect = { path = "../dialect" }
+platform-ir = { path = "../platform-ir" }
+fabric = { path = "../fabric" }
