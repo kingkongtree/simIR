@@ -1,16 +1,17 @@
 # Docs — map and rules
 
 Top-level truth lives in PLAN.md, STATUS.md and track/. This directory holds design docs and
-four audience interfaces. Legacy process/evidence docs (agent/human/beta/features/reviews/
+five audience interfaces. Legacy process/evidence docs (agent/human/beta/features/reviews/
 release and the old learn tree) are archived in git history at 796a6b4c and are not active.
 
-## Four interfaces (one per audience)
+## Five interfaces (one per audience)
 | Audience | Entry | What it answers |
 |---|---|---|
 | Owner (human) | [interfaces/owner-human.md](interfaces/owner-human.md) | decisions, learning, what to read, how progress is shown |
 | Owner (AI agents) | [interfaces/owner-agent.md](interfaces/owner-agent.md) | how agents work, review rules, boundaries, reporting |
 | Maintainer / contributor | [interfaces/maintainer.md](interfaces/maintainer.md) | build/test, crate map, style, how to add ISA/tests/docs |
 | Beta / 3rd-party user | [interfaces/beta-user.md](interfaces/beta-user.md) | current status (reset, not ready), future scope, reporting |
+| Ecosystem / 3rd-party developer | [interfaces/ecosystem-developer.md](interfaces/ecosystem-developer.md) | adding peripherals, IR frontends, host backends, co-sim adapters; evidence gates |
 
 ## Architecture (reviewed 2026-12-17; C5-SMP pushed 2026-12-21; C6 ARCH/CORE/IR/EXT/HOSTACCEL/COSIM-probe complete locally, ADR 0007/0008/0009; C2 cosim bridge/adapters next)
 Start with [architecture/README.md](architecture/README.md) — goals, crate map, decisions,

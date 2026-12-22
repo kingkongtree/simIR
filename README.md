@@ -58,7 +58,7 @@ Start here:
 3. [learn/code/README.md](learn/code/README.md) — guided code reading + exercises (code is
    learning material; source and guest tests are indexed in the KB/RAG).
 4. [track/](track/) — feature, ISA, issue, coverage, perf and host-acceleration trackers.
-5. [docs/README.md](docs/README.md) — architecture, future tracks, four audience interfaces.
+5. [docs/README.md](docs/README.md) — architecture, future tracks, five audience interfaces.
 6. [learn/README.md](learn/README.md) — roadmap, reading list, notes, knowledge base.
 
 Quick start:
