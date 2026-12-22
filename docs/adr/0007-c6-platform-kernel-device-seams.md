@@ -164,7 +164,7 @@ release gate by itself.
 | Probe | Result | Decision consequence |
 |---|---|---|
 | QEMU 11.1.3 DTB/source | fw_cfg `0x1010_0000/0x18`; eight virtio-mmio windows `0x1000_1000..0x1000_8000`, IRQ 1..8 | Fixes `qemu-virt-full` topology without changing existing DTBs |
-| fw_cfg qtest | signature bytes `QEMU`; DMA signature qtest value `0x47464320554d4551`; selector is big-endian, `NB_CPUS` payload is little-endian; selector reads zero | Requires register-vs-payload endian tests and mutable cursor tests |
+| fw_cfg qtest | signature bytes `QEMU`; DMA signature qtest value `0x47464320554d4551`; selector is big-endian, `NB_CPUS` payload is little-endian; selector qtest read-back zero (later proven a qtest artifact, see DEVICE-EXT corrections) | Requires register-vs-payload endian tests and mutable cursor tests |
 | Empty virtio-mmio | default is legacy v1; `virtio-mmio.force-legacy=false` selects v2; magic `0x74726976`, vendor qtest value `0x554d4551`, device id 0 | C6 implements the explicitly probed v2 subset, not assumed QEMU defaults |
 | Canonical virtio-blk | `virtio-blk-device` occupies slot 7; v2, queue max 256, 1 MiB image reports 2048 sectors | Fixes differential command and queue/config evidence |
 | vhost-user-blk | QEMU 11.1.3 client interoperated with qemu-storage-daemon 10.2.1; slot 7, queue max 128, 2048 sectors | Real socket route is feasible; not yet a simIR master or performance result |
@@ -172,6 +172,33 @@ release gate by itself.
 | Kernel baseline | Existing RAM/fetch/RTC access timings recorded in `kernel-baseline.json` | Repeat after DEVICE-CORE for regression inspection only |
 | Lowering | Native, linear-rule and dense-handler toy paths recorded in `lowering.json` | Supports construction-time lowering design; toy numbers are not a speed claim |
 | Cosim loopback | Lockstep/quantum traces match; bad version fails closed | Self-compatibility only; real adapter remains mandatory |
+
+## DEVICE-EXT evidence and probe corrections
+
+The platform differential guests (`tests/guest/platform/`) exposed two ARCH-probe gaps;
+both are fixed in simIR and pinned by UTs/guests (I-063):
+
+| Probe | Result | Decision consequence |
+|---|---|---|
+| fw_cfg selector CPU read | QEMU `-d int` shows cause 5 (load access fault) at `0x1010_0008`; `fw_cfg_ctl_mem_ops` has no `.read` (write-only, 2-byte BE writes only). The ARCH qtest zero read-back was a qtest artifact (`fw-cfg-selector-read-fault.txt`) | simIR reads of +0x08..0x10 return Unmapped; guests never load the selector |
+| fw_cfg DMA control bits | `qemu_fw_cfg.h`: ERROR=0x01 READ=0x02 SKIP=0x04 SELECT=0x08 WRITE=0x10. The first simIR/guest revision used SELECT=0x10/WRITE=0x04/SKIP=0x08, so SELECT\|READ behaved as WRITE\|READ (READ wins, no SELECT, INVALID selector -> zero-fill). Step-by-step qtest repro isolates it (`fw_cfg_dma_repro.py`, `fw-cfg-dma-repro.txt`) | Control-bit pinning UT; guest DMA READ/WRITE checks pass on both engines |
+| fw_cfg DMA semantics | `fw_cfg_dma_transfer`: 16-byte BE access struct; SELECT key = control>>16; READ zero-fills on INVALID/past-end without ERROR; WRITE to read-only items sets ERROR; control written back BE32; 8-byte or split 4+4 BE address writes trigger | simIR two-phase DMA pump mirrors this with bounded MAX_DMA_LEN fail-closed ERROR |
+| virtio-blk differential | QEMU attaches `virtio-blk-device` at slot 7 (IRQ 8), simIR binds slot 0 (IRQ 1); guest scans 8 slots; IN/OUT/IN used len 513/1/513, status 0, ISR 1 + ACK, PLIC claim = slot+1 | Slot-scan guest contract; testkit per-run 8-sector image (byte=(sector*7+13)&0xff) |
+
+DEVICE-EXT gate rerun (2026-12-22): all 6 ignored Linux gates pass. QEMU `init` and
+`init-minimal-smp` hit their existing caches (digests a0e0263277f2c967 / 1ed7c2dd23d3d880).
+`init-minimal` re-booted (2042 ms, digest d137c00138a856f7): the initramfs key covers
+toolchain identity/mtime, so a toolchain mtime change produced a new cpio stem
+(1f1007aa29b49c95 vs 8dcb580a773e05b3) even though the cpio bytes are identical (5416 B,
+sha256 7aa0995d...); the new path enters the QEMU command key. `userspace` re-booted
+(15583 ms, digest ea459a8ce8d7b832) because its previous cached entry predates the current
+key/frozen-marker scheme. simIR UP/SMP re-ran cold (the cache key includes the linux_boot
+test executable hash; linux_boot.rs itself is untouched): UP 158,463,660 steps / 33,578
+traps / 380.6 s and SMP 440,314,451 steps / 149,817 traps / 923.3 s, both stopping at
+`SIMIR_LINUX_INIT_OK` — step/trap counts are identical to the C5-BOOT/C5-SMP baselines, so
+boot behaviour is unchanged; wall time differs with host load. Default N=1/N=2 DTB goldens
+are byte-identical. Logs: `evidence/log/c6-platform/linux-gates-device-ext.txt` and
+`check-device-ext.log` (gitignored).
 
 ## Alternatives considered
 

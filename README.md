@@ -1,7 +1,15 @@
 # simIR — learning-first RISC-V simulator (reset 2026-12-17)
 
 Correctness first, typed design, guest-binary evidence, few docs, no release pressure.
-**Current state: C5-SMP pushed 2026-12-21 (final Linux-SMP commit on C5-BOOT 6b9c89fb); C4 (194b1e1a), C3 (812d1fe3), C5-BOARD and C5-BOOT (6b9c89fb) are pushed; next is C5-PLATFORM.**
+**Current state: C6-DEVICE-EXT complete locally on pushed C5-SMP `fdbfa4bc` (C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed); next is C6 HOSTACCEL (ADR 0007).**
+C6-PLATFORM (ADR 0007) delivers ARCH, DEVICE-CORE, DEVICE-IR and DEVICE-EXT locally:
+concrete device models live in `devices` (fabric keeps contracts/RamStore/route plans),
+Memory lowers windows/IRQ routes at construction, an opt-in verified/lowered DeviceIr
+teaching frontend is pinned equivalent to native test-exit, and DEVICE-EXT adds fw_cfg,
+virtio-mmio v2 + canonical blk, the `qemu-virt-full` board, `inspect dtb` and
+`run --dtb/--backend/--serial-in` with 2 platform differential guests. Default DTB goldens
+and Linux behaviour are unchanged; no host/cosim path is canonical. See
+[ADR 0007](docs/adr/0007-c6-platform-kernel-device-seams.md).
 C5-SMP makes the hart count board data (`1..=8`) and adds a deterministic round-robin
 `SmpMachine` (one hart step + one platform tick per dispatch; `Machine` stays one-hart),
 per-hart ACLINT MSWI/MTIMECMP, PLIC `2*h` contexts with single-owner claim/complete,
@@ -29,14 +37,14 @@ The **C5-BOARD** slice (pushed 2026-12-20) removed QEMU-virt hardcoding: typed B
 presets (qemu-virt, qemu-virt-1g, bare), board RAM/test-exit injection, zero-fill RAM, CLI
 --board, a bare-metal board probe, and tiered Linux boot gates (cache + early stop + background).
 **C5 is split into named sub-milestones:** C5-BOARD (done), **C5-BOOT** (pushed),
-**C5-SMP** (pushed 2026-12-21), **C5-PLATFORM** (next). All fast paths (DMI-style
+**C5-SMP** (pushed 2026-12-21), **C5-PLATFORM** (checkpoint/CLI extras, unlanded dependency). All fast paths (DMI-style
 direct memory, JIT, fast fetch/memory, ...) remain **host acceleration** in
 [track/HOST-ACCEL.md](track/HOST-ACCEL.md) and are deferred; the C4/C5 QEMU oracle is frozen
 to testkit::ORACLE_CPU (H and QEMU-default extras off; PMP 16/2-bit/54, priv v1.12; guest +
-Linux markers enforce it). Rust UTs: 263 + 9 default integration tests + 13 ignored tests
+Linux markers enforce it). Rust UTs: 321 + 17 default integration tests + 13 ignored tests
 (6 Linux gates + 1 DTB helper + 6 perf measurements: 2 microbenchmark + 4 phased Linux
-boot); guest differential: 35 binaries
-(34 pass + 1 expected negative) vs QEMU 11.1.3; KB eval 45/45; fmt/clippy/tests/KB run by
+boot); guest differential: 37 binaries
+(36 pass + 1 expected negative) vs QEMU 11.1.3; KB eval 51/51; fmt/clippy/tests/KB run by
 scripts/check.sh. Learn
 the code in [learn/code/](learn/code/README.md); timing data and simulator cost KPIs (RTF,
 MIPS, step factor, SMP hart-count and phased full-Linux-boot scaling) in
@@ -46,7 +54,7 @@ board/boot/Linux/SMP design in
 Not a beta, no release/tag, no performance/security claims.
 Start here:
 1. [PLAN.md](PLAN.md) — one-page plan, reviewed decisions, cycles, working rules.
-2. [STATUS.md](STATUS.md) — current cycle (C5-SMP pushed; C5-PLATFORM next), open risks.
+2. [STATUS.md](STATUS.md) — current cycle (C6-DEVICE-EXT complete locally; HOSTACCEL next), open risks.
 3. [learn/code/README.md](learn/code/README.md) — guided code reading + exercises (code is
    learning material; source and guest tests are indexed in the KB/RAG).
 4. [track/](track/) — feature, ISA, issue, coverage, perf and host-acceleration trackers.
@@ -57,7 +65,7 @@ Quick start:
 ~~~
 source scripts/env.sh          # toolchain locations only (cargo, clang, lld, qemu)
 scripts/build.sh --release     # -> target/release/simctl
-scripts/test.sh                # Rust UTs + 35 guests vs QEMU + timing/Linux-fit integration
+scripts/test.sh                # Rust UTs + 37 guests vs QEMU + timing/Linux-fit integration
 scripts/check.sh               # fmt + clippy -D warnings + tests + KB ingest/tests/eval
 scripts/kb.sh ingest           # rebuild code+doc index (index.sqlite gitignored)
 scripts/kb.sh query "how does trap entry update mstatus" --limit 5
