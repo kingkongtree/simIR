@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 fabric = { path = "../fabric" }
+hart = { path = "../hart" }
 ir = { path = "../ir" }
 isa = { path = "../isa" }
 machine = { path = "../machine" }

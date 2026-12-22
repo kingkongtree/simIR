@@ -84,6 +84,7 @@ name = "simctl"
 version = "0.2.0"
 dependencies = [
  "fabric",
+ "hart",
  "ir",
  "isa",
  "machine",
