@@ -12,7 +12,7 @@ release and the old learn tree) are archived in git history at 796a6b4c and are 
 | Maintainer / contributor | [interfaces/maintainer.md](interfaces/maintainer.md) | build/test, crate map, style, how to add ISA/tests/docs |
 | Beta / 3rd-party user | [interfaces/beta-user.md](interfaces/beta-user.md) | current status (reset, not ready), future scope, reporting |
 
-## Architecture (reviewed 2026-12-17; C5-SMP pushed 2026-12-21; C6 ARCH/CORE/IR/EXT complete locally, ADR 0007; HOSTACCEL next)
+## Architecture (reviewed 2026-12-17; C5-SMP pushed 2026-12-21; C6 ARCH/CORE/IR/EXT/HOSTACCEL complete locally, ADR 0007/0008; COSIM next)
 Start with [architecture/README.md](architecture/README.md) — goals, crate map, decisions,
 open questions per cycle.
 - [architecture/isa-ir.md](architecture/isa-ir.md) — typed ISA, decoder/encoder, CSR, bytes/

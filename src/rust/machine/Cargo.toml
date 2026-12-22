@@ -12,3 +12,6 @@ fabric = { path = "../fabric" }
 devices = { path = "../devices" }
 devir = { path = "../devir" }
 platform-ir = { path = "../platform-ir" }
+
+[dev-dependencies]
+vhost = { path = "../vhost" }

@@ -10,6 +10,7 @@ ir = { path = "../ir" }
 isa = { path = "../isa" }
 machine = { path = "../machine" }
 timing = { path = "../timing" }
+vhost = { path = "../vhost" }
 
 [dev-dependencies]
 testkit = { path = "../testkit" }

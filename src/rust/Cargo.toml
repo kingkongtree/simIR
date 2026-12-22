@@ -6,6 +6,7 @@ members = [
     "dialect",
     "platform-ir",
     "fabric",
+    "vhost",
     "devir",
     "devices",
     "timing",

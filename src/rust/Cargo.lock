@@ -61,6 +61,7 @@ dependencies = [
  "ir",
  "isa",
  "platform-ir",
+ "vhost",
 ]
 
 [[package]]
@@ -80,6 +81,7 @@ dependencies = [
  "machine",
  "testkit",
  "timing",
+ "vhost",
 ]
 
 [[package]]
@@ -92,4 +94,11 @@ version = "0.2.0"
 dependencies = [
  "ir",
  "isa",
+]
+
+[[package]]
+name = "vhost"
+version = "0.2.0"
+dependencies = [
+ "fabric",
 ]

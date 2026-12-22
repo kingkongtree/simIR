@@ -9,7 +9,8 @@ consequences; one page each; add only when a decision is actually made.
 - [0004 — C4 privilege, Sv39+Sv48, PMP and synchronous traps](0004-c4-privilege-mmu-pmp.md) (C4, reviewed/pushed 194b1e1a)
 - [0005 — C5-BOOT: Sv57, asynchronous interrupts, fabric devices, boot and UP Linux](0005-c5-boot-sv57-irq-devices-linux.md) (C5-BOOT, pushed 6b9c89fb)
 - [0006 — C5-SMP: multi-hart machine, per-hart IRQ/PLIC contexts, barriers and SMP Linux](0006-c5-smp-multi-hart.md) (C5-SMP, pushed 2026-12-21 as the final Linux-SMP commit on C5-BOOT)
-- [0007 — C6-PLATFORM: kernel-centred layers, device libraries and external seams](0007-c6-platform-kernel-device-seams.md) (C6-ARCH accepted with probe evidence; DEVICE-CORE next)
+- [0007 — C6-PLATFORM: kernel-centred layers, device libraries and external seams](0007-c6-platform-kernel-device-seams.md) (C6-ARCH accepted with probe evidence; DEVICE-CORE/IR/EXT complete locally)
+- [0008 — C6-HOSTACCEL: vhost-user leaf dependency strategy and shared-RAM seam](0008-c6-hostaccel-vhost-leaf.md) (accepted 2026-12-22 after dependency probe; candidate B, self-written subset; implemented same day)
 
 Architecture drafts live in docs/architecture/. Proposed but not accepted design notes stay
 in ignored .stage/ or evidence/log until the owner decides. All fast paths (DMI-style direct
