@@ -12,6 +12,7 @@ consequences; one page each; add only when a decision is actually made.
 - [0007 — C6-PLATFORM: kernel-centred layers, device libraries and external seams](0007-c6-platform-kernel-device-seams.md) (C6-ARCH accepted with probe evidence; DEVICE-CORE/IR/EXT pushed 2026-12-22)
 - [0008 — C6-HOSTACCEL: vhost-user leaf dependency strategy and shared-RAM seam](0008-c6-hostaccel-vhost-leaf.md) (accepted 2026-12-22 after dependency probe; candidate B, self-written subset; implemented same day)
 - [0009 — C6-COSIM: probe-gated cosim-proto dialect and the QEMU chardev adapter probe](0009-c6-cosim-probe-gated.md) (C6-COSIM probe phase implemented 2026-12-22; probe PASSED on QEMU 11.1.3; C2 bridge/adapters deferred, probe-unlocked)
+- [0010 — External dependency tiers and dialect-first extension policy](0010-dependency-tiers-dialect-first.md) (accepted 2026-12-22: deferred-plan re-evaluation, Tier 1-5 re-ranking in future-tracks.md §9.4)
 
 Architecture drafts live in docs/architecture/. Proposed but not accepted design notes stay
 in ignored .stage/ or evidence/log until the owner decides. All fast paths (DMI-style direct
