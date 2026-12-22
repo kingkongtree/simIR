@@ -1,0 +1,13 @@
+[package]
+name = "cosim-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Pure L4 dialect crate (ADR 0009, probe phase): the only dependency is the shared
+# dialect convention crate. No external crates, no host I/O, no simulator SDK types.
+[dependencies]
+dialect = { path = "../dialect" }
+
+[dev-dependencies]
+testkit = { path = "../testkit" }

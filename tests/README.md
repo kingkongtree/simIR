@@ -6,7 +6,10 @@ Policy: docs/architecture/cli-config-testing.md and track/COVERAGE.md.
   C5-BOOT adds tests/guest/c5/ (Sv57, W|X parity, M-mode ACLINT/PLIC/UART IRQs), C5-SMP adds
   tests/guest/smp/ (N-hart harness (default 2, `SMP_HARTS` 1..=8) + 4 guests; QEMU -smp 2
   vs simctl --harts 2; common/smp_probe.c built `-DSMP_HARTS=8` by guest.rs).
-  35 guest binaries total (34 pass + 1 expected negative).
+  37 guest binaries total (36 pass + 1 expected negative).
+- tests/cosim/ — C6-COSIM probe guests, deliberately OUTSIDE the auto-discovered
+  tests/guest differential: uart_stream.c runs only on QEMU with the UART wired to a
+  socket chardev (cosim-proto/tests/qemu_chardev_probe.rs, ignored; ADR 0009).
 - Rust #[test] — module/interface guards only (decoder, IR/events, board/memory, MMU/PMP,
   CSR/traps, bus, config, checkpoint, timing math); timing integration tests use real guest
   traces and print TIMING_ROW data. C4 adds privilege/MMU/PMP UTs; C5-BOOT adds fabric/boot/

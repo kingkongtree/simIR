@@ -1,7 +1,7 @@
 # simIR — learning-first RISC-V simulator (reset 2026-12-17)
 
 Correctness first, typed design, guest-binary evidence, few docs, no release pressure.
-**Current state: C6-DEVICE-EXT complete locally on pushed C5-SMP `fdbfa4bc` (C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed); next is C6 HOSTACCEL (ADR 0007).**
+**Current state: C6-PLATFORM complete locally on pushed C5-SMP `fdbfa4bc` (C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed) — ARCH, DEVICE-CORE/IR/EXT, HOSTACCEL and the probe-gated COSIM phase (ADR 0007/0008/0009); next are the C2 cosim bridge/adapters (probe-unlocked, demand-gated) and C5-PLATFORM checkpoint/CLI extras.**
 C6-PLATFORM (ADR 0007) delivers ARCH, DEVICE-CORE, DEVICE-IR and DEVICE-EXT locally:
 concrete device models live in `devices` (fabric keeps contracts/RamStore/route plans),
 Memory lowers windows/IRQ routes at construction, an opt-in verified/lowered DeviceIr
@@ -54,7 +54,7 @@ board/boot/Linux/SMP design in
 Not a beta, no release/tag, no performance/security claims.
 Start here:
 1. [PLAN.md](PLAN.md) — one-page plan, reviewed decisions, cycles, working rules.
-2. [STATUS.md](STATUS.md) — current cycle (C6-HOSTACCEL complete locally; COSIM next), open risks.
+2. [STATUS.md](STATUS.md) — current cycle (C6-COSIM probe phase complete locally; C2 cosim bridge/adapters next), open risks.
 3. [learn/code/README.md](learn/code/README.md) — guided code reading + exercises (code is
    learning material; source and guest tests are indexed in the KB/RAG).
 4. [track/](track/) — feature, ISA, issue, coverage, perf and host-acceleration trackers.

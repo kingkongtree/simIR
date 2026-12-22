@@ -7,6 +7,7 @@ members = [
     "platform-ir",
     "fabric",
     "vhost",
+    "cosim-proto",
     "devir",
     "devices",
     "timing",
