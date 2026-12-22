@@ -1,17 +1,24 @@
 # simIR — learning-first RISC-V simulator (reset 2026-12-17)
 
 Correctness first, typed design, guest-binary evidence, few docs, no release pressure.
-**Current state: C5-PLATFORM checkpoint + GDB RSP leaf implemented in one local commit (not pushed; ADR 0011/0012) on C6-PLATFORM `28df3df4` (pushed 2026-12-22 on C5-SMP `fdbfa4bc`; C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed). Tier 1 remaining: V-lite (I-008) -> I-062 UART parity; config file/global flags/`check doctor` remain planned. C2 cosim bridge/adapters are Tier 4 demand-gated.**
-C5-PLATFORM (ADR 0011/0012) adds an own fail-closed checkpoint container (`machine::checkpoint`,
-hand-written SHA-256, 8 ordered sections, build artifact + ELF image binding, derived state
-excluded, transactional restore, I-061 reservation seam fixed) with per-device codecs and
-`simctl run --checkpoint-in/--checkpoint-out/--checkpoint-at` + `simctl ckpt read|verify`,
-plus a zero-dependency GDB RSP wire codec & single-client loopback leaf server
-(`simctl debug gdb`, same `Hart::step`, address-tracked breakpoints, RAM-only memory access)
-tested against real `gdb-multiarch 17.1`. Boot-loaded machines refuse checkpoint
-(`ImageUnavailable`); GDB has no ELF/DWARF symbols. 376 Rust UTs + 1 ignored helper, 29 default
-integration tests, 15 ignored; 37-guest differential unchanged. See [ADR 0011](docs/adr/0011-checkpoint-container.md)
-and [ADR 0012](docs/adr/0012-gdb-rsp-leaf.md).
+**Current state: C5-PLATFORM checkpoint + GDB RSP leaf pushed 2026-12-22 as `14ccb8e4` (ADR 0011/0012); C6-PLATFORM `28df3df4` (C5-SMP `fdbfa4bc`; C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed). The working-tree cycle on top adds D0 debug hardening (84-register target.xml/CSR access, virtual memory + read-only MMIO peeks, trap stop reasons/signals, SMP all-stop/vCont/qC, gdb checkpoint in/out), boot-loaded checkpoint v2 with asset-identity binding and `boot --checkpoint-in/--checkpoint-out/--checkpoint-at N` (cumulative steps; real Linux boot evidence in gitignored evidence/log/d0-linux-ckpt/), and V-lite (I-008: 86 upstream riscv-tests rv64ui/um/ua, 16-program controlled random differential vs QEMU, env-gated Spike/Sail HTIF tool probe SKIP). Tier 1 remaining: I-062 UART parity; config file/global flags/`check doctor` remain planned. C2 cosim bridge/adapters are Tier 4 demand-gated.**
+C5-PLATFORM/D0 (ADR 0011/0012) is an own fail-closed checkpoint container (`machine::checkpoint`,
+hand-written SHA-256, format v2 with 9 ordered sections `board boot devices harts memory meta
+profile ram scheduler`, ELF or boot-asset identity binding, derived state excluded,
+transactional restore, I-061 reservation seam fixed) with per-device codecs,
+`simctl run/boot --checkpoint-in/--checkpoint-out/--checkpoint-at` (cumulative step pause;
+boot identity = 160-byte asset descriptor + SHA-256) and `simctl ckpt read|verify`, plus a
+zero-dependency GDB RSP wire codec & single-client loopback leaf server (`simctl debug gdb
+[--checkpoint-in/out]`, same `Hart::step`): 84 registers + target.xml, debug CSR read/write,
+virtual memory via read-only `debug_translate`, read-only MMIO peeks, trap signals/stop
+reasons with `monitor traps|phys|virt`, RAM-only writes, address-tracked breakpoints, SMP
+all-stop with real `qC` and `vCont` subset; tested against real `gdb-multiarch 17.1`. GDB
+still has no ELF/DWARF symbols. V-lite (`simctl/tests/vlite.rs`) runs env-located upstream
+riscv-tests rv64ui/rv64um/rv64ua (86 passed) and a 16-program controlled random differential
+vs QEMU, with env-gated Spike/Sail HTIF tool probe (SKIP when absent). 387 passed Rust UTs
+(+1 ignored machine helper = 388 listed) + 38 passed default integration tests + 15 ignored
+tests; 37-guest differential unchanged.
+See [ADR 0011](docs/adr/0011-checkpoint-container.md) and [ADR 0012](docs/adr/0012-gdb-rsp-leaf.md).
 C6-PLATFORM (ADR 0007) delivers ARCH, DEVICE-CORE, DEVICE-IR and DEVICE-EXT (pushed):
 concrete device models live in `devices` (fabric keeps contracts/RamStore/route plans),
 Memory lowers windows/IRQ routes at construction, an opt-in verified/lowered DeviceIr
@@ -47,14 +54,14 @@ The **C5-BOARD** slice (pushed 2026-12-20) removed QEMU-virt hardcoding: typed B
 presets (qemu-virt, qemu-virt-1g, bare), board RAM/test-exit injection, zero-fill RAM, CLI
 --board, a bare-metal board probe, and tiered Linux boot gates (cache + early stop + background).
 **C5 is split into named sub-milestones:** C5-BOARD (done), **C5-BOOT** (pushed),
-**C5-SMP** (pushed 2026-12-21), **C5-PLATFORM** (checkpoint + GDB RSP leaf, local commit;
-ADR 0011/0012). All fast paths (DMI-style
+**C5-SMP** (pushed 2026-12-21), **C5-PLATFORM** (checkpoint + GDB RSP leaf, pushed
+`14ccb8e4`; ADR 0011/0012). All fast paths (DMI-style
 direct memory, JIT, fast fetch/memory, ...) remain **host acceleration** in
 [track/HOST-ACCEL.md](track/HOST-ACCEL.md) and are deferred; the C4/C5 QEMU oracle is frozen
 to testkit::ORACLE_CPU (H and QEMU-default extras off; PMP 16/2-bit/54, priv v1.12; guest +
-Linux markers enforce it). Rust UTs: 376 + 1 ignored machine helper + 29 default integration
-tests + 15 ignored tests (6 Linux gates + 1 DTB helper + 6 perf measurements: 2
-microbenchmark + 4 phased Linux boot + 1 qsd e2e + 1 chardev probe); guest differential: 37 binaries
+Linux markers enforce it). Rust tests listed: 387 passed UTs (+1 ignored machine helper = 388
+listed) + 38 passed default integration tests + 14 ignored integration tests (6 Linux gates + 6 perf measurements:
+2 microbenchmark + 4 phased Linux boot + 1 qsd e2e + 1 chardev probe); guest differential: 37 binaries
 (36 pass + 1 expected negative) vs QEMU 11.1.3; KB eval 62/62; fmt/clippy/tests/KB run by
 scripts/check.sh. Learn
 the code in [learn/code/](learn/code/README.md); timing data and simulator cost KPIs (RTF,
@@ -65,7 +72,7 @@ board/boot/Linux/SMP design in
 Not a beta, no release/tag, no performance/security claims.
 Start here:
 1. [PLAN.md](PLAN.md) — one-page plan, reviewed decisions, cycles, working rules.
-2. [STATUS.md](STATUS.md) — current cycle (C5-PLATFORM checkpoint/GDB local commit; C6-PLATFORM pushed; direction verdict: continue; Tier 1 remaining = V-lite/I-062), open risks.
+2. [STATUS.md](STATUS.md) — current cycle (D0 debug hardening + boot checkpoint + V-lite working tree; C5-PLATFORM `14ccb8e4` and C6-PLATFORM `28df3df4` pushed; direction verdict: continue; Tier 1 remaining = I-062), open risks.
 3. [learn/code/README.md](learn/code/README.md) — guided code reading + exercises (code is
    learning material; source and guest tests are indexed in the KB/RAG).
 4. [track/](track/) — feature, ISA, issue, coverage, perf and host-acceleration trackers.
@@ -89,7 +96,9 @@ Workspace: src/rust (isa, ir, hart, fabric, timing, machine, testkit, simctl). C
 fabric crate (ACLINT/PLIC/UART/RTC/syscon), `machine::boot`/`dtb` and `simctl boot`;
 C5-SMP adds `BoardSpec::harts`/`with_harts`, `SmpMachine`, per-hart devices/reservations,
 `--harts` and `boot smp`; C5-PLATFORM adds `machine::checkpoint`/`sha256`/`identity`,
-`devices::codec`, `simctl::rsp`/`gdb` and `run --checkpoint-*`/`ckpt`/`debug gdb`.
+`devices::codec`, `simctl::rsp`/`gdb` and `run/boot --checkpoint-*`/`ckpt`/`debug gdb`;
+D0 adds `boot` asset identity (format v2), `hart` debug CSR/translate seams, `Memory::debug_read`,
+gdb target.xml/84 registers/trap stops/SMP all-stop and `simctl/tests/vlite.rs`.
 Linux boot gates use external assets via `SIM_LINUX_FW/KERNEL`
 (+`INITRD` for full L2/L3); run ignored gates in the background, see
 docs/architecture/board-machine.md. All fast paths are tracked as host acceleration

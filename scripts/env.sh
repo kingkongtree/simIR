@@ -11,3 +11,5 @@ export SIM_LLD="${SIM_LLD:-$ROOT/toolchain/llvm/root/usr/lib/llvm-21/bin/ld.lld}
 export SIM_OBJCOPY="${SIM_OBJCOPY:-/usr/lib/llvm-21/bin/llvm-objcopy}"
 export SIM_OBJDUMP="${SIM_OBJDUMP:-/usr/lib/llvm-21/bin/llvm-objdump}"
 export SIM_QEMU="${SIM_QEMU:-$ROOT/../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64}"
+# Upstream riscv-tests source package (V-lite gate; a missing directory or tool SKIPs).
+export SIM_RISCV_TESTS="${SIM_RISCV_TESTS:-$ROOT/../fvp/vendor-rem/riscv-tests}"

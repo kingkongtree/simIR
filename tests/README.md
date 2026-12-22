@@ -14,7 +14,17 @@ Policy: docs/architecture/cli-config-testing.md and track/COVERAGE.md.
   CSR/traps, bus, config, checkpoint, timing math); timing integration tests use real guest
   traces and print TIMING_ROW data. C4 adds privilege/MMU/PMP UTs; C5-BOOT adds fabric/boot/
   DTB/CLI/IRQ UTs; C5-SMP adds SmpMachine/multi-hart DTB/CLI/per-hart ACLINT/PLIC/reservation
-  UTs and the N-hart guest harness (default 2 harts, 1..=8, plus an 8-hart probe). Workspace UT/gate counts are in STATUS.md. Linux boot
+  UTs and the N-hart guest harness (default 2 harts, 1..=8, plus an 8-hart probe); D0 adds
+  boot checkpoint identity/boot CLI, debug CSR/translate/MMIO-peek and GDB trap/SMP tests.
+  Workspace UT/gate counts are in STATUS.md.
+- simctl/tests/vlite.rs (V-lite, I-008) — env-located upstream riscv-tests subset
+  (rv64ui/rv64um/rv64ua, via `SIM_RISCV_TESTS` or the sibling riscv-tests checkout) vs QEMU,
+  a deterministic self-authored random-instruction differential (16 programs x 64 body
+  instructions, UART checksum + exit compare vs QEMU), and an env-gated Spike/Sail HTIF
+  tool probe (`SIM_SPIKE`/`SIM_SAIL`; runs an HTIF guest when executable binaries are set,
+  not a differential against simIR; SKIP when absent — missing tools never fail the default
+  check).
+  Linux boot
   gates live in simctl/tests/linux_boot.rs: default L0 layout fit + cache-key test, plus
   ignored/cached/background QEMU L2/L3 full-rootfs, QEMU minimal-init UP/SMP and simIR
   minimal-init UP/SMP gates (external SIM_LINUX_FW/KERNEL, +INITRD for full L2/L3; logs in
