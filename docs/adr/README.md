@@ -9,7 +9,7 @@ consequences; one page each; add only when a decision is actually made.
 - [0004 — C4 privilege, Sv39+Sv48, PMP and synchronous traps](0004-c4-privilege-mmu-pmp.md) (C4, reviewed/pushed 194b1e1a)
 - [0005 — C5-BOOT: Sv57, asynchronous interrupts, fabric devices, boot and UP Linux](0005-c5-boot-sv57-irq-devices-linux.md) (C5-BOOT, pushed 6b9c89fb)
 - [0006 — C5-SMP: multi-hart machine, per-hart IRQ/PLIC contexts, barriers and SMP Linux](0006-c5-smp-multi-hart.md) (C5-SMP, pushed 2026-12-21 as the final Linux-SMP commit on C5-BOOT)
-- [0007 — C6-PLATFORM: kernel-centred layers, device libraries and external seams](0007-c6-platform-kernel-device-seams.md) (C6-ARCH accepted with probe evidence; DEVICE-CORE/IR/EXT complete locally)
+- [0007 — C6-PLATFORM: kernel-centred layers, device libraries and external seams](0007-c6-platform-kernel-device-seams.md) (C6-ARCH accepted with probe evidence; DEVICE-CORE/IR/EXT pushed 2026-12-22)
 - [0008 — C6-HOSTACCEL: vhost-user leaf dependency strategy and shared-RAM seam](0008-c6-hostaccel-vhost-leaf.md) (accepted 2026-12-22 after dependency probe; candidate B, self-written subset; implemented same day)
 - [0009 — C6-COSIM: probe-gated cosim-proto dialect and the QEMU chardev adapter probe](0009-c6-cosim-probe-gated.md) (C6-COSIM probe phase implemented 2026-12-22; probe PASSED on QEMU 11.1.3; C2 bridge/adapters deferred, probe-unlocked)
 

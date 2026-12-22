@@ -13,7 +13,7 @@ release and the old learn tree) are archived in git history at 796a6b4c and are 
 | Beta / 3rd-party user | [interfaces/beta-user.md](interfaces/beta-user.md) | current status (reset, not ready), future scope, reporting |
 | Ecosystem / 3rd-party developer | [interfaces/ecosystem-developer.md](interfaces/ecosystem-developer.md) | adding peripherals, IR frontends, host backends, co-sim adapters; evidence gates |
 
-## Architecture (reviewed 2026-12-17; C5-SMP pushed 2026-12-21; C6 ARCH/CORE/IR/EXT/HOSTACCEL/COSIM-probe complete locally, ADR 0007/0008/0009; C2 cosim bridge/adapters next)
+## Architecture (reviewed 2026-12-17; C5-SMP pushed 2026-12-21; C6 ARCH/CORE/IR/EXT/HOSTACCEL/COSIM-probe pushed 2026-12-22 as `28df3df4`, ADR 0007/0008/0009; C2 cosim bridge/adapters next)
 Start with [architecture/README.md](architecture/README.md) — goals, crate map, decisions,
 open questions per cycle.
 - [architecture/isa-ir.md](architecture/isa-ir.md) — typed ISA, decoder/encoder, CSR, bytes/
