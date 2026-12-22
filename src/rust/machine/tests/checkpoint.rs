@@ -108,7 +108,7 @@ fn checkpoint_roundtrip_and_continuation_are_byte_identical() {
     let snapshot = early.save_checkpoint().expect("save early state");
     let info = machine::verify_checkpoint(&snapshot).expect("verify container");
     assert_eq!(Some(info.image_sha256), early.image_sha256());
-    assert_eq!(info.sections.len(), 8);
+    assert_eq!(info.sections.len(), 9);
 
     // Restoring into a fresh machine reproduces the snapshot byte-for-byte.
     let mut restored = lr_sc_machine(&elf);

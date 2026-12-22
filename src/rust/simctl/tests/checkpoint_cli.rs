@@ -1,6 +1,7 @@
 //! F-CKPT CLI evidence (ADR 0011): `run --checkpoint-in/out/at`, `ckpt read|verify`,
-//! `--version` artifact/source, byte-identical continuation for single-hart and SMP runs,
-//! and fail-closed exit codes. Hermetic: inline ELF guests, no toolchain or QEMU.
+//! `boot --checkpoint-in/out/at` with boot identity binding, `--version` artifact/source,
+//! byte-identical continuation for single-hart and SMP runs, and fail-closed exit codes.
+//! Hermetic: inline ELF/boot-asset guests, no toolchain or QEMU.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -70,6 +71,26 @@ fn spin_guest_elf() -> Vec<u8> {
     tiny_elf(0x8000_0000, &[0x0000_006f])
 }
 
+/// Raw firmware image at RAM base: write "OK\n" to the UART, write FINISHER_PASS to the
+/// qemu-virt test-exit page and spin.
+fn tiny_boot_firmware() -> Vec<u8> {
+    let code: [u32; 12] = [
+        0x1000_02b7, // lui t0, 0x10000 (UART)
+        0x04f0_0313, // addi t1, zero, 'O'
+        0x0062_8023, // sb t1, 0(t0)
+        0x04b0_0313, // addi t1, zero, 'K'
+        0x0062_8023, // sb t1, 0(t0)
+        0x00a0_0313, // addi t1, zero, '\n'
+        0x0062_8023, // sb t1, 0(t0)
+        0x0010_02b7, // lui t0, 0x100 (test-exit)
+        0x0000_5337, // lui t1, 0x5
+        0x5553_0313, // addi t1, t1, 0x555
+        0x0062_a023, // sw t1, 0(t0) -> FINISHER_PASS
+        0x0000_006f, // jal x0, 0
+    ];
+    code.iter().flat_map(|word| word.to_le_bytes()).collect()
+}
+
 fn path_str(path: &Path) -> &str {
     path.to_str().expect("utf-8 path")
 }
@@ -109,16 +130,17 @@ fn run_checkpoint_roundtrip_matches_uninterrupted_run() {
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("verify OK"), "{text}");
-    assert!(text.contains("8 sections"), "{text}");
+    assert!(text.contains("9 sections"), "{text}");
     let out = simctl(&["ckpt", "read", path_str(&final_ckpt)]);
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("magic SIMIRCHK"), "{text}");
     assert!(
-        text.contains("format: version=1 format_abi=1 state_abi=1 device_abi=1"),
+        text.contains("format: version=2 format_abi=1 state_abi=1 device_abi=1"),
         "{text}"
     );
     assert!(text.contains("section: board"), "{text}");
+    assert!(text.contains("section: boot"), "{text}");
     assert!(text.contains("section: scheduler"), "{text}");
     assert!(text.contains("payload:"), "{text}");
 
@@ -456,6 +478,292 @@ fn smp_run_checkpoint_roundtrip_preserves_round_robin_state() {
     copy_file(&final_ckpt, &copied);
     let out = simctl(&["ckpt", "verify", path_str(&copied)]);
     assert_eq!(out.status.code(), Some(0));
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn boot_checkpoint_pause_resume_binds_boot_identity() {
+    let dir = tmp_dir("boot");
+    let fw = dir.join("fw.bin");
+    let kernel = dir.join("kernel.bin");
+    let initrd = dir.join("initrd.bin");
+    fs::write(&fw, tiny_boot_firmware()).unwrap();
+    fs::write(&kernel, [0x13u8, 0, 0, 0]).unwrap();
+    fs::write(&initrd, b"initrd").unwrap();
+    let fw = path_str(&fw);
+    let kernel = path_str(&kernel);
+    let initrd = path_str(&initrd);
+    let full_ckpt = dir.join("full.ckpt");
+    let mid_ckpt = dir.join("mid.ckpt");
+    let resumed_ckpt = dir.join("resumed.ckpt");
+
+    // Uninterrupted boot: serial output, guest exit and a saved boot checkpoint.
+    let out = simctl(&[
+        "boot",
+        "linux",
+        "--bios",
+        fw,
+        "--kernel",
+        kernel,
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--max-steps",
+        "100",
+        "--checkpoint-out",
+        path_str(&full_ckpt),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "OK\n");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("boot stop=Exit(0)"), "{err}");
+    assert!(err.contains("boot checkpoint saved:"), "{err}");
+    assert!(err.contains(" bytes at step "), "{err}");
+    assert!(err.contains(" in ") && err.contains(" us"), "{err}");
+    let out = simctl(&["ckpt", "verify", path_str(&full_ckpt)]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("9 sections"), "{text}");
+    let out = simctl(&["ckpt", "read", path_str(&full_ckpt)]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("format: version=2"), "{text}");
+    assert!(text.contains("section: boot"), "{text}");
+
+    // Pause at cumulative step 4 (one UART byte emitted) and save.
+    let out = simctl(&[
+        "boot",
+        "linux",
+        "--bios",
+        fw,
+        "--kernel",
+        kernel,
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--max-steps",
+        "100",
+        "--checkpoint-at",
+        "4",
+        "--checkpoint-out",
+        path_str(&mid_ckpt),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "O");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("boot checkpoint saved:") && err.contains(" at step 4 "),
+        "{err}"
+    );
+    assert!(err.contains(" in ") && err.contains(" us"), "{err}");
+    assert!(!err.contains("boot stop=Marker"), "{err}");
+    assert!(err.contains("boot stop=Checkpoint"), "{err}");
+    let out = simctl(&["ckpt", "verify", path_str(&mid_ckpt)]);
+    assert_eq!(out.status.code(), Some(0));
+
+    // Restoring continues from step 4 and reaches a byte-identical final checkpoint;
+    // only serial output produced after the restore is re-emitted.
+    let out = simctl(&[
+        "boot",
+        "linux",
+        "--bios",
+        fw,
+        "--kernel",
+        kernel,
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--max-steps",
+        "100",
+        "--checkpoint-in",
+        path_str(&mid_ckpt),
+        "--checkpoint-out",
+        path_str(&resumed_ckpt),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "K\n");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("boot checkpoint restored:"), "{err}");
+    assert!(err.contains(" in ") && err.contains(" us"), "{err}");
+    assert_eq!(
+        fs::read(&resumed_ckpt).unwrap(),
+        fs::read(&full_ckpt).unwrap(),
+        "resumed boot must reach a byte-identical final checkpoint"
+    );
+
+    // A restored checkpoint already past --checkpoint-at pauses immediately and saves the
+    // restored state unchanged without emitting earlier serial output.
+    let below_ckpt = dir.join("below.ckpt");
+    let out = simctl(&[
+        "boot",
+        "linux",
+        "--bios",
+        fw,
+        "--kernel",
+        kernel,
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--max-steps",
+        "100",
+        "--checkpoint-in",
+        path_str(&mid_ckpt),
+        "--checkpoint-at",
+        "2",
+        "--checkpoint-out",
+        path_str(&below_ckpt),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(" at step 4 "), "{err}");
+    assert_eq!(fs::read(&below_ckpt).unwrap(), fs::read(&mid_ckpt).unwrap());
+
+    // Different boot assets fail closed on the bound boot identity; missing input is typed.
+    let other_kernel = dir.join("kernel2.bin");
+    fs::write(&other_kernel, [0x17u8, 0, 0, 0]).unwrap();
+    let out = simctl(&[
+        "boot",
+        "linux",
+        "--bios",
+        fw,
+        "--kernel",
+        path_str(&other_kernel),
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--max-steps",
+        "100",
+        "--checkpoint-in",
+        path_str(&mid_ckpt),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("cannot restore"), "{err}");
+    assert!(err.contains("boot identity mismatch"), "{err}");
+    let out = simctl(&[
+        "boot",
+        "linux",
+        "--bios",
+        fw,
+        "--kernel",
+        kernel,
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--checkpoint-in",
+        path_str(&dir.join("missing.ckpt")),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("cannot read"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // An ELF run checkpoint cannot be restored as a boot checkpoint.
+    let elf = dir.join("exit.elf");
+    fs::write(&elf, exit_guest_elf()).unwrap();
+    let elf_ckpt = dir.join("elf.ckpt");
+    let out = simctl(&[
+        "run",
+        path_str(&elf),
+        "--max-steps",
+        "100",
+        "--checkpoint-out",
+        path_str(&elf_ckpt),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let out = simctl(&[
+        "boot",
+        "linux",
+        "--bios",
+        fw,
+        "--kernel",
+        kernel,
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--max-steps",
+        "100",
+        "--checkpoint-in",
+        path_str(&elf_ckpt),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("boot identity mismatch"), "{err}");
+
+    // SMP boot checkpoint round-trip over two harts reaches the same final state.
+    let smp_full = dir.join("smp-full.ckpt");
+    let smp_mid = dir.join("smp-mid.ckpt");
+    let smp_resumed = dir.join("smp-resumed.ckpt");
+    let out = simctl(&[
+        "boot",
+        "smp",
+        "--bios",
+        fw,
+        "--kernel",
+        kernel,
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--max-steps",
+        "100",
+        "--checkpoint-out",
+        path_str(&smp_full),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let out = simctl(&[
+        "boot",
+        "smp",
+        "--bios",
+        fw,
+        "--kernel",
+        kernel,
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--max-steps",
+        "100",
+        "--checkpoint-at",
+        "5",
+        "--checkpoint-out",
+        path_str(&smp_mid),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let out = simctl(&[
+        "boot",
+        "smp",
+        "--bios",
+        fw,
+        "--kernel",
+        kernel,
+        "--initrd",
+        initrd,
+        "--board",
+        "qemu-virt",
+        "--max-steps",
+        "100",
+        "--checkpoint-in",
+        path_str(&smp_mid),
+        "--checkpoint-out",
+        path_str(&smp_resumed),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        fs::read(&smp_resumed).unwrap(),
+        fs::read(&smp_full).unwrap(),
+        "resumed SMP boot must reach a byte-identical final checkpoint"
+    );
 
     fs::remove_dir_all(&dir).unwrap();
 }
