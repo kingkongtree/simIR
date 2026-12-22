@@ -27,8 +27,8 @@ class KbTest(unittest.TestCase):
         (self.root / "learn/code").mkdir(parents=True)
         (self.root / "learn/code/README.md").write_text(
             "# Code walkthroughs\n\nRead the decoder first; query code in the KB with citations.\n", encoding="utf-8")
-        (self.root / "src/rust/demo/src").mkdir(parents=True)
-        (self.root / "src/rust/demo/src/lib.rs").write_text(
+        (self.root / "src/rust/demo").mkdir(parents=True)
+        (self.root / "src/rust/demo/lib.rs").write_text(
             "//! Demo crate.\n\n/// Decode a demo word.\npub fn decode_demo(word: u32) -> u32 {\n    word & 0xff\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn decodes() {\n        assert_eq!(decode_demo(0x123), 0x23);\n    }\n}\n",
             encoding="utf-8")
         (self.root / "tests/guest").mkdir(parents=True)
@@ -37,7 +37,7 @@ class KbTest(unittest.TestCase):
         (self.root / "learn/rag/eval/questions.json").write_text(json.dumps({"questions": [
             {"id": "q1", "question": "own decoder LLVM oracle", "expect_paths": ["docs/architecture/isa-ir.md"], "top_k": 3},
             {"id": "q2", "question": "PMP enforcement B extension", "filters": {"track": "isa"}, "expect_paths": ["track/ISA.md"], "top_k": 3},
-            {"id": "q3", "question": "decode demo word function", "filters": {"kind": "code", "lang": "rust", "crate": "demo"}, "expect_paths": ["src/rust/demo/src/lib.rs"], "top_k": 3},
+            {"id": "q3", "question": "decode demo word function", "filters": {"kind": "code", "lang": "rust", "crate": "demo"}, "expect_paths": ["src/rust/demo/lib.rs"], "top_k": 3},
             {"id": "q4", "question": "reading order code walkthroughs", "filters": {"kind": "code-guide"}, "expect_paths": ["learn/code/README.md"], "top_k": 3},
             {"id": "q5", "question": "zzzquantum zzzblockchain zzztensor", "expect_empty": True, "top_k": 3},
         ]}), encoding="utf-8")
@@ -96,8 +96,8 @@ class KbTest(unittest.TestCase):
         hits = json.loads(r.stdout)
         self.assertTrue(hits)
         self.assertTrue(all(h["kind"] == "code" and h["lang"] == "rust" and h["crate"] == "demo" for h in hits))
-        self.assertTrue(any(h["path"] == "src/rust/demo/src/lib.rs" for h in hits))
-        self.assertRegex(hits[0]["citation"], r"^src/rust/demo/src/lib.rs#L\d+-L\d+$")
+        self.assertTrue(any(h["path"] == "src/rust/demo/lib.rs" for h in hits))
+        self.assertRegex(hits[0]["citation"], r"^src/rust/demo/lib.rs#L\d+-L\d+$")
         r = self.run_kb("query", "test_main guest", "--kind", "code", "--crate", "guest", "--json")
         hits = json.loads(r.stdout)
         self.assertTrue(any(h["path"] == "tests/guest/demo.c" for h in hits))

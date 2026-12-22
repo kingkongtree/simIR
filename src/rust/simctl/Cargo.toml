@@ -18,4 +18,4 @@ testkit = { path = "../testkit" }
 
 [[bin]]
 name = "simctl"
-path = "src/main.rs"
+path = "main.rs"

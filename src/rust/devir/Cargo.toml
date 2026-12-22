@@ -8,3 +8,6 @@ license.workspace = true
 dialect = { path = "../dialect" }
 platform-ir = { path = "../platform-ir" }
 fabric = { path = "../fabric" }
+
+[lib]
+path = "lib.rs"

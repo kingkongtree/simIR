@@ -1,0 +1,966 @@
+//! C5-BOOT: Linux boot layout, OpenSBI fw_dynamic ABI and boot run loop.
+//!
+//! The boot layout follows QEMU virt's placement (hw/riscv/boot.c): firmware at RAM base,
+//! kernel at RAM base + 2 MiB, initrd at kernel_base + min(ram/2, 512 MiB), DTB at
+//! ram_end - 2 MiB (2 MiB aligned), plus one reserved page for fw_dynamic_info just below
+//! the kernel. All ranges are validated to fit RAM and not overlap; assets stay external
+//! and are passed in as borrowed bytes by the caller. No host paths, clocks or env switches
+//! live here.
+
+use std::fmt;
+
+use hart::Hart;
+use isa::Profile;
+
+use crate::board::{BoardSpec, MemRegion, PAGE_SIZE, QEMU_VIRT_RAM_BASE};
+use crate::checkpoint::CheckpointError;
+use crate::dtb::{
+    ClintConfig, DtbConfig, InitrdRange, PlicConfig, RtcConfig, SerialConfig, TestConfig, build_dtb,
+};
+use crate::machine::{Machine, MachineError, SmpMachine, StepOutcome};
+use crate::memory::Memory;
+
+/// QEMU virt boot placement for a 2 MiB-aligned kernel (Ram base + 2 MiB).
+pub const KERNEL_OFFSET: u64 = 0x0020_0000;
+/// QEMU virt DTB alignment/size ceiling (ram_end - 2 MiB).
+pub const DTB_ALIGN: u64 = 0x0020_0000;
+/// Maximum initrd offset from the kernel (QEMU: min(ram/2, 512 MiB)).
+pub const INITRD_MAX_OFFSET: u64 = 512 * 1024 * 1024;
+
+/// OpenSBI fw_dynamic ABI constants (include/sbi/fw_dynamic.h, boot_opensbi.h).
+pub const FW_DYNAMIC_INFO_MAGIC: u64 = 0x4942_534f; // "OSBI"
+pub const FW_DYNAMIC_INFO_VERSION: u64 = 2;
+pub const FW_DYNAMIC_NEXT_MODE_S: u64 = 1;
+/// fw_dynamic_info is six little-endian 64-bit words on RV64.
+pub const FW_DYNAMIC_INFO_BYTES: usize = 48;
+
+/// Default QEMU-virt Linux command line used by the L2 boot gate.
+pub const LINUX_BOOTARGS: &str = "console=ttyS0 rdinit=/init";
+/// Marker for the init handoff (L2 gate); callers pass this to the run loop.
+pub const RUN_INIT_MARKER: &str = "Run /init as init process";
+/// Kernel failure strings the L2 boot gates treat as fatal if seen in serial output.
+pub const LINUX_FORBIDDEN: &[&str] = &[
+    "Kernel panic",
+    "Unable to mount root",
+    "Oops",
+    "Unable to handle kernel",
+    "No working init found",
+    "VFS: Cannot open root device",
+    "Failed to execute /init",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootError {
+    /// A board/region requirement failed (message names the range).
+    Layout(String),
+    /// The board is invalid for boot (delegated to BoardError display).
+    Board(String),
+    /// Assets do not fit or overlap the boot layout; message includes both ranges.
+    Fit(String),
+    /// A load/step failed after layout validation.
+    Machine(String),
+}
+
+impl fmt::Display for BootError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BootError::Layout(m)
+            | BootError::Board(m)
+            | BootError::Fit(m)
+            | BootError::Machine(m) => {
+                write!(f, "{m}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for BootError {}
+
+/// One physical boot region; end is exclusive and checked for overflow at construction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BootRegion {
+    pub name: &'static str,
+    pub base: u64,
+    pub size: u64,
+}
+
+impl BootRegion {
+    pub const fn new(name: &'static str, base: u64, size: u64) -> Self {
+        Self { name, base, size }
+    }
+
+    pub fn end(&self) -> Option<u64> {
+        self.base.checked_add(self.size)
+    }
+
+    pub fn overlaps(&self, other: &Self) -> bool {
+        match (self.end(), other.end()) {
+            (Some(a), Some(b)) => self.base < b && other.base < a,
+            _ => true,
+        }
+    }
+}
+
+/// Validated boot layout for one board and the exact firmware/kernel/initrd/DTB sizes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootLayout {
+    pub ram: MemRegion,
+    pub firmware: BootRegion,
+    pub kernel: BootRegion,
+    pub initrd: BootRegion,
+    pub dtb: BootRegion,
+    pub info: BootRegion,
+}
+
+impl BootLayout {
+    /// QEMU virt placement for the given board and asset sizes. Mirrors QEMU's boot.c:
+    /// firmware at RAM base, kernel at RAM base + 2 MiB, initrd at
+    /// kernel + min(ram/2, 512 MiB), DTB at align_down(ram_end - dtb_size, 2 MiB).
+    /// fw_dynamic_info gets the page immediately below the kernel. Fails closed unless
+    /// every region is inside RAM, non-overlapping, and the firmware/kernel fit before
+    /// their successors.
+    pub fn qemu_virt(
+        board: &BoardSpec,
+        fw_size: u64,
+        kernel_size: u64,
+        initrd_size: u64,
+        dtb_size: u64,
+    ) -> Result<Self, BootError> {
+        if board.ram.len() != 1 {
+            return Err(BootError::Layout(
+                "boot layout requires exactly one contiguous RAM region".into(),
+            ));
+        }
+        let ram = board.ram[0];
+        let ram_end = ram
+            .end()
+            .ok_or_else(|| BootError::Layout("RAM region overflows".into()))?;
+        if ram.base != QEMU_VIRT_RAM_BASE {
+            return Err(BootError::Layout(format!(
+                "boot layout expects RAM at 0x{QEMU_VIRT_RAM_BASE:x}, got 0x{:x}",
+                ram.base
+            )));
+        }
+        if fw_size == 0 || kernel_size == 0 {
+            return Err(BootError::Layout(
+                "firmware and kernel images must be non-empty".into(),
+            ));
+        }
+        if dtb_size == 0 || dtb_size > DTB_ALIGN {
+            return Err(BootError::Layout(format!(
+                "DTB size {dtb_size} must be in 1..={DTB_ALIGN}"
+            )));
+        }
+        let fw_base = ram.base;
+        let kernel_base = ram.base + KERNEL_OFFSET;
+        let info_base = kernel_base
+            .checked_sub(PAGE_SIZE)
+            .ok_or_else(|| BootError::Layout("info page underflows kernel base".into()))?;
+        let initrd_base = kernel_base
+            .checked_add(ram.size.min(2 * INITRD_MAX_OFFSET) / 2)
+            .or_else(|| kernel_base.checked_add(ram.size / 2))
+            .ok_or_else(|| BootError::Layout("initrd address overflows".into()))?;
+        let dtb_base = (ram_end - dtb_size) / DTB_ALIGN * DTB_ALIGN;
+        let regions = [
+            BootRegion::new("firmware", fw_base, fw_size),
+            BootRegion::new("info", info_base, PAGE_SIZE),
+            BootRegion::new("kernel", kernel_base, kernel_size),
+            BootRegion::new("initrd", initrd_base, initrd_size),
+            BootRegion::new("dtb", dtb_base, dtb_size),
+        ];
+        for r in &regions {
+            let end = r
+                .end()
+                .ok_or_else(|| BootError::Fit(format!("{} overflows", r.name)))?;
+            if end > ram_end {
+                return Err(BootError::Fit(format!(
+                    "{} [0x{:x}, 0x{end:x}) exceeds RAM end 0x{ram_end:x}",
+                    r.name, r.base
+                )));
+            }
+        }
+        for i in 0..regions.len() {
+            for j in (i + 1)..regions.len() {
+                if regions[i].overlaps(&regions[j]) {
+                    return Err(BootError::Fit(format!(
+                        "{} [0x{:x}, 0x{:x}) overlaps {} [0x{:x}, 0x{:x})",
+                        regions[i].name,
+                        regions[i].base,
+                        regions[i].end().unwrap_or(0),
+                        regions[j].name,
+                        regions[j].base,
+                        regions[j].end().unwrap_or(0)
+                    )));
+                }
+            }
+        }
+        if initrd_size == 0 {
+            return Err(BootError::Layout(
+                "initrd image must be non-empty for the UP gate".into(),
+            ));
+        }
+        Ok(Self {
+            ram,
+            firmware: regions[0],
+            info: regions[1],
+            kernel: regions[2],
+            initrd: regions[3],
+            dtb: regions[4],
+        })
+    }
+
+    /// All five boot regions, including the always-reserved info page, for tests/diagnostics.
+    pub fn regions(&self) -> [BootRegion; 5] {
+        [self.firmware, self.info, self.kernel, self.initrd, self.dtb]
+    }
+}
+
+/// OpenSBI fw_dynamic_info v2 (little-endian, six u64 words) passed in a2 at firmware entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FwDynamicInfo {
+    pub magic: u64,
+    pub version: u64,
+    pub next_addr: u64,
+    pub next_mode: u64,
+    pub options: u64,
+    pub boot_hart: u64,
+}
+
+impl FwDynamicInfo {
+    /// Boot Linux/next stage in S-mode at kernel_base on hart 0 (QEMU values).
+    pub const fn boot_smode(kernel_base: u64) -> Self {
+        Self {
+            magic: FW_DYNAMIC_INFO_MAGIC,
+            version: FW_DYNAMIC_INFO_VERSION,
+            next_addr: kernel_base,
+            next_mode: FW_DYNAMIC_NEXT_MODE_S,
+            options: 0,
+            boot_hart: 0,
+        }
+    }
+
+    pub fn to_bytes(self) -> [u8; FW_DYNAMIC_INFO_BYTES] {
+        let mut out = [0u8; FW_DYNAMIC_INFO_BYTES];
+        for (i, word) in [
+            self.magic,
+            self.version,
+            self.next_addr,
+            self.next_mode,
+            self.options,
+            self.boot_hart,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            out[i * 8..(i + 1) * 8].copy_from_slice(&word.to_le_bytes());
+        }
+        out
+    }
+}
+
+/// Build the deterministic C5-BOOT DTB for a validated layout and board. The tree is derived
+/// from the board device specs (UART/RTC/PLIC/CLINT/test-exit), the layout's RAM/initrd range
+/// and the caller's bootargs; QEMU-only devices (PCIe/virtio/fw_cfg/flash) are omitted.
+pub fn dtb_for_layout(
+    board: &BoardSpec,
+    layout: &BootLayout,
+    bootargs: &str,
+) -> Result<Vec<u8>, BootError> {
+    let dev = |kind: &str| -> Result<(u64, u64), BootError> {
+        board
+            .device_range(kind)
+            .ok_or_else(|| BootError::Layout(format!("board lacks required {kind} device")))
+    };
+    let (uart_base, uart_size) = dev("uart8250")?;
+    let (test_base, test_size) = dev("test-exit")?;
+    let (rtc_base, rtc_size) = dev("goldfish-rtc")?;
+    let (plic_base, plic_size) = dev("plic")?;
+    let (aclint_base, aclint_size) = dev("aclint")?;
+    let cfg = DtbConfig {
+        ram_base: layout.ram.base,
+        ram_size: layout.ram.size,
+        harts: board.harts,
+        bootargs: bootargs.to_string(),
+        initrd: Some(InitrdRange::new(
+            layout.initrd.base,
+            layout.initrd.base + layout.initrd.size,
+        )),
+        serial: SerialConfig {
+            base: uart_base,
+            size: uart_size,
+            ..SerialConfig::default()
+        },
+        test: TestConfig {
+            base: test_base,
+            size: test_size,
+        },
+        rtc: RtcConfig {
+            base: rtc_base,
+            size: rtc_size,
+            ..RtcConfig::default()
+        },
+        plic: PlicConfig {
+            base: plic_base,
+            size: plic_size,
+            ..PlicConfig::default()
+        },
+        clint: ClintConfig {
+            base: aclint_base,
+            size: aclint_size,
+            ..ClintConfig::default()
+        },
+        ..DtbConfig::qemu_virt_1g()
+    };
+    Ok(build_dtb(&cfg))
+}
+
+/// Prepare a QEMU-virt boot: resolve the layout (including the DTB region), generate the
+/// deterministic DTB with the initrd range and bootargs, then recompute the layout for the
+/// exact DTB size. Fails if the DTB placement would move (only possible on odd layouts).
+pub fn prepare_boot(
+    board: &BoardSpec,
+    firmware: &[u8],
+    kernel: &[u8],
+    initrd: &[u8],
+    bootargs: &str,
+) -> Result<(BootLayout, Vec<u8>), BootError> {
+    prepare_boot_from_sizes(
+        board,
+        firmware.len() as u64,
+        kernel.len() as u64,
+        initrd.len() as u64,
+        bootargs,
+    )
+}
+
+/// Same as prepare_boot but from asset sizes only (for callers that only need layout/DTB,
+/// such as the QEMU gate, which passes the same generated DTB to both engines).
+pub fn prepare_boot_from_sizes(
+    board: &BoardSpec,
+    fw_size: u64,
+    kernel_size: u64,
+    initrd_size: u64,
+    bootargs: &str,
+) -> Result<(BootLayout, Vec<u8>), BootError> {
+    let provisional = BootLayout::qemu_virt(board, fw_size, kernel_size, initrd_size, DTB_ALIGN)?;
+    let dtb = dtb_for_layout(board, &provisional, bootargs)?;
+    let layout = BootLayout::qemu_virt(board, fw_size, kernel_size, initrd_size, dtb.len() as u64)?;
+    if layout.dtb.base != provisional.dtb.base {
+        return Err(BootError::Layout(format!(
+            "DTB placement moved from 0x{:x} to 0x{:x} after generation",
+            provisional.dtb.base, layout.dtb.base
+        )));
+    }
+    Ok((layout, dtb))
+}
+
+/// Borrowed boot assets; caller owns file data and DTB bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct BootImage<'a> {
+    pub firmware: &'a [u8],
+    pub kernel: &'a [u8],
+    pub initrd: &'a [u8],
+    pub dtb: &'a [u8],
+}
+
+/// Bytes of a [`BootIdentity`] descriptor: four `len u64 LE + SHA-256` entries.
+pub const BOOT_DESCRIPTOR_LEN: usize = 160;
+const BOOT_DESCRIPTOR_DOMAIN: &[u8] = b"simir-boot-v1\0";
+
+/// Canonical identity of the four boot assets (firmware, kernel, initrd, DTB).
+///
+/// The descriptor is four 40-byte entries (`len u64 LE + sha256`); the digest is SHA-256
+/// over the domain tag `simir-boot-v1\0` and the descriptor. Boot checkpoints store the
+/// descriptor in the `boot` section and the digest in the header image field, so restoring
+/// against different boot assets fails closed (`BootMismatch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BootIdentity {
+    descriptor: [u8; BOOT_DESCRIPTOR_LEN],
+    digest: [u8; 32],
+}
+
+impl BootIdentity {
+    /// Derive the identity from the exact asset bytes handed to [`BootMachine::new`].
+    pub fn from_image(image: &BootImage<'_>) -> Self {
+        let mut descriptor = [0u8; BOOT_DESCRIPTOR_LEN];
+        for (index, bytes) in [image.firmware, image.kernel, image.initrd, image.dtb]
+            .into_iter()
+            .enumerate()
+        {
+            let offset = index * 40;
+            descriptor[offset..offset + 8].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+            descriptor[offset + 8..offset + 40].copy_from_slice(&crate::sha256::sha256(bytes));
+        }
+        Self {
+            descriptor,
+            digest: boot_digest(&descriptor),
+        }
+    }
+
+    pub fn descriptor(&self) -> &[u8; BOOT_DESCRIPTOR_LEN] {
+        &self.descriptor
+    }
+
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+}
+
+/// Digest bound into the checkpoint header for a boot identity descriptor.
+pub(crate) fn boot_digest(descriptor: &[u8; BOOT_DESCRIPTOR_LEN]) -> [u8; 32] {
+    let mut input = Vec::with_capacity(BOOT_DESCRIPTOR_DOMAIN.len() + BOOT_DESCRIPTOR_LEN);
+    input.extend_from_slice(BOOT_DESCRIPTOR_DOMAIN);
+    input.extend_from_slice(descriptor);
+    crate::sha256::sha256(&input)
+}
+
+/// Why the boot loop stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootStop {
+    /// The caller-supplied stop marker appeared in serial output.
+    Marker(String),
+    /// A caller-supplied forbidden marker appeared in serial output.
+    Forbidden(String),
+    /// The guest exited via the finisher (Linux shutdown/panic path).
+    Exit(u32),
+    /// The step budget was exhausted before any stop condition.
+    MaxSteps,
+    /// The run paused at the caller's cumulative checkpoint step (`--checkpoint-at`),
+    /// which the boot CLI reports instead of a plain budget stop.
+    Checkpoint,
+}
+
+/// Result of a boot run (or a run slice). `output` holds serial bytes captured during this
+/// `run` call only (incremental across calls), decoded lossily.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootResult {
+    pub output: String,
+    pub steps: u64,
+    pub traps: u64,
+    pub pc: u64,
+    pub stop: BootStop,
+}
+
+/// One booted machine: harts at firmware entry with a0/a1/a2 per the fw_dynamic ABI,
+/// firmware/kernel/initrd/DTB/finfo loaded into RAM, plus boot-time state accessors.
+///
+/// A single-hart board uses the original `Machine` path; boards with more than one hart
+/// drive an `SmpMachine` whose harts all enter the firmware with a0 = hartid, a1 = DTB base
+/// and a2 = fw_dynamic_info base (boot hart 0, as advertised in fw_dynamic_info).
+pub struct BootMachine {
+    engine: BootEngine,
+    layout: BootLayout,
+    /// Bytes of the UART output buffer already scanned for markers.
+    scan_pos: usize,
+    /// Bytes of the UART output buffer already returned in a `BootResult`.
+    emitted_pos: usize,
+}
+
+/// Boot execution engine selected by the board's hart count.
+enum BootEngine {
+    Up(Box<Machine>),
+    Smp(Box<SmpMachine>),
+}
+
+fn boot_error(error: MachineError) -> BootError {
+    match error {
+        MachineError::Boot(error) => error,
+        other => BootError::Machine(other.to_string()),
+    }
+}
+
+impl BootMachine {
+    /// Validate the layout and load all assets, then start every hart at firmware entry in
+    /// M-mode with a0=hartid, a1=DTB base, a2=finfo base.
+    pub fn new(
+        board: &BoardSpec,
+        layout: BootLayout,
+        image: &BootImage<'_>,
+    ) -> Result<Self, BootError> {
+        if image.firmware.len() as u64 != layout.firmware.size
+            || image.kernel.len() as u64 != layout.kernel.size
+            || image.initrd.len() as u64 != layout.initrd.size
+            || image.dtb.len() as u64 != layout.dtb.size
+        {
+            return Err(BootError::Fit(
+                "asset lengths do not match the validated boot layout".into(),
+            ));
+        }
+        let info = FwDynamicInfo::boot_smode(layout.kernel.base).to_bytes();
+        let profile = board.default_profile;
+        let engine = if board.harts == 1 {
+            BootEngine::Up(Box::new(
+                Machine::from_boot(board, profile, &layout, image, &info).map_err(boot_error)?,
+            ))
+        } else {
+            BootEngine::Smp(Box::new(
+                SmpMachine::from_boot(board, profile, &layout, image, &info).map_err(boot_error)?,
+            ))
+        };
+        Ok(Self {
+            engine,
+            layout,
+            scan_pos: 0,
+            emitted_pos: 0,
+        })
+    }
+
+    /// Underlying single-hart machine; `Some` only when the board has exactly one hart.
+    pub fn machine(&self) -> Option<&Machine> {
+        match &self.engine {
+            BootEngine::Up(machine) => Some(machine),
+            BootEngine::Smp(_) => None,
+        }
+    }
+
+    /// Mutable single-hart machine; `Some` only when the board has exactly one hart.
+    pub fn machine_mut(&mut self) -> Option<&mut Machine> {
+        match &mut self.engine {
+            BootEngine::Up(machine) => Some(machine),
+            BootEngine::Smp(_) => None,
+        }
+    }
+
+    /// Underlying multi-hart machine; `Some` only when the board has more than one hart.
+    pub fn smp(&self) -> Option<&SmpMachine> {
+        match &self.engine {
+            BootEngine::Up(_) => None,
+            BootEngine::Smp(smp) => Some(smp),
+        }
+    }
+
+    /// Mutable multi-hart machine; `Some` only when the board has more than one hart.
+    pub fn smp_mut(&mut self) -> Option<&mut SmpMachine> {
+        match &mut self.engine {
+            BootEngine::Up(_) => None,
+            BootEngine::Smp(smp) => Some(smp),
+        }
+    }
+
+    /// Number of harts in the booted machine.
+    pub fn harts(&self) -> usize {
+        match &self.engine {
+            BootEngine::Up(_) => 1,
+            BootEngine::Smp(smp) => smp.hart_count(),
+        }
+    }
+
+    /// Board memory regardless of engine.
+    pub fn memory(&self) -> &Memory {
+        match &self.engine {
+            BootEngine::Up(machine) => machine.memory(),
+            BootEngine::Smp(smp) => smp.memory(),
+        }
+    }
+
+    /// Mutable board memory regardless of engine.
+    pub fn memory_mut(&mut self) -> &mut Memory {
+        match &mut self.engine {
+            BootEngine::Up(machine) => machine.memory_mut(),
+            BootEngine::Smp(smp) => smp.memory_mut(),
+        }
+    }
+
+    pub fn layout(&self) -> &BootLayout {
+        &self.layout
+    }
+
+    /// Captured serial/UART output so far (lossy UTF-8).
+    pub fn output(&self) -> String {
+        String::from_utf8_lossy(self.memory().uart_output()).into_owned()
+    }
+
+    /// Execute one step (also advances the deterministic platform clock).
+    pub fn step(&mut self) -> StepOutcome {
+        match &mut self.engine {
+            BootEngine::Up(machine) => machine.step(),
+            BootEngine::Smp(smp) => smp.step(),
+        }
+    }
+
+    /// Steps attempted so far (for SmpMachine: dispatches, one hart step each).
+    pub fn steps(&self) -> u64 {
+        match &self.engine {
+            BootEngine::Up(machine) => machine.steps(),
+            BootEngine::Smp(smp) => smp.steps(),
+        }
+    }
+
+    /// Traps observed so far (summed over harts for SmpMachine).
+    pub fn traps(&self) -> u64 {
+        match &self.engine {
+            BootEngine::Up(machine) => machine.traps(),
+            BootEngine::Smp(smp) => smp.traps(),
+        }
+    }
+
+    /// Boot hart (hart 0) program counter.
+    pub fn pc(&self) -> u64 {
+        match &self.engine {
+            BootEngine::Up(machine) => machine.state().pc(),
+            BootEngine::Smp(smp) => smp.state(0).map(|state| state.pc()).unwrap_or(0),
+        }
+    }
+
+    /// Save the full booted machine state into a checkpoint container bound to this image's
+    /// [`BootIdentity`] (`boot` section + header digest).
+    pub fn save_checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
+        match &self.engine {
+            BootEngine::Up(machine) => machine.save_checkpoint(),
+            BootEngine::Smp(smp) => smp.save_checkpoint(),
+        }
+    }
+
+    /// Restore a boot checkpoint transactionally; a different boot asset identity fails
+    /// closed with [`CheckpointError::BootMismatch`]. The serial scan/emit cursors reset to
+    /// the restored UART buffer length so earlier output is neither rescanned nor re-emitted.
+    pub fn restore_checkpoint(&mut self, bytes: &[u8]) -> Result<(), CheckpointError> {
+        match &mut self.engine {
+            BootEngine::Up(machine) => machine.restore_checkpoint(bytes)?,
+            BootEngine::Smp(smp) => smp.restore_checkpoint(bytes)?,
+        }
+        let len = self.memory().uart_output().len();
+        self.scan_pos = len;
+        self.emitted_pos = len;
+        Ok(())
+    }
+
+    /// Run until a stop marker/forbidden marker appears, the finisher exits, or max_steps
+    /// is reached. Marker policy is caller-supplied; the core never hardcodes Linux strings.
+    ///
+    /// Serial output is scanned incrementally only when new bytes arrive; the scan and
+    /// emitted-output cursors persist across calls, so chunked runs neither rescan nor clone
+    /// the whole buffer. The overlap keeps markers split across UART writes or across calls
+    /// and never re-reports a marker already seen in earlier bytes.
+    /// If both a stop and a forbidden marker are present, the earliest in the stream wins
+    /// (forbidden wins a tie), so an earlier failure is never reported as success.
+    /// `BootResult::output` contains only output produced since the previous call; draining
+    /// the UART via `Memory::take_uart_output` resets the cursors.
+    pub fn run(
+        &mut self,
+        max_steps: u64,
+        stop_marker: Option<&str>,
+        forbidden: &[&str],
+    ) -> BootResult {
+        let mut stop = BootStop::MaxSteps;
+        let max_len = stop_marker
+            .map(str::len)
+            .into_iter()
+            .chain(forbidden.iter().map(|m| m.len()))
+            .max()
+            .unwrap_or(0);
+        let overlap = max_len.saturating_sub(1);
+        while self.steps() < max_steps {
+            let outcome = self.step();
+            if let Some(hit) = self.scan_new_output(stop_marker, forbidden, overlap) {
+                stop = hit;
+                break;
+            }
+            if let StepOutcome::Exited(code) = outcome {
+                stop = BootStop::Exit(code);
+                break;
+            }
+        }
+        if stop == BootStop::MaxSteps
+            && let Some(hit) = self.scan_new_output(stop_marker, forbidden, overlap)
+        {
+            stop = hit;
+        }
+        BootResult {
+            output: self.take_new_output(),
+            steps: self.steps(),
+            traps: self.traps(),
+            pc: self.pc(),
+            stop,
+        }
+    }
+
+    /// Scan only bytes that arrived since the last scan, rescanning `overlap` bytes of
+    /// already-scanned output so markers split across UART writes/calls are still found.
+    fn scan_new_output(
+        &mut self,
+        stop_marker: Option<&str>,
+        forbidden: &[&str],
+        overlap: usize,
+    ) -> Option<BootStop> {
+        let (hit, len) = {
+            let bytes = self.memory().uart_output();
+            let len = bytes.len();
+            let pos = if len < self.scan_pos {
+                0
+            } else {
+                self.scan_pos
+            };
+            let from = pos.saturating_sub(overlap);
+            let scanned_len = pos - from;
+            let hit = if len > pos {
+                scan_markers(&bytes[from..], scanned_len, stop_marker, forbidden)
+            } else {
+                None
+            };
+            (hit, len)
+        };
+        self.scan_pos = len;
+        hit
+    }
+
+    /// Take the UART bytes produced since the previous call (lossy UTF-8).
+    fn take_new_output(&mut self) -> String {
+        let bytes = self.memory().uart_output();
+        let len = bytes.len();
+        let start = if len < self.emitted_pos {
+            0
+        } else {
+            self.emitted_pos
+        };
+        let output = String::from_utf8_lossy(&bytes[start..]).into_owned();
+        self.emitted_pos = len;
+        output
+    }
+}
+
+/// Earliest stop/forbidden marker completed in newly arrived bytes (`bytes[scanned_len..]`);
+/// a match entirely inside the rescan overlap is ignored; forbidden wins ties.
+fn scan_markers(
+    bytes: &[u8],
+    scanned_len: usize,
+    stop: Option<&str>,
+    forbidden: &[&str],
+) -> Option<BootStop> {
+    let find = |needle: &str| -> Option<usize> {
+        if needle.is_empty() || needle.len() > bytes.len() {
+            return None;
+        }
+        let min_start = scanned_len.saturating_sub(needle.len() - 1);
+        bytes
+            .windows(needle.len())
+            .enumerate()
+            .skip(min_start)
+            .find(|(_, w)| w == &needle.as_bytes())
+            .map(|(i, _)| i)
+    };
+    let mut best: Option<(usize, BootStop)> = match stop {
+        Some(m) => find(m).map(|i| (i, BootStop::Marker(m.to_string()))),
+        None => None,
+    };
+    for bad in forbidden {
+        if let Some(i) = find(bad) {
+            best = match best {
+                Some((bi, _)) if bi < i => best,
+                _ => Some((i, BootStop::Forbidden((*bad).to_string()))),
+            };
+        }
+    }
+    best.map(|(_, stop)| stop)
+}
+
+/// Convenience for callers that only have a hart entry and a profile (unit tests).
+pub fn boot_hart(entry: u64, profile: Profile) -> Hart {
+    Hart::new(entry, profile)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::{BoardSpec, QEMU_VIRT_1G_RAM_SIZE, QEMU_VIRT_UART_BASE};
+    use hart::Bus;
+
+    #[test]
+    fn qemu_virt_layout_matches_qemu_placements() {
+        let b1g = BoardSpec::qemu_virt_1g();
+        let layout = BootLayout::qemu_virt(&b1g, 277_880, 13_765_120, 9_705_400, 2_218).unwrap();
+        assert_eq!(layout.firmware.base, 0x8000_0000);
+        assert_eq!(layout.info.base, 0x801f_f000);
+        assert_eq!(layout.kernel.base, 0x8020_0000);
+        assert_eq!(layout.initrd.base, 0xa020_0000);
+        assert_eq!(layout.dtb.base, 0xbfe0_0000);
+        assert_eq!(layout.ram.size, QEMU_VIRT_1G_RAM_SIZE);
+        // All regions fit and do not overlap (constructor enforces this).
+        let mut ranges: Vec<(u64, u64)> = layout
+            .regions()
+            .iter()
+            .map(|r| (r.base, r.end().unwrap()))
+            .collect();
+        ranges.sort_unstable();
+        for w in ranges.windows(2) {
+            assert!(w[0].1 <= w[1].0, "overlap {:?} {:?}", w[0], w[1]);
+        }
+
+        // 128 MiB board: same assets fit with QEMU's min(ram/2, 512 MiB) initrd offset.
+        let b128 = BoardSpec::qemu_virt();
+        let layout = BootLayout::qemu_virt(&b128, 277_880, 13_765_120, 9_705_400, 2_218).unwrap();
+        assert_eq!(layout.initrd.base, 0x8420_0000);
+        assert_eq!(layout.dtb.base, 0x87e0_0000);
+        assert!(layout.dtb.end().unwrap() <= b128.ram[0].end().unwrap());
+    }
+
+    #[test]
+    fn boot_layout_fails_closed_on_bad_fits() {
+        let b1g = BoardSpec::qemu_virt_1g();
+        // Firmware overlapping the info page/kernel.
+        assert!(BootLayout::qemu_virt(&b1g, 0x0020_0000, 0x1000, 0x1000, 0x1000).is_err());
+        // Kernel overlapping initrd (kernel > 512 MiB is too large for this placement).
+        assert!(BootLayout::qemu_virt(&b1g, 0x1000, 0x2100_0000, 0x1000, 0x1000).is_err());
+        // DTB larger than the 2 MiB alignment window.
+        assert!(BootLayout::qemu_virt(&b1g, 0x1000, 0x1000, 0x1000, DTB_ALIGN + 1).is_err());
+        // Empty images are rejected.
+        assert!(BootLayout::qemu_virt(&b1g, 0, 0x1000, 0x1000, 0x1000).is_err());
+        assert!(BootLayout::qemu_virt(&b1g, 0x1000, 0, 0x1000, 0x1000).is_err());
+        // Two RAM regions are not supported by this placement.
+        let mut multi = BoardSpec::qemu_virt_1g();
+        multi.ram.push(MemRegion::new(0xc000_0000, 0x1000));
+        assert!(BootLayout::qemu_virt(&multi, 0x1000, 0x1000, 0x1000, 0x1000).is_err());
+    }
+
+    #[test]
+    fn fw_dynamic_info_v2_is_little_endian_osbi() {
+        let info = FwDynamicInfo::boot_smode(0x8020_0000);
+        let bytes = info.to_bytes();
+        assert_eq!(bytes.len(), 48);
+        assert_eq!(&bytes[0..4], b"OSBI"); // magic 0x4942534f little-endian
+        assert_eq!(u64::from_le_bytes(bytes[8..16].try_into().unwrap()), 2); // version
+        assert_eq!(
+            u64::from_le_bytes(bytes[16..24].try_into().unwrap()),
+            0x8020_0000
+        );
+        assert_eq!(u64::from_le_bytes(bytes[24..32].try_into().unwrap()), 1); // S-mode
+        assert_eq!(u64::from_le_bytes(bytes[32..40].try_into().unwrap()), 0); // options
+        assert_eq!(u64::from_le_bytes(bytes[40..48].try_into().unwrap()), 0); // boot_hart
+    }
+
+    #[test]
+    fn prepare_boot_generates_dtb_and_keeps_placement() {
+        let board = BoardSpec::qemu_virt();
+        let fw = vec![0u8; 0x4_0000];
+        let kernel = vec![0u8; 0x10_0000];
+        let initrd = vec![0u8; 0x1000];
+        let (layout, dtb) = prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        assert_eq!(layout.firmware.base, 0x8000_0000);
+        assert_eq!(layout.kernel.base, 0x8020_0000);
+        assert_eq!(layout.initrd.base, 0x8420_0000);
+        assert_eq!(layout.dtb.base, 0x87e0_0000);
+        assert_eq!(layout.dtb.size, dtb.len() as u64);
+        assert_eq!(&dtb[0..4], &0xd00d_feedu32.to_be_bytes());
+        // initrd start/end appear as big-endian u64 cells in /chosen.
+        let start = 0x8420_0000u64.to_be_bytes();
+        assert!(dtb.windows(8).any(|w| w == start));
+        // A board without the required fabric devices fails closed.
+        assert!(dtb_for_layout(&BoardSpec::bare(), &layout, LINUX_BOOTARGS).is_err());
+    }
+
+    fn tiny_boot_machine() -> BootMachine {
+        let board = BoardSpec::qemu_virt();
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let (layout, dtb) = prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let image = BootImage {
+            firmware: &fw,
+            kernel: &kernel,
+            initrd: &initrd,
+            dtb: &dtb,
+        };
+        BootMachine::new(&board, layout, &image).unwrap()
+    }
+
+    fn uart_write(machine: &mut BootMachine, bytes: &[u8]) {
+        for &byte in bytes {
+            machine
+                .memory_mut()
+                .write(QEMU_VIRT_UART_BASE, 1, u64::from(byte))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn boot_run_cursors_persist_and_return_incremental_output() {
+        let mut machine = tiny_boot_machine();
+        uart_write(&mut machine, b"HELLO");
+        let r = machine.run(0, Some("STOP"), &["BAD"]);
+        assert_eq!(r.output, "HELLO");
+        assert_eq!(r.stop, BootStop::MaxSteps);
+        // A later call returns only the delta, not the whole buffer again.
+        uart_write(&mut machine, b"ST");
+        let r = machine.run(0, Some("STOP"), &["BAD"]);
+        assert_eq!(r.output, "ST");
+        assert_eq!(r.stop, BootStop::MaxSteps);
+        // A marker split across calls is still found through the overlap cursor.
+        uart_write(&mut machine, b"OP");
+        let r = machine.run(0, Some("STOP"), &["BAD"]);
+        assert_eq!(r.output, "OP");
+        assert_eq!(r.stop, BootStop::Marker("STOP".into()));
+        assert_eq!(machine.output(), "HELLOSTOP");
+        // Once reported, the marker is not re-reported from the overlap.
+        uart_write(&mut machine, b"x");
+        let r = machine.run(0, Some("STOP"), &["BAD"]);
+        assert_eq!(r.stop, BootStop::MaxSteps);
+        // A shorter marker wholly inside the overlap is not re-reported either.
+        uart_write(&mut machine, b"XXBAD");
+        let r = machine.run(0, Some("STOP"), &["BAD"]);
+        assert_eq!(r.stop, BootStop::Forbidden("BAD".into()));
+        uart_write(&mut machine, b"z");
+        let r = machine.run(0, Some("STOP"), &["BAD"]);
+        assert_eq!(r.stop, BootStop::MaxSteps);
+        // The earliest marker wins when both arrive in the same new slice.
+        uart_write(&mut machine, b"BADSTOP");
+        let r = machine.run(0, Some("STOP"), &["BAD"]);
+        assert_eq!(r.stop, BootStop::Forbidden("BAD".into()));
+        // Draining the UART resets both cursors.
+        let drained = machine.memory_mut().take_uart_output();
+        assert!(!drained.is_empty());
+        uart_write(&mut machine, b"Q");
+        let r = machine.run(0, None, &[]);
+        assert_eq!(r.output, "Q");
+    }
+
+    #[test]
+    fn dtb_for_layout_encodes_board_harts() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let up = BoardSpec::qemu_virt();
+        let (_, up_dtb) = prepare_boot(&up, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let two = up.clone().with_harts(2);
+        let (_, two_dtb) = prepare_boot(&two, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        assert!(two_dtb.windows(6).any(|w| w == b"cpu@1\0"));
+        assert!(up_dtb.windows(6).all(|w| w != b"cpu@1\0"));
+        assert!(two_dtb.len() > up_dtb.len());
+    }
+
+    #[test]
+    fn boot_machine_selects_engine_by_hart_count() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let board = BoardSpec::qemu_virt().with_harts(2);
+        let (layout, dtb) = prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let (fw_base, dtb_base, info_base) =
+            (layout.firmware.base, layout.dtb.base, layout.info.base);
+        let image = BootImage {
+            firmware: &fw,
+            kernel: &kernel,
+            initrd: &initrd,
+            dtb: &dtb,
+        };
+        let machine = BootMachine::new(&board, layout, &image).unwrap();
+        assert_eq!(machine.harts(), 2);
+        assert!(machine.machine().is_none());
+        let smp = machine.smp().expect("multi-hart board uses SmpMachine");
+        assert_eq!(smp.hart_count(), 2);
+        assert_eq!(smp.memory().harts(), 2);
+        for hartid in 0..2u32 {
+            let state = smp.state(hartid).unwrap();
+            assert_eq!(state.pc(), fw_base);
+            assert_eq!(state.hartid(), hartid);
+            assert_eq!(state.read_x(isa::Reg::X(10)), u64::from(hartid));
+            assert_eq!(state.read_x(isa::Reg::X(11)), dtb_base);
+            assert_eq!(state.read_x(isa::Reg::X(12)), info_base);
+        }
+        // The single-hart board keeps the original Machine engine.
+        let up = tiny_boot_machine();
+        assert_eq!(up.harts(), 1);
+        assert!(up.machine().is_some());
+        assert!(up.smp().is_none());
+        assert_eq!(up.machine().unwrap().hart().hartid(), 0);
+    }
+}

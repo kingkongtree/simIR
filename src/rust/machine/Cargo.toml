@@ -15,3 +15,6 @@ platform-ir = { path = "../platform-ir" }
 
 [dev-dependencies]
 vhost = { path = "../vhost" }
+
+[lib]
+path = "lib.rs"

@@ -1,0 +1,402 @@
+//! Extension sets and profiles.
+//!
+//! Decoding answers "what instruction is this?"; the profile answers "is it enabled in the
+//! selected ISA profile?". Keeping these separate makes extension gating explicit and
+//! testable (the old core leaked decode defaults into semantics).
+
+use crate::types::{Instruction, Op};
+
+/// A single extension in the first-cycle model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Extension {
+    I,
+    M,
+    A,
+    F,
+    D,
+    C,
+    Zicsr,
+    Zifencei,
+    Zicntr,
+    Zba,
+    Zbb,
+    Zbs,
+}
+
+impl Extension {
+    pub const ALL: [Extension; 12] = [
+        Extension::I,
+        Extension::M,
+        Extension::A,
+        Extension::F,
+        Extension::D,
+        Extension::C,
+        Extension::Zicsr,
+        Extension::Zifencei,
+        Extension::Zicntr,
+        Extension::Zba,
+        Extension::Zbb,
+        Extension::Zbs,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Extension::I => "i",
+            Extension::M => "m",
+            Extension::A => "a",
+            Extension::F => "f",
+            Extension::D => "d",
+            Extension::C => "c",
+            Extension::Zicsr => "zicsr",
+            Extension::Zifencei => "zifencei",
+            Extension::Zicntr => "zicntr",
+            Extension::Zba => "zba",
+            Extension::Zbb => "zbb",
+            Extension::Zbs => "zbs",
+        }
+    }
+
+    const fn bit(self) -> u32 {
+        1u32 << (self as u32)
+    }
+}
+
+/// A set of enabled extensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExtensionSet {
+    bits: u32,
+}
+
+impl ExtensionSet {
+    pub const fn empty() -> Self {
+        Self { bits: 0 }
+    }
+
+    pub const fn with(self, ext: Extension) -> Self {
+        Self {
+            bits: self.bits | ext.bit(),
+        }
+    }
+
+    pub const fn contains(self, ext: Extension) -> bool {
+        self.bits & ext.bit() != 0
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self {
+            bits: self.bits | other.bits,
+        }
+    }
+
+    /// Stable bitmask of the implemented extensions (checkpoint/feature identity).
+    pub const fn bits(self) -> u32 {
+        self.bits
+    }
+
+    /// Rebuild a set from its stable bitmask; unknown bits fail closed.
+    pub fn from_bits(bits: u32) -> Option<Self> {
+        // Extension bits are contiguous from 0 (Extension::ALL order).
+        let known = (1u32 << Extension::ALL.len()) - 1;
+        (bits & !known == 0).then_some(Self { bits })
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Extension> {
+        Extension::ALL
+            .into_iter()
+            .filter(move |e| self.contains(*e))
+    }
+}
+
+/// An ISA profile (extension set + the things that follow from it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Profile {
+    extensions: ExtensionSet,
+}
+
+impl Profile {
+    /// First vertical slice: RV64IM + Zicsr + Zifencei.
+    ///
+    /// C1 also implements a partial Zicntr-style counter set (cycle/time/instret, mcycle/
+    /// minstret, mcountinhibit) as an explicit M-mode slice exception; the Zicntr extension
+    /// flag is not enabled in this profile and misa does not advertise Zicntr (misa has no
+    /// Zicntr bit). Full Zicntr/mcounteren gating belongs to the S/U cycle.
+    pub const fn rv64im_zicsr_zifencei() -> Self {
+        Self {
+            extensions: ExtensionSet::empty()
+                .with(Extension::I)
+                .with(Extension::M)
+                .with(Extension::Zicsr)
+                .with(Extension::Zifencei),
+        }
+    }
+
+    /// C3 ISA-breadth profile: RV64IMAFDC + Zicsr/Zifencei + Zba/Zbb/Zbs.
+    ///
+    /// Zicntr remains an explicit partial slice (counters are M-mode CSRs) and is not
+    /// advertised as a separate extension flag yet. B is represented by its Zba/Zbb/Zbs
+    /// subextensions so gating is exact; misa's B bit is derived only when all three are on.
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs() -> Self {
+        Self {
+            extensions: ExtensionSet::empty()
+                .with(Extension::I)
+                .with(Extension::M)
+                .with(Extension::A)
+                .with(Extension::F)
+                .with(Extension::D)
+                .with(Extension::C)
+                .with(Extension::Zicsr)
+                .with(Extension::Zifencei)
+                .with(Extension::Zba)
+                .with(Extension::Zbb)
+                .with(Extension::Zbs),
+        }
+    }
+
+    pub const fn extensions(self) -> ExtensionSet {
+        self.extensions
+    }
+
+    /// Stable extension bitmask (see [`ExtensionSet::bits`]).
+    pub const fn bits(self) -> u32 {
+        self.extensions.bits()
+    }
+
+    /// Rebuild a profile from an extension bitmask; unknown bits fail closed.
+    pub fn from_bits(bits: u32) -> Option<Self> {
+        ExtensionSet::from_bits(bits).map(|extensions| Self { extensions })
+    }
+
+    pub const fn contains(self, ext: Extension) -> bool {
+        self.extensions.contains(ext)
+    }
+
+    /// Extension required by an operation. System operations (ecall/ebreak/mret/sret/
+    /// sfence.vma/wfi) are part of the base privileged model and report I; S/U privilege
+    /// itself is always implemented once C4 lands (the profile gates ISA extensions, not
+    /// privilege modes).
+    pub const fn required_extension(op: Op) -> Extension {
+        match op {
+            Op::Mul
+            | Op::Mulh
+            | Op::Mulhsu
+            | Op::Mulhu
+            | Op::Div
+            | Op::Divu
+            | Op::Rem
+            | Op::Remu
+            | Op::Mulw
+            | Op::Divw
+            | Op::Divuw
+            | Op::Remw
+            | Op::Remuw => Extension::M,
+            Op::Csrrw | Op::Csrrs | Op::Csrrc | Op::Csrrwi | Op::Csrrsi | Op::Csrrci => {
+                Extension::Zicsr
+            }
+            Op::FenceI => Extension::Zifencei,
+            // S-mode and trap-return system ops are part of the base privileged model.
+            Op::Sret | Op::SfenceVma | Op::Mret | Op::Ecall | Op::Ebreak | Op::Wfi => Extension::I,
+            // A (atomics)
+            Op::LrW
+            | Op::LrD
+            | Op::ScW
+            | Op::ScD
+            | Op::AmoSwapW
+            | Op::AmoAddW
+            | Op::AmoXorW
+            | Op::AmoAndW
+            | Op::AmoOrW
+            | Op::AmoMinW
+            | Op::AmoMaxW
+            | Op::AmoMinuW
+            | Op::AmoMaxuW
+            | Op::AmoSwapD
+            | Op::AmoAddD
+            | Op::AmoXorD
+            | Op::AmoAndD
+            | Op::AmoOrD
+            | Op::AmoMinD
+            | Op::AmoMaxD
+            | Op::AmoMinuD
+            | Op::AmoMaxuD => Extension::A,
+            // F (single precision; FLW/FSW included)
+            Op::Flw
+            | Op::Fsw
+            | Op::FaddS
+            | Op::FsubS
+            | Op::FmulS
+            | Op::FdivS
+            | Op::FsqrtS
+            | Op::FsgnjS
+            | Op::FsgnjnS
+            | Op::FsgnjxS
+            | Op::FminS
+            | Op::FmaxS
+            | Op::FmaddS
+            | Op::FmsubS
+            | Op::FnmsubS
+            | Op::FnmaddS
+            | Op::FeqS
+            | Op::FltS
+            | Op::FleS
+            | Op::FclassS
+            | Op::FmvXW
+            | Op::FmvWX
+            | Op::FcvtWS
+            | Op::FcvtWuS
+            | Op::FcvtLS
+            | Op::FcvtLuS
+            | Op::FcvtSW
+            | Op::FcvtSWu
+            | Op::FcvtSL
+            | Op::FcvtSLu => Extension::F,
+            // D (double precision; includes fcvt between s and d)
+            Op::Fld
+            | Op::Fsd
+            | Op::FaddD
+            | Op::FsubD
+            | Op::FmulD
+            | Op::FdivD
+            | Op::FsqrtD
+            | Op::FsgnjD
+            | Op::FminD
+            | Op::FmaxD
+            | Op::FmaddD
+            | Op::FmsubD
+            | Op::FnmsubD
+            | Op::FnmaddD
+            | Op::FeqD
+            | Op::FltD
+            | Op::FleD
+            | Op::FclassD
+            | Op::FmvXD
+            | Op::FmvDX
+            | Op::FcvtWD
+            | Op::FcvtWuD
+            | Op::FcvtLD
+            | Op::FcvtLuD
+            | Op::FcvtDW
+            | Op::FcvtDWu
+            | Op::FcvtDL
+            | Op::FcvtDLu
+            | Op::FcvtSD
+            | Op::FcvtDS => Extension::D,
+            // B: exact subextension ownership
+            Op::Sh1Add
+            | Op::Sh2Add
+            | Op::Sh3Add
+            | Op::Sh1AddUw
+            | Op::Sh2AddUw
+            | Op::Sh3AddUw
+            | Op::AddUw
+            | Op::SlliUw => Extension::Zba,
+            Op::Andn
+            | Op::Orn
+            | Op::Xnor
+            | Op::Clz
+            | Op::Ctz
+            | Op::Cpop
+            | Op::Max
+            | Op::Maxu
+            | Op::Min
+            | Op::Minu
+            | Op::SextB
+            | Op::SextH
+            | Op::ZextH
+            | Op::Rol
+            | Op::Ror
+            | Op::Rori
+            | Op::OrcB
+            | Op::Rev8
+            | Op::Rolw
+            | Op::Rorw
+            | Op::Roriw
+            | Op::Clzw
+            | Op::Ctzw
+            | Op::Cpopw => Extension::Zbb,
+            Op::Bclr
+            | Op::Bclri
+            | Op::Bext
+            | Op::Bexti
+            | Op::Binv
+            | Op::Binvi
+            | Op::Bset
+            | Op::Bseti => Extension::Zbs,
+            _ => Extension::I,
+        }
+    }
+
+    pub const fn allows(self, ins: &Instruction) -> bool {
+        self.extensions.contains(Self::required_extension(ins.op))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_slice_profile_is_explicit() {
+        let p = Profile::rv64im_zicsr_zifencei();
+        assert!(p.contains(Extension::I));
+        assert!(p.contains(Extension::M));
+        assert!(p.contains(Extension::Zicsr));
+        assert!(p.contains(Extension::Zifencei));
+        assert!(!p.contains(Extension::A));
+        assert!(!p.contains(Extension::F));
+        assert!(!p.contains(Extension::C));
+        assert!(!p.contains(Extension::Zba));
+        assert!(!p.contains(Extension::Zbb));
+        assert!(!p.contains(Extension::Zbs));
+    }
+
+    #[test]
+    fn c3_profile_is_explicit() {
+        let p = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        for ext in [
+            Extension::I,
+            Extension::M,
+            Extension::A,
+            Extension::F,
+            Extension::D,
+            Extension::C,
+            Extension::Zicsr,
+            Extension::Zifencei,
+            Extension::Zba,
+            Extension::Zbb,
+            Extension::Zbs,
+        ] {
+            assert!(p.contains(ext), "missing {ext:?}");
+        }
+        assert!(!p.contains(Extension::Zicntr));
+        assert!(p.extensions().contains(Extension::C));
+    }
+
+    #[test]
+    fn profile_bits_roundtrip_and_reject_unknown_bits() {
+        for profile in [
+            Profile::rv64im_zicsr_zifencei(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        ] {
+            assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
+        }
+        let all = (1u32 << Extension::ALL.len()) - 1;
+        assert!(Profile::from_bits(all).is_some());
+        assert!(Profile::from_bits(all | (1 << 31)).is_none());
+        assert!(ExtensionSet::from_bits(1 << 20).is_none());
+    }
+
+    #[test]
+    fn required_extension_is_per_op() {
+        assert_eq!(Profile::required_extension(Op::Add), Extension::I);
+        assert_eq!(Profile::required_extension(Op::Mul), Extension::M);
+        assert_eq!(Profile::required_extension(Op::Csrrs), Extension::Zicsr);
+        assert_eq!(Profile::required_extension(Op::FenceI), Extension::Zifencei);
+        assert_eq!(Profile::required_extension(Op::Ecall), Extension::I);
+        assert_eq!(Profile::required_extension(Op::AmoAddW), Extension::A);
+        assert_eq!(Profile::required_extension(Op::FaddS), Extension::F);
+        assert_eq!(Profile::required_extension(Op::FaddD), Extension::D);
+        assert_eq!(Profile::required_extension(Op::Sh1Add), Extension::Zba);
+        assert_eq!(Profile::required_extension(Op::Clz), Extension::Zbb);
+        assert_eq!(Profile::required_extension(Op::Bclr), Extension::Zbs);
+    }
+}

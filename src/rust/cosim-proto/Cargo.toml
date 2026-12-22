@@ -11,3 +11,6 @@ dialect = { path = "../dialect" }
 
 [dev-dependencies]
 testkit = { path = "../testkit" }
+
+[lib]
+path = "lib.rs"

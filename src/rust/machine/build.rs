@@ -1,13 +1,14 @@
 //! Build-time source identity for checkpoint compatibility (ADR 0011).
 //!
 //! Hashes the workspace manifest, lockfile and every member's `Cargo.toml`/`build.rs`/
-//! `src/**` in a canonical order and length-prefixed framing, then injects
+//! `.rs` sources (excluding `tests/`, `examples/`, `benches/`, `target/`) in a canonical
+//! order and length-prefixed framing, then injects
 //! `SIMIR_SOURCE_DIGEST` as a compile-time constant. No environment switch affects runtime
 //! behavior; changing any hashed source file changes the checkpoint artifact id, so a
 //! checkpoint from a different build fails closed.
 
 #[allow(dead_code)] // one-shot `sha256` is used by the library build, not this script
-#[path = "src/sha256.rs"]
+#[path = "state/sha256.rs"]
 mod sha256;
 
 use std::env;
@@ -22,8 +23,15 @@ fn collect_src(dir: &Path, out: &mut Vec<PathBuf>) {
     entries.sort();
     for path in entries {
         if path.is_dir() {
+            let name = path.file_name().unwrap_or_default();
+            if matches!(
+                name.to_str(),
+                Some("tests" | "examples" | "benches" | "target")
+            ) {
+                continue;
+            }
             collect_src(&path, out);
-        } else {
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
             out.push(path);
         }
     }
@@ -66,12 +74,15 @@ fn main() {
             watch(&build);
             files.push((format!("{name}/build.rs"), build));
         }
-        let src = member.join("src");
-        if src.is_dir() {
-            watch(&src);
+        let src = member.join("lib.rs").exists() || member.join("main.rs").exists();
+        if src {
             let mut src_files = Vec::new();
-            collect_src(&src, &mut src_files);
+            collect_src(member, &mut src_files);
             for path in src_files {
+                if path.file_name().is_some_and(|name| name == "build.rs") {
+                    continue;
+                }
+                watch(&path);
                 let relative = path
                     .strip_prefix(&root)
                     .expect("source under workspace")

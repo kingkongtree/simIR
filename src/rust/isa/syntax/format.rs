@@ -1,0 +1,337 @@
+//! Human-readable rendering of a typed Instruction (canonical assembly-like text).
+//!
+//! This is presentation for debug output, docs and future IR/visualisation export; it is
+//! not parsed anywhere and does not resolve pseudo-instructions or labels. The canonical
+//! internal representation remains typed Instruction + raw bytes.
+
+use crate::csr;
+use crate::types::{CsrAddr, Imm, Instruction, Op, Reg};
+
+const REGS: [&str; 32] = [
+    "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4",
+    "a5", "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4",
+    "t5", "t6",
+];
+
+const FREG: [&str; 32] = [
+    "ft0", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6", "ft7", "fs0", "fs1", "fa0", "fa1", "fa2",
+    "fa3", "fa4", "fa5", "fa6", "fa7", "fs2", "fs3", "fs4", "fs5", "fs6", "fs7", "fs8", "fs9",
+    "fs10", "fs11", "ft8", "ft9", "ft10", "ft11",
+];
+
+fn reg(r: Reg) -> &'static str {
+    match r {
+        Reg::X(i) => REGS[i as usize],
+        Reg::F(i) => FREG[i as usize],
+    }
+}
+
+fn rm_name(rm: u8) -> &'static str {
+    match rm {
+        0 => "rne",
+        1 => "rtz",
+        2 => "rdn",
+        3 => "rup",
+        4 => "rmm",
+        7 => "dyn",
+        _ => "rsvd",
+    }
+}
+
+/// Render an optional explicit rounding mode; dynamic (7) is omitted.
+fn rm_suffix(ins: &Instruction) -> String {
+    match ins.imm {
+        Some(Imm::Rm(rm)) if rm != 7 => format!(", {}", rm_name(rm)),
+        _ => String::new(),
+    }
+}
+
+fn csr_name(c: CsrAddr) -> String {
+    match csr::lookup(c) {
+        Some(spec) => spec.name.to_string(),
+        None => format!("0x{:03x}", c.bits()),
+    }
+}
+
+fn signed_hex(v: i64) -> String {
+    if v < 0 {
+        format!("-0x{:x}", v.unsigned_abs())
+    } else {
+        format!("0x{v:x}")
+    }
+}
+
+fn imm_operand(imm: Option<Imm>) -> String {
+    match imm {
+        Some(Imm::I(v)) | Some(Imm::S(v)) => v.to_string(),
+        Some(Imm::B(v)) | Some(Imm::J(v)) => signed_hex(v),
+        Some(Imm::U(v)) => format!("0x{:x}", (v as u32) & 0xffff_f000),
+        Some(Imm::Shamt(v)) => v.to_string(),
+        Some(Imm::Zimm(v)) => v.to_string(),
+        Some(Imm::Rm(v)) => rm_name(v).to_string(),
+        None => "?".to_string(),
+    }
+}
+
+fn rd(ins: &Instruction) -> &'static str {
+    reg(ins.rd.unwrap_or(Reg::ZERO))
+}
+
+fn rs1(ins: &Instruction) -> &'static str {
+    reg(ins.rs1.unwrap_or(Reg::ZERO))
+}
+
+fn rs2(ins: &Instruction) -> &'static str {
+    reg(ins.rs2.unwrap_or(Reg::ZERO))
+}
+
+fn mem(ins: &Instruction) -> String {
+    format!("{}({})", imm_operand(ins.imm), rs1(ins))
+}
+
+fn three_op(ins: &Instruction, m: &str) -> String {
+    format!("{m} {}, {}, {}", rd(ins), rs1(ins), rs2(ins))
+}
+
+fn imm_op(ins: &Instruction, m: &str) -> String {
+    format!("{m} {}, {}, {}", rd(ins), rs1(ins), imm_operand(ins.imm))
+}
+
+/// Render a decoded instruction as canonical assembly-like text.
+pub fn format_instruction(ins: &Instruction) -> String {
+    let m = ins.op.mnemonic();
+    match ins.op {
+        Op::Lui | Op::Auipc => format!("{m} {}, {}", rd(ins), imm_operand(ins.imm)),
+        Op::Jal => format!("{m} {}, {}", rd(ins), imm_operand(ins.imm)),
+        Op::Jalr => format!("{m} {}, {}", rd(ins), mem(ins)),
+        Op::Beq | Op::Bne | Op::Blt | Op::Bge | Op::Bltu | Op::Bgeu => {
+            format!("{m} {}, {}, {}", rs1(ins), rs2(ins), imm_operand(ins.imm))
+        }
+        Op::Lb | Op::Lh | Op::Lw | Op::Ld | Op::Lbu | Op::Lhu | Op::Lwu | Op::Flw | Op::Fld => {
+            format!("{m} {}, {}", rd(ins), mem(ins))
+        }
+        Op::Sb | Op::Sh | Op::Sw | Op::Sd | Op::Fsw | Op::Fsd => {
+            format!("{m} {}, {}", rs2(ins), mem(ins))
+        }
+        Op::Addi
+        | Op::Slti
+        | Op::Sltiu
+        | Op::Xori
+        | Op::Ori
+        | Op::Andi
+        | Op::Addiw
+        | Op::Bclri
+        | Op::Bexti
+        | Op::Binvi
+        | Op::Bseti
+        | Op::SlliUw => imm_op(ins, m),
+        Op::Slli
+        | Op::Srli
+        | Op::Srai
+        | Op::Slliw
+        | Op::Srliw
+        | Op::Sraiw
+        | Op::Rori
+        | Op::Roriw => imm_op(ins, m),
+        Op::Add
+        | Op::Sub
+        | Op::Sll
+        | Op::Slt
+        | Op::Sltu
+        | Op::Xor
+        | Op::Srl
+        | Op::Sra
+        | Op::Or
+        | Op::And
+        | Op::Addw
+        | Op::Subw
+        | Op::Sllw
+        | Op::Srlw
+        | Op::Sraw
+        | Op::Mul
+        | Op::Mulh
+        | Op::Mulhsu
+        | Op::Mulhu
+        | Op::Div
+        | Op::Divu
+        | Op::Rem
+        | Op::Remu
+        | Op::Mulw
+        | Op::Divw
+        | Op::Divuw
+        | Op::Remw
+        | Op::Remuw
+        | Op::Sh1Add
+        | Op::Sh2Add
+        | Op::Sh3Add
+        | Op::Sh1AddUw
+        | Op::Sh2AddUw
+        | Op::Sh3AddUw
+        | Op::AddUw
+        | Op::Andn
+        | Op::Orn
+        | Op::Xnor
+        | Op::Max
+        | Op::Maxu
+        | Op::Min
+        | Op::Minu
+        | Op::Rol
+        | Op::Ror
+        | Op::Rolw
+        | Op::Rorw
+        | Op::Bclr
+        | Op::Bext
+        | Op::Binv
+        | Op::Bset => three_op(ins, m),
+        Op::Clz
+        | Op::Ctz
+        | Op::Cpop
+        | Op::SextB
+        | Op::SextH
+        | Op::ZextH
+        | Op::OrcB
+        | Op::Rev8
+        | Op::Clzw
+        | Op::Ctzw
+        | Op::Cpopw => format!("{m} {}, {}", rd(ins), rs1(ins)),
+        Op::LrW | Op::LrD => format!("{m} {}, ({})", rd(ins), rs1(ins)),
+        Op::ScW | Op::ScD => format!("{m} {}, {}, ({})", rd(ins), rs2(ins), rs1(ins)),
+        Op::AmoSwapW
+        | Op::AmoAddW
+        | Op::AmoXorW
+        | Op::AmoAndW
+        | Op::AmoOrW
+        | Op::AmoMinW
+        | Op::AmoMaxW
+        | Op::AmoMinuW
+        | Op::AmoMaxuW
+        | Op::AmoSwapD
+        | Op::AmoAddD
+        | Op::AmoXorD
+        | Op::AmoAndD
+        | Op::AmoOrD
+        | Op::AmoMinD
+        | Op::AmoMaxD
+        | Op::AmoMinuD
+        | Op::AmoMaxuD => format!("{m} {}, {}, ({})", rd(ins), rs2(ins), rs1(ins)),
+        Op::FaddS
+        | Op::FsubS
+        | Op::FmulS
+        | Op::FdivS
+        | Op::FaddD
+        | Op::FsubD
+        | Op::FmulD
+        | Op::FdivD
+        | Op::FsgnjS
+        | Op::FsgnjnS
+        | Op::FsgnjxS
+        | Op::FminS
+        | Op::FmaxS
+        | Op::FsgnjD
+        | Op::FsgnjnD
+        | Op::FsgnjxD
+        | Op::FminD
+        | Op::FmaxD => format!(
+            "{m} {}, {}, {}{}",
+            rd(ins),
+            rs1(ins),
+            rs2(ins),
+            rm_suffix(ins)
+        ),
+        Op::FsqrtS | Op::FsqrtD => {
+            format!("{m} {}, {}{}", rd(ins), rs1(ins), rm_suffix(ins))
+        }
+        Op::FmaddS
+        | Op::FmsubS
+        | Op::FnmsubS
+        | Op::FnmaddS
+        | Op::FmaddD
+        | Op::FmsubD
+        | Op::FnmsubD
+        | Op::FnmaddD => format!(
+            "{m} {}, {}, {}, {}{}",
+            rd(ins),
+            rs1(ins),
+            rs2(ins),
+            reg(ins.rs3.unwrap_or(Reg::f(0).unwrap())),
+            rm_suffix(ins)
+        ),
+        Op::FeqS | Op::FltS | Op::FleS | Op::FeqD | Op::FltD | Op::FleD => {
+            format!("{m} {}, {}, {}", rd(ins), rs1(ins), rs2(ins))
+        }
+        Op::FclassS | Op::FclassD | Op::FmvXW | Op::FmvXD => {
+            format!("{m} {}, {}", rd(ins), rs1(ins))
+        }
+        Op::FmvWX | Op::FmvDX => format!("{m} {}, {}", rd(ins), rs1(ins)),
+        Op::FcvtWS
+        | Op::FcvtWuS
+        | Op::FcvtLS
+        | Op::FcvtLuS
+        | Op::FcvtWD
+        | Op::FcvtWuD
+        | Op::FcvtLD
+        | Op::FcvtLuD
+        | Op::FcvtSW
+        | Op::FcvtSWu
+        | Op::FcvtSL
+        | Op::FcvtSLu
+        | Op::FcvtDW
+        | Op::FcvtDWu
+        | Op::FcvtDL
+        | Op::FcvtDLu
+        | Op::FcvtSD
+        | Op::FcvtDS => {
+            format!("{m} {}, {}{}", rd(ins), rs1(ins), rm_suffix(ins))
+        }
+        Op::Fence | Op::FenceI | Op::Ecall | Op::Ebreak | Op::Mret | Op::Sret | Op::Wfi => {
+            m.to_string()
+        }
+        Op::SfenceVma => format!("{m} {}, {}", rs1(ins), rs2(ins)),
+        Op::Csrrw | Op::Csrrs | Op::Csrrc => {
+            format!(
+                "{m} {}, {}, {}",
+                rd(ins),
+                csr_name(ins.csr.unwrap_or(CsrAddr(0))),
+                rs1(ins)
+            )
+        }
+        Op::Csrrwi | Op::Csrrsi | Op::Csrrci => {
+            format!(
+                "{m} {}, {}, {}",
+                rd(ins),
+                csr_name(ins.csr.unwrap_or(CsrAddr(0))),
+                imm_operand(ins.imm)
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode::decode;
+
+    fn text(word: u32) -> String {
+        format_instruction(&decode(word).unwrap())
+    }
+
+    #[test]
+    fn formats_common_instructions() {
+        assert_eq!(text(0x0015_0513), "addi a0, a0, 1");
+        assert_eq!(text(0x0010_02b7), "lui t0, 0x100000");
+        assert_eq!(text(0x0062_a023), "sw t1, 0(t0)");
+        assert_eq!(text(0xffdf_f0ef), "jal ra, -0x4");
+        assert_eq!(text(0x00b5_0463), "beq a0, a1, 0x8");
+        assert_eq!(text(0x0035_1513), "slli a0, a0, 3");
+        assert_eq!(text(0x0215_8533), "mul a0, a1, ra");
+    }
+
+    #[test]
+    fn formats_csr_system_and_m() {
+        assert_eq!(text(0x3405_1073), "csrrw zero, mscratch, a0");
+        assert_eq!(text(0x3400_5073), "csrrwi zero, mscratch, 0");
+        assert_eq!(text(0x0000_0073), "ecall");
+        assert_eq!(text(0x3020_0073), "mret");
+        assert_eq!(text(0x02c5_8533), "mul a0, a1, a2");
+    }
+}

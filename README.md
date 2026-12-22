@@ -91,7 +91,9 @@ scripts/kb.sh query "decode_system csr funct3" --kind code --crate isa
 scripts/kb.sh query "how does the timing model handle load-use stalls" --kind code --crate timing
 target/release/simctl --help   # run, timing, boot, inspect, ckpt, debug gdb, version
 ~~~
-Workspace: src/rust (isa, ir, hart, fabric, timing, machine, testkit, simctl). C5-BOARD adds
+Workspace: src/rust (isa, ir, hart, fabric, timing, machine, testkit, simctl). Each crate
+keeps its `.rs` files in a layered module tree directly under the crate directory (no
+nested `src/`; Cargo `[lib] path = "lib.rs"` / simctl `[[bin]] path = "main.rs"`). C5-BOARD adds
 `machine::board::BoardSpec`, board memory/device injection and `--board`; C5-BOOT adds the
 fabric crate (ACLINT/PLIC/UART/RTC/syscon), `machine::boot`/`dtb` and `simctl boot`;
 C5-SMP adds `BoardSpec::harts`/`with_harts`, `SmpMachine`, per-hart devices/reservations,

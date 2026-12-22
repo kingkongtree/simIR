@@ -1,0 +1,750 @@
+//! Board descriptors: typed platform memory map and device injection for the machine.
+//!
+//! A board is data, not code in the hart: RAM regions, device specs, hart count and the
+//! default ISA profile. The machine/memory layers consume a validated `BoardSpec`; the hart,
+//! IR and timing crates never see it. Presets are data in this file; adding a board must not
+//! require changes to ISA/execution code.
+//!
+//! Device specs and IRQ wires are data. `devices::frontends` owns compatible matching and
+//! native construction; this module validates topology without embedding device behaviour.
+
+use std::fmt;
+
+use devices::DeviceKind;
+use isa::Profile;
+
+pub use devices::DeviceSpec;
+
+/// Maximum number of harts a board may configure.
+pub const MAX_HARTS: u32 = fabric::MAX_HARTS as u32;
+
+/// Page size used by the sparse RAM backing store and the default test-exit page.
+pub const PAGE_SIZE: u64 = 4096;
+
+/// Base of QEMU's RISC-V `virt` RAM.
+pub const QEMU_VIRT_RAM_BASE: u64 = 0x8000_0000;
+/// QEMU `virt` default RAM (matches QEMU's MachineClass default of 128 MiB).
+pub const QEMU_VIRT_RAM_SIZE: u64 = 128 * 1024 * 1024;
+/// QEMU `virt` RAM with `-m 1024` (used for real Linux boot tests).
+pub const QEMU_VIRT_1G_RAM_SIZE: u64 = 1024 * 1024 * 1024;
+/// QEMU `virt` sifive_test finisher page (4-byte write: low 16 status, high 16 code).
+pub const QEMU_VIRT_TEST_EXIT_BASE: u64 = 0x0010_0000;
+/// The sifive_test device occupies a 4 KiB page in QEMU's `virt` map.
+pub const QEMU_VIRT_TEST_EXIT_SIZE: u64 = PAGE_SIZE;
+/// QEMU virt Goldfish RTC (PLIC source 11).
+pub const QEMU_VIRT_RTC_BASE: u64 = 0x0010_1000;
+pub const QEMU_VIRT_RTC_SIZE: u64 = PAGE_SIZE;
+/// QEMU virt ACLINT/CLINT MSWI + MTIMER at 10 MHz (PLIC-independent).
+pub const QEMU_VIRT_ACLINT_BASE: u64 = 0x0200_0000;
+pub const QEMU_VIRT_ACLINT_SIZE: u64 = 0x1_0000;
+/// QEMU virt PLIC: sources 1..=95, two contexts (M/S) per hart.
+pub const QEMU_VIRT_PLIC_BASE: u64 = 0x0c00_0000;
+pub const QEMU_VIRT_PLIC_SIZE: u64 = 0x60_0000;
+pub const QEMU_VIRT_PLIC_NDEV: u32 = 95;
+/// QEMU virt NS16550A UART (PLIC source 10).
+pub const QEMU_VIRT_UART_BASE: u64 = 0x1000_0000;
+pub const QEMU_VIRT_UART_SIZE: u64 = 0x100;
+
+/// Contiguous RAM region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemRegion {
+    pub base: u64,
+    pub size: u64,
+}
+
+impl MemRegion {
+    pub const fn new(base: u64, size: u64) -> Self {
+        Self { base, size }
+    }
+
+    /// Exclusive end address, or None on overflow.
+    pub fn end(&self) -> Option<u64> {
+        self.base.checked_add(self.size)
+    }
+
+    /// True when [addr, addr+len) is fully inside this region. Zero-length ranges at the end
+    /// are inside; a zero-length range outside is not.
+    pub fn contains(&self, addr: u64, len: u64) -> bool {
+        let Some(end) = addr.checked_add(len) else {
+            return false;
+        };
+        let Some(self_end) = self.end() else {
+            return false;
+        };
+        addr >= self.base && end <= self_end
+    }
+
+    /// True when the half-open ranges [base,end) intersect.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        let (Some(a_end), Some(b_end)) = (self.end(), other.end()) else {
+            return true;
+        };
+        self.base < b_end && other.base < a_end
+    }
+}
+
+/// One level-triggered device output connected to a PLIC source. `base` identifies the
+/// device instance (multi-instance frontends such as virtio-mmio share one `DeviceKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IrqWire {
+    pub device: DeviceKind,
+    pub base: u64,
+    pub source: u32,
+}
+
+/// QEMU-virt's two external device wires; direct ACLINT/PLIC hart lines are not PLIC sources.
+pub fn qemu_virt_irq_wires() -> Vec<IrqWire> {
+    vec![
+        IrqWire {
+            device: DeviceKind::Uart8250,
+            base: devices::qemu_virt::UART_BASE,
+            source: devices::qemu_virt::UART_IRQ,
+        },
+        IrqWire {
+            device: DeviceKind::GoldfishRtc,
+            base: devices::qemu_virt::RTC_BASE,
+            source: devices::qemu_virt::RTC_IRQ,
+        },
+    ]
+}
+
+/// True when [addr, addr+len) is fully covered by the union of RAM regions. Adjacent
+/// regions are treated as contiguous; gaps are not bridged.
+pub fn regions_contain(regions: &[MemRegion], addr: u64, len: u64) -> bool {
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    if len == 0 {
+        return regions
+            .iter()
+            .any(|r| r.base <= addr && addr <= r.end().unwrap_or(u64::MAX));
+    }
+    let mut cur = addr;
+    while cur < end {
+        let Some(region) = regions
+            .iter()
+            .find(|r| r.base <= cur && cur < r.end().unwrap_or(0))
+        else {
+            return false;
+        };
+        cur = region.end().unwrap_or(u64::MAX);
+    }
+    true
+}
+
+/// Board validation failures; treated as configuration/load errors, never guest traps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardError {
+    EmptyRam,
+    ZeroSizeRam { index: usize },
+    RamOverflow { index: usize },
+    RamOverlap { first: usize, second: usize },
+    EntryOutsideRam(u64),
+    DeviceZeroSize { index: usize },
+    DeviceNotAligned { index: usize },
+    DeviceOverflow { index: usize },
+    DeviceOverlapRam { device: usize, ram: usize },
+    DeviceOverlapDevice { first: usize, second: usize },
+    MultipleTestExit,
+    DuplicateDevice { kind: &'static str },
+    InvalidHarts(u32),
+    InvalidTimebase,
+    UnknownIrqDevice(DeviceKind),
+    InvalidIrqSource(u32),
+    DuplicateIrqWire(DeviceKind),
+    MissingIrqController,
+    Backend(fabric::RouteError),
+    Ram(fabric::RamError),
+    DevicePathCount { paths: usize, devices: usize },
+    InvalidConsole(String),
+    SharedRamTopology,
+    DeviceIr(devir::LowerError),
+}
+
+impl fmt::Display for BoardError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BoardError::EmptyRam => write!(f, "board has no RAM regions"),
+            BoardError::ZeroSizeRam { index } => write!(f, "RAM region {index} has zero size"),
+            BoardError::RamOverflow { index } => write!(f, "RAM region {index} overflows u64"),
+            BoardError::RamOverlap { first, second } => {
+                write!(f, "RAM regions {first} and {second} overlap")
+            }
+            BoardError::EntryOutsideRam(entry) => {
+                write!(f, "ELF entry 0x{entry:x} is outside board RAM")
+            }
+            BoardError::DeviceZeroSize { index } => write!(f, "device {index} has zero size"),
+            BoardError::DeviceNotAligned { index } => {
+                write!(
+                    f,
+                    "device {index} must be 4-byte aligned and a multiple of 4 bytes"
+                )
+            }
+            BoardError::DeviceOverflow { index } => write!(f, "device {index} overflows u64"),
+            BoardError::DeviceOverlapRam { device, ram } => {
+                write!(f, "device {device} overlaps RAM region {ram}")
+            }
+            BoardError::DeviceOverlapDevice { first, second } => {
+                write!(f, "devices {first} and {second} overlap")
+            }
+            BoardError::MultipleTestExit => {
+                write!(f, "board has more than one TestExit device")
+            }
+            BoardError::DuplicateDevice { kind } => {
+                write!(f, "board has more than one {kind} device")
+            }
+            BoardError::InvalidHarts(harts) => {
+                write!(f, "board harts {harts} outside 1..={MAX_HARTS}")
+            }
+            BoardError::InvalidTimebase => write!(f, "board timebase must be non-zero"),
+            BoardError::UnknownIrqDevice(kind) => {
+                write!(f, "IRQ wire references absent {} device", kind.name())
+            }
+            BoardError::InvalidIrqSource(source) => {
+                write!(f, "IRQ source {source} outside 1..={}", QEMU_VIRT_PLIC_NDEV)
+            }
+            BoardError::DuplicateIrqWire(kind) => {
+                write!(f, "duplicate IRQ wire for {} device", kind.name())
+            }
+            BoardError::MissingIrqController => write!(f, "IRQ wires require a PLIC"),
+            BoardError::Backend(error) => error.fmt(f),
+            BoardError::Ram(error) => error.fmt(f),
+            BoardError::DevicePathCount { paths, devices } => {
+                write!(f, "board has {paths} device paths for {devices} devices")
+            }
+            BoardError::InvalidConsole(path) => {
+                write!(f, "console path {path:?} does not name a configured UART")
+            }
+            BoardError::SharedRamTopology => {
+                write!(f, "shared RAM requires one contiguous, page-aligned region")
+            }
+            BoardError::DeviceIr(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for BoardError {}
+
+impl From<fabric::RouteError> for BoardError {
+    fn from(value: fabric::RouteError) -> Self {
+        Self::Backend(value)
+    }
+}
+
+impl From<fabric::RamError> for BoardError {
+    fn from(value: fabric::RamError) -> Self {
+        Self::Ram(value)
+    }
+}
+
+impl From<devir::LowerError> for BoardError {
+    fn from(value: devir::LowerError) -> Self {
+        Self::DeviceIr(value)
+    }
+}
+
+/// Typed board descriptor. Fields are data; `validate` enforces the invariants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSpec {
+    pub name: &'static str,
+    /// Number of harts (1..=[`MAX_HARTS`]); presets default to one hart.
+    pub harts: u32,
+    pub ram: Vec<MemRegion>,
+    pub devices: Vec<DeviceSpec>,
+    /// Devicetree node paths parallel to `devices`; empty for path-free programmatic boards.
+    pub device_paths: Vec<String>,
+    /// `/chosen/stdout-path`, falling back to `/aliases/serial0` and then the sole UART.
+    pub console_path: Option<String>,
+    /// Deterministic ACLINT/RTC timebase from `/cpus/timebase-frequency`.
+    pub timebase_hz: u64,
+    /// Static external-device to PLIC wiring derived from devicetree interrupt properties.
+    pub irq_wires: Vec<IrqWire>,
+    pub default_profile: Profile,
+}
+
+/// Device list matching QEMU virt: sifive_test + RTC + ACLINT + PLIC + UART. Order is
+/// stable (test-exit first) so test_exit() and diagnostics are deterministic.
+pub fn qemu_virt_devices() -> Vec<DeviceSpec> {
+    vec![
+        DeviceSpec::TestExit {
+            base: QEMU_VIRT_TEST_EXIT_BASE,
+            size: QEMU_VIRT_TEST_EXIT_SIZE,
+        },
+        DeviceSpec::GoldfishRtc {
+            base: QEMU_VIRT_RTC_BASE,
+            size: QEMU_VIRT_RTC_SIZE,
+        },
+        DeviceSpec::Aclint {
+            base: QEMU_VIRT_ACLINT_BASE,
+            size: QEMU_VIRT_ACLINT_SIZE,
+        },
+        DeviceSpec::Plic {
+            base: QEMU_VIRT_PLIC_BASE,
+            size: QEMU_VIRT_PLIC_SIZE,
+            ndev: QEMU_VIRT_PLIC_NDEV,
+        },
+        DeviceSpec::Uart8250 {
+            base: QEMU_VIRT_UART_BASE,
+            size: QEMU_VIRT_UART_SIZE,
+        },
+    ]
+}
+
+pub fn qemu_virt_device_paths() -> Vec<String> {
+    [
+        "/soc/test@100000",
+        "/soc/rtc@101000",
+        "/soc/clint@2000000",
+        "/soc/interrupt-controller@c000000",
+        "/soc/serial@10000000",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+impl BoardSpec {
+    /// QEMU RISC-V `virt` with default 128 MiB RAM and the sifive_test finisher at
+    /// 0x0010_0000. Used by the bare-metal guest harness and as the CLI default.
+    pub fn qemu_virt() -> Self {
+        Self {
+            name: "qemu-virt",
+            harts: 1,
+            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
+            devices: qemu_virt_devices(),
+            device_paths: qemu_virt_device_paths(),
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: qemu_virt_irq_wires(),
+            default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        }
+    }
+
+    /// QEMU RISC-V `virt` with `-m 1024` (1 GiB RAM), for real Linux boot tests.
+    pub fn qemu_virt_1g() -> Self {
+        Self {
+            name: "qemu-virt-1g",
+            harts: 1,
+            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_1G_RAM_SIZE)],
+            devices: qemu_virt_devices(),
+            device_paths: qemu_virt_device_paths(),
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: qemu_virt_irq_wires(),
+            default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        }
+    }
+
+    /// QEMU `virt` with the C6 platform devices: fw_cfg plus eight virtio-mmio slots
+    /// (PLIC sources 1..=8). Slots start empty; the CLI binds canonical blk images cold.
+    pub fn qemu_virt_full() -> Self {
+        use devices::qemu_virt::{
+            FW_CFG_BASE, FW_CFG_SIZE, VIRTIO_MMIO_BASE, VIRTIO_MMIO_COUNT, VIRTIO_MMIO_IRQ_BASE,
+            VIRTIO_MMIO_SIZE, VIRTIO_MMIO_STRIDE,
+        };
+        let mut devices = qemu_virt_devices();
+        let mut device_paths = qemu_virt_device_paths();
+        let mut irq_wires = qemu_virt_irq_wires();
+        devices.push(DeviceSpec::FwCfg {
+            base: FW_CFG_BASE,
+            size: FW_CFG_SIZE,
+        });
+        device_paths.push(format!("/fw-cfg@{FW_CFG_BASE:x}"));
+        for slot in 0..VIRTIO_MMIO_COUNT {
+            let base = VIRTIO_MMIO_BASE + slot * VIRTIO_MMIO_STRIDE;
+            devices.push(DeviceSpec::VirtioMmio {
+                base,
+                size: VIRTIO_MMIO_SIZE,
+            });
+            device_paths.push(format!("/soc/virtio_mmio@{base:x}"));
+            irq_wires.push(IrqWire {
+                device: DeviceKind::VirtioMmio,
+                base,
+                source: VIRTIO_MMIO_IRQ_BASE + slot as u32,
+            });
+        }
+        Self {
+            name: "qemu-virt-full",
+            harts: 1,
+            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
+            devices,
+            device_paths,
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires,
+            default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        }
+    }
+
+    /// RAM-only board (128 MiB at 0x8000_0000, no devices). A guest cannot terminate via
+    /// test-exit here; tests that need exit install/choose a board with a finisher.
+    pub fn bare() -> Self {
+        Self {
+            name: "bare",
+            harts: 1,
+            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
+            devices: Vec::new(),
+            device_paths: Vec::new(),
+            console_path: None,
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: Vec::new(),
+            default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        }
+    }
+
+    /// Builder helper: request `harts` harts; `validate` rejects values outside 1..=8.
+    pub fn with_harts(mut self, harts: u32) -> Self {
+        self.harts = harts;
+        self
+    }
+
+    /// Static registry of named presets.
+    pub fn names() -> &'static [&'static str] {
+        &["qemu-virt", "qemu-virt-1g", "qemu-virt-full", "bare"]
+    }
+
+    /// Resolve a named preset; unknown names return None (CLI converts to a usage error).
+    pub fn by_name(name: &str) -> Option<Self> {
+        match name {
+            "qemu-virt" => Some(Self::qemu_virt()),
+            "qemu-virt-1g" => Some(Self::qemu_virt_1g()),
+            "qemu-virt-full" => Some(Self::qemu_virt_full()),
+            "bare" => Some(Self::bare()),
+            _ => None,
+        }
+    }
+
+    /// Discover a board from an external flattened devicetree.
+    pub fn from_dtb(bytes: &[u8]) -> Result<Self, crate::fdt::FdtError> {
+        crate::fdt::board_from_dtb(bytes)
+    }
+
+    /// Validate harts, RAM/devices and overlaps. Entry-in-RAM is checked by `Machine::new`.
+    pub fn validate(&self) -> Result<(), BoardError> {
+        if !(1..=MAX_HARTS).contains(&self.harts) {
+            return Err(BoardError::InvalidHarts(self.harts));
+        }
+        if !self.device_paths.is_empty() && self.device_paths.len() != self.devices.len() {
+            return Err(BoardError::DevicePathCount {
+                paths: self.device_paths.len(),
+                devices: self.devices.len(),
+            });
+        }
+        if let Some(path) = &self.console_path {
+            let valid = self
+                .device_paths
+                .iter()
+                .position(|candidate| candidate == path)
+                .and_then(|index| self.devices.get(index))
+                .is_some_and(|device| device.device_kind() == DeviceKind::Uart8250);
+            if !valid {
+                return Err(BoardError::InvalidConsole(path.clone()));
+            }
+        }
+        if self.timebase_hz == 0 {
+            return Err(BoardError::InvalidTimebase);
+        }
+        if self.ram.is_empty() {
+            return Err(BoardError::EmptyRam);
+        }
+        for (i, r) in self.ram.iter().enumerate() {
+            if r.size == 0 {
+                return Err(BoardError::ZeroSizeRam { index: i });
+            }
+            if r.end().is_none() {
+                return Err(BoardError::RamOverflow { index: i });
+            }
+            for (j, other) in self.ram.iter().enumerate().take(i) {
+                if r.overlaps(other) {
+                    return Err(BoardError::RamOverlap {
+                        first: j,
+                        second: i,
+                    });
+                }
+            }
+        }
+        let mut test_exits = 0usize;
+        let mut seen_kinds: Vec<DeviceKind> = Vec::new();
+        for (i, d) in self.devices.iter().enumerate() {
+            let (base, size) = d.base_size();
+            let end = base
+                .checked_add(size)
+                .ok_or(BoardError::DeviceOverflow { index: i })?;
+            if size == 0 {
+                return Err(BoardError::DeviceZeroSize { index: i });
+            }
+            if base % 4 != 0 || size % 4 != 0 {
+                return Err(BoardError::DeviceNotAligned { index: i });
+            }
+            for (j, r) in self.ram.iter().enumerate() {
+                if r.base < end && base < r.end().unwrap_or(u64::MAX) {
+                    return Err(BoardError::DeviceOverlapRam { device: i, ram: j });
+                }
+            }
+            for (j, other) in self.devices.iter().enumerate().take(i) {
+                let (ob, oe) = other.range();
+                if base < oe && ob < end {
+                    return Err(BoardError::DeviceOverlapDevice {
+                        first: j,
+                        second: i,
+                    });
+                }
+            }
+            if matches!(d, DeviceSpec::TestExit { .. }) {
+                test_exits += 1;
+                if test_exits > 1 {
+                    return Err(BoardError::MultipleTestExit);
+                }
+            } else {
+                let kind = d.device_kind();
+                // Singleton rules come from the frontend registry, not a hardcoded list:
+                // multi-instance transports (virtio-mmio) may repeat.
+                let singleton = devices::frontends()
+                    .iter()
+                    .find(|frontend| frontend.kind == kind)
+                    .is_none_or(|frontend| frontend.singleton);
+                if singleton && seen_kinds.contains(&kind) {
+                    return Err(BoardError::DuplicateDevice { kind: kind.name() });
+                }
+                seen_kinds.push(kind);
+            }
+        }
+        let plic_ndev = self.devices.iter().find_map(|device| match *device {
+            DeviceSpec::Plic { ndev, .. } => Some(ndev),
+            _ => None,
+        });
+        if !self.irq_wires.is_empty() && plic_ndev.is_none() {
+            return Err(BoardError::MissingIrqController);
+        }
+        let mut wired = Vec::new();
+        for wire in &self.irq_wires {
+            if !self
+                .devices
+                .iter()
+                .any(|device| device.device_kind() == wire.device && device.base() == wire.base)
+            {
+                return Err(BoardError::UnknownIrqDevice(wire.device));
+            }
+            if wire.source == 0 || plic_ndev.is_none_or(|ndev| wire.source > ndev) {
+                return Err(BoardError::InvalidIrqSource(wire.source));
+            }
+            let instance = (wire.device, wire.base);
+            if wired.contains(&instance) {
+                return Err(BoardError::DuplicateIrqWire(wire.device));
+            }
+            wired.push(instance);
+        }
+        Ok(())
+    }
+
+    /// True when [addr, addr+len) is fully covered by the union of RAM regions.
+    pub fn ram_contains(&self, addr: u64, len: u64) -> bool {
+        regions_contain(&self.ram, addr, len)
+    }
+
+    /// The single test-exit device range, if configured.
+    pub fn test_exit(&self) -> Option<(u64, u64)> {
+        self.devices.iter().find_map(|d| match *d {
+            DeviceSpec::TestExit { base, size } => Some((base, base.saturating_add(size))),
+            _ => None,
+        })
+    }
+
+    /// First configured device of a given kind's (base, size), if any.
+    pub fn device_range(&self, kind: &str) -> Option<(u64, u64)> {
+        self.devices
+            .iter()
+            .find(|d| d.kind() == kind)
+            .map(|d| d.base_size())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn custom() -> BoardSpec {
+        BoardSpec {
+            name: "custom",
+            harts: 1,
+            ram: vec![MemRegion::new(0x4000_0000, 0x1_0000)],
+            devices: vec![DeviceSpec::TestExit {
+                base: 0x0020_0000,
+                size: 0x1000,
+            }],
+            device_paths: Vec::new(),
+            console_path: None,
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: Vec::new(),
+            default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        }
+    }
+
+    #[test]
+    fn presets_validate_and_have_expected_maps() {
+        for board in [
+            BoardSpec::qemu_virt(),
+            BoardSpec::qemu_virt_1g(),
+            BoardSpec::qemu_virt_full(),
+            BoardSpec::bare(),
+        ] {
+            board.validate().unwrap();
+            assert!(board.ram_contains(QEMU_VIRT_RAM_BASE, 4));
+        }
+        let q = BoardSpec::qemu_virt();
+        assert_eq!(
+            q.test_exit(),
+            Some((
+                QEMU_VIRT_TEST_EXIT_BASE,
+                QEMU_VIRT_TEST_EXIT_BASE + PAGE_SIZE
+            ))
+        );
+        assert!(!q.ram_contains(QEMU_VIRT_RAM_BASE + QEMU_VIRT_RAM_SIZE, 1));
+        assert!(q.ram_contains(QEMU_VIRT_RAM_BASE + QEMU_VIRT_RAM_SIZE - 1, 1));
+        let g = BoardSpec::qemu_virt_1g();
+        assert!(g.ram_contains(QEMU_VIRT_RAM_BASE + QEMU_VIRT_RAM_SIZE, 4));
+        assert_eq!(BoardSpec::bare().test_exit(), None);
+        assert_eq!(BoardSpec::by_name("qemu-virt-1g").unwrap(), g);
+        assert!(BoardSpec::by_name("nope").is_none());
+        assert_eq!(BoardSpec::names().len(), 4);
+        let full = BoardSpec::qemu_virt_full();
+        assert_eq!(full.devices.len(), 14);
+        assert_eq!(full.device_paths.len(), 14);
+        assert_eq!(full.irq_wires.len(), 10);
+        assert_eq!(full.device_range("fw-cfg"), Some((0x1010_0000, 0x18)));
+        assert_eq!(
+            full.device_range("virtio-mmio"),
+            Some((0x1000_1000, 0x1000))
+        );
+        assert_eq!(BoardSpec::by_name("qemu-virt-full").unwrap(), full);
+    }
+
+    #[test]
+    fn adjacent_ram_regions_are_contiguous_for_accesses() {
+        let b = BoardSpec {
+            name: "adjacent-ram",
+            harts: 1,
+            ram: vec![
+                MemRegion::new(0x8000_0000, 0x1000),
+                MemRegion::new(0x8000_1000, 0x1000),
+            ],
+            devices: Vec::new(),
+            device_paths: Vec::new(),
+            console_path: None,
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: Vec::new(),
+            default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        };
+        b.validate().unwrap();
+        assert!(b.ram_contains(0x8000_0ffc, 8));
+        assert!(!b.ram_contains(0x8000_2000, 1));
+        // A gap cannot be bridged.
+        let gapped = BoardSpec {
+            name: "gapped",
+            harts: 1,
+            ram: vec![
+                MemRegion::new(0x8000_0000, 0x1000),
+                MemRegion::new(0x8000_2000, 0x1000),
+            ],
+            devices: Vec::new(),
+            device_paths: Vec::new(),
+            console_path: None,
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: Vec::new(),
+            default_profile: b.default_profile,
+        };
+        gapped.validate().unwrap();
+        assert!(!gapped.ram_contains(0x8000_0ffc, 8));
+    }
+
+    #[test]
+    fn custom_board_is_data() {
+        let b = custom();
+        b.validate().unwrap();
+        assert_eq!(b.test_exit(), Some((0x0020_0000, 0x0020_1000)));
+        assert!(b.ram_contains(0x4000_0000, 0x1_0000));
+        assert!(!b.ram_contains(0x8000_0000, 4));
+    }
+
+    #[test]
+    fn harts_default_to_one_and_validate_range() {
+        for board in [
+            BoardSpec::qemu_virt(),
+            BoardSpec::qemu_virt_1g(),
+            BoardSpec::bare(),
+        ] {
+            assert_eq!(board.harts, 1);
+        }
+        let two = BoardSpec::qemu_virt().with_harts(2);
+        assert_eq!(two.harts, 2);
+        two.validate().unwrap();
+        let max = BoardSpec::qemu_virt().with_harts(MAX_HARTS);
+        max.validate().unwrap();
+        for bad in [0, MAX_HARTS + 1, u32::MAX] {
+            let board = BoardSpec::qemu_virt().with_harts(bad);
+            assert_eq!(board.validate(), Err(BoardError::InvalidHarts(bad)));
+        }
+        assert_eq!(
+            BoardError::InvalidHarts(0).to_string(),
+            "board harts 0 outside 1..=8"
+        );
+    }
+
+    #[test]
+    fn validation_fails_closed() {
+        let mut b = BoardSpec::qemu_virt();
+        b.ram.clear();
+        assert_eq!(b.validate(), Err(BoardError::EmptyRam));
+        let mut b = BoardSpec::qemu_virt();
+        b.ram[0].size = 0;
+        assert_eq!(b.validate(), Err(BoardError::ZeroSizeRam { index: 0 }));
+        let mut b = BoardSpec::qemu_virt();
+        b.ram.push(MemRegion::new(QEMU_VIRT_RAM_BASE, 0x1000));
+        assert!(matches!(b.validate(), Err(BoardError::RamOverlap { .. })));
+        let mut b = BoardSpec::qemu_virt();
+        b.ram[0].base = u64::MAX - 0x100;
+        b.ram[0].size = 0x1000;
+        assert_eq!(b.validate(), Err(BoardError::RamOverflow { index: 0 }));
+        let mut b = BoardSpec::qemu_virt();
+        b.devices[0] = DeviceSpec::TestExit {
+            base: 0x8000_0000,
+            size: 0x1000,
+        };
+        assert!(matches!(
+            b.validate(),
+            Err(BoardError::DeviceOverlapRam { .. })
+        ));
+        let mut b = BoardSpec::qemu_virt();
+        b.devices.push(DeviceSpec::TestExit {
+            base: 0x0020_0000,
+            size: 0x1000,
+        });
+        b.device_paths.push("/soc/test@200000".to_string());
+        assert_eq!(b.validate(), Err(BoardError::MultipleTestExit));
+        let mut b = BoardSpec::qemu_virt();
+        b.devices[0] = DeviceSpec::TestExit {
+            base: 0x0010_0002,
+            size: 0x1000,
+        };
+        assert_eq!(b.validate(), Err(BoardError::DeviceNotAligned { index: 0 }));
+        // Base+size overflow is reported as overflow, not misalignment.
+        let mut b = BoardSpec::qemu_virt();
+        b.devices[0] = DeviceSpec::TestExit {
+            base: u64::MAX - 3,
+            size: 8,
+        };
+        assert_eq!(b.validate(), Err(BoardError::DeviceOverflow { index: 0 }));
+        let mut b = BoardSpec::qemu_virt();
+        b.devices[0] = DeviceSpec::TestExit {
+            base: 0x0010_0000,
+            size: 0,
+        };
+        assert_eq!(b.validate(), Err(BoardError::DeviceZeroSize { index: 0 }));
+        let mut b = BoardSpec::qemu_virt();
+        b.console_path = Some("/soc/rtc@101000".to_string());
+        assert_eq!(
+            b.validate(),
+            Err(BoardError::InvalidConsole("/soc/rtc@101000".to_string()))
+        );
+    }
+}

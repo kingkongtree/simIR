@@ -10,3 +10,6 @@ platform-ir = { path = "../platform-ir" }
 
 [dev-dependencies]
 dialect = { path = "../dialect" }
+
+[lib]
+path = "lib.rs"

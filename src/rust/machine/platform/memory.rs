@@ -1,0 +1,2524 @@
+//! Sparse physical RAM plus fabric devices for the machine.
+//!
+//! RAM regions and device specs come from a validated BoardSpec; the hart/ISA layers never
+//! hardcode QEMU-virt addresses. C5-BOOT/SMP routes MMIO to fabric models (ACLINT, PLIC,
+//! UART8250, Goldfish RTC, sifive_test/syscon), samples per-hart IRQ lines into
+//! hart::IrqLines, advances the deterministic platform clock once per machine step, tracks
+//! per-hart LR reservations for cross-hart invalidation, and keeps whole-range checks precise.
+//!
+//! Time policy: the machine advances the 10 MHz ACLINT/RTC clock by clock_ticks ticks
+//! (default 1 = 100 ns) per step attempt. No host clock or environment is consulted. Boot
+//! callers may choose a larger fixed ticks-per-step budget; the value is data on Memory.
+
+use devices::{
+    BuildCtx, DeviceKind, DeviceSpec, NativeDevice, build_native_with_backend,
+    build_native_with_host,
+};
+use devir::{LoweredDevice, lower_device};
+use fabric::{
+    BackendPlan, Device, DmaRequest, FabricError, MAX_HARTS, RamError, RamRegion, RamStore,
+    RouteSelector, RouteTable, RouteTarget, SharedBacking, VirtioBackend,
+};
+use hart::{Bus, BusError, IrqLines, State};
+use ir::event::MemoryAttrs;
+use platform_ir::DeviceIr;
+
+use crate::board::{BoardError, BoardSpec, MemRegion, PAGE_SIZE};
+use crate::checkpoint::{CheckpointError, Reader};
+use crate::host::HostPlan;
+
+/// Explicit cold-construction choice for the exploratory test-exit frontend.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum TestExitFrontend {
+    #[default]
+    Native,
+    Ir(DeviceIr),
+}
+
+/// Frontend choices are construction data; no schema or selector survives into execution.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FrontendPlan {
+    pub test_exit: TestExitFrontend,
+}
+
+// NativeDevice intentionally keeps the bounded PLIC inline. The IR alternative is equally
+// statically dispatched and is selected only during cold construction.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DeviceModel {
+    Native(NativeDevice),
+    Ir(LoweredDevice),
+}
+
+impl DeviceModel {
+    fn hart_irqs(&self, hart: usize) -> (bool, bool, bool, bool) {
+        match self {
+            Self::Native(device) => device.hart_irqs(hart),
+            Self::Ir(_) => (false, false, false, false),
+        }
+    }
+
+    fn test_exit(&self) -> Option<u32> {
+        match self {
+            Self::Native(device) => device.test_exit(),
+            Self::Ir(device) => device
+                .effect()
+                .map(|fabric::DeviceEffect::TestExit(value)| value),
+        }
+    }
+
+    fn clear_test_exit(&mut self) {
+        match self {
+            Self::Native(device) => device.clear_test_exit(),
+            Self::Ir(device) => device.clear_effect(),
+        }
+    }
+
+    fn uart_output(&self) -> Option<&[u8]> {
+        match self {
+            Self::Native(device) => device.uart_output(),
+            Self::Ir(_) => None,
+        }
+    }
+
+    fn take_uart_output(&mut self) -> Option<Vec<u8>> {
+        match self {
+            Self::Native(device) => device.take_uart_output(),
+            Self::Ir(_) => None,
+        }
+    }
+
+    fn push_uart_input(&mut self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Native(device) => device.push_uart_input(bytes),
+            Self::Ir(_) => false,
+        }
+    }
+
+    /// Side-effect-free debugger peek. Native inspection-safe devices forward to their own
+    /// `peek`; IR-lowered frontends have no non-mutating view and fail closed.
+    fn peek(&self, offset: u64, width: u32) -> Result<u64, FabricError> {
+        match self {
+            Self::Native(device) => device.peek(offset, width),
+            Self::Ir(device) => Err(FabricError::BadAccess {
+                addr: device.base().saturating_add(offset),
+                width,
+                write: false,
+            }),
+        }
+    }
+}
+
+impl Device for DeviceModel {
+    fn base(&self) -> u64 {
+        match self {
+            Self::Native(device) => device.base(),
+            Self::Ir(device) => device.base(),
+        }
+    }
+
+    fn size(&self) -> u64 {
+        match self {
+            Self::Native(device) => device.size(),
+            Self::Ir(device) => device.size(),
+        }
+    }
+
+    fn read(&mut self, offset: u64, width: u32) -> Result<u64, FabricError> {
+        match self {
+            Self::Native(device) => device.read(offset, width),
+            Self::Ir(device) => device.read(offset, width),
+        }
+    }
+
+    fn write(&mut self, offset: u64, width: u32, value: u64) -> Result<(), FabricError> {
+        match self {
+            Self::Native(device) => device.write(offset, width, value),
+            Self::Ir(device) => device.write(offset, width, value),
+        }
+    }
+
+    fn irq_level(&self) -> Option<bool> {
+        match self {
+            Self::Native(device) => device.irq_level(),
+            Self::Ir(device) => device.irq_level(),
+        }
+    }
+
+    fn set_input_level(&mut self, source: u32, level: bool) -> bool {
+        match self {
+            Self::Native(device) => device.set_input_level(source, level),
+            Self::Ir(device) => device.set_input_level(source, level),
+        }
+    }
+
+    fn tick(&mut self, ticks: u64) {
+        match self {
+            Self::Native(device) => device.tick(ticks),
+            Self::Ir(device) => device.tick(ticks),
+        }
+    }
+
+    fn take_effect(&mut self) -> Option<fabric::DeviceEffect> {
+        match self {
+            Self::Native(device) => device.take_effect(),
+            Self::Ir(device) => device.take_effect(),
+        }
+    }
+
+    fn take_dma(&mut self) -> Option<DmaRequest> {
+        match self {
+            Self::Native(device) => device.take_dma(),
+            Self::Ir(_) => None,
+        }
+    }
+
+    fn complete_dma(&mut self, request: DmaRequest, data: Vec<u8>) -> Result<(), FabricError> {
+        match self {
+            Self::Native(device) => device.complete_dma(request, data),
+            Self::Ir(device) => device.complete_dma(request, data),
+        }
+    }
+}
+
+/// Precomputed window and static model; no compatible strings are consulted per access.
+struct DeviceSlot {
+    base: u64,
+    end: u64,
+    path: String,
+    spec: DeviceSpec,
+    device: DeviceModel,
+}
+
+/// One host data-plane backend paired with its virtio frontend slot (ADR 0008). Empty on
+/// canonical boards, so the pump/poll passes cost nothing there.
+struct HostSlot {
+    device: usize,
+    backend: Box<dyn VirtioBackend>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct IrqRoute {
+    device: usize,
+    source: u32,
+    level: bool,
+}
+
+/// Execution-kernel counters used by bounded-work tests. These are observations, not timing
+/// thresholds or performance gates.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct KernelStats {
+    pub clock_ticks: u64,
+    pub device_ticks: u64,
+    pub plic_input_writes: u64,
+}
+
+/// Sparse page-backed RAM plus the board's statically lowered devices.
+pub struct Memory {
+    ram: Vec<MemRegion>,
+    store: RamStore,
+    slots: Vec<DeviceSlot>,
+    routes: RouteTable,
+    /// Slot indices of DMA-capable frontends (fw_cfg, virtio-mmio); empty on basic boards,
+    /// so the pump costs nothing there.
+    dma_devices: Vec<usize>,
+    /// Host-backed virtio frontends; empty unless a HostPlan was explicitly injected.
+    hosts: Vec<HostSlot>,
+    irq_routes: Vec<IrqRoute>,
+    aclint: Option<usize>,
+    plic: Option<usize>,
+    uart: Option<usize>,
+    clock_ticks: u64,
+    harts: usize,
+    stats: KernelStats,
+    /// Per-hart LR reservation `(physical address, width)`; writes to an overlapping range
+    /// clear any matching slot.
+    reservations: [Option<(u64, u32)>; MAX_HARTS],
+}
+
+/// Decoded checkpoint memory state that passed every cross-check; nothing in the live
+/// `Memory` changes until [`Memory::apply_checkpoint_restore`].
+pub(crate) struct PreparedMemory {
+    store: RamStore,
+    devices: Vec<NativeDevice>,
+    clock_ticks: u64,
+    stats: KernelStats,
+    reservations: [Option<(u64, u32)>; MAX_HARTS],
+}
+
+impl std::fmt::Debug for Memory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Memory")
+            .field("ram", &self.ram)
+            .field(
+                "devices",
+                &self.slots.iter().map(|slot| slot.spec).collect::<Vec<_>>(),
+            )
+            .field("allocated_pages", &self.store.allocated_pages())
+            .field("host_backends", &self.hosts.len())
+            .field("test_exit", &self.test_exit())
+            .field("clock_ticks", &self.clock_ticks)
+            .field("harts", &self.harts)
+            .finish()
+    }
+}
+
+fn selector_device_index(board: &BoardSpec, selector: &RouteSelector) -> Option<usize> {
+    match selector {
+        RouteSelector::NodePath(path) => board
+            .device_paths
+            .iter()
+            .position(|candidate| candidate == path)
+            .filter(|&index| index < board.devices.len()),
+        RouteSelector::Alias(alias)
+            if alias == "uart8250" || alias == "serial0" && board.console_path.is_some() =>
+        {
+            board
+                .devices
+                .iter()
+                .position(|device| device.device_kind() == DeviceKind::Uart8250)
+        }
+        _ => None,
+    }
+}
+
+fn validate_backend_bindings(
+    board: &BoardSpec,
+    plan: &BackendPlan,
+    hosts: &HostPlan,
+) -> Result<(), BoardError> {
+    for route in &plan.routes {
+        match &route.target {
+            RouteTarget::Local => {}
+            RouteTarget::External { endpoint } if endpoint == "stub" => {}
+            _ => return Err(fabric::RouteError::UnsupportedRoute.into()),
+        }
+    }
+    for binding in &plan.bindings {
+        let Some(device) = selector_device_index(board, &binding.selector)
+            .and_then(|index| board.devices.get(index))
+        else {
+            return Err(
+                fabric::RouteError::UnmatchedSelector(format!("{:?}", binding.selector)).into(),
+            );
+        };
+        match device.device_kind() {
+            DeviceKind::Uart8250 => match binding.spec {
+                fabric::BackendSpec::Capture | fabric::BackendSpec::Null => {}
+                fabric::BackendSpec::Blobs(_) => {
+                    return Err(fabric::RouteError::UnsupportedBackend("blobs").into());
+                }
+                fabric::BackendSpec::CanonicalVirtioBlk { .. } => {
+                    return Err(fabric::RouteError::UnsupportedBackend("canonical-blk").into());
+                }
+                fabric::BackendSpec::VhostUser { .. } => {
+                    return Err(fabric::RouteError::UnsupportedBackend("vhost-user").into());
+                }
+            },
+            DeviceKind::VirtioMmio => match binding.spec {
+                fabric::BackendSpec::CanonicalVirtioBlk { .. } => {}
+                fabric::BackendSpec::VhostUser { .. } => {
+                    // A vhost-user binding is only a typed opt-in label; the live backend
+                    // must be injected through the HostPlan with the same selector.
+                    let matched = hosts
+                        .bindings
+                        .iter()
+                        .filter(|host| host.selector == binding.selector)
+                        .count();
+                    if matched == 0 {
+                        return Err(fabric::RouteError::UnsupportedBackend(
+                            "vhost-user without host backend",
+                        )
+                        .into());
+                    }
+                    if matched > 1 {
+                        return Err(fabric::RouteError::UnsupportedBackend(
+                            "duplicate host backend",
+                        )
+                        .into());
+                    }
+                }
+                _ => {
+                    return Err(fabric::RouteError::UnsupportedBackend(
+                        "virtio-mmio requires a canonical-blk image",
+                    )
+                    .into());
+                }
+            },
+            _ => {
+                return Err(fabric::RouteError::UnsupportedBackend(
+                    "selected frontend is not a byte stream",
+                )
+                .into());
+            }
+        }
+    }
+    for host in &hosts.bindings {
+        let matched = plan.bindings.iter().any(|binding| {
+            binding.selector == host.selector
+                && matches!(binding.spec, fabric::BackendSpec::VhostUser { .. })
+        });
+        if !matched {
+            return Err(
+                fabric::RouteError::UnmatchedSelector(format!("{:?}", host.selector)).into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+impl Memory {
+    /// Validate and lower the complete board once. Execution only sees sorted windows,
+    /// native enum handlers and resolved IRQ indices. The default remains sparse RAM and a
+    /// bounded capture console.
+    pub fn new(board: &BoardSpec) -> Result<Self, BoardError> {
+        Self::with_backends(board, &BackendPlan::default())
+    }
+
+    /// Bind optional backends and RAM representation during cold construction. No selector or
+    /// backend lookup is retained on the execution path.
+    pub fn with_backends(board: &BoardSpec, backends: &BackendPlan) -> Result<Self, BoardError> {
+        Self::with_frontends(board, backends, &FrontendPlan::default())
+    }
+
+    /// Lower an explicitly selected frontend plan. The default plan is entirely native.
+    pub fn with_frontends(
+        board: &BoardSpec,
+        backends: &BackendPlan,
+        frontends: &FrontendPlan,
+    ) -> Result<Self, BoardError> {
+        Self::with_host_plan(board, backends, frontends, HostPlan::default(), None)
+    }
+
+    /// Lower a frontend plan with explicit host data-plane backends and an optional shared
+    /// RAM backing (ADR 0008). `hosts` must pair one-to-one with the plan's `VhostUser`
+    /// bindings; `backing` is only accepted when such a binding exists. Selectors resolve
+    /// once here; execution keeps sorted slot indices only.
+    pub fn with_host_plan(
+        board: &BoardSpec,
+        backends: &BackendPlan,
+        frontends: &FrontendPlan,
+        hosts: HostPlan,
+        backing: Option<Box<dyn SharedBacking>>,
+    ) -> Result<Self, BoardError> {
+        board.validate()?;
+        backends.validate()?;
+        validate_backend_bindings(board, backends, &hosts)?;
+        if backing.is_some() && !backends.requires_shared_ram() {
+            return Err(fabric::RouteError::UnsupportedBackend(
+                "shared backing requires a vhost-user binding",
+            )
+            .into());
+        }
+        let routes = RouteTable::new(backends.routes.clone())?;
+        let harts = board.harts as usize;
+        let ctx = BuildCtx {
+            harts,
+            timebase_hz: board.timebase_hz,
+        };
+        // Resolve host backends to board device indices before lowering; validated above.
+        let mut host_backends: Vec<Option<Box<dyn VirtioBackend>>> =
+            board.devices.iter().map(|_| None).collect();
+        for binding in hosts.bindings {
+            let index = selector_device_index(board, &binding.selector).ok_or_else(|| {
+                fabric::RouteError::UnmatchedSelector(format!("{:?}", binding.selector))
+            })?;
+            host_backends[index] = Some(binding.backend);
+        }
+        let mut pending_hosts: Vec<(usize, Box<dyn VirtioBackend>)> = Vec::new();
+        let mut slots: Vec<DeviceSlot> = board
+            .devices
+            .iter()
+            .enumerate()
+            .map(|(index, spec)| {
+                let path = board.device_paths.get(index).map_or("", String::as_str);
+                let aliases: &[&str] = if spec.device_kind() == DeviceKind::Uart8250 {
+                    &["serial0", "uart8250"]
+                } else {
+                    &[]
+                };
+                let device = match (&frontends.test_exit, spec) {
+                    (TestExitFrontend::Ir(ir), DeviceSpec::TestExit { base, size }) => {
+                        DeviceModel::Ir(lower_device(ir, *base, *size)?)
+                    }
+                    _ => match host_backends[index].take() {
+                        Some(backend) => {
+                            // Cold snapshot only: the live backend stays in the host slot.
+                            let info = backend.info();
+                            pending_hosts.push((index, backend));
+                            DeviceModel::Native(build_native_with_host(spec, info)?)
+                        }
+                        None => DeviceModel::Native(build_native_with_backend(
+                            spec, ctx, path, aliases, backends,
+                        )?),
+                    },
+                };
+                let (base, end) = spec.range();
+                Ok(DeviceSlot {
+                    base,
+                    end,
+                    path: path.to_string(),
+                    spec: *spec,
+                    device,
+                })
+            })
+            .collect::<Result<Vec<_>, BoardError>>()?;
+        // Slots still sit at their board indices here; capture bases before sorting.
+        let mut pending_hosts: Vec<(u64, Box<dyn VirtioBackend>)> = pending_hosts
+            .into_iter()
+            .map(|(index, backend)| (slots[index].base, backend))
+            .collect();
+        slots.sort_by_key(|slot| slot.base);
+        let mut host_slots = Vec::new();
+        for (device, slot) in slots.iter().enumerate() {
+            if let Some(pos) = pending_hosts
+                .iter()
+                .position(|(base, _)| *base == slot.base)
+            {
+                let (_, backend) = pending_hosts.remove(pos);
+                host_slots.push(HostSlot { device, backend });
+            }
+        }
+        let index_of = |kind| {
+            slots
+                .iter()
+                .position(|slot| slot.spec.device_kind() == kind)
+        };
+        let aclint = index_of(DeviceKind::Aclint);
+        let plic = index_of(DeviceKind::Plic);
+        let uart = index_of(DeviceKind::Uart8250);
+        let irq_routes = board
+            .irq_wires
+            .iter()
+            .filter_map(|wire| {
+                slots
+                    .iter()
+                    .position(|slot| {
+                        slot.spec.device_kind() == wire.device && slot.base == wire.base
+                    })
+                    .map(|device| IrqRoute {
+                        device,
+                        source: wire.source,
+                        level: false,
+                    })
+            })
+            .collect();
+        let dma_devices = slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| {
+                matches!(
+                    slot.spec.device_kind(),
+                    DeviceKind::FwCfg | DeviceKind::VirtioMmio
+                )
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let store = if backends.requires_shared_ram() {
+            if board.ram.len() != 1 {
+                return Err(BoardError::SharedRamTopology);
+            }
+            let region = board.ram[0];
+            match backing {
+                Some(backing) => RamStore::shared_with_backing(region.base, region.size, backing)?,
+                None => RamStore::shared(region.base, region.size)?,
+            }
+        } else {
+            RamStore::sparse(
+                board
+                    .ram
+                    .iter()
+                    .map(|region| RamRegion::new(region.base, region.size))
+                    .collect(),
+            )
+        };
+        let mut mem = Self {
+            ram: board.ram.clone(),
+            store,
+            slots,
+            routes,
+            dma_devices,
+            hosts: host_slots,
+            irq_routes,
+            aclint,
+            plic,
+            uart,
+            clock_ticks: 1,
+            harts,
+            stats: KernelStats::default(),
+            reservations: [None; MAX_HARTS],
+        };
+        mem.sync_plic();
+        Ok(mem)
+    }
+
+    /// Parse and lower an external DTB with default sparse RAM and captured console output.
+    pub fn from_dtb(bytes: &[u8]) -> Result<Self, crate::fdt::FdtError> {
+        Self::from_dtb_with_backends(bytes, &BackendPlan::default())
+    }
+
+    /// Parse an external DTB and bind explicit backends through the same cold lowering path.
+    pub fn from_dtb_with_backends(
+        bytes: &[u8],
+        backends: &BackendPlan,
+    ) -> Result<Self, crate::fdt::FdtError> {
+        let board = crate::fdt::board_from_dtb(bytes)?;
+        Ok(Self::with_backends(&board, backends)?)
+    }
+
+    /// Last test-exit value written by the guest, if any.
+    pub fn test_exit(&self) -> Option<u32> {
+        self.slots.iter().find_map(|slot| slot.device.test_exit())
+    }
+
+    /// Number of harts configured on the board (1..=8).
+    pub fn harts(&self) -> usize {
+        self.harts
+    }
+
+    pub fn clear_test_exit(&mut self) {
+        for slot in &mut self.slots {
+            slot.device.clear_test_exit();
+        }
+    }
+
+    /// Board RAM regions (useful for tests/diagnostics).
+    pub fn ram_regions(&self) -> &[MemRegion] {
+        &self.ram
+    }
+
+    pub fn ram_is_shared(&self) -> bool {
+        self.store.is_shared()
+    }
+
+    /// Deterministic clock advance per step attempt (10 MHz ticks; default 1 = 100 ns).
+    pub fn clock_ticks(&self) -> u64 {
+        self.clock_ticks
+    }
+
+    /// Set the deterministic clock ticks advanced per step; 0 freezes time (tests).
+    pub fn set_clock_ticks(&mut self, ticks: u64) {
+        self.clock_ticks = ticks;
+    }
+
+    /// Captured UART serial output bytes.
+    pub fn uart_output(&self) -> &[u8] {
+        self.uart
+            .and_then(|index| self.slots[index].device.uart_output())
+            .unwrap_or(&[])
+    }
+
+    /// Take and clear captured UART output (CLI streaming/tests).
+    pub fn take_uart_output(&mut self) -> Vec<u8> {
+        self.uart
+            .and_then(|index| self.slots[index].device.take_uart_output())
+            .unwrap_or_default()
+    }
+
+    /// Push host-provided serial input into the console UART's RX FIFO (CLI --serial-in).
+    /// Boards without a UART silently drop the bytes.
+    pub fn push_uart_input(&mut self, bytes: &[u8]) {
+        if let Some(index) = self.uart {
+            self.slots[index].device.push_uart_input(bytes);
+            self.sync_plic();
+        }
+    }
+
+    pub fn kernel_stats(&self) -> KernelStats {
+        self.stats
+    }
+
+    /// Advance the platform clock (ACLINT mtime + RTC) and refresh PLIC gateways. Called by
+    /// Machine once per step attempt before the hart executes; unit tests may call it
+    /// directly to drive timers.
+    pub fn tick(&mut self) {
+        // Host completions are sampled once per step attempt, even when the platform clock
+        // is frozen; boards without host bindings skip this entirely (no syscalls).
+        if !self.hosts.is_empty() {
+            self.poll_hosts();
+            self.sync_plic();
+        }
+        if self.clock_ticks == 0 {
+            return;
+        }
+        let ticks = self.clock_ticks;
+        self.stats.clock_ticks = self.stats.clock_ticks.saturating_add(1);
+        for slot in &mut self.slots {
+            if matches!(
+                slot.spec.device_kind(),
+                DeviceKind::Aclint | DeviceKind::GoldfishRtc
+            ) {
+                slot.device.tick(ticks);
+                self.stats.device_ticks = self.stats.device_ticks.saturating_add(1);
+            }
+        }
+        self.pump_dma();
+        self.sync_plic();
+    }
+
+    /// Drain pending two-phase DMA requests. Bounded per call; boards without DMA-capable
+    /// frontends return immediately. Completion errors are dropped: the device has already
+    /// failed closed on a short transfer.
+    fn pump_dma(&mut self) {
+        const MAX_DMA_TRANSFERS: usize = 4096;
+        if self.dma_devices.is_empty() {
+            return;
+        }
+        for _ in 0..MAX_DMA_TRANSFERS {
+            let mut progressed = false;
+            for i in 0..self.dma_devices.len() {
+                let index = self.dma_devices[i];
+                if let Some(request) = self.slots[index].device.take_dma() {
+                    let data = self.dma_transfer(&request);
+                    let _ = self.slots[index].device.complete_dma(request, data);
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                return;
+            }
+        }
+    }
+
+    /// Service one DMA request against board RAM. A returned vector shorter than the
+    /// request's buffer signals a failed transfer (range outside RAM); zero-length
+    /// requests are successful no-ops.
+    fn dma_transfer(&mut self, request: &DmaRequest) -> Vec<u8> {
+        let len = request.bytes.len();
+        if len == 0 {
+            return Vec::new();
+        }
+        if !self.ram_contains(request.addr, len as u64) {
+            return Vec::new();
+        }
+        if request.write {
+            if self.store.load(request.addr, &request.bytes).is_err() {
+                return Vec::new();
+            }
+            self.invalidate_reservations(request.addr, len.min(u32::MAX as usize) as u32);
+            request.bytes.clone()
+        } else {
+            let mut data = vec![0u8; len];
+            if self.store.read(request.addr, &mut data).is_err() {
+                return Vec::new();
+            }
+            data
+        }
+    }
+
+    /// Forward batched control-plane edges from host-backed virtio frontends to their
+    /// backends. Called on device accesses only; empty host plans return immediately.
+    /// A backend error stops that frontend fail-closed until the guest resets it.
+    fn pump_hosts(&mut self) {
+        if self.hosts.is_empty() {
+            return;
+        }
+        for i in 0..self.hosts.len() {
+            let device = self.hosts[i].device;
+            let Some(mmio) = self.host_mmio(device) else {
+                continue;
+            };
+            let events = mmio.take_host_events();
+            if events == devices::HostEvents::default() {
+                continue;
+            }
+            if apply_host_events(self.hosts[i].backend.as_mut(), events).is_err()
+                && let Some(mmio) = self.host_mmio(device)
+            {
+                mmio.fail_host();
+            }
+        }
+    }
+
+    /// Sample host completions once per tick: a reported completion raises the frontend's
+    /// vring interrupt; an error fails the frontend closed. The backend itself decides
+    /// whether a syscall is needed (idle backends with no in-flight request do none).
+    fn poll_hosts(&mut self) {
+        for i in 0..self.hosts.len() {
+            let device = self.hosts[i].device;
+            let polled = self.hosts[i].backend.poll();
+            match polled {
+                Ok(true) => {
+                    if let Some(mmio) = self.host_mmio(device) {
+                        mmio.host_interrupt();
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    if let Some(mmio) = self.host_mmio(device) {
+                        mmio.fail_host();
+                    }
+                }
+            }
+        }
+    }
+
+    fn host_mmio(&mut self, device: usize) -> Option<&mut devices::VirtioMmio> {
+        match &mut self.slots[device].device {
+            DeviceModel::Native(NativeDevice::VirtioMmio(mmio)) => Some(mmio),
+            _ => None,
+        }
+    }
+
+    fn sync_plic(&mut self) {
+        let Some(plic) = self.plic else {
+            return;
+        };
+        for route in &mut self.irq_routes {
+            let level = self.slots[route.device].device.irq_level().unwrap_or(false);
+            if level == route.level {
+                continue;
+            }
+            self.slots[plic].device.set_input_level(route.source, level);
+            route.level = level;
+            self.stats.plic_input_writes = self.stats.plic_input_writes.saturating_add(1);
+        }
+    }
+
+    fn invalidate_reservations(&mut self, addr: u64, width: u32) {
+        let end = addr.saturating_add(u64::from(width));
+        for slot in &mut self.reservations {
+            if let Some((pa, pw)) = *slot {
+                let pa_end = pa.saturating_add(u64::from(pw));
+                if addr < pa_end && pa < end {
+                    *slot = None;
+                }
+            }
+        }
+    }
+
+    fn device_slot_at(&self, addr: u64) -> Option<usize> {
+        let candidate = self.slots.partition_point(|slot| slot.base <= addr);
+        candidate
+            .checked_sub(1)
+            .filter(|&index| addr < self.slots[index].end)
+    }
+
+    fn devices_overlap(&self, addr: u64, end: u64) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| addr < slot.end && slot.base < end)
+    }
+
+    fn ram_contains(&self, addr: u64, len: u64) -> bool {
+        self.store.contains(addr, len)
+    }
+
+    fn page_mut(&mut self, addr: u64) -> Result<&mut [u8; PAGE_SIZE as usize], BusError> {
+        // A page can straddle a RAM-region edge; allow it when the byte itself is in RAM
+        // (the page is only a backing store, per-byte checks enforce the board range).
+        self.store
+            .page_mut(addr)
+            .map_err(|error| ram_error(error, addr))
+    }
+
+    fn read_u8(&self, addr: u64) -> Result<u8, BusError> {
+        if !self.ram_contains(addr, 1) {
+            return Err(BusError::Unmapped(addr));
+        }
+        // Unallocated sparse RAM reads as zero, matching QEMU's zero-initialised RAM.
+        Ok(self
+            .store
+            .page(addr)
+            .map_or(0, |page| page[(addr & (PAGE_SIZE - 1)) as usize]))
+    }
+
+    fn write_u8(&mut self, addr: u64, value: u8) -> Result<(), BusError> {
+        let p = self.page_mut(addr)?;
+        p[(addr & (PAGE_SIZE - 1)) as usize] = value;
+        Ok(())
+    }
+
+    /// One backing-store lookup for an in-page RAM read; unallocated pages read as zero.
+    fn read_ram_in_page(&self, addr: u64, width: u32) -> u64 {
+        let mut bytes = [0; 8];
+        self.store.read_in_page(addr, &mut bytes[..width as usize]);
+        bytes
+            .iter()
+            .take(width as usize)
+            .enumerate()
+            .fold(0, |value, (index, byte)| {
+                value | (u64::from(*byte) << (8 * index))
+            })
+    }
+
+    /// True when [addr, addr+width) stays inside one 4 KiB page.
+    fn in_one_page(addr: u64, width: u32) -> bool {
+        let off = addr & (PAGE_SIZE - 1);
+        off + u64::from(width) <= PAGE_SIZE
+    }
+
+    fn check_write_range(&self, addr: u64, width: u32) -> Result<(), BusError> {
+        let end = addr
+            .checked_add(u64::from(width))
+            .ok_or(BusError::BadAccess {
+                addr,
+                width,
+                write: true,
+            })?;
+        if self.devices_overlap(addr, end) {
+            return Err(BusError::BadAccess {
+                addr,
+                width,
+                write: true,
+            });
+        }
+        if !self.ram_contains(addr, u64::from(width)) {
+            return Err(BusError::Unmapped(addr));
+        }
+        Ok(())
+    }
+
+    /// Copy raw bytes at a physical address (loader and tests); rejects device overlap and
+    /// writes outside board RAM before modifying any byte.
+    pub fn load_bytes(&mut self, addr: u64, data: &[u8]) -> Result<(), BusError> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let len = data.len() as u64;
+        let end = addr.checked_add(len).ok_or(BusError::BadAccess {
+            addr,
+            width: data.len().min(u32::MAX as usize) as u32,
+            write: true,
+        })?;
+        if self.devices_overlap(addr, end) {
+            return Err(BusError::BadAccess {
+                addr,
+                width: data.len().min(u32::MAX as usize) as u32,
+                write: true,
+            });
+        }
+        if !self.ram_contains(addr, len) {
+            return Err(BusError::Unmapped(addr));
+        }
+        self.store
+            .load(addr, data)
+            .map_err(|error| ram_error(error, addr))
+    }
+
+    /// Zero the range [addr, addr+len) by allocating pages; device/RAM bounds are rejected
+    /// before any page is allocated.
+    pub fn zero_range(&mut self, addr: u64, len: u64) -> Result<(), BusError> {
+        if len == 0 {
+            return Ok(());
+        }
+        let end = addr.checked_add(len).ok_or(BusError::Unmapped(addr))?;
+        if self.devices_overlap(addr, end) {
+            return Err(BusError::BadAccess {
+                addr,
+                width: len.min(u32::MAX as u64) as u32,
+                write: true,
+            });
+        }
+        if !self.ram_contains(addr, len) {
+            return Err(BusError::Unmapped(addr));
+        }
+        self.store
+            .zero(addr, end - addr)
+            .map_err(|error| ram_error(error, addr))
+    }
+
+    /// Read raw bytes from board RAM for the debugger; device windows and unmapped holes
+    /// fail closed. Empty reads are no-ops.
+    pub fn ram_read(&self, addr: u64, output: &mut [u8]) -> Result<(), BusError> {
+        if output.is_empty() {
+            return Ok(());
+        }
+        self.store
+            .read(addr, output)
+            .map_err(|error| ram_error(error, addr))
+    }
+
+    /// Side-effect-free debugger read spanning board RAM and the inspection-safe native MMIO
+    /// windows (ACLINT, PLIC, UART, goldfish RTC via `peek`). Test-exit, fw_cfg, virtio-mmio
+    /// and IR-lowered devices fail closed with `BadAccess`; unmapped holes fail with
+    /// `Unmapped`. Never mutates RAM, devices, reservations or interrupt state. Empty reads
+    /// are no-ops.
+    pub fn debug_read(&self, addr: u64, output: &mut [u8]) -> Result<(), BusError> {
+        if output.is_empty() {
+            return Ok(());
+        }
+        let mut done = 0usize;
+        while done < output.len() {
+            let cur = addr
+                .checked_add(done as u64)
+                .ok_or(BusError::Unmapped(addr))?;
+            let remaining = output.len() - done;
+            if let Some(index) = self.device_slot_at(cur) {
+                let slot = &self.slots[index];
+                let offset = cur - slot.base;
+                let slot_end = slot.end - slot.base;
+                let slot_remaining = usize::try_from(slot.end - cur).unwrap_or(usize::MAX);
+                let avail = remaining.min(slot_remaining);
+                if let Some((value, width)) = Self::peek_device_chunk(slot, cur, offset, avail) {
+                    for (i, byte) in output[done..done + width].iter_mut().enumerate() {
+                        *byte = (value >> (8 * i)) as u8;
+                    }
+                    done += width;
+                    continue;
+                }
+                // Byte-granular fallback into the containing aligned register window (e.g. a
+                // 1-byte GDB read of a 4-byte-only PLIC/RTC register).
+                let mut served = false;
+                let mut last_error = None;
+                for width in [2u32, 4, 8] {
+                    let w = u64::from(width);
+                    let aligned_off = offset & !(w - 1);
+                    let back = offset - aligned_off;
+                    if aligned_off + w > slot_end {
+                        continue;
+                    }
+                    match slot.device.peek(aligned_off, width) {
+                        Ok(value) => {
+                            output[done] = ((value >> (8 * back)) & 0xff) as u8;
+                            done += 1;
+                            served = true;
+                            break;
+                        }
+                        Err(error) => last_error = Some(error),
+                    }
+                }
+                if !served {
+                    return Err(match last_error {
+                        Some(error) => fabric_error(error),
+                        None => BusError::BadAccess {
+                            addr: cur,
+                            width: 1,
+                            write: false,
+                        },
+                    });
+                }
+                continue;
+            }
+            let end = cur
+                .checked_add(remaining as u64)
+                .ok_or(BusError::Unmapped(cur))?;
+            if self.ram_contains(cur, remaining as u64) && !self.devices_overlap(cur, end) {
+                self.store
+                    .read(cur, &mut output[done..])
+                    .map_err(|error| ram_error(error, cur))?;
+                return Ok(());
+            }
+            // Mixed RAM/hole/device span: fall back to byte reads.
+            output[done] = self.read_u8(cur)?;
+            done += 1;
+        }
+        Ok(())
+    }
+
+    /// Pick the widest aligned device access that fits `avail` bytes; on `BadAccess` fall
+    /// down to narrower widths. Returns `None` when no width is accepted.
+    fn peek_device_chunk(
+        slot: &DeviceSlot,
+        cur: u64,
+        offset: u64,
+        avail: usize,
+    ) -> Option<(u64, usize)> {
+        let mut width = 8u32;
+        loop {
+            let w = u64::from(width);
+            if width as usize <= avail && cur.is_multiple_of(w) && offset.is_multiple_of(w) {
+                match slot.device.peek(offset, width) {
+                    Ok(value) => return Some((value, width as usize)),
+                    Err(FabricError::BadAccess { .. }) => {}
+                    Err(_) => return None,
+                }
+            }
+            if width == 1 {
+                return None;
+            }
+            width /= 2;
+        }
+    }
+
+    /// Write raw bytes to board RAM for the debugger. Board validation keeps RAM disjoint
+    /// from device windows, so this never targets a device; overlapping LR reservations are
+    /// invalidated exactly like a store.
+    pub fn ram_write(&mut self, addr: u64, input: &[u8]) -> Result<(), BusError> {
+        if input.is_empty() {
+            return Ok(());
+        }
+        self.store
+            .load(addr, input)
+            .map_err(|error| ram_error(error, addr))?;
+        self.invalidate_reservations(addr, input.len().min(u32::MAX as usize) as u32);
+        Ok(())
+    }
+
+    /// Fail closed when any part of this memory cannot be represented by the sparse
+    /// checkpoint contract (host-backed devices, shared RAM, IR-lowered frontends).
+    pub(crate) fn check_checkpointable(&self) -> Result<(), CheckpointError> {
+        if !self.hosts.is_empty() {
+            return Err(CheckpointError::Unsupported(
+                "host-backed devices are not checkpointable",
+            ));
+        }
+        if self.store.is_shared() {
+            return Err(CheckpointError::Unsupported(
+                "shared RAM is not checkpointable",
+            ));
+        }
+        if self
+            .slots
+            .iter()
+            .any(|slot| matches!(slot.device, DeviceModel::Ir(_)))
+        {
+            return Err(CheckpointError::Unsupported(
+                "IR frontend devices are not checkpointable",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Devices section: count plus length-prefixed canonical device state in board order.
+    pub(crate) fn encode_devices_section(&self) -> Result<Vec<u8>, CheckpointError> {
+        self.check_checkpointable()?;
+        let count = u32::try_from(self.slots.len())
+            .map_err(|_| CheckpointError::Unsupported("device count exceeds u32"))?;
+        let mut out = Vec::new();
+        out.extend_from_slice(&count.to_le_bytes());
+        for (index, slot) in self.slots.iter().enumerate() {
+            let DeviceModel::Native(device) = &slot.device else {
+                return Err(CheckpointError::Unsupported(
+                    "IR frontend devices are not checkpointable",
+                ));
+            };
+            let mut payload = Vec::new();
+            device
+                .encode_state(&mut payload)
+                .map_err(|error| CheckpointError::DeviceState { index, error })?;
+            let len = u32::try_from(payload.len())
+                .map_err(|_| CheckpointError::Unsupported("device state exceeds u32"))?;
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&payload);
+        }
+        Ok(out)
+    }
+
+    /// Memory section: clock policy, kernel counters and the per-hart bus reservation table.
+    pub(crate) fn encode_memory_section(&self) -> Result<Vec<u8>, CheckpointError> {
+        self.check_checkpointable()?;
+        let harts = u32::try_from(self.harts)
+            .map_err(|_| CheckpointError::Unsupported("hart count exceeds u32"))?;
+        let mut out = Vec::new();
+        out.extend_from_slice(&self.clock_ticks.to_le_bytes());
+        out.extend_from_slice(&harts.to_le_bytes());
+        out.extend_from_slice(&self.stats.clock_ticks.to_le_bytes());
+        out.extend_from_slice(&self.stats.device_ticks.to_le_bytes());
+        out.extend_from_slice(&self.stats.plic_input_writes.to_le_bytes());
+        for reservation in self.reservations.iter().take(self.harts) {
+            match reservation {
+                None => out.push(0),
+                Some((pa, width)) => {
+                    out.push(1);
+                    out.extend_from_slice(&pa.to_le_bytes());
+                    out.extend_from_slice(&width.to_le_bytes());
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// RAM section: count plus `(page base u64, 4096 bytes)` for allocated sparse pages.
+    pub(crate) fn encode_ram_section(&self) -> Result<Vec<u8>, CheckpointError> {
+        self.check_checkpointable()?;
+        let Some(pages) = self.store.sparse_pages() else {
+            return Err(CheckpointError::Unsupported(
+                "shared RAM is not checkpointable",
+            ));
+        };
+        let count = u32::try_from(pages.len())
+            .map_err(|_| CheckpointError::Unsupported("RAM page count exceeds u32"))?;
+        let mut out = Vec::with_capacity(4 + pages.len() * (8 + fabric::RAM_PAGE_USIZE));
+        out.extend_from_slice(&count.to_le_bytes());
+        for (base, page) in pages {
+            out.extend_from_slice(&base.to_le_bytes());
+            out.extend_from_slice(page);
+        }
+        Ok(out)
+    }
+
+    /// Decode and cross-check a checkpoint's devices, memory and RAM sections against this
+    /// board and the decoded hart states. Returns `Ok` only when every check passes; the
+    /// live memory is untouched until [`Memory::apply_checkpoint_restore`].
+    pub(crate) fn prepare_checkpoint_restore(
+        &self,
+        devices: &[u8],
+        memory: &[u8],
+        ram: &[u8],
+        hart_states: &[State],
+    ) -> Result<PreparedMemory, CheckpointError> {
+        self.check_checkpointable()?;
+        if hart_states.len() != self.harts {
+            return Err(CheckpointError::HartCountMismatch {
+                expected: self.harts as u32,
+                found: hart_states.len() as u32,
+            });
+        }
+
+        let mut reader = Reader::new(memory);
+        let clock_ticks = reader.u64("truncated memory section")?;
+        let harts = reader.u32("truncated memory section")?;
+        if harts != self.harts as u32 {
+            return Err(CheckpointError::HartCountMismatch {
+                expected: self.harts as u32,
+                found: harts,
+            });
+        }
+        let stats = KernelStats {
+            clock_ticks: reader.u64("truncated memory section")?,
+            device_ticks: reader.u64("truncated memory section")?,
+            plic_input_writes: reader.u64("truncated memory section")?,
+        };
+        let mut reservations = [None; MAX_HARTS];
+        for slot in reservations.iter_mut().take(self.harts) {
+            match reader.u8("truncated memory section")? {
+                0 => {}
+                1 => {
+                    let pa = reader.u64("truncated memory section")?;
+                    let width = reader.u32("truncated memory section")?;
+                    if !matches!(width, 4 | 8) {
+                        return Err(CheckpointError::Corrupt(
+                            "memory reservation width must be 4 or 8",
+                        ));
+                    }
+                    *slot = Some((pa, width));
+                }
+                _ => {
+                    return Err(CheckpointError::Corrupt("invalid memory reservation tag"));
+                }
+            }
+        }
+        reader.finish("memory section has trailing bytes")?;
+
+        const PAGE_ENTRY: usize = 8 + fabric::RAM_PAGE_USIZE;
+        let mut ram_reader = Reader::new(ram);
+        let page_count = ram_reader.u32("truncated ram section")? as usize;
+        let expected = page_count
+            .checked_mul(PAGE_ENTRY)
+            .ok_or(CheckpointError::Corrupt("ram section length overflow"))?;
+        if ram_reader.remaining() != expected {
+            return Err(CheckpointError::Corrupt(
+                "ram section length does not match page count",
+            ));
+        }
+        let mut pages: Vec<(u64, Box<[u8; fabric::RAM_PAGE_USIZE]>)> =
+            Vec::with_capacity(page_count);
+        for _ in 0..page_count {
+            let base = ram_reader.u64("truncated ram section")?;
+            let data = ram_reader.take(fabric::RAM_PAGE_USIZE, "truncated ram page")?;
+            let mut page = Box::new([0u8; fabric::RAM_PAGE_USIZE]);
+            page.copy_from_slice(data);
+            pages.push((base, page));
+        }
+        ram_reader.finish("ram section has trailing bytes")?;
+        let mut store = RamStore::sparse(
+            self.ram
+                .iter()
+                .map(|region| RamRegion::new(region.base, region.size))
+                .collect(),
+        );
+        store
+            .replace_sparse_pages(pages)
+            .map_err(CheckpointError::Ram)?;
+
+        let mut device_reader = Reader::new(devices);
+        let device_count = device_reader.u32("truncated devices section")? as usize;
+        if device_count != self.slots.len() {
+            return Err(CheckpointError::Corrupt(
+                "device count does not match the board",
+            ));
+        }
+        let mut restored_devices = Vec::with_capacity(device_count);
+        for (index, slot) in self.slots.iter().enumerate() {
+            let len = device_reader.u32("truncated devices section")? as usize;
+            let payload = device_reader.take(len, "truncated device state payload")?;
+            let DeviceModel::Native(device) = &slot.device else {
+                return Err(CheckpointError::Unsupported(
+                    "IR frontend devices are not checkpointable",
+                ));
+            };
+            let mut restored = device.clone();
+            restored
+                .restore_state(payload)
+                .map_err(|error| CheckpointError::DeviceState { index, error })?;
+            restored_devices.push(restored);
+        }
+        device_reader.finish("devices section has trailing bytes")?;
+
+        // PLIC gateway inputs are derived from routed devices; every restored source level
+        // must agree with the device wired to it and be low when unwired.
+        if let Some(plic_index) = self.plic {
+            let Some(NativeDevice::Plic(plic)) = restored_devices.get(plic_index) else {
+                return Err(CheckpointError::Corrupt("PLIC slot is not a PLIC device"));
+            };
+            let sources = plic.ndev() as usize + 1;
+            let mut expected = vec![false; sources];
+            let mut wired = vec![false; sources];
+            for route in &self.irq_routes {
+                let source = route.source as usize;
+                if source == 0 || source >= sources {
+                    return Err(CheckpointError::Corrupt(
+                        "IRQ route source outside PLIC range",
+                    ));
+                }
+                let level = restored_devices
+                    .get(route.device)
+                    .and_then(NativeDevice::irq_level)
+                    .unwrap_or(false);
+                if wired[source] && expected[source] != level {
+                    return Err(CheckpointError::Corrupt(
+                        "IRQ routes share a PLIC source with different levels",
+                    ));
+                }
+                wired[source] = true;
+                expected[source] = level;
+            }
+            for (source, &level) in expected.iter().enumerate().skip(1) {
+                if plic.input_level(source as u32) != Some(level) {
+                    return Err(CheckpointError::Corrupt(
+                        "PLIC input level disagrees with routed device",
+                    ));
+                }
+            }
+        } else if !self.irq_routes.is_empty() {
+            return Err(CheckpointError::Corrupt("IRQ route without a PLIC"));
+        }
+
+        // I-061: the bus reservation table and each hart's architectural reservation must
+        // agree. A missing bus reservation with a CPU-side LR is legal (a remote write
+        // cleared only the bus table).
+        for (hart, state) in hart_states.iter().enumerate() {
+            let hart = hart as u32;
+            match (reservations[hart as usize], state.reservation()) {
+                (Some((pa, width)), Some((_, cpu_pa, cpu_width, _))) => {
+                    if pa != cpu_pa || width != cpu_width {
+                        return Err(CheckpointError::ReservationMismatch { hart });
+                    }
+                }
+                (Some(_), None) => {
+                    return Err(CheckpointError::ReservationMismatch { hart });
+                }
+                (None, _) => {}
+            }
+        }
+
+        Ok(PreparedMemory {
+            store,
+            devices: restored_devices,
+            clock_ticks,
+            stats,
+            reservations,
+        })
+    }
+
+    /// Swap in a fully validated checkpoint state. Cached IRQ route levels are refreshed
+    /// directly (no PLIC input write is emitted) so restored counters match the save.
+    pub(crate) fn apply_checkpoint_restore(&mut self, prepared: PreparedMemory) {
+        self.store = prepared.store;
+        for (slot, device) in self.slots.iter_mut().zip(prepared.devices) {
+            slot.device = DeviceModel::Native(device);
+        }
+        self.clock_ticks = prepared.clock_ticks;
+        self.stats = prepared.stats;
+        self.reservations = prepared.reservations;
+        for route in &mut self.irq_routes {
+            let level = self.slots[route.device].device.irq_level().unwrap_or(false);
+            route.level = level;
+        }
+    }
+}
+
+fn ram_error(error: RamError, fallback: u64) -> BusError {
+    match error {
+        RamError::Unmapped(addr) => BusError::Unmapped(addr),
+        RamError::InvalidGeometry { .. }
+        | RamError::AllocationFailed { .. }
+        | RamError::SharedNotCheckpointable
+        | RamError::MisalignedPage(_)
+        | RamError::PageOutOfOrder(_) => BusError::Unmapped(fallback),
+    }
+}
+
+fn fabric_error(e: FabricError) -> BusError {
+    match e {
+        FabricError::Unmapped { addr } => BusError::Unmapped(addr),
+        FabricError::BadAccess { addr, width, write } => BusError::BadAccess { addr, width, write },
+    }
+}
+
+/// Forward one batch of frontend control-plane edges to the host backend in guest order.
+fn apply_host_events(
+    backend: &mut dyn VirtioBackend,
+    events: devices::HostEvents,
+) -> Result<(), fabric::BackendError> {
+    if events.reset {
+        backend.reset();
+    }
+    if let Some(features) = events.features {
+        backend.set_features(features)?;
+    }
+    if let Some(queue) = events.queue {
+        backend.configure_queue(0, queue)?;
+    }
+    if events.kick {
+        backend.kick(0)?;
+    }
+    Ok(())
+}
+
+impl Bus for Memory {
+    fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+        if !pc.is_multiple_of(2) {
+            return Err(BusError::BadAccess {
+                addr: pc,
+                width: 2,
+                write: false,
+            });
+        }
+        if self.devices_overlap(pc, pc.saturating_add(2)) {
+            return Err(BusError::BadAccess {
+                addr: pc,
+                width: 2,
+                write: false,
+            });
+        }
+        // Fast path: a 2-byte parcel inside one page needs a single page lookup.
+        if !self.ram_contains(pc, 2) {
+            return Err(BusError::Unmapped(pc));
+        }
+        if Self::in_one_page(pc, 2) {
+            let mut bytes = [0; 2];
+            self.store.read_in_page(pc, &mut bytes);
+            return Ok(u16::from_le_bytes(bytes));
+        }
+        let mut half = 0u16;
+        for i in 0..2u64 {
+            let b = self.read_u8(pc.wrapping_add(i))?;
+            half |= u16::from(b) << (8 * i);
+        }
+        Ok(half)
+    }
+
+    fn read(&mut self, addr: u64, width: u32) -> Result<u64, BusError> {
+        if !matches!(width, 1 | 2 | 4 | 8) {
+            return Err(BusError::BadAccess {
+                addr,
+                width,
+                write: false,
+            });
+        }
+        if let Some(index) = self.device_slot_at(addr) {
+            let slot = &self.slots[index];
+            let offset = addr - slot.base;
+            let stubbed = matches!(
+                self.routes.target(&slot.path, slot.base, offset, width, None),
+                Some(RouteTarget::External { endpoint }) if endpoint == "stub"
+            );
+            let result = if stubbed {
+                Ok(0)
+            } else {
+                self.slots[index]
+                    .device
+                    .read(offset, width)
+                    .map_err(fabric_error)
+            };
+            self.pump_hosts();
+            self.pump_dma();
+            self.sync_plic();
+            return result;
+        }
+        let end = addr
+            .checked_add(u64::from(width))
+            .ok_or(BusError::Unmapped(addr))?;
+        if self.devices_overlap(addr, end) {
+            return Err(BusError::BadAccess {
+                addr,
+                width,
+                write: false,
+            });
+        }
+        if !self.ram_contains(addr, u64::from(width)) {
+            return Err(BusError::Unmapped(addr));
+        }
+        if Self::in_one_page(addr, width) {
+            return Ok(self.read_ram_in_page(addr, width));
+        }
+        let mut v = 0u64;
+        for i in 0..width as u64 {
+            let b = self.read_u8(addr.wrapping_add(i))?;
+            v |= u64::from(b) << (8 * i);
+        }
+        Ok(v)
+    }
+
+    fn write(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
+        if !matches!(width, 1 | 2 | 4 | 8) {
+            return Err(BusError::BadAccess {
+                addr,
+                width,
+                write: true,
+            });
+        }
+        if let Some(index) = self.device_slot_at(addr) {
+            let slot = &self.slots[index];
+            let offset = addr - slot.base;
+            let stubbed = matches!(
+                self.routes.target(&slot.path, slot.base, offset, width, None),
+                Some(RouteTarget::External { endpoint }) if endpoint == "stub"
+            );
+            let result = if stubbed {
+                Ok(())
+            } else {
+                self.slots[index]
+                    .device
+                    .write(offset, width, value)
+                    .map_err(fabric_error)
+            };
+            if result.is_ok() {
+                self.invalidate_reservations(addr, width);
+            }
+            self.pump_hosts();
+            self.pump_dma();
+            self.sync_plic();
+            return result;
+        }
+        self.check_write_range(addr, width)?;
+        if Self::in_one_page(addr, width) {
+            let mut bytes = [0; 8];
+            for (index, byte) in bytes.iter_mut().take(width as usize).enumerate() {
+                *byte = (value >> (8 * index)) as u8;
+            }
+            self.store
+                .write_in_page(addr, &bytes[..width as usize])
+                .map_err(|error| ram_error(error, addr))?;
+            self.invalidate_reservations(addr, width);
+            return Ok(());
+        }
+        for i in 0..width as u64 {
+            self.write_u8(addr.wrapping_add(i), (value >> (8 * i)) as u8)?;
+        }
+        self.invalidate_reservations(addr, width);
+        Ok(())
+    }
+
+    fn memory_attrs(&self, addr: u64) -> MemoryAttrs {
+        if self.device_slot_at(addr).is_some() {
+            MemoryAttrs::device()
+        } else {
+            MemoryAttrs::ram()
+        }
+    }
+
+    fn irq_lines(&self, hart: u32) -> IrqLines {
+        let h = hart as usize;
+        let (msip, mtip, _, _) = self
+            .aclint
+            .map(|index| self.slots[index].device.hart_irqs(h))
+            .unwrap_or((false, false, false, false));
+        let (_, _, meip, seip) = self
+            .plic
+            .map(|index| self.slots[index].device.hart_irqs(h))
+            .unwrap_or((false, false, false, false));
+        IrqLines {
+            msip,
+            mtip,
+            meip,
+            seip,
+        }
+    }
+
+    fn set_reservation(&mut self, hart: u32, pa: u64, width: u32) {
+        if let Some(slot) = self.reservations.get_mut(hart as usize) {
+            *slot = Some((pa, width));
+        }
+    }
+
+    fn clear_reservation(&mut self, hart: u32) {
+        if let Some(slot) = self.reservations.get_mut(hart as usize) {
+            *slot = None;
+        }
+    }
+
+    fn reservation_valid(&self, hart: u32) -> bool {
+        self.reservations
+            .get(hart as usize)
+            .is_some_and(|r| r.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::{
+        BoardSpec, DeviceSpec, MemRegion, QEMU_VIRT_ACLINT_BASE, QEMU_VIRT_PLIC_BASE,
+        QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE, QEMU_VIRT_RTC_BASE, QEMU_VIRT_TEST_EXIT_BASE,
+        QEMU_VIRT_UART_BASE,
+    };
+
+    const TB: u64 = QEMU_VIRT_TEST_EXIT_BASE;
+    const RAM: u64 = QEMU_VIRT_RAM_BASE;
+
+    fn mem() -> Memory {
+        Memory::new(&BoardSpec::qemu_virt()).unwrap()
+    }
+
+    fn custom_board() -> BoardSpec {
+        BoardSpec {
+            name: "custom",
+            harts: 1,
+            ram: vec![MemRegion::new(0x4000_0000, 0x1_0000)],
+            devices: vec![DeviceSpec::TestExit {
+                base: 0x0020_0000,
+                size: 0x1000,
+            }],
+            device_paths: Vec::new(),
+            console_path: None,
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: Vec::new(),
+            default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        }
+    }
+
+    #[test]
+    fn ram_roundtrip_widths_and_unaligned() {
+        let mut m = mem();
+        m.write(RAM, 8, 0x0123_4567_89ab_cdef).unwrap();
+        assert_eq!(m.read(RAM, 8).unwrap(), 0x0123_4567_89ab_cdef);
+        assert_eq!(m.read(RAM, 4).unwrap(), 0x89ab_cdef);
+        assert_eq!(m.read(RAM + 4, 2).unwrap(), 0x4567);
+        m.write(RAM + 1, 2, 0xbeef).unwrap();
+        assert_eq!(m.read(RAM, 4).unwrap(), 0x89be_efef);
+        assert_eq!(m.read(RAM + 0x1000, 4).unwrap(), 0);
+        assert!(m.read(RAM + QEMU_VIRT_RAM_SIZE, 4).is_err());
+        assert!(m.read(0x9000_0000, 4).is_err());
+    }
+
+    #[test]
+    fn test_exit_accepts_word_write_and_reads_zero() {
+        let mut m = mem();
+        assert_eq!(m.read(TB, 4).unwrap(), 0);
+        assert_eq!(m.read(TB, 1).unwrap(), 0);
+        assert_eq!(m.read(TB + 4, 4).unwrap(), 0);
+        m.write(TB, 4, 0x5555).unwrap();
+        assert_eq!(m.test_exit(), Some(0x5555));
+        assert!(m.write(TB, 1, 1).is_err());
+        assert!(m.write(TB + 4, 4, 0x5555).is_err());
+        assert!(m.fetch_half(TB).is_err());
+    }
+
+    #[test]
+    fn test_exit_ignores_unknown_status_and_cross_page_store_is_precise() {
+        let mut m = mem();
+        m.write(TB, 4, 0x1234).unwrap();
+        assert_eq!(m.test_exit(), None);
+        m.write(TB, 4, 0x7777).unwrap();
+        assert_eq!(m.test_exit(), None);
+        m.write(TB, 4, 0x5555).unwrap();
+        assert_eq!(m.test_exit(), Some(0x5555));
+
+        let adjacent = BoardSpec {
+            name: "adjacent",
+            harts: 1,
+            ram: vec![MemRegion::new(0x000f_d000, 0x3000)],
+            devices: vec![DeviceSpec::TestExit {
+                base: 0x0010_0000,
+                size: 0x1000,
+            }],
+            device_paths: Vec::new(),
+            console_path: None,
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: Vec::new(),
+            default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        };
+        let mut m = Memory::new(&adjacent).unwrap();
+        m.write(0x000f_fffe, 2, 0xa5a5).unwrap();
+        assert!(m.write(0x000f_fffe, 4, 0xdead_beef).is_err());
+        assert_eq!(m.read(0x000f_fffe, 2).unwrap(), 0xa5a5);
+        assert_eq!(m.test_exit(), None);
+        assert!(m.zero_range(0x000f_d000, 0x4000).is_err());
+        assert_eq!(m.read(0x000f_d000, 2).unwrap(), 0);
+    }
+
+    #[test]
+    fn memory_attrs_mark_all_devices_and_holes_are_not_devices() {
+        let m = mem();
+        assert_eq!(m.memory_attrs(RAM), MemoryAttrs::ram());
+        assert_eq!(m.memory_attrs(TB), MemoryAttrs::device());
+        assert_eq!(m.memory_attrs(TB + PAGE_SIZE - 1), MemoryAttrs::device());
+        // RTC is the next device page (C5-BOOT); 0x102000 is the unmapped hole.
+        assert_eq!(m.memory_attrs(TB + PAGE_SIZE), MemoryAttrs::device());
+        assert_eq!(m.memory_attrs(0x0010_2000), MemoryAttrs::ram());
+        for addr in [
+            QEMU_VIRT_RTC_BASE,
+            QEMU_VIRT_ACLINT_BASE,
+            QEMU_VIRT_PLIC_BASE,
+            QEMU_VIRT_UART_BASE,
+        ] {
+            assert_eq!(m.memory_attrs(addr), MemoryAttrs::device(), "{addr:#x}");
+        }
+    }
+
+    #[test]
+    fn fetch_half_requires_two_byte_alignment() {
+        let mut m = mem();
+        m.write(RAM, 4, 0x0000_0013).unwrap();
+        assert_eq!(m.fetch_half(RAM).unwrap(), 0x0013);
+        assert_eq!(m.fetch_half(RAM + 2).unwrap(), 0x0000);
+        assert_eq!(m.fetch_half(RAM + 0x2000).unwrap(), 0);
+        assert!(m.fetch_half(RAM + 1).is_err());
+    }
+
+    #[test]
+    fn ram_bounds_are_enforced_and_whole_range_prechecks_are_precise() {
+        let mut m = mem();
+        for addr in [0x7fff_fffe, 0x0010_2000, RAM + QEMU_VIRT_RAM_SIZE, 0] {
+            assert!(m.read(addr, 4).is_err(), "read {addr:#x}");
+            assert!(m.write(addr, 4, 0x1234).is_err(), "write {addr:#x}");
+        }
+        assert_eq!(m.read(RAM + QEMU_VIRT_RAM_SIZE - 4, 4).unwrap(), 0);
+        m.write(RAM + QEMU_VIRT_RAM_SIZE - 2, 2, 0xbeef).unwrap();
+        assert!(
+            m.write(RAM + QEMU_VIRT_RAM_SIZE - 2, 4, 0xdead_beef)
+                .is_err()
+        );
+        assert_eq!(m.read(RAM + QEMU_VIRT_RAM_SIZE - 2, 2).unwrap(), 0xbeef);
+        assert!(
+            m.load_bytes(RAM + QEMU_VIRT_RAM_SIZE - 2, &[1, 2, 3, 4])
+                .is_err()
+        );
+        assert!(m.zero_range(RAM + QEMU_VIRT_RAM_SIZE - 2, 4).is_err());
+        assert!(m.load_bytes(TB, &[1, 2, 3, 4]).is_err());
+        assert!(m.fetch_half(RAM + QEMU_VIRT_RAM_SIZE).is_err());
+    }
+
+    #[test]
+    fn custom_board_injects_ram_and_test_exit_base() {
+        let board = custom_board();
+        let mut m = Memory::new(&board).unwrap();
+        assert_eq!(m.test_exit(), None);
+        assert!(m.write(RAM, 4, 1).is_err());
+        m.write(0x4000_0000, 4, 0x1234_5678).unwrap();
+        assert_eq!(m.read(0x4000_0000, 4).unwrap(), 0x1234_5678);
+        assert!(m.write(0x4000_fffc, 8, 1).is_err());
+        assert_eq!(m.memory_attrs(0x0020_0000), MemoryAttrs::device());
+        assert_eq!(m.read(0x0020_0004, 4).unwrap(), 0);
+        m.write(0x0020_0000, 4, 0x0001_3333).unwrap();
+        assert_eq!(m.test_exit(), Some(0x0001_3333));
+        assert!(m.write(0x0020_0004, 4, 0x0000_5555).is_err());
+    }
+
+    #[test]
+    fn bare_board_has_no_test_exit() {
+        let mut m = Memory::new(&BoardSpec::bare()).unwrap();
+        assert!(m.write(TB, 4, 0x5555).is_err());
+        assert!(m.read(TB, 4).is_err());
+        m.write(RAM, 4, 0x1234).unwrap();
+        assert_eq!(m.read(RAM, 4).unwrap(), 0x1234);
+        assert_eq!(m.test_exit(), None);
+    }
+
+    #[test]
+    fn load_bytes_and_zero_range_respect_board() {
+        let mut m = mem();
+        m.load_bytes(RAM + 0x1000, &[1, 2, 3, 4]).unwrap();
+        assert_eq!(m.read(RAM + 0x1000, 4).unwrap(), 0x0403_0201);
+        m.zero_range(RAM + 0x2000, 8).unwrap();
+        assert_eq!(m.read(RAM + 0x2000, 8).unwrap(), 0);
+        assert!(m.load_bytes(0x7fff_0000, &[1, 2]).is_err());
+        assert!(m.zero_range(0x7fff_0000, 8).is_err());
+    }
+
+    #[test]
+    fn aclint_timer_and_irq_lines_are_wired_to_the_hart_bus() {
+        let mut m = mem();
+        // Reset: mtime == mtimecmp == 0, so MTIP is asserted (matches QEMU mip=0x80).
+        assert!(m.irq_lines(0).mtip);
+        m.write(QEMU_VIRT_ACLINT_BASE + 0x4000, 8, 100).unwrap();
+        assert!(!m.irq_lines(0).mtip);
+        m.tick();
+        for _ in 0..99 {
+            m.tick();
+        }
+        assert_eq!(m.read(QEMU_VIRT_ACLINT_BASE + 0xbff8, 8).unwrap(), 100);
+        assert!(m.irq_lines(0).mtip);
+        m.write(QEMU_VIRT_ACLINT_BASE, 4, 1).unwrap();
+        assert!(m.irq_lines(0).msip);
+        m.write(QEMU_VIRT_ACLINT_BASE, 4, 0).unwrap();
+        assert!(!m.irq_lines(0).msip);
+    }
+
+    #[test]
+    fn uart_tx_output_and_plic_irq_routing() {
+        let mut m = mem();
+        m.write(QEMU_VIRT_PLIC_BASE + 4 * 10, 4, 1).unwrap();
+        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 10).unwrap();
+        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0x02).unwrap(); // IER.THRI
+        assert!(
+            m.irq_lines(0).seip,
+            "UART THRI should assert PLIC S context"
+        );
+        let claim = m.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap();
+        assert_eq!(claim, 10);
+        assert!(!m.irq_lines(0).seip, "claim clears the pending bit");
+        m.write(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 10).unwrap(); // complete = claim register
+        assert!(m.irq_lines(0).seip, "level remains high after complete");
+        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0).unwrap();
+        assert!(!m.irq_lines(0).seip);
+        m.write(QEMU_VIRT_UART_BASE, 1, u64::from(b'X')).unwrap();
+        assert_eq!(m.uart_output(), b"X");
+    }
+
+    #[test]
+    fn backend_plan_binds_console_only_during_construction() {
+        let board = BoardSpec::qemu_virt();
+        let mut default = Memory::new(&board).unwrap();
+        assert!(!default.ram_is_shared());
+        default
+            .write(QEMU_VIRT_UART_BASE, 1, u64::from(b'A'))
+            .unwrap();
+        assert_eq!(default.uart_output(), b"A");
+
+        for selector in [
+            RouteSelector::NodePath("/soc/serial@10000000".to_string()),
+            RouteSelector::Alias("serial0".to_string()),
+        ] {
+            let plan = BackendPlan {
+                bindings: vec![fabric::BackendBinding {
+                    selector,
+                    spec: fabric::BackendSpec::Null,
+                }],
+                routes: Vec::new(),
+            };
+            let mut memory = Memory::with_backends(&board, &plan).unwrap();
+            memory
+                .write(QEMU_VIRT_UART_BASE, 1, u64::from(b'X'))
+                .unwrap();
+            assert!(memory.uart_output().is_empty());
+        }
+
+        let unmatched = BackendPlan {
+            bindings: vec![fabric::BackendBinding {
+                selector: RouteSelector::NodePath("/soc/missing".to_string()),
+                spec: fabric::BackendSpec::Null,
+            }],
+            routes: Vec::new(),
+        };
+        assert!(matches!(
+            Memory::with_backends(&board, &unmatched),
+            Err(BoardError::Backend(fabric::RouteError::UnmatchedSelector(
+                _
+            )))
+        ));
+        let local_route = BackendPlan {
+            bindings: Vec::new(),
+            routes: vec![fabric::RoutePlan {
+                selector: RouteSelector::NodePath("/soc/serial@10000000".to_string()),
+                target: fabric::RouteTarget::Local,
+            }],
+        };
+        let mut local = Memory::with_backends(&board, &local_route).unwrap();
+        local
+            .write(QEMU_VIRT_UART_BASE, 1, u64::from(b'L'))
+            .unwrap();
+        assert_eq!(local.uart_output(), b"L");
+
+        for target in [
+            fabric::RouteTarget::Host(fabric::BackendSpec::Capture),
+            fabric::RouteTarget::External {
+                endpoint: "cosim".to_string(),
+            },
+        ] {
+            let plan = BackendPlan {
+                bindings: Vec::new(),
+                routes: vec![fabric::RoutePlan {
+                    selector: RouteSelector::NodePath("/soc/serial@10000000".to_string()),
+                    target,
+                }],
+            };
+            assert_eq!(
+                Memory::with_backends(&board, &plan).unwrap_err(),
+                BoardError::Backend(fabric::RouteError::UnsupportedRoute)
+            );
+        }
+
+        // A stub external route bypasses the native model for the selected window only.
+        let stub_route = BackendPlan {
+            bindings: Vec::new(),
+            routes: vec![fabric::RoutePlan {
+                selector: RouteSelector::Window {
+                    base: QEMU_VIRT_UART_BASE,
+                    size: 0x100,
+                },
+                target: fabric::RouteTarget::External {
+                    endpoint: "stub".to_string(),
+                },
+            }],
+        };
+        let mut stub = Memory::with_backends(&board, &stub_route).unwrap();
+        stub.write(QEMU_VIRT_UART_BASE, 1, u64::from(b'S')).unwrap();
+        assert_eq!(stub.read(QEMU_VIRT_UART_BASE + 5, 1).unwrap(), 0);
+        assert!(stub.uart_output().is_empty());
+    }
+
+    #[test]
+    fn irq_storm_work_is_bounded_by_level_edges() {
+        let mut m = Memory::new(&BoardSpec::qemu_virt().with_harts(MAX_HARTS as u32)).unwrap();
+        let before = m.kernel_stats().plic_input_writes;
+        for hart in 0..MAX_HARTS as u64 {
+            m.write(QEMU_VIRT_ACLINT_BASE + 4 * hart, 4, 1).unwrap();
+        }
+        for _ in 0..32 {
+            m.write(QEMU_VIRT_UART_BASE + 1, 1, 2).unwrap();
+            m.tick();
+        }
+        let stats = m.kernel_stats();
+        // Eight harts of IPI work and repeated identical UART/tick sampling produce one PLIC
+        // input write: the UART's initial false -> true edge. No hart/source broadcast occurs.
+        assert_eq!(stats.plic_input_writes - before, 1);
+        assert_eq!(stats.device_ticks, 2 * 32);
+        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0).unwrap();
+        assert_eq!(m.kernel_stats().plic_input_writes - before, 2);
+    }
+
+    #[test]
+    fn multi_hart_irq_routing_and_aclint_plic_instances() {
+        let mut m = Memory::new(&BoardSpec::qemu_virt().with_harts(2)).unwrap();
+        assert_eq!(m.harts(), 2);
+        assert!(m.irq_lines(0).mtip && m.irq_lines(1).mtip);
+        m.write(QEMU_VIRT_ACLINT_BASE + 0x4008, 8, u64::MAX)
+            .unwrap();
+        assert!(m.irq_lines(0).mtip && !m.irq_lines(1).mtip);
+        m.write(QEMU_VIRT_ACLINT_BASE + 4, 4, 1).unwrap();
+        assert!(!m.irq_lines(0).msip && m.irq_lines(1).msip);
+        // Hart 1 S-mode is PLIC context 3: enable 0x2180, claim/complete 0x203004.
+        m.write(QEMU_VIRT_PLIC_BASE + 4 * 10, 4, 1).unwrap();
+        m.write(QEMU_VIRT_PLIC_BASE + 0x2180, 4, 1 << 10).unwrap();
+        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0x02).unwrap();
+        assert!(m.irq_lines(1).seip);
+        assert!(!m.irq_lines(1).meip && !m.irq_lines(0).seip && !m.irq_lines(0).meip);
+        assert_eq!(m.read(QEMU_VIRT_PLIC_BASE + 0x203004, 4).unwrap(), 10);
+        assert!(!m.irq_lines(1).seip);
+        m.write(QEMU_VIRT_PLIC_BASE + 0x203004, 4, 10).unwrap();
+        assert!(m.irq_lines(1).seip, "still-high level re-pends on hart 1 S");
+        // Out-of-range hart lines stay quiet.
+        assert!(!m.irq_lines(2).msip && !m.irq_lines(2).mtip && !m.irq_lines(2).seip);
+    }
+
+    #[test]
+    fn cross_hart_reservations_invalidate_on_overlapping_writes() {
+        let mut m = Memory::new(&BoardSpec::qemu_virt().with_harts(2)).unwrap();
+        m.set_reservation(0, RAM + 0x1000, 4);
+        m.set_reservation(1, RAM + 0x1000, 8);
+        assert!(m.reservation_valid(0) && m.reservation_valid(1));
+        // Non-overlapping store: only hart 0's 4-byte reservation remains.
+        m.write(RAM + 0x1008, 2, 1).unwrap();
+        assert!(m.reservation_valid(0) && m.reservation_valid(1));
+        m.write(RAM + 0x1006, 2, 1).unwrap();
+        assert!(m.reservation_valid(0) && !m.reservation_valid(1));
+        m.set_reservation(1, RAM + 0x2000, 8);
+        m.clear_reservation(1);
+        assert!(!m.reservation_valid(1) && m.reservation_valid(0));
+        // One-byte store overlapping hart 0's reservation clears it.
+        m.write(RAM + 0x1002, 1, 7).unwrap();
+        assert!(!m.reservation_valid(0));
+        // Device writes also invalidate overlapping reservations; failed writes do not.
+        m.set_reservation(0, QEMU_VIRT_ACLINT_BASE, 4);
+        assert!(m.write(QEMU_VIRT_ACLINT_BASE, 8, 0).is_err());
+        assert!(m.reservation_valid(0));
+        m.write(QEMU_VIRT_ACLINT_BASE, 4, 1).unwrap();
+        assert!(!m.reservation_valid(0));
+        // Invalid hart indices are inert.
+        m.set_reservation(9, RAM, 4);
+        assert!(!m.reservation_valid(9));
+    }
+
+    #[test]
+    fn rtc_alarm_routes_through_plic_source_11() {
+        let mut m = mem();
+        m.write(QEMU_VIRT_PLIC_BASE + 4 * 11, 4, 1).unwrap();
+        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 11).unwrap();
+        m.write(QEMU_VIRT_RTC_BASE + 0x8, 4, 1000).unwrap();
+        m.write(QEMU_VIRT_RTC_BASE + 0xc, 4, 0).unwrap();
+        m.write(QEMU_VIRT_RTC_BASE + 0x10, 4, 1).unwrap();
+        assert!(!m.irq_lines(0).seip);
+        for _ in 0..10 {
+            m.tick();
+        }
+        assert!(
+            m.irq_lines(0).seip,
+            "RTC alarm should assert PLIC S context"
+        );
+        let claim = m.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap();
+        assert_eq!(claim, 11);
+    }
+
+    const VIRTIO0: u64 = devices::qemu_virt::VIRTIO_MMIO_BASE;
+    const FW_CFG: u64 = devices::qemu_virt::FW_CFG_BASE;
+    const DESC: u64 = RAM + 0x10_0000;
+    const HEADER: u64 = DESC + 0x100;
+    const DATA: u64 = DESC + 0x200;
+    const STATUS: u64 = DESC + 0x300;
+    const AVAIL: u64 = DESC + 0x400;
+    const USED: u64 = DESC + 0x500;
+
+    fn blk_image(sectors: usize) -> Vec<u8> {
+        (0..sectors * 512)
+            .map(|index| ((index / 512) * 7 + 13) as u8)
+            .collect()
+    }
+
+    fn descriptor(addr: u64, len: u32, flags: u16, next: u16) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&addr.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&next.to_le_bytes());
+        out
+    }
+
+    /// Lay out a classic 3-descriptor blk chain in board RAM and bring the transport at
+    /// `base` to DRIVER_OK; `avail_idx` is the avail ring index this request occupies.
+    fn blk_setup(
+        m: &mut Memory,
+        base: u64,
+        req_type: u32,
+        sector: u64,
+        data_len: u32,
+        writable: bool,
+        avail_idx: u16,
+    ) {
+        m.load_bytes(DESC, &descriptor(HEADER, 16, 1, 1)).unwrap();
+        m.load_bytes(
+            DESC + 16,
+            &descriptor(DATA, data_len, 1 | if writable { 2 } else { 0 }, 2),
+        )
+        .unwrap();
+        m.load_bytes(DESC + 32, &descriptor(STATUS, 1, 2, 0))
+            .unwrap();
+        let mut header = Vec::new();
+        header.extend_from_slice(&req_type.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&sector.to_le_bytes());
+        m.load_bytes(HEADER, &header).unwrap();
+        m.load_bytes(AVAIL, &0u16.to_le_bytes()).unwrap();
+        m.load_bytes(AVAIL + 2, &avail_idx.to_le_bytes()).unwrap();
+        m.load_bytes(
+            AVAIL + 4 + 2 * u64::from(avail_idx - 1),
+            &0u16.to_le_bytes(),
+        )
+        .unwrap();
+        m.write(base + 0x020, 4, 0).unwrap();
+        m.write(base + 0x024, 4, 1).unwrap();
+        m.write(base + 0x020, 4, 1).unwrap(); // VERSION_1
+        m.write(base + 0x070, 4, 3).unwrap();
+        m.write(base + 0x070, 4, 11).unwrap(); // + FEATURES_OK
+        assert_eq!(m.read(base + 0x070, 4).unwrap() & 8, 8);
+        m.write(base + 0x038, 4, 8).unwrap(); // queue size
+        for (offset, addr) in [(0x080u64, DESC), (0x090, AVAIL), (0x0a0, USED)] {
+            m.write(base + offset, 4, addr as u32 as u64).unwrap();
+            m.write(base + offset + 4, 4, addr >> 32).unwrap();
+        }
+        m.write(base + 0x044, 4, 1).unwrap(); // ready
+        m.write(base + 0x070, 4, 15).unwrap(); // + DRIVER_OK
+    }
+
+    #[test]
+    fn full_board_canonical_blk_dma_pumps_through_the_bus() {
+        let board = BoardSpec::qemu_virt_full();
+        let plan = BackendPlan {
+            bindings: vec![fabric::BackendBinding {
+                selector: RouteSelector::NodePath("/soc/virtio_mmio@10001000".to_string()),
+                spec: fabric::BackendSpec::CanonicalVirtioBlk {
+                    image: blk_image(2),
+                },
+            }],
+            routes: Vec::new(),
+        };
+        let mut m = Memory::with_backends(&board, &plan).unwrap();
+        assert_eq!(m.read(VIRTIO0, 4).unwrap(), 0x7472_6976);
+        assert_eq!(m.read(VIRTIO0 + 8, 4).unwrap(), 2); // DEVICE_ID = blk
+        assert_eq!(m.read(VIRTIO0 + 0x100, 8).unwrap(), 2); // capacity in sectors
+        // Sibling slots stay empty transports.
+        assert_eq!(m.read(VIRTIO0 + 0x1000 + 8, 4).unwrap(), 0);
+
+        m.write(QEMU_VIRT_PLIC_BASE + 4, 4, 1).unwrap(); // source 1 priority
+        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 1).unwrap();
+
+        // IN sector 1: the notify write pumps the whole DMA chain inside the bus access.
+        blk_setup(&mut m, VIRTIO0, 0, 1, 512, true, 1);
+        m.write(VIRTIO0 + 0x050, 4, 0).unwrap();
+        assert_eq!(m.read(DATA, 8).unwrap(), 0x1414_1414_1414_1414);
+        assert_eq!(m.read(DATA + 504, 8).unwrap(), 0x1414_1414_1414_1414);
+        assert_eq!(m.read(STATUS, 1).unwrap(), 0); // VIRTIO_BLK_S_OK
+        assert_eq!(m.read(USED + 2, 2).unwrap(), 1); // used.idx
+        assert_eq!(m.read(USED + 4, 4).unwrap(), 0); // used.ring[0].id
+        assert_eq!(m.read(USED + 8, 4).unwrap(), 513); // data + status byte
+        assert_eq!(m.read(VIRTIO0 + 0x060, 4).unwrap(), 1); // ISR vring bit
+        assert!(m.irq_lines(0).seip);
+        assert_eq!(m.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 1);
+        m.write(VIRTIO0 + 0x064, 4, 1).unwrap(); // ISR ack
+        m.write(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 1).unwrap(); // complete
+        assert!(!m.irq_lines(0).seip);
+
+        // OUT sector 1, then read it back through a fresh IN request.
+        m.load_bytes(DATA, &[0xa5; 512]).unwrap();
+        blk_setup(&mut m, VIRTIO0, 1, 1, 512, false, 2);
+        m.write(VIRTIO0 + 0x050, 4, 0).unwrap();
+        assert_eq!(m.read(STATUS, 1).unwrap(), 0);
+        assert_eq!(m.read(USED + 2, 2).unwrap(), 2);
+        assert_eq!(m.read(USED + 16, 4).unwrap(), 1); // status byte only
+        m.write(VIRTIO0 + 0x064, 4, 1).unwrap();
+        blk_setup(&mut m, VIRTIO0, 0, 1, 512, true, 3);
+        m.write(VIRTIO0 + 0x050, 4, 0).unwrap();
+        assert_eq!(m.read(DATA, 8).unwrap(), 0xa5a5_a5a5_a5a5_a5a5);
+        assert_eq!(m.read(USED + 2, 2).unwrap(), 3);
+    }
+
+    #[test]
+    fn virtio_irq_wires_resolve_instances_by_base() {
+        let board = BoardSpec::qemu_virt_full();
+        let last = VIRTIO0 + 7 * 0x1000;
+        let plan = BackendPlan {
+            bindings: vec![fabric::BackendBinding {
+                selector: RouteSelector::NodePath("/soc/virtio_mmio@10008000".to_string()),
+                spec: fabric::BackendSpec::CanonicalVirtioBlk {
+                    image: blk_image(1),
+                },
+            }],
+            routes: Vec::new(),
+        };
+        let mut m = Memory::with_backends(&board, &plan).unwrap();
+        m.write(QEMU_VIRT_PLIC_BASE + 4 * 8, 4, 1).unwrap();
+        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 8).unwrap();
+        blk_setup(&mut m, last, 0, 0, 512, true, 1);
+        m.write(last + 0x050, 4, 0).unwrap();
+        assert!(m.irq_lines(0).seip);
+        // The wire resolves the last slot (source 8), not the first virtio instance.
+        assert_eq!(m.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 8);
+        assert_eq!(m.read(VIRTIO0 + 8, 4).unwrap(), 0);
+        assert_eq!(m.read(VIRTIO0 + 0x060, 4).unwrap(), 0);
+
+        for (spec, name) in [
+            (
+                fabric::BackendSpec::VhostUser {
+                    socket: "/tmp/sock".into(),
+                },
+                "vhost-user without host backend",
+            ),
+            (
+                fabric::BackendSpec::Capture,
+                "virtio-mmio requires a canonical-blk image",
+            ),
+        ] {
+            let plan = BackendPlan {
+                bindings: vec![fabric::BackendBinding {
+                    selector: RouteSelector::NodePath("/soc/virtio_mmio@10008000".to_string()),
+                    spec,
+                }],
+                routes: Vec::new(),
+            };
+            assert_eq!(
+                Memory::with_backends(&board, &plan).unwrap_err(),
+                BoardError::Backend(fabric::RouteError::UnsupportedBackend(name))
+            );
+        }
+    }
+
+    #[test]
+    fn fw_cfg_signature_selector_and_dma_read_on_full_board() {
+        let mut m = Memory::new(&BoardSpec::qemu_virt_full()).unwrap();
+        assert_eq!(m.read(FW_CFG + 0x10, 8).unwrap(), 0x4746_4320_554d_4551);
+        m.write(FW_CFG + 8, 2, 0x00).unwrap(); // signature item
+        for byte in b"QEMU" {
+            assert_eq!(m.read(FW_CFG, 1).unwrap(), u64::from(*byte));
+        }
+        m.write(FW_CFG + 8, 2, 0x0500).unwrap(); // NB_CPUS, big-endian key store
+        assert_eq!(m.read(FW_CFG, 2).unwrap(), 1);
+
+        // DMA READ of the re-selected signature item into board RAM.
+        let access = RAM + 0x20_0000;
+        let dest = RAM + 0x20_1000;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&2u32.to_be_bytes()); // control = READ
+        bytes.extend_from_slice(&4u32.to_be_bytes()); // length
+        bytes.extend_from_slice(&dest.to_be_bytes());
+        m.load_bytes(access, &bytes).unwrap();
+        m.write(FW_CFG + 8, 2, 0x00).unwrap();
+        m.write(FW_CFG + 0x10, 8, access.swap_bytes()).unwrap();
+        assert_eq!(
+            m.read(dest, 4).unwrap(),
+            u64::from(u32::from_le_bytes(*b"QEMU"))
+        );
+        assert_eq!(m.read(access, 4).unwrap(), 0); // control written back as 0
+    }
+
+    #[test]
+    fn uart_input_push_reaches_rx_fifo_and_plic() {
+        let mut m = mem();
+        m.write(QEMU_VIRT_PLIC_BASE + 4 * 10, 4, 1).unwrap();
+        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 10).unwrap();
+        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0x01).unwrap(); // IER.ERBI
+        assert!(!m.irq_lines(0).seip);
+        m.push_uart_input(b"hi");
+        assert!(m.irq_lines(0).seip);
+        assert_eq!(m.read(QEMU_VIRT_UART_BASE + 5, 1).unwrap() & 1, 1); // LSR.DR
+        assert_eq!(m.read(QEMU_VIRT_UART_BASE, 1).unwrap(), u64::from(b'h'));
+        assert_eq!(m.read(QEMU_VIRT_UART_BASE, 1).unwrap(), u64::from(b'i'));
+        assert_eq!(m.read(QEMU_VIRT_UART_BASE + 5, 1).unwrap() & 1, 0);
+        assert!(!m.irq_lines(0).seip);
+    }
+
+    use crate::host::HostBinding;
+
+    /// Inert backend for construction/validation tests on every host platform.
+    struct StubBackend;
+
+    impl fabric::VirtioBackend for StubBackend {
+        fn info(&self) -> fabric::VirtioDeviceInfo {
+            fabric::VirtioDeviceInfo {
+                device_id: 2,
+                features: 1 << 32,
+                config: 1u64.to_le_bytes().to_vec(),
+                queue_max: 128,
+            }
+        }
+        fn features(&self) -> u64 {
+            1 << 32
+        }
+        fn set_features(&mut self, _features: u64) -> Result<(), fabric::BackendError> {
+            Ok(())
+        }
+        fn read_config(
+            &self,
+            _offset: u64,
+            _output: &mut [u8],
+        ) -> Result<(), fabric::BackendError> {
+            Ok(())
+        }
+        fn write_config(
+            &mut self,
+            _offset: u64,
+            _input: &[u8],
+        ) -> Result<(), fabric::BackendError> {
+            Ok(())
+        }
+        fn configure_queue(
+            &mut self,
+            _index: u16,
+            _queue: fabric::VirtioQueue,
+        ) -> Result<(), fabric::BackendError> {
+            Ok(())
+        }
+        fn kick(&mut self, _index: u16) -> Result<(), fabric::BackendError> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Result<bool, fabric::BackendError> {
+            Ok(false)
+        }
+        fn reset(&mut self) {}
+    }
+
+    #[derive(Debug)]
+    struct StubBacking(Vec<u8>);
+
+    impl SharedBacking for StubBacking {
+        fn as_bytes(&self) -> &[u8] {
+            &self.0
+        }
+        fn as_bytes_mut(&mut self) -> &mut [u8] {
+            &mut self.0
+        }
+        fn clone_box(&self) -> Box<dyn SharedBacking> {
+            Box::new(StubBacking(self.0.clone()))
+        }
+    }
+
+    #[test]
+    fn host_plan_validation_fails_closed() {
+        let board = BoardSpec::qemu_virt_full();
+        let selector = RouteSelector::NodePath("/soc/virtio_mmio@10001000".to_string());
+        let vhost_plan = BackendPlan {
+            bindings: vec![fabric::BackendBinding {
+                selector: selector.clone(),
+                spec: fabric::BackendSpec::VhostUser {
+                    socket: "/run/simir.sock".into(),
+                },
+            }],
+            routes: Vec::new(),
+        };
+        let host_binding = || HostBinding {
+            selector: selector.clone(),
+            backend: Box::new(StubBackend),
+        };
+        let frontends = FrontendPlan::default();
+        // A vhost-user label without an injected backend fails closed.
+        assert_eq!(
+            Memory::with_host_plan(&board, &vhost_plan, &frontends, HostPlan::default(), None)
+                .unwrap_err(),
+            BoardError::Backend(fabric::RouteError::UnsupportedBackend(
+                "vhost-user without host backend"
+            ))
+        );
+        // Two backends for one binding are ambiguous.
+        let dup = HostPlan {
+            bindings: vec![host_binding(), host_binding()],
+        };
+        assert_eq!(
+            Memory::with_host_plan(&board, &vhost_plan, &frontends, dup, None).unwrap_err(),
+            BoardError::Backend(fabric::RouteError::UnsupportedBackend(
+                "duplicate host backend"
+            ))
+        );
+        // A host backend without a matching vhost-user binding is an orphan selector.
+        let canonical_plan = BackendPlan {
+            bindings: vec![fabric::BackendBinding {
+                selector: selector.clone(),
+                spec: fabric::BackendSpec::CanonicalVirtioBlk {
+                    image: blk_image(1),
+                },
+            }],
+            routes: Vec::new(),
+        };
+        let orphan = HostPlan {
+            bindings: vec![host_binding()],
+        };
+        assert!(matches!(
+            Memory::with_host_plan(&board, &canonical_plan, &frontends, orphan, None),
+            Err(BoardError::Backend(fabric::RouteError::UnmatchedSelector(
+                _
+            )))
+        ));
+        // A shared backing is only accepted with a vhost-user binding.
+        assert_eq!(
+            Memory::with_host_plan(
+                &board,
+                &canonical_plan,
+                &frontends,
+                HostPlan::default(),
+                Some(Box::new(StubBacking(vec![0; 4096]))),
+            )
+            .unwrap_err(),
+            BoardError::Backend(fabric::RouteError::UnsupportedBackend(
+                "shared backing requires a vhost-user binding"
+            ))
+        );
+        // A matched pair constructs: shared RAM plus the cold backend snapshot.
+        let mut ok = Memory::with_host_plan(
+            &board,
+            &vhost_plan,
+            &frontends,
+            HostPlan {
+                bindings: vec![host_binding()],
+            },
+            None,
+        )
+        .unwrap();
+        assert!(ok.ram_is_shared());
+        assert_eq!(ok.read(VIRTIO0 + 8, 4).unwrap(), 2);
+        assert_eq!(ok.read(VIRTIO0 + 0x034, 4).unwrap(), 128);
+    }
+
+    /// Build a vhost-user binding plus a loopback slave over a second memfd mapping of
+    /// the board RAM; `with_backing` selects the memfd as the guest RAM backing too.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn host_plan(
+        board: &BoardSpec,
+        with_backing: bool,
+    ) -> (BackendPlan, HostPlan, Option<Box<dyn SharedBacking>>) {
+        let region = board.ram[0];
+        let mem = vhost::Memfd::new(region.size).unwrap();
+        let slave = vhost::Memfd::from_fd(mem.dup_fd().unwrap(), region.size).unwrap();
+        let selector = RouteSelector::NodePath("/soc/virtio_mmio@10001000".to_string());
+        let plan = BackendPlan {
+            bindings: vec![fabric::BackendBinding {
+                selector: selector.clone(),
+                spec: fabric::BackendSpec::VhostUser {
+                    socket: "/run/simir-loopback.sock".into(),
+                },
+            }],
+            routes: Vec::new(),
+        };
+        let hosts = HostPlan {
+            bindings: vec![HostBinding {
+                selector,
+                backend: Box::new(vhost::loopback::LoopbackBlk::new(slave, region.base, 2)),
+            }],
+        };
+        let backing: Option<Box<dyn SharedBacking>> = if with_backing {
+            Some(Box::new(mem))
+        } else {
+            None
+        };
+        (plan, hosts, backing)
+    }
+
+    /// Compare every guest-visible byte of the blk request outcome plus the IRQ state.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn assert_blk_parity(canonical: &mut Memory, host: &mut Memory) {
+        for addr in (DATA..DATA + 512).step_by(8) {
+            assert_eq!(
+                canonical.read(addr, 8).unwrap(),
+                host.read(addr, 8).unwrap(),
+                "data at {addr:#x}"
+            );
+        }
+        for (addr, width) in [
+            (STATUS, 1),
+            (USED + 2, 2),
+            (USED + 4, 4),
+            (USED + 8, 4),
+            (USED + 12, 4),
+            (USED + 16, 4),
+            (USED + 20, 4),
+            (USED + 24, 4),
+            (VIRTIO0 + 0x060, 4),
+            (VIRTIO0 + 0x070, 4),
+        ] {
+            assert_eq!(
+                canonical.read(addr, width).unwrap(),
+                host.read(addr, width).unwrap(),
+                "register at {addr:#x}"
+            );
+        }
+        assert_eq!(canonical.irq_lines(0).seip, host.irq_lines(0).seip);
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn host_loopback_blk_matches_canonical_blk_on_the_full_board() {
+        let board = BoardSpec::qemu_virt_full();
+        let canonical_plan = BackendPlan {
+            bindings: vec![fabric::BackendBinding {
+                selector: RouteSelector::NodePath("/soc/virtio_mmio@10001000".to_string()),
+                spec: fabric::BackendSpec::CanonicalVirtioBlk {
+                    image: blk_image(2),
+                },
+            }],
+            routes: Vec::new(),
+        };
+        let mut canonical = Memory::with_backends(&board, &canonical_plan).unwrap();
+        let (plan, hosts, backing) = host_plan(&board, true);
+        let mut host =
+            Memory::with_host_plan(&board, &plan, &FrontendPlan::default(), hosts, backing)
+                .unwrap();
+        assert!(host.ram_is_shared() && !canonical.ram_is_shared());
+        // Cold register snapshot parity (queue_num_max is backend-provided: 256 vs 128).
+        for (offset, width) in [
+            (0x000u64, 4u32),
+            (0x004, 4),
+            (0x008, 4),
+            (0x00c, 4),
+            (0x010, 4),
+            (0x100, 8),
+        ] {
+            assert_eq!(
+                canonical.read(VIRTIO0 + offset, width).unwrap(),
+                host.read(VIRTIO0 + offset, width).unwrap(),
+                "cold register {offset:#x}"
+            );
+        }
+        assert_eq!(canonical.read(VIRTIO0 + 0x034, 4).unwrap(), 256);
+        assert_eq!(host.read(VIRTIO0 + 0x034, 4).unwrap(), 128);
+        for m in [&mut canonical, &mut host] {
+            m.write(QEMU_VIRT_PLIC_BASE + 4, 4, 1).unwrap();
+            m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 1).unwrap();
+        }
+
+        // IN sector 1: canonical pumps inside the notify write; the host data plane writes
+        // through its own memfd mapping and the completion IRQ lands on the next tick.
+        blk_setup(&mut canonical, VIRTIO0, 0, 1, 512, true, 1);
+        blk_setup(&mut host, VIRTIO0, 0, 1, 512, true, 1);
+        canonical.write(VIRTIO0 + 0x050, 4, 0).unwrap();
+        host.write(VIRTIO0 + 0x050, 4, 0).unwrap();
+        host.tick();
+        assert_blk_parity(&mut canonical, &mut host);
+        assert_eq!(host.read(DATA, 8).unwrap(), 0x1414_1414_1414_1414);
+        assert!(host.irq_lines(0).seip);
+        assert_eq!(host.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 1);
+        assert_eq!(
+            canonical.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap(),
+            1
+        );
+        for m in [&mut canonical, &mut host] {
+            m.write(VIRTIO0 + 0x064, 4, 1).unwrap();
+            m.write(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 1).unwrap();
+            assert!(!m.irq_lines(0).seip);
+        }
+
+        // OUT sector 1, then read it back through a fresh IN request.
+        for m in [&mut canonical, &mut host] {
+            m.load_bytes(DATA, &[0xa5; 512]).unwrap();
+            blk_setup(m, VIRTIO0, 1, 1, 512, false, 2);
+            m.write(VIRTIO0 + 0x050, 4, 0).unwrap();
+        }
+        host.tick();
+        assert_blk_parity(&mut canonical, &mut host);
+        for m in [&mut canonical, &mut host] {
+            m.write(VIRTIO0 + 0x064, 4, 1).unwrap();
+            blk_setup(m, VIRTIO0, 0, 1, 512, true, 3);
+            m.write(VIRTIO0 + 0x050, 4, 0).unwrap();
+        }
+        host.tick();
+        assert_blk_parity(&mut canonical, &mut host);
+        assert_eq!(host.read(DATA, 8).unwrap(), 0xa5a5_a5a5_a5a5_a5a5);
+
+        // Guest reset stops both engines; media persists and a fresh bring-up replays
+        // the same request byte-for-byte.
+        for m in [&mut canonical, &mut host] {
+            m.write(VIRTIO0 + 0x070, 4, 0).unwrap();
+        }
+        assert_blk_parity(&mut canonical, &mut host);
+        for m in [&mut canonical, &mut host] {
+            blk_setup(m, VIRTIO0, 0, 1, 512, true, 1);
+            m.write(VIRTIO0 + 0x050, 4, 0).unwrap();
+        }
+        host.tick();
+        assert_blk_parity(&mut canonical, &mut host);
+        assert_eq!(host.read(DATA, 8).unwrap(), 0xa5a5_a5a5_a5a5_a5a5);
+        assert_eq!(host.read(USED + 2, 2).unwrap(), 1);
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn sparse_heap_shared_and_memfd_backed_ram_are_byte_equivalent() {
+        let board = BoardSpec::qemu_virt_full();
+        let mut sparse = Memory::new(&board).unwrap();
+        let (plan, hosts, _) = host_plan(&board, false);
+        let mut heap_shared =
+            Memory::with_host_plan(&board, &plan, &FrontendPlan::default(), hosts, None).unwrap();
+        let (plan, hosts, backing) = host_plan(&board, true);
+        let mut memfd =
+            Memory::with_host_plan(&board, &plan, &FrontendPlan::default(), hosts, backing)
+                .unwrap();
+        assert!(!sparse.ram_is_shared() && heap_shared.ram_is_shared() && memfd.ram_is_shared());
+        let pattern: Vec<u8> = (0..8192).map(|index| (index % 251) as u8).collect();
+        for m in [&mut sparse, &mut heap_shared, &mut memfd] {
+            m.load_bytes(RAM + 0x1000, &pattern).unwrap();
+            m.write(RAM + 0x1ffe, 4, 0xdead_beef).unwrap(); // crosses a page boundary
+            m.zero_range(RAM + 0x4000, 0x1000).unwrap();
+            m.load_bytes(RAM + QEMU_VIRT_RAM_SIZE - 2, &[9, 9]).unwrap();
+        }
+        for index in (0..8192u64).step_by(8) {
+            let addr = RAM + 0x1000 + index;
+            let expected = sparse.read(addr, 8).unwrap();
+            assert_eq!(heap_shared.read(addr, 8).unwrap(), expected, "{addr:#x}");
+            assert_eq!(memfd.read(addr, 8).unwrap(), expected, "{addr:#x}");
+        }
+        for (addr, width) in [
+            (RAM + 0x1ffe, 4u32),
+            (RAM + 0x4000, 8),
+            (RAM + 0x4ff8, 8),
+            (RAM + QEMU_VIRT_RAM_SIZE - 2, 2),
+            (RAM + 0x9000, 8),
+        ] {
+            let expected = sparse.read(addr, width).unwrap();
+            assert_eq!(heap_shared.read(addr, width).unwrap(), expected);
+            assert_eq!(memfd.read(addr, width).unwrap(), expected);
+        }
+        for m in [&mut sparse, &mut heap_shared, &mut memfd] {
+            assert!(m.read(RAM + QEMU_VIRT_RAM_SIZE, 1).is_err());
+            assert!(m.write(RAM - 1, 1, 0).is_err());
+        }
+    }
+}

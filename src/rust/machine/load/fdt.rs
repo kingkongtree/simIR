@@ -1,0 +1,1137 @@
+//! Fail-closed flattened devicetree input and board discovery.
+//!
+//! The writer in [`crate::dtb`] remains the canonical boot-tree encoder. This module is the
+//! independent input boundary for external DTBs: it validates the container before allocating
+//! typed nodes, then projects only bindings implemented by `devices` into [`BoardSpec`].
+//! Unknown MMIO compatibles, malformed properties and incomplete interrupt topology are errors;
+//! a partially recognized machine is never returned.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use devices::{DeviceKind, DeviceSpec, FrontendError, NodeBinding, discover, frontends};
+
+use crate::board::{BoardError, BoardSpec, IrqWire, MemRegion};
+
+const HEADER_SIZE: usize = 40;
+const MAGIC: u32 = 0xd00d_feed;
+const VERSION: u32 = 17;
+const BEGIN_NODE: u32 = 1;
+const END_NODE: u32 = 2;
+const PROP: u32 = 3;
+const NOP: u32 = 4;
+const END: u32 = 9;
+const MAX_DEPTH: usize = 64;
+const MAX_NODES: usize = 4096;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FdtError {
+    Truncated {
+        offset: usize,
+        needed: usize,
+    },
+    BadMagic(u32),
+    UnsupportedVersion(u32),
+    InvalidHeader(&'static str),
+    InvalidReservationMap {
+        offset: usize,
+    },
+    InvalidToken {
+        offset: usize,
+        token: u32,
+    },
+    InvalidStructure(&'static str),
+    InvalidUtf8 {
+        offset: usize,
+    },
+    InvalidString {
+        offset: usize,
+    },
+    DuplicateProperty {
+        path: String,
+        property: String,
+    },
+    DuplicateNode {
+        path: String,
+    },
+    MissingProperty {
+        path: String,
+        property: &'static str,
+    },
+    InvalidProperty {
+        path: String,
+        property: &'static str,
+    },
+    UnsupportedCompatible {
+        path: String,
+        compatible: String,
+    },
+    UnsupportedTopology {
+        path: String,
+        detail: String,
+    },
+    DuplicatePhandle(u32),
+    UnknownPhandle {
+        path: String,
+        phandle: u32,
+    },
+    Frontend(FrontendError),
+    Board(BoardError),
+}
+
+impl fmt::Display for FdtError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Truncated { offset, needed } => {
+                write!(f, "truncated DTB at 0x{offset:x}: need {needed} bytes")
+            }
+            Self::BadMagic(magic) => write!(f, "bad DTB magic 0x{magic:08x}"),
+            Self::UnsupportedVersion(version) => {
+                write!(f, "unsupported DTB version {version}; expected 17")
+            }
+            Self::InvalidHeader(detail) => write!(f, "invalid DTB header: {detail}"),
+            Self::InvalidReservationMap { offset } => {
+                write!(f, "unterminated DTB reservation map at 0x{offset:x}")
+            }
+            Self::InvalidToken { offset, token } => {
+                write!(f, "invalid DTB token {token} at 0x{offset:x}")
+            }
+            Self::InvalidStructure(detail) => write!(f, "invalid DTB structure: {detail}"),
+            Self::InvalidUtf8 { offset } => write!(f, "non-UTF-8 DTB name at 0x{offset:x}"),
+            Self::InvalidString { offset } => {
+                write!(f, "unterminated DTB strings entry at 0x{offset:x}")
+            }
+            Self::DuplicateProperty { path, property } => {
+                write!(f, "{path}: duplicate property {property}")
+            }
+            Self::DuplicateNode { path } => write!(f, "duplicate DTB node {path}"),
+            Self::MissingProperty { path, property } => write!(f, "{path}: missing {property}"),
+            Self::InvalidProperty { path, property } => write!(f, "{path}: invalid {property}"),
+            Self::UnsupportedCompatible { path, compatible } => {
+                write!(f, "{path}: unsupported MMIO compatible {compatible:?}")
+            }
+            Self::UnsupportedTopology { path, detail } => {
+                write!(f, "{path}: unsupported topology: {detail}")
+            }
+            Self::DuplicatePhandle(phandle) => write!(f, "duplicate phandle {phandle}"),
+            Self::UnknownPhandle { path, phandle } => {
+                write!(f, "{path}: unknown phandle {phandle}")
+            }
+            Self::Frontend(error) => error.fmt(f),
+            Self::Board(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for FdtError {}
+
+impl From<FrontendError> for FdtError {
+    fn from(value: FrontendError) -> Self {
+        Self::Frontend(value)
+    }
+}
+
+impl From<BoardError> for FdtError {
+    fn from(value: BoardError) -> Self {
+        Self::Board(value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Node {
+    name: String,
+    path: String,
+    properties: BTreeMap<String, Vec<u8>>,
+    children: Vec<Node>,
+}
+
+impl Node {
+    fn new(name: String, path: String) -> Self {
+        Self {
+            name,
+            path,
+            properties: BTreeMap::new(),
+            children: Vec::new(),
+        }
+    }
+
+    fn property(&self, name: &str) -> Option<&[u8]> {
+        self.properties.get(name).map(Vec::as_slice)
+    }
+
+    fn enabled(&self) -> Result<bool, FdtError> {
+        let Some(status) = self.property("status") else {
+            return Ok(true);
+        };
+        match string(status, &self.path, "status")? {
+            "okay" | "ok" => Ok(true),
+            "disabled" => Ok(false),
+            _ => Err(invalid(&self.path, "status")),
+        }
+    }
+
+    fn u32_property(&self, name: &'static str) -> Result<Option<u32>, FdtError> {
+        self.property(name)
+            .map(|bytes| cell(bytes, &self.path, name))
+            .transpose()
+    }
+
+    fn compatible(&self) -> Result<Option<Vec<String>>, FdtError> {
+        self.property("compatible")
+            .map(|bytes| string_list(bytes, &self.path, "compatible"))
+            .transpose()
+    }
+
+    fn phandle(&self) -> Result<Option<u32>, FdtError> {
+        self.u32_property("phandle")
+    }
+}
+
+#[derive(Debug)]
+struct Header {
+    total: usize,
+    structure: usize,
+    structure_size: usize,
+    strings: usize,
+    strings_size: usize,
+    reservations: usize,
+}
+
+fn be_u32(bytes: &[u8], offset: usize) -> Result<u32, FdtError> {
+    let raw: [u8; 4] = bytes
+        .get(
+            offset
+                ..offset
+                    .checked_add(4)
+                    .ok_or(FdtError::Truncated { offset, needed: 4 })?,
+        )
+        .ok_or(FdtError::Truncated { offset, needed: 4 })?
+        .try_into()
+        .map_err(|_| FdtError::Truncated { offset, needed: 4 })?;
+    Ok(u32::from_be_bytes(raw))
+}
+
+fn be_u64(bytes: &[u8], offset: usize) -> Result<u64, FdtError> {
+    let raw: [u8; 8] = bytes
+        .get(
+            offset
+                ..offset
+                    .checked_add(8)
+                    .ok_or(FdtError::Truncated { offset, needed: 8 })?,
+        )
+        .ok_or(FdtError::Truncated { offset, needed: 8 })?
+        .try_into()
+        .map_err(|_| FdtError::Truncated { offset, needed: 8 })?;
+    Ok(u64::from_be_bytes(raw))
+}
+
+fn checked_end(start: usize, len: usize, limit: usize) -> Result<usize, FdtError> {
+    let end = start.checked_add(len).ok_or(FdtError::Truncated {
+        offset: start,
+        needed: len,
+    })?;
+    if end > limit {
+        return Err(FdtError::Truncated {
+            offset: start,
+            needed: len,
+        });
+    }
+    Ok(end)
+}
+
+fn parse_header(bytes: &[u8]) -> Result<Header, FdtError> {
+    if bytes.len() < HEADER_SIZE {
+        return Err(FdtError::Truncated {
+            offset: bytes.len(),
+            needed: HEADER_SIZE - bytes.len(),
+        });
+    }
+    let magic = be_u32(bytes, 0)?;
+    if magic != MAGIC {
+        return Err(FdtError::BadMagic(magic));
+    }
+    let total = be_u32(bytes, 4)? as usize;
+    if !(HEADER_SIZE..=bytes.len()).contains(&total) {
+        return Err(FdtError::InvalidHeader("totalsize is outside the input"));
+    }
+    let version = be_u32(bytes, 20)?;
+    if version != VERSION {
+        return Err(FdtError::UnsupportedVersion(version));
+    }
+    let structure = be_u32(bytes, 8)? as usize;
+    let strings = be_u32(bytes, 12)? as usize;
+    let reservations = be_u32(bytes, 16)? as usize;
+    let strings_size = be_u32(bytes, 32)? as usize;
+    let structure_size = be_u32(bytes, 36)? as usize;
+    if structure < HEADER_SIZE
+        || strings < HEADER_SIZE
+        || reservations < HEADER_SIZE
+        || !structure.is_multiple_of(4)
+        || !strings.is_multiple_of(4)
+        || !reservations.is_multiple_of(8)
+    {
+        return Err(FdtError::InvalidHeader(
+            "unaligned or overlapping block offset",
+        ));
+    }
+    let structure_end = checked_end(structure, structure_size, total)
+        .map_err(|_| FdtError::InvalidHeader("structure block exceeds totalsize"))?;
+    let strings_end = checked_end(strings, strings_size, total)
+        .map_err(|_| FdtError::InvalidHeader("strings block exceeds totalsize"))?;
+    if structure < strings_end && strings < structure_end {
+        return Err(FdtError::InvalidHeader(
+            "structure and strings blocks overlap",
+        ));
+    }
+    Ok(Header {
+        total,
+        structure,
+        structure_size,
+        strings,
+        strings_size,
+        reservations,
+    })
+}
+
+fn validate_reservations(bytes: &[u8], header: &Header) -> Result<(), FdtError> {
+    let structure_end = header.structure + header.structure_size;
+    let strings_end = header.strings + header.strings_size;
+    let mut cursor = header.reservations;
+    loop {
+        let end = checked_end(cursor, 16, header.total)
+            .map_err(|_| FdtError::InvalidReservationMap { offset: cursor })?;
+        let address = be_u64(bytes, cursor)?;
+        let size = be_u64(bytes, cursor + 8)?;
+        if address == 0 && size == 0 {
+            if cursor < strings_end && header.strings < end
+                || cursor < structure_end && header.structure < end
+            {
+                return Err(FdtError::InvalidHeader(
+                    "reservation map overlaps another block",
+                ));
+            }
+            return Ok(());
+        }
+        cursor = end;
+    }
+}
+
+fn align4(value: usize) -> Result<usize, FdtError> {
+    value
+        .checked_add(3)
+        .map(|value| value & !3)
+        .ok_or(FdtError::InvalidStructure("offset overflow"))
+}
+
+fn parse(bytes: &[u8]) -> Result<Node, FdtError> {
+    let header = parse_header(bytes)?;
+    validate_reservations(bytes, &header)?;
+    let structure_end = header.structure + header.structure_size;
+    let strings_end = header.strings + header.strings_size;
+    let strings = bytes
+        .get(header.strings..strings_end)
+        .ok_or(FdtError::InvalidHeader(
+            "strings block is outside totalsize",
+        ))?;
+    let mut cursor = header.structure;
+    let mut stack: Vec<Node> = Vec::new();
+    let mut root = None;
+    let mut node_count = 0usize;
+    let mut ended = false;
+    while cursor < structure_end {
+        let token_offset = cursor;
+        let token = be_u32(bytes, cursor)?;
+        cursor += 4;
+        match token {
+            BEGIN_NODE => {
+                if ended || root.is_some() && stack.is_empty() {
+                    return Err(FdtError::InvalidStructure("multiple root nodes"));
+                }
+                if stack.len() >= MAX_DEPTH || node_count >= MAX_NODES {
+                    return Err(FdtError::InvalidStructure(
+                        "node depth/count limit exceeded",
+                    ));
+                }
+                let tail = bytes
+                    .get(cursor..structure_end)
+                    .ok_or(FdtError::InvalidStructure("node name outside structure"))?;
+                let len = tail
+                    .iter()
+                    .position(|byte| *byte == 0)
+                    .ok_or(FdtError::InvalidStructure("unterminated node name"))?;
+                let name = std::str::from_utf8(&tail[..len])
+                    .map_err(|_| FdtError::InvalidUtf8 { offset: cursor })?
+                    .to_string();
+                if stack.is_empty() && !name.is_empty() || !stack.is_empty() && name.is_empty() {
+                    return Err(FdtError::InvalidStructure("invalid root/child node name"));
+                }
+                let path = match stack.last() {
+                    None => "/".to_string(),
+                    Some(parent) if parent.path == "/" => format!("/{name}"),
+                    Some(parent) => format!("{}/{name}", parent.path),
+                };
+                if let Some(parent) = stack.last()
+                    && parent.children.iter().any(|child| child.name == name)
+                {
+                    return Err(FdtError::DuplicateNode { path });
+                }
+                stack.push(Node::new(name, path));
+                node_count += 1;
+                cursor = align4(cursor + len + 1)?;
+                if cursor > structure_end {
+                    return Err(FdtError::InvalidStructure("node name exceeds structure"));
+                }
+            }
+            END_NODE => {
+                let node = stack
+                    .pop()
+                    .ok_or(FdtError::InvalidStructure("END_NODE without BEGIN_NODE"))?;
+                if let Some(parent) = stack.last_mut() {
+                    parent.children.push(node);
+                } else if root.replace(node).is_some() {
+                    return Err(FdtError::InvalidStructure("multiple root nodes"));
+                }
+            }
+            PROP => {
+                let len = be_u32(bytes, cursor)? as usize;
+                let name_offset = be_u32(bytes, cursor + 4)? as usize;
+                cursor = checked_end(cursor, 8, structure_end)?;
+                let data_end = checked_end(cursor, len, structure_end)?;
+                let name_tail = strings.get(name_offset..).ok_or(FdtError::InvalidString {
+                    offset: header.strings + name_offset,
+                })?;
+                let name_len = name_tail.iter().position(|byte| *byte == 0).ok_or(
+                    FdtError::InvalidString {
+                        offset: header.strings + name_offset,
+                    },
+                )?;
+                let property = std::str::from_utf8(&name_tail[..name_len])
+                    .map_err(|_| FdtError::InvalidUtf8 {
+                        offset: header.strings + name_offset,
+                    })?
+                    .to_string();
+                let node = stack
+                    .last_mut()
+                    .ok_or(FdtError::InvalidStructure("property outside a node"))?;
+                let value = bytes[cursor..data_end].to_vec();
+                if node.properties.insert(property.clone(), value).is_some() {
+                    return Err(FdtError::DuplicateProperty {
+                        path: node.path.clone(),
+                        property,
+                    });
+                }
+                cursor = align4(data_end)?;
+                if cursor > structure_end {
+                    return Err(FdtError::InvalidStructure("property exceeds structure"));
+                }
+            }
+            NOP => {}
+            END => {
+                if !stack.is_empty() || root.is_none() {
+                    return Err(FdtError::InvalidStructure("END before the root was closed"));
+                }
+                ended = true;
+                if bytes[cursor..structure_end].iter().any(|byte| *byte != 0) {
+                    return Err(FdtError::InvalidStructure("data follows END"));
+                }
+                cursor = structure_end;
+            }
+            _ => {
+                return Err(FdtError::InvalidToken {
+                    offset: token_offset,
+                    token,
+                });
+            }
+        }
+    }
+    if !ended || !stack.is_empty() {
+        return Err(FdtError::InvalidStructure("missing END"));
+    }
+    root.ok_or(FdtError::InvalidStructure("missing root"))
+}
+
+fn invalid(path: &str, property: &'static str) -> FdtError {
+    FdtError::InvalidProperty {
+        path: path.to_string(),
+        property,
+    }
+}
+
+fn missing(path: &str, property: &'static str) -> FdtError {
+    FdtError::MissingProperty {
+        path: path.to_string(),
+        property,
+    }
+}
+
+fn cell(bytes: &[u8], path: &str, property: &'static str) -> Result<u32, FdtError> {
+    if bytes.len() != 4 {
+        return Err(invalid(path, property));
+    }
+    be_u32(bytes, 0).map_err(|_| invalid(path, property))
+}
+
+fn cells(bytes: &[u8], path: &str, property: &'static str) -> Result<Vec<u32>, FdtError> {
+    if !bytes.len().is_multiple_of(4) {
+        return Err(invalid(path, property));
+    }
+    (0..bytes.len() / 4)
+        .map(|index| cell(&bytes[index * 4..index * 4 + 4], path, property))
+        .collect()
+}
+
+fn string<'a>(bytes: &'a [u8], path: &str, property: &'static str) -> Result<&'a str, FdtError> {
+    if bytes.last() != Some(&0) || bytes[..bytes.len().saturating_sub(1)].contains(&0) {
+        return Err(invalid(path, property));
+    }
+    std::str::from_utf8(&bytes[..bytes.len() - 1]).map_err(|_| invalid(path, property))
+}
+
+fn string_list(bytes: &[u8], path: &str, property: &'static str) -> Result<Vec<String>, FdtError> {
+    if bytes.last() != Some(&0) {
+        return Err(invalid(path, property));
+    }
+    let mut result = Vec::new();
+    for item in bytes[..bytes.len() - 1].split(|byte| *byte == 0) {
+        if item.is_empty() {
+            return Err(invalid(path, property));
+        }
+        result.push(
+            std::str::from_utf8(item)
+                .map_err(|_| invalid(path, property))?
+                .to_string(),
+        );
+    }
+    if result.is_empty() {
+        return Err(invalid(path, property));
+    }
+    Ok(result)
+}
+
+fn number(cells: &[u32]) -> Option<u64> {
+    match cells {
+        [] => Some(0),
+        [value] => Some(u64::from(*value)),
+        [high, low] => Some((u64::from(*high) << 32) | u64::from(*low)),
+        _ => None,
+    }
+}
+
+fn cell_count(node: &Node, name: &'static str, inherited: usize) -> Result<usize, FdtError> {
+    let count = node
+        .u32_property(name)?
+        .map_or(inherited, |value| value as usize);
+    if count > 2 {
+        return Err(invalid(&node.path, name));
+    }
+    Ok(count)
+}
+
+fn registers(
+    node: &Node,
+    address_cells: usize,
+    size_cells: usize,
+) -> Result<Vec<MemRegion>, FdtError> {
+    let bytes = node
+        .property("reg")
+        .ok_or_else(|| missing(&node.path, "reg"))?;
+    let cells = cells(bytes, &node.path, "reg")?;
+    let stride = address_cells + size_cells;
+    if stride == 0 || cells.is_empty() || !cells.len().is_multiple_of(stride) {
+        return Err(invalid(&node.path, "reg"));
+    }
+    cells
+        .chunks_exact(stride)
+        .map(|entry| {
+            let base = number(&entry[..address_cells]).ok_or_else(|| invalid(&node.path, "reg"))?;
+            let size = number(&entry[address_cells..]).ok_or_else(|| invalid(&node.path, "reg"))?;
+            Ok(MemRegion::new(base, size))
+        })
+        .collect()
+}
+
+fn frontend_kind(compatibles: &[String]) -> Option<DeviceKind> {
+    frontends()
+        .iter()
+        .find(|frontend| frontend.matches(compatibles).is_some())
+        .map(|frontend| frontend.kind)
+}
+
+fn discover_console(
+    root: &Node,
+    devices: &[(DeviceSpec, String)],
+) -> Result<Option<String>, FdtError> {
+    let chosen = root.children.iter().find(|node| node.path == "/chosen");
+    let aliases = root.children.iter().find(|node| node.path == "/aliases");
+    let selected = if let Some(node) = chosen {
+        node.property("stdout-path")
+            .map(|bytes| string(bytes, &node.path, "stdout-path"))
+            .transpose()?
+    } else {
+        None
+    };
+    let selected = match selected {
+        Some(path) => Some(path),
+        None => aliases
+            .and_then(|node| node.property("serial0"))
+            .map(|bytes| string(bytes, "/aliases", "serial0"))
+            .transpose()?,
+    };
+    let Some(selected) = selected else {
+        return Ok(None);
+    };
+    let path = selected.split(':').next().unwrap_or_default();
+    let valid = path.starts_with('/')
+        && devices.iter().any(|(device, candidate)| {
+            candidate == path && device.device_kind() == DeviceKind::Uart8250
+        });
+    if !valid {
+        return Err(FdtError::UnsupportedTopology {
+            path: "/chosen".to_string(),
+            detail: format!("console path {selected:?} does not name an enabled UART"),
+        });
+    }
+    Ok(Some(path.to_string()))
+}
+
+fn collect_phandles<'a>(node: &'a Node, map: &mut BTreeMap<u32, &'a Node>) -> Result<(), FdtError> {
+    if let Some(phandle) = node.phandle()?
+        && (phandle == 0 || map.insert(phandle, node).is_some())
+    {
+        return Err(FdtError::DuplicatePhandle(phandle));
+    }
+    for child in &node.children {
+        collect_phandles(child, map)?;
+    }
+    Ok(())
+}
+
+fn validate_references(node: &Node, phandles: &BTreeMap<u32, &Node>) -> Result<(), FdtError> {
+    for property in ["interrupt-parent", "regmap", "cpu"] {
+        if let Some(phandle) = node.u32_property(property)?
+            && !phandles.contains_key(&phandle)
+        {
+            return Err(FdtError::UnknownPhandle {
+                path: node.path.clone(),
+                phandle,
+            });
+        }
+    }
+    for child in &node.children {
+        validate_references(child, phandles)?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Discovery {
+    ram: Vec<MemRegion>,
+    devices: Vec<(DeviceSpec, String)>,
+    irq_wires: Vec<IrqWire>,
+    harts: Vec<u32>,
+    interrupt_controllers: BTreeMap<u32, u32>,
+    timebase_hz: Option<u64>,
+}
+
+fn external_irq(
+    node: &Node,
+    inherited_parent: Option<u32>,
+    phandles: &BTreeMap<u32, &Node>,
+) -> Result<Option<u32>, FdtError> {
+    let parent = if let Some(phandle) = node.u32_property("interrupt-parent")? {
+        let target = phandles
+            .get(&phandle)
+            .copied()
+            .ok_or(FdtError::UnknownPhandle {
+                path: node.path.clone(),
+                phandle,
+            })?;
+        Some(target)
+    } else if let Some(phandle) = inherited_parent {
+        let target = phandles
+            .get(&phandle)
+            .copied()
+            .ok_or(FdtError::UnknownPhandle {
+                path: node.path.clone(),
+                phandle,
+            })?;
+        Some(target)
+    } else {
+        None
+    };
+    if let Some(bytes) = node.property("interrupts-extended") {
+        let values = cells(bytes, &node.path, "interrupts-extended")?;
+        if values.len() != 2 {
+            return Err(FdtError::UnsupportedTopology {
+                path: node.path.clone(),
+                detail: "only one external IRQ is supported".to_string(),
+            });
+        }
+        let target = phandles
+            .get(&values[0])
+            .copied()
+            .ok_or(FdtError::UnknownPhandle {
+                path: node.path.clone(),
+                phandle: values[0],
+            })?;
+        return plic_irq(node, target, values[1]).map(Some);
+    }
+    let Some(bytes) = node.property("interrupts") else {
+        return Ok(None);
+    };
+    let values = cells(bytes, &node.path, "interrupts")?;
+    if values.len() != 1 {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "only one external IRQ is supported".to_string(),
+        });
+    }
+    let parent = parent.ok_or_else(|| missing(&node.path, "interrupt-parent"))?;
+    plic_irq(node, parent, values[0]).map(Some)
+}
+
+fn plic_irq(node: &Node, parent: &Node, source: u32) -> Result<u32, FdtError> {
+    let compatibles = parent.compatible()?.unwrap_or_default();
+    if frontend_kind(&compatibles) != Some(DeviceKind::Plic)
+        || parent.u32_property("#interrupt-cells")? != Some(1)
+    {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "external IRQ parent is not a one-cell PLIC".to_string(),
+        });
+    }
+    Ok(source)
+}
+
+fn discover_cpu(
+    node: &Node,
+    address_cells: usize,
+    size_cells: usize,
+    discovery: &mut Discovery,
+) -> Result<(), FdtError> {
+    if size_cells != 0 {
+        return Err(invalid(&node.path, "reg"));
+    }
+    let ranges = registers(node, address_cells, size_cells)?;
+    if ranges.len() != 1 {
+        return Err(invalid(&node.path, "reg"));
+    }
+    let hart = u32::try_from(ranges[0].base).map_err(|_| invalid(&node.path, "reg"))?;
+    if discovery.harts.contains(&hart) {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: format!("duplicate hart ID {hart}"),
+        });
+    }
+    discovery.harts.push(hart);
+    let mut found_intc = false;
+    for child in &node.children {
+        if child
+            .compatible()?
+            .is_some_and(|list| list.iter().any(|item| item == "riscv,cpu-intc"))
+        {
+            if found_intc {
+                return Err(FdtError::UnsupportedTopology {
+                    path: node.path.clone(),
+                    detail: "multiple CPU interrupt controllers".to_string(),
+                });
+            }
+            found_intc = true;
+            let phandle = child
+                .phandle()?
+                .ok_or_else(|| missing(&child.path, "phandle"))?;
+            discovery.interrupt_controllers.insert(phandle, hart);
+        }
+    }
+    if !found_intc {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "CPU lacks riscv,cpu-intc".to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn discover_node(
+    node: &Node,
+    inherited_address_cells: usize,
+    inherited_size_cells: usize,
+    inherited_interrupt_parent: Option<u32>,
+    phandles: &BTreeMap<u32, &Node>,
+    discovery: &mut Discovery,
+) -> Result<(), FdtError> {
+    if !node.enabled()? {
+        return Ok(());
+    }
+    let address_cells = cell_count(node, "#address-cells", inherited_address_cells)?;
+    let size_cells = cell_count(node, "#size-cells", inherited_size_cells)?;
+    let interrupt_parent = node
+        .u32_property("interrupt-parent")?
+        .or(inherited_interrupt_parent);
+    if node
+        .property("ranges")
+        .is_some_and(|ranges| !ranges.is_empty())
+    {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "non-identity bus address translation is not implemented".to_string(),
+        });
+    }
+    let compatibles = node.compatible()?;
+    let device_type = node
+        .property("device_type")
+        .map(|bytes| string(bytes, &node.path, "device_type"))
+        .transpose()?;
+    if node.path == "/cpus" {
+        discovery.timebase_hz = Some(u64::from(
+            node.u32_property("timebase-frequency")?
+                .ok_or_else(|| missing(&node.path, "timebase-frequency"))?,
+        ));
+    }
+    if device_type == Some("memory") {
+        discovery.ram.extend(registers(
+            node,
+            inherited_address_cells,
+            inherited_size_cells,
+        )?);
+    } else if device_type == Some("cpu") {
+        discover_cpu(
+            node,
+            inherited_address_cells,
+            inherited_size_cells,
+            discovery,
+        )?;
+    } else if let Some(compatibles) = compatibles.as_ref() {
+        let known = frontend_kind(compatibles);
+        if known.is_some() && node.property("reg").is_none() {
+            return Err(missing(&node.path, "reg"));
+        }
+        if node.property("reg").is_some() {
+            let kind = known.ok_or_else(|| FdtError::UnsupportedCompatible {
+                path: node.path.clone(),
+                compatible: compatibles.join(","),
+            })?;
+            let ranges = registers(node, inherited_address_cells, inherited_size_cells)?;
+            if ranges.len() != 1 {
+                return Err(FdtError::UnsupportedTopology {
+                    path: node.path.clone(),
+                    detail: "multi-window devices are not supported".to_string(),
+                });
+            }
+            let range = ranges[0];
+            let irq = if matches!(
+                kind,
+                DeviceKind::Uart8250 | DeviceKind::GoldfishRtc | DeviceKind::VirtioMmio
+            ) {
+                external_irq(node, inherited_interrupt_parent, phandles)?
+            } else {
+                None
+            };
+            let binding = NodeBinding {
+                path: &node.path,
+                compatible: compatibles.first().map_or("", String::as_str),
+                base: range.base,
+                size: range.size,
+                irq,
+                ndev: node.u32_property("riscv,ndev")?,
+            };
+            let spec = discover(&binding, compatibles)?;
+            if let Some(source) = irq {
+                discovery.irq_wires.push(IrqWire {
+                    device: kind,
+                    base: range.base,
+                    source,
+                });
+            }
+            discovery.devices.push((spec, node.path.clone()));
+        }
+    }
+    for child in &node.children {
+        discover_node(
+            child,
+            address_cells,
+            size_cells,
+            interrupt_parent,
+            phandles,
+            discovery,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_controller_interrupts(
+    node: &Node,
+    harts: &[u32],
+    intcs: &BTreeMap<u32, u32>,
+) -> Result<(), FdtError> {
+    if !node.enabled()? {
+        return Ok(());
+    }
+    if let Some(kind) = frontend_kind(&node.compatible()?.unwrap_or_default())
+        && matches!(kind, DeviceKind::Plic | DeviceKind::Aclint)
+    {
+        let expected_lines = if kind == DeviceKind::Plic {
+            [11, 9]
+        } else {
+            [3, 7]
+        };
+        let values = cells(
+            node.property("interrupts-extended")
+                .ok_or_else(|| missing(&node.path, "interrupts-extended"))?,
+            &node.path,
+            "interrupts-extended",
+        )?;
+        let mut expected = Vec::with_capacity(harts.len() * 4);
+        for hart in harts {
+            let phandle = intcs
+                .iter()
+                .find_map(|(phandle, mapped)| (*mapped == *hart).then_some(*phandle))
+                .ok_or_else(|| FdtError::UnsupportedTopology {
+                    path: node.path.clone(),
+                    detail: format!("hart {hart} lacks an interrupt-controller phandle"),
+                })?;
+            expected.extend_from_slice(&[phandle, expected_lines[0], phandle, expected_lines[1]]);
+        }
+        if values != expected {
+            return Err(FdtError::UnsupportedTopology {
+                path: node.path.clone(),
+                detail: "interrupts-extended does not match fixed M/S hart routing".to_string(),
+            });
+        }
+    }
+    for child in &node.children {
+        validate_controller_interrupts(child, harts, intcs)?;
+    }
+    Ok(())
+}
+
+/// Parse an external DTB and construct a validated board using only registered frontends.
+pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
+    let root = parse(bytes)?;
+    let mut phandles = BTreeMap::new();
+    collect_phandles(&root, &mut phandles)?;
+    validate_references(&root, &phandles)?;
+    let mut discovery = Discovery::default();
+    discover_node(&root, 2, 1, None, &phandles, &mut discovery)?;
+    discovery.harts.sort_unstable();
+    let expected_harts: Vec<u32> = (0..discovery.harts.len() as u32).collect();
+    if discovery.harts != expected_harts {
+        return Err(FdtError::UnsupportedTopology {
+            path: "/cpus".to_string(),
+            detail: "enabled hart IDs must be contiguous from zero".to_string(),
+        });
+    }
+    validate_controller_interrupts(&root, &discovery.harts, &discovery.interrupt_controllers)?;
+    discovery.devices.sort_by_key(|device| {
+        (
+            frontends()
+                .iter()
+                .position(|frontend| frontend.kind == device.0.device_kind())
+                .unwrap_or(usize::MAX),
+            // Multi-instance frontends (virtio-mmio) keep a stable address order.
+            device.0.base(),
+        )
+    });
+    discovery.irq_wires.sort_by_key(|wire| wire.source);
+    let console_path = discover_console(&root, &discovery.devices)?;
+    let board = BoardSpec {
+        name: "external-dtb",
+        harts: discovery.harts.len() as u32,
+        ram: discovery.ram,
+        devices: discovery.devices.iter().map(|device| device.0).collect(),
+        device_paths: discovery
+            .devices
+            .into_iter()
+            .map(|device| device.1)
+            .collect(),
+        console_path,
+        timebase_hz: discovery
+            .timebase_hz
+            .ok_or_else(|| missing("/cpus", "timebase-frequency"))?,
+        irq_wires: discovery.irq_wires,
+        default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+    };
+    board.validate()?;
+    Ok(board)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dtb::{DtbConfig, build_dtb};
+    use crate::memory::Memory;
+    use hart::Bus;
+
+    #[test]
+    fn generated_tree_discovers_ram_devices_and_two_hart_irq_geometry() {
+        let bytes = build_dtb(&DtbConfig::default().with_harts(2));
+        let board = board_from_dtb(&bytes).unwrap();
+        let expected = BoardSpec::qemu_virt_1g().with_harts(2);
+        assert_eq!(board.harts, expected.harts);
+        assert_eq!(board.ram, expected.ram);
+        assert_eq!(board.devices, expected.devices);
+        assert_eq!(board.device_paths, expected.device_paths);
+        assert_eq!(board.console_path, expected.console_path);
+        assert_eq!(board.timebase_hz, expected.timebase_hz);
+        assert_eq!(board.irq_wires, expected.irq_wires);
+
+        let mut memory = Memory::from_dtb(&bytes).unwrap();
+        memory
+            .write(crate::board::QEMU_VIRT_UART_BASE, 1, u64::from(b'X'))
+            .unwrap();
+        assert_eq!(memory.uart_output(), b"X");
+    }
+
+    #[test]
+    fn full_platform_tree_round_trips_through_discovery() {
+        let bytes = build_dtb(&DtbConfig::qemu_virt_full());
+        let board = board_from_dtb(&bytes).unwrap();
+        let expected = BoardSpec::qemu_virt_full();
+        assert_eq!(board.harts, expected.harts);
+        assert_eq!(board.ram, expected.ram);
+        assert_eq!(board.devices, expected.devices);
+        assert_eq!(board.device_paths, expected.device_paths);
+        assert_eq!(board.console_path, expected.console_path);
+        assert_eq!(board.timebase_hz, expected.timebase_hz);
+        // Discovery sorts wires by PLIC source; the preset lists UART/RTC first.
+        let mut wires = board.irq_wires;
+        let mut expected_wires = expected.irq_wires;
+        wires.sort_by_key(|wire| wire.source);
+        expected_wires.sort_by_key(|wire| wire.source);
+        assert_eq!(wires, expected_wires);
+
+        let mut memory = Memory::from_dtb(&bytes).unwrap();
+        assert_eq!(memory.read(0x1000_1000, 4).unwrap(), 0x7472_6976); // virtio magic
+        assert_eq!(memory.read(0x1000_1008, 4).unwrap(), 0); // empty slot DEVICE_ID
+        assert_eq!(
+            memory.read(0x1010_0010, 8).unwrap(),
+            0x4746_4320_554d_4551 // fw_cfg DMA signature
+        );
+    }
+
+    #[test]
+    fn console_uses_stdout_then_serial_alias_and_rejects_non_uart_targets() {
+        let bytes = build_dtb(&DtbConfig::default());
+        let board = board_from_dtb(&bytes).unwrap();
+        let devices: Vec<(DeviceSpec, String)> =
+            board.devices.into_iter().zip(board.device_paths).collect();
+        let mut root = parse(&bytes).unwrap();
+        let chosen = root
+            .children
+            .iter()
+            .position(|node| node.path == "/chosen")
+            .unwrap();
+        root.children[chosen].properties.remove("stdout-path");
+        assert_eq!(
+            discover_console(&root, &devices).unwrap(),
+            Some("/soc/serial@10000000".to_string())
+        );
+        root.children[chosen].properties.insert(
+            "stdout-path".to_string(),
+            b"/soc/serial@10000000:115200n8\0".to_vec(),
+        );
+        assert_eq!(
+            discover_console(&root, &devices).unwrap(),
+            Some("/soc/serial@10000000".to_string())
+        );
+        root.children[chosen]
+            .properties
+            .insert("stdout-path".to_string(), b"/soc/rtc@101000\0".to_vec());
+        assert!(discover_console(&root, &devices).is_err());
+    }
+
+    #[test]
+    fn every_truncated_prefix_fails_without_a_partial_board() {
+        let bytes = build_dtb(&DtbConfig::default().with_harts(2));
+        for end in 0..bytes.len() {
+            assert!(
+                board_from_dtb(&bytes[..end]).is_err(),
+                "accepted prefix {end}"
+            );
+        }
+        assert!(board_from_dtb(&bytes).is_ok());
+    }
+
+    #[test]
+    fn malformed_headers_and_unknown_devices_fail_closed() {
+        let bytes = build_dtb(&DtbConfig::default());
+        let mut bad = bytes.clone();
+        bad[0] = 0;
+        assert!(matches!(board_from_dtb(&bad), Err(FdtError::BadMagic(_))));
+        let mut bad = bytes.clone();
+        bad[4..8].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(matches!(
+            board_from_dtb(&bad),
+            Err(FdtError::InvalidHeader(_))
+        ));
+        let mut bad = bytes.clone();
+        let offset = bad
+            .windows(8)
+            .position(|window| window == b"ns16550a")
+            .unwrap();
+        bad[offset..offset + 8].copy_from_slice(b"vendor,x");
+        assert!(matches!(
+            board_from_dtb(&bad),
+            Err(FdtError::UnsupportedCompatible { .. })
+        ));
+    }
+
+    #[test]
+    fn bad_plic_geometry_is_not_silently_clamped() {
+        let mut bytes = build_dtb(&DtbConfig::default());
+        let offset = bytes
+            .windows(4)
+            .position(|window| window == 95u32.to_be_bytes())
+            .unwrap();
+        bytes[offset..offset + 4].copy_from_slice(&0u32.to_be_bytes());
+        assert!(matches!(
+            board_from_dtb(&bytes),
+            Err(FdtError::Frontend(FrontendError::InvalidProperty {
+                property: "riscv,ndev",
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn bad_phandle_references_are_typed_errors() {
+        let bytes = build_dtb(&DtbConfig::default());
+        let mut root = parse(&bytes).unwrap();
+        let phandles = &BTreeMap::new();
+        let poweroff = root
+            .children
+            .iter_mut()
+            .find(|node| node.name == "poweroff")
+            .unwrap();
+        poweroff
+            .properties
+            .insert("regmap".to_string(), 99u32.to_be_bytes().to_vec());
+        assert!(matches!(
+            validate_references(&root, phandles),
+            Err(FdtError::UnknownPhandle { phandle: 99, .. })
+        ));
+    }
+
+    #[test]
+    fn dt_timebase_reaches_the_rtc() {
+        let config = DtbConfig {
+            timebase_hz: 1_000_000,
+            ..DtbConfig::default()
+        };
+        let board = board_from_dtb(&build_dtb(&config)).unwrap();
+        let mut memory = Memory::new(&board).unwrap();
+        memory.tick();
+        assert_eq!(
+            memory.read(crate::board::QEMU_VIRT_RTC_BASE, 4).unwrap(),
+            1_000
+        );
+    }
+
+    #[test]
+    fn plic_geometry_constructor_retains_dt_ndev() {
+        let mut plic = devices::Plic::with_geometry(0, 0x1000, 1, 7);
+        assert_eq!(plic.ndev(), 7);
+        plic.set_level(8, true);
+        assert!(!plic.meip(0));
+    }
+}

@@ -6,3 +6,6 @@ license.workspace = true
 
 [dependencies]
 isa = { path = "../isa" }
+
+[lib]
+path = "lib.rs"

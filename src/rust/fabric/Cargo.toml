@@ -6,3 +6,6 @@ license.workspace = true
 
 [dependencies]
 platform-ir = { path = "../platform-ir" }
+
+[lib]
+path = "lib.rs"

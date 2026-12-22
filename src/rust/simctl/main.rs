@@ -1,0 +1,783 @@
+//! simctl - thin CLI for the board slice (run/timing a guest ELF on a board, version, help).
+//!
+//! Argument parsing and usage text live in frontend/cli.rs; this file only dispatches
+//! and maps the machine outcome to process exit codes. No environment switches, no test
+//! hooks in core.
+
+mod debugger;
+mod frontend;
+
+use debugger::gdb;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+
+use fabric::{BackendBinding, BackendPlan, BackendSpec, RouteSelector, SharedBacking};
+use ir::event::EventTrace;
+use machine::board::BoardSpec;
+use machine::boot::{BootImage, BootMachine, BootStop, LINUX_FORBIDDEN, prepare_boot};
+use machine::{Machine, RunResult, SmpMachine, StepOutcome};
+use timing::{CacheStats, TimingReport, simulate};
+
+use crate::frontend::cli::{
+    BackendArg, BackendArgBinding, BootArgs, CkptArgs, CkptMode, Command, DebugArgs, InspectArgs,
+    PKG_VERSION, PROFILE_NAME, RunArgs, TimingArgs, parse, usage,
+};
+
+fn read_elf(path: &PathBuf) -> Result<Vec<u8>, ExitCode> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) => {
+            eprintln!("simctl: cannot read {}: {error}", path.display());
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
+fn load_machine(path: &PathBuf, board: &BoardSpec) -> Result<Machine, ExitCode> {
+    let bytes = read_elf(path)?;
+    match Machine::new(&bytes, board) {
+        Ok(machine) => Ok(machine),
+        Err(error) => {
+            eprintln!("simctl: cannot load {}: {error}", path.display());
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
+fn finish_guest(result: RunResult, max_steps: u64, pc: u64) -> ExitCode {
+    match result.exit {
+        Some(0) => {
+            eprintln!(
+                "simctl: guest PASS (steps={} traps={})",
+                result.steps, result.traps
+            );
+            ExitCode::SUCCESS
+        }
+        Some(code) => {
+            eprintln!(
+                "simctl: guest FAIL code={code} (steps={} traps={})",
+                result.steps, result.traps
+            );
+            ExitCode::from(1)
+        }
+        None => {
+            eprintln!(
+                "simctl: guest did not exit within {max_steps} steps (pc=0x{pc:x} traps={})",
+                result.traps
+            );
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Stop a single-hart run at guest exit, `checkpoint_at` or `max_steps`.
+///
+/// A restored checkpoint whose cumulative steps already reached `checkpoint_at` pauses
+/// immediately without dispatching another instruction.
+fn run_steps_single(
+    machine: &mut Machine,
+    max_steps: u64,
+    checkpoint_at: Option<u64>,
+) -> (Option<u32>, bool) {
+    loop {
+        if checkpoint_at.is_some_and(|at| machine.steps() >= at) {
+            return (None, true);
+        }
+        if machine.steps() >= max_steps {
+            return (None, false);
+        }
+        if let StepOutcome::Exited(code) = machine.step() {
+            return (Some(code), false);
+        }
+    }
+}
+
+/// Stop a multi-hart run at guest exit, `checkpoint_at` or `max_steps`.
+fn run_steps_smp(
+    machine: &mut SmpMachine,
+    max_steps: u64,
+    checkpoint_at: Option<u64>,
+) -> (Option<u32>, bool) {
+    loop {
+        if checkpoint_at.is_some_and(|at| machine.steps() >= at) {
+            return (None, true);
+        }
+        if machine.steps() >= max_steps {
+            return (None, false);
+        }
+        if let StepOutcome::Exited(code) = machine.step() {
+            return (Some(code), false);
+        }
+    }
+}
+
+fn write_checkpoint_file(path: &PathBuf, bytes: &[u8]) -> Result<(), ExitCode> {
+    match std::fs::write(path, bytes) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            eprintln!("simctl: cannot write {}: {error}", path.display());
+            Err(ExitCode::from(2))
+        }
+    }
+}
+
+fn cmd_run(run: RunArgs) -> ExitCode {
+    let bytes = match read_elf(&run.elf) {
+        Ok(bytes) => bytes,
+        Err(code) => return code,
+    };
+    let board = match &run.dtb {
+        Some(path) => {
+            let dtb = match std::fs::read(path) {
+                Ok(dtb) => dtb,
+                Err(error) => {
+                    eprintln!("simctl: cannot read {}: {error}", path.display());
+                    return ExitCode::from(2);
+                }
+            };
+            match machine::board_from_dtb(&dtb) {
+                Ok(board) => board,
+                Err(error) => {
+                    eprintln!("simctl: cannot parse {}: {error}", path.display());
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        None => run.board.clone(),
+    };
+    let plan = match backend_plan(&run.backends) {
+        Ok(plan) => plan,
+        Err(code) => return code,
+    };
+    let (hosts, backing) = match host_setup(&board, &plan) {
+        Ok(setup) => setup,
+        Err(code) => return code,
+    };
+    let serial = match &run.serial_in {
+        Some(path) => match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("simctl: cannot read {}: {error}", path.display());
+                return ExitCode::from(2);
+            }
+        },
+        None => Vec::new(),
+    };
+    let checkpoint_in = match &run.checkpoint_in {
+        Some(path) => match std::fs::read(path) {
+            Ok(bytes) => Some((path, bytes)),
+            Err(error) => {
+                eprintln!("simctl: cannot read {}: {error}", path.display());
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
+    let loaded = if board.harts == 1 {
+        Machine::with_hosts(&bytes, &board, &plan, hosts, backing).map(|mut machine| {
+            if let Some((path, checkpoint)) = &checkpoint_in
+                && let Err(error) = machine.restore_checkpoint(checkpoint)
+            {
+                eprintln!("simctl: cannot restore {}: {error}", path.display());
+                return Err(ExitCode::from(2));
+            }
+            if !serial.is_empty() {
+                machine.memory_mut().push_uart_input(&serial);
+            }
+            let (exit, paused) = run_steps_single(&mut machine, run.max_steps, run.checkpoint_at);
+            let result = RunResult {
+                exit,
+                steps: machine.steps(),
+                traps: machine.traps(),
+            };
+            if let Some(path) = &run.checkpoint_out {
+                let saved = machine.save_checkpoint().map_err(|error| {
+                    eprintln!("simctl: cannot save checkpoint {}: {error}", path.display());
+                    ExitCode::from(2)
+                })?;
+                write_checkpoint_file(path, &saved)?;
+            }
+            let pc = machine.state().pc();
+            let output = machine.memory().uart_output().to_vec();
+            Ok::<_, ExitCode>((result, pc, output, paused))
+        })
+    } else {
+        SmpMachine::with_hosts(&bytes, &board, &plan, hosts, backing).map(|mut machine| {
+            if let Some((path, checkpoint)) = &checkpoint_in
+                && let Err(error) = machine.restore_checkpoint(checkpoint)
+            {
+                eprintln!("simctl: cannot restore {}: {error}", path.display());
+                return Err(ExitCode::from(2));
+            }
+            if !serial.is_empty() {
+                machine.memory_mut().push_uart_input(&serial);
+            }
+            let (exit, paused) = run_steps_smp(&mut machine, run.max_steps, run.checkpoint_at);
+            let result = RunResult {
+                exit,
+                steps: machine.steps(),
+                traps: machine.traps(),
+            };
+            if let Some(path) = &run.checkpoint_out {
+                let saved = machine.save_checkpoint().map_err(|error| {
+                    eprintln!("simctl: cannot save checkpoint {}: {error}", path.display());
+                    ExitCode::from(2)
+                })?;
+                write_checkpoint_file(path, &saved)?;
+            }
+            let pc = machine.state(0).map(|state| state.pc()).unwrap_or(0);
+            let output = machine.memory().uart_output().to_vec();
+            Ok::<_, ExitCode>((result, pc, output, paused))
+        })
+    };
+    match loaded {
+        Ok(Ok((result, pc, output, paused))) => {
+            if !output.is_empty() {
+                print!("{}", String::from_utf8_lossy(&output));
+            }
+            if paused {
+                eprintln!(
+                    "simctl: checkpoint saved at step {} (pc=0x{:x} traps={})",
+                    result.steps, pc, result.traps
+                );
+                return ExitCode::SUCCESS;
+            }
+            finish_guest(result, run.max_steps, pc)
+        }
+        Ok(Err(code)) => code,
+        Err(error) => {
+            eprintln!("simctl: cannot load {}: {error}", run.elf.display());
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Lower typed `--backend` arguments into a cold BackendPlan. Image bytes are read here
+/// (the CLI owns host I/O); validation stays in the construction path.
+fn backend_plan(bindings: &[BackendArgBinding]) -> Result<BackendPlan, ExitCode> {
+    let mut plan = BackendPlan::default();
+    for binding in bindings {
+        let selector = if binding.selector.starts_with('/') {
+            RouteSelector::NodePath(binding.selector.clone())
+        } else {
+            RouteSelector::Alias(binding.selector.clone())
+        };
+        let spec = match &binding.spec {
+            BackendArg::CanonicalBlk(path) => match std::fs::read(path) {
+                Ok(image) => BackendSpec::CanonicalVirtioBlk { image },
+                Err(error) => {
+                    eprintln!("simctl: cannot read {}: {error}", path.display());
+                    return Err(ExitCode::from(2));
+                }
+            },
+            BackendArg::VhostUserBlk(socket) => BackendSpec::VhostUser {
+                socket: socket.clone(),
+            },
+        };
+        plan.bindings.push(BackendBinding { selector, spec });
+    }
+    Ok(plan)
+}
+
+/// Real vhost-user binding (ADR 0008): connect each operator-provided socket, share the
+/// board's single RAM region through one memfd and lower a cold HostPlan. All host I/O
+/// (socket, fds, mmap) lives here in the CLI; the kernel only sees fabric contracts.
+/// Without a VhostUser binding this returns the empty plan and the canonical path is
+/// unchanged. Every failure is a typed exit 2 before any guest instruction runs.
+fn host_setup(
+    board: &BoardSpec,
+    plan: &BackendPlan,
+) -> Result<(machine::HostPlan, Option<Box<dyn SharedBacking>>), ExitCode> {
+    if !plan.requires_shared_ram() {
+        return Ok((machine::HostPlan::default(), None));
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if board.ram.len() != 1 {
+            eprintln!("simctl: vhost-user needs a single contiguous RAM region");
+            return Err(ExitCode::from(2));
+        }
+        let region = board.ram[0];
+        let mem = match vhost::Memfd::new(region.size) {
+            Ok(mem) => mem,
+            Err(error) => {
+                eprintln!("simctl: vhost-user shared RAM failed: {error}");
+                return Err(ExitCode::from(2));
+            }
+        };
+        let mut hosts = machine::HostPlan::default();
+        for binding in &plan.bindings {
+            let BackendSpec::VhostUser { socket } = &binding.spec else {
+                continue;
+            };
+            let mut master = match vhost::connect(&socket.to_string_lossy()) {
+                Ok(master) => master,
+                Err(error) => {
+                    eprintln!(
+                        "simctl: vhost-user connect {} failed: {error}",
+                        socket.display()
+                    );
+                    return Err(ExitCode::from(2));
+                }
+            };
+            let fd = match mem.dup_fd() {
+                Ok(fd) => fd,
+                Err(error) => {
+                    eprintln!("simctl: vhost-user shared RAM failed: {error}");
+                    return Err(ExitCode::from(2));
+                }
+            };
+            if let Err(error) = master.set_mem_table(fd, region.base, mem.host_base(), region.size)
+            {
+                eprintln!("simctl: vhost-user mem table failed: {error}");
+                return Err(ExitCode::from(2));
+            }
+            hosts.bindings.push(machine::HostBinding {
+                selector: binding.selector.clone(),
+                backend: Box::new(master),
+            });
+        }
+        Ok((hosts, Some(Box::new(mem))))
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        let _ = (board, plan);
+        eprintln!("simctl: vhost-user requires an x86_64 Linux host (ADR 0008)");
+        Err(ExitCode::from(2))
+    }
+}
+
+fn cmd_inspect(inspect: InspectArgs) -> ExitCode {
+    let bytes = match std::fs::read(&inspect.dtb) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("simctl: cannot read {}: {error}", inspect.dtb.display());
+            return ExitCode::from(2);
+        }
+    };
+    let board = match machine::board_from_dtb(&bytes) {
+        Ok(board) => board,
+        Err(error) => {
+            eprintln!("simctl: dtb verify failed: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    // Prove the cold lowering succeeds; never executes a guest instruction.
+    if let Err(error) = machine::Memory::new(&board) {
+        eprintln!("simctl: dtb lowering failed: {error}");
+        return ExitCode::from(2);
+    }
+    println!("dtb: {} bytes, verify OK", bytes.len());
+    println!("harts: {} timebase: {} Hz", board.harts, board.timebase_hz);
+    for region in &board.ram {
+        println!("ram: 0x{:x}+0x{:x}", region.base, region.size);
+    }
+    match &board.console_path {
+        Some(path) => println!("console: {path}"),
+        None => println!("console: none"),
+    }
+    for (spec, path) in board.devices.iter().zip(&board.device_paths) {
+        let (base, size) = spec.base_size();
+        println!(
+            "device: {path} kind={} window=0x{base:x}+0x{size:x} frontend=native",
+            spec.kind()
+        );
+    }
+    for wire in &board.irq_wires {
+        println!(
+            "irq: {}@0x{:x} -> plic source {}",
+            wire.device.name(),
+            wire.base,
+            wire.source
+        );
+    }
+    println!("backends: canonical local models; no host/passthrough routes");
+    ExitCode::SUCCESS
+}
+
+fn print_cache(name: &str, stats: &CacheStats) {
+    println!(
+        "cache {name}: accesses={} hits={} misses={} evictions={} writebacks={}",
+        stats.accesses, stats.hits, stats.misses, stats.evictions, stats.writebacks
+    );
+}
+
+fn print_timing(report: &TimingReport) {
+    println!(
+        "timing: cycles={} instructions={} traps={} ipc={:.4} cpi={:.4}",
+        report.cycles,
+        report.instructions,
+        report.traps,
+        report.ipc(),
+        report.cpi()
+    );
+    println!(
+        "stalls: load_use={} operand_wait={} memory_busy={} fetch_latency_extra={} redirect_blocked={}",
+        report.stalls.load_use,
+        report.stalls.operand_wait,
+        report.stalls.memory_busy,
+        report.stalls.fetch_latency_extra,
+        report.stalls.redirect_blocked
+    );
+    print_cache("l1i", &report.cache.l1i);
+    print_cache("l1d", &report.cache.l1d);
+    match &report.cache.l2 {
+        Some(stats) => print_cache("l2", stats),
+        None => println!("cache l2: disabled"),
+    }
+    match &report.cache.l3 {
+        Some(stats) => print_cache("l3", stats),
+        None => println!("cache l3: disabled"),
+    }
+    println!(
+        "cache total: accesses={} latency_cycles={} average_latency={:.2}",
+        report.cache.total_accesses,
+        report.cache.total_latency_cycles,
+        report.cache.average_latency().unwrap_or(0.0)
+    );
+}
+
+fn cmd_ckpt(ckpt: CkptArgs) -> ExitCode {
+    let bytes = match std::fs::read(&ckpt.file) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("simctl: cannot read {}: {error}", ckpt.file.display());
+            return ExitCode::from(2);
+        }
+    };
+    let info = match ckpt.mode {
+        CkptMode::Read => machine::inspect_checkpoint(&bytes),
+        CkptMode::Verify => machine::verify_checkpoint(&bytes),
+    };
+    let info = match info {
+        Ok(info) => info,
+        Err(error) => {
+            eprintln!("simctl: checkpoint {}: {error}", ckpt.file.display());
+            return ExitCode::from(2);
+        }
+    };
+    match ckpt.mode {
+        CkptMode::Read => {
+            println!("checkpoint: {} bytes, magic SIMIRCHK", bytes.len());
+            println!(
+                "format: version={} format_abi={} state_abi={} device_abi={}",
+                info.format_version, info.format_abi, info.state_abi, info.device_abi
+            );
+            println!("artifact: {}", info.artifact_hex());
+            println!("image: {}", info.image_sha256_hex());
+            println!("payload: {} bytes", info.payload_len);
+            for section in &info.sections {
+                println!(
+                    "section: {} codec={} len={}",
+                    section.key, section.codec_version, section.len
+                );
+            }
+        }
+        CkptMode::Verify => {
+            println!(
+                "checkpoint: verify OK ({} bytes, {} sections, artifact {})",
+                bytes.len(),
+                info.sections.len(),
+                info.artifact_hex()
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_debug(debug: DebugArgs) -> ExitCode {
+    let bytes = match read_elf(&debug.elf) {
+        Ok(bytes) => bytes,
+        Err(code) => return code,
+    };
+    let loaded = if debug.board.harts == 1 {
+        Machine::new(&bytes, &debug.board).map(|machine| gdb::Target::Single(Box::new(machine)))
+    } else {
+        SmpMachine::new(&bytes, &debug.board).map(|machine| gdb::Target::Smp(Box::new(machine)))
+    };
+    let mut target = match loaded {
+        Ok(target) => target,
+        Err(error) => {
+            eprintln!("simctl: cannot load {}: {error}", debug.elf.display());
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(path) = &debug.checkpoint_in {
+        let checkpoint = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("simctl: cannot read {}: {error}", path.display());
+                return ExitCode::from(2);
+            }
+        };
+        if let Err(error) = target.restore_checkpoint(&checkpoint) {
+            eprintln!("simctl: cannot restore {}: {error}", path.display());
+            return ExitCode::from(2);
+        }
+    }
+    let target = match gdb::serve(target, debug.port) {
+        Ok(target) => target,
+        Err(error) => {
+            eprintln!("simctl: gdb server failed: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(path) = &debug.checkpoint_out {
+        let saved = match target.save_checkpoint() {
+            Ok(saved) => saved,
+            Err(error) => {
+                eprintln!("simctl: cannot save checkpoint {}: {error}", path.display());
+                return ExitCode::from(2);
+            }
+        };
+        if let Err(code) = write_checkpoint_file(path, &saved) {
+            return code;
+        }
+        let (steps, traps, pc) = target.position();
+        eprintln!(
+            "simctl: gdb checkpoint saved: {} bytes at step {} (pc=0x{:x} traps={})",
+            saved.len(),
+            steps,
+            pc,
+            traps
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_timing(timing: TimingArgs) -> ExitCode {
+    let mut machine = match load_machine(&timing.elf, &timing.board) {
+        Ok(machine) => machine,
+        Err(code) => return code,
+    };
+    let mut trace = EventTrace::new();
+    let result = machine.run_observed(timing.max_steps, &mut trace);
+    let report = match simulate(&trace, &timing.config) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("simctl: timing failed: {error}");
+            return ExitCode::from(5);
+        }
+    };
+    print_timing(&report);
+    finish_guest(result, timing.max_steps, machine.state().pc())
+}
+
+fn read_boot_asset(
+    path: &std::path::Path,
+    what: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, ExitCode> {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(error) => {
+            eprintln!("simctl: cannot read {what} {}: {error}", path.display());
+            return Err(ExitCode::from(2));
+        }
+    };
+    if !meta.is_file() {
+        eprintln!("simctl: {what} {} is not a regular file", path.display());
+        return Err(ExitCode::from(2));
+    }
+    if meta.len() > max_bytes {
+        eprintln!(
+            "simctl: {what} {} is {} bytes, exceeds board RAM limit {max_bytes}",
+            path.display(),
+            meta.len()
+        );
+        return Err(ExitCode::from(2));
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("simctl: cannot read {what} {}: {error}", path.display());
+            return Err(ExitCode::from(2));
+        }
+    };
+    // Re-check after reading in case the file grew between metadata and read.
+    if bytes.len() as u64 > max_bytes {
+        eprintln!(
+            "simctl: {what} {} grew past board RAM limit {max_bytes}",
+            path.display()
+        );
+        return Err(ExitCode::from(2));
+    }
+    Ok(bytes)
+}
+
+fn cmd_boot(boot: BootArgs) -> ExitCode {
+    let ram_limit = boot
+        .board
+        .ram
+        .iter()
+        .fold(0u64, |acc, r| acc.saturating_add(r.size));
+    let read = |path: &PathBuf, what: &str| read_boot_asset(path, what, ram_limit);
+    let fw = match read(&boot.bios, "firmware") {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let kernel = match read(&boot.kernel, "kernel") {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let initrd = match read(&boot.initrd, "initrd") {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let (layout, dtb) = match prepare_boot(&boot.board, &fw, &kernel, &initrd, &boot.append) {
+        Ok(v) => v,
+        Err(error) => {
+            eprintln!("simctl: boot layout failed: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let image = BootImage {
+        firmware: &fw,
+        kernel: &kernel,
+        initrd: &initrd,
+        dtb: &dtb,
+    };
+    let mut machine = match BootMachine::new(&boot.board, layout, &image) {
+        Ok(m) => m,
+        Err(error) => {
+            eprintln!("simctl: cannot prepare boot: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(path) = &boot.checkpoint_in {
+        let started = Instant::now();
+        let checkpoint = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("simctl: cannot read {}: {error}", path.display());
+                return ExitCode::from(2);
+            }
+        };
+        if let Err(error) = machine.restore_checkpoint(&checkpoint) {
+            eprintln!("simctl: cannot restore {}: {error}", path.display());
+            return ExitCode::from(2);
+        }
+        eprintln!(
+            "simctl: boot checkpoint restored: {} bytes in {} us",
+            checkpoint.len(),
+            started.elapsed().as_micros()
+        );
+    }
+    let paused_now = boot.checkpoint_at.is_some_and(|at| machine.steps() >= at);
+    let (output, steps, traps, pc, stop) = if paused_now {
+        (
+            String::new(),
+            machine.steps(),
+            machine.traps(),
+            machine.pc(),
+            BootStop::Checkpoint,
+        )
+    } else {
+        let limit = boot
+            .checkpoint_at
+            .map_or(boot.max_steps, |at| at.min(boot.max_steps));
+        let result = machine.run(limit, Some(&boot.stop_marker), LINUX_FORBIDDEN);
+        let stop = if boot
+            .checkpoint_at
+            .is_some_and(|at| result.stop == BootStop::MaxSteps && result.steps >= at)
+        {
+            BootStop::Checkpoint
+        } else {
+            result.stop
+        };
+        (result.output, result.steps, result.traps, result.pc, stop)
+    };
+    let paused = stop == BootStop::Checkpoint;
+    print!("{output}");
+    if let Some(path) = &boot.checkpoint_out {
+        let started = Instant::now();
+        let saved = match machine.save_checkpoint() {
+            Ok(saved) => saved,
+            Err(error) => {
+                eprintln!("simctl: cannot save checkpoint {}: {error}", path.display());
+                return ExitCode::from(2);
+            }
+        };
+        if let Err(code) = write_checkpoint_file(path, &saved) {
+            return code;
+        }
+        eprintln!(
+            "simctl: boot checkpoint saved: {} bytes at step {} (pc=0x{:x} traps={}) in {} us",
+            saved.len(),
+            steps,
+            pc,
+            traps,
+            started.elapsed().as_micros()
+        );
+    }
+    eprintln!("simctl: boot stop={stop:?} steps={steps} traps={traps} pc=0x{pc:x}");
+    if paused {
+        return ExitCode::SUCCESS;
+    }
+    match stop {
+        BootStop::Marker(_) => ExitCode::SUCCESS,
+        BootStop::Exit(0) => ExitCode::SUCCESS,
+        BootStop::Checkpoint => ExitCode::SUCCESS,
+        BootStop::Forbidden(_) | BootStop::Exit(_) => ExitCode::from(1),
+        BootStop::MaxSteps => ExitCode::from(2),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match parse(&args) {
+        Ok(Command::Help) => {
+            print!("{}", usage());
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Version) => {
+            println!(
+                "simctl {PKG_VERSION} profile={PROFILE_NAME} artifact={} source={}",
+                machine::artifact_hex(),
+                machine::SOURCE_DIGEST_HEX
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Run(run)) => cmd_run(run),
+        Ok(Command::Timing(timing)) => cmd_timing(timing),
+        Ok(Command::Boot(boot)) => cmd_boot(boot),
+        Ok(Command::Inspect(inspect)) => cmd_inspect(inspect),
+        Ok(Command::Ckpt(ckpt)) => cmd_ckpt(ckpt),
+        Ok(Command::Debug(debug)) => cmd_debug(debug),
+        Err(e) => {
+            eprintln!("simctl: {e}");
+            eprintln!("Try: simctl --help");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boot_asset_reader_rejects_non_files_and_oversized_assets() {
+        let dir =
+            std::env::temp_dir().join(format!("simir-simctl-boot-asset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("asset.bin");
+        std::fs::write(&file, b"abc").unwrap();
+        assert_eq!(read_boot_asset(&file, "asset", 3).unwrap(), b"abc");
+        assert_eq!(
+            read_boot_asset(&file, "asset", 2).unwrap_err(),
+            ExitCode::from(2)
+        );
+        assert_eq!(
+            read_boot_asset(&dir, "asset", 100).unwrap_err(),
+            ExitCode::from(2)
+        );
+        assert_eq!(
+            read_boot_asset(&dir.join("missing.bin"), "asset", 100).unwrap_err(),
+            ExitCode::from(2)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -23,14 +23,14 @@ read-only device registers, stop all SMP harts and select/step a single hart,
 and reuse a checkpoint to start a debug session at a known stop.
 
 ## Decision
-1. **Wire codec** (`simctl/src/rsp.rs`, ~330 lines, zero external crates):
+1. **Wire codec** (`simctl/debugger/rsp.rs`, ~330 lines, zero external crates):
    `$payload#xx` framing with GDB escaping (`# $ } *` -> `}` + byte ^ 0x20)
    and checksum over the escaped wire bytes; decode enforces exact length,
    hex digits, checksum, escape validity, `MAX_PACKET = 0x1000` and RLE
    (`*<count>`, count 32..=126 excluding `#`/`$`, extra = count-29) without
    treating an escaped `}*` as RLE. Every malformed frame is a typed
    `RspError`; the server answers `-` and never mutates target state.
-2. **Leaf server** (`simctl/src/gdb.rs`): `simctl debug gdb <elf>
+2. **Leaf server** (`simctl/debugger/gdb.rs`): `simctl debug gdb <elf>
    [--board NAME] [--harts N] [--port N] [--checkpoint-in F] [--checkpoint-out F]`
    (default port 1234, `0` = ephemeral; the bound address is printed to stderr).
    Binds 127.0.0.1, accepts one client, serves until `D`, `k` or EOF, over the
@@ -100,7 +100,7 @@ and reuse a checkpoint to start a debug session at a known stop.
      parsing: the client supplies addresses, while `target.xml` now lets gdb
      resolve register and CSR names (`info registers`, `p $mepc`).
 3. **Evidence:**
-   - `simctl/src/gdb.rs` UTs (4): strict hex/register packing, resume-address
+   - `simctl/debugger/gdb.rs` UTs (4): strict hex/register packing, resume-address
      parsing, trap signal mapping + `vCont` parsing, `target.xml` core/CSR
      declarations.
    - Hermetic loopback integration (`simctl/tests/gdb.rs`, 6 tests): protocol

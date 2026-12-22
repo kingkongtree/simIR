@@ -56,7 +56,7 @@ int test_main(void) {
 
 class CodeIndexTest(unittest.TestCase):
     def test_rust_chunks_items_methods_docs_and_ranges(self):
-        chunks = chunk_code("src/rust/demo/src/lib.rs", RUST)
+        chunks = chunk_code("src/rust/demo/lib.rs", RUST)
         headings = [c["heading"] for c in chunks]
         self.assertTrue(any(h.startswith("pub struct Thing") for h in headings), headings)
         self.assertTrue(any("impl Thing :: new" in h for h in headings), headings)
@@ -89,25 +89,25 @@ class CodeIndexTest(unittest.TestCase):
         self.assertTrue(any("test_main" in c["text"] for c in a))
 
     def test_code_metadata_and_discovery(self):
-        self.assertEqual(code_lang("src/rust/isa/src/decode.rs"), "rust")
+        self.assertEqual(code_lang("src/rust/isa/syntax/decode.rs"), "rust")
         self.assertEqual(code_lang("tests/guest/common/start.S"), "asm")
         self.assertEqual(code_lang("tests/guest/common/link.ld"), "linker")
         self.assertEqual(code_lang("scripts/check.sh"), "bash")
-        self.assertEqual(code_crate("src/rust/isa/src/decode.rs"), "isa")
+        self.assertEqual(code_crate("src/rust/isa/syntax/decode.rs"), "isa")
         self.assertEqual(code_crate("tests/guest/isa/rv64i/alu.c"), "guest")
         self.assertEqual(code_crate("scripts/check.sh"), "scripts")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "src/rust/demo/src").mkdir(parents=True)
+            (root / "src/rust/demo").mkdir(parents=True)
             (root / "tests/guest/common").mkdir(parents=True)
             (root / "scripts").mkdir(parents=True)
-            (root / "src/rust/demo/src/lib.rs").write_text(RUST, encoding="utf-8")
+            (root / "src/rust/demo/lib.rs").write_text(RUST, encoding="utf-8")
             (root / "tests/guest/common/start.S").write_text(".globl _start\n_start:\n", encoding="utf-8")
             (root / "scripts/check.sh").write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
             (root / "src/rust/demo/target").mkdir()
             (root / "src/rust/demo/target/junk.rs").write_text("fn junk() {}", encoding="utf-8")
             found = iter_code(root)
-            self.assertIn("src/rust/demo/src/lib.rs", found)
+            self.assertIn("src/rust/demo/lib.rs", found)
             self.assertIn("tests/guest/common/start.S", found)
             self.assertIn("scripts/check.sh", found)
             self.assertFalse(any("target" in f for f in found))

@@ -1,5 +1,12 @@
 # src/rust — workspace (C2)
 
+Each crate keeps its Rust sources directly under the crate directory (no nested `src/`;
+`Cargo.toml` pins `[lib] path = "lib.rs"` / simctl `[[bin]] path = "main.rs"`). Modules
+are grouped into layered subdirectories (for example `isa/syntax/`, `isa/metadata/`,
+`hart/arch/`, `hart/execution/`, `machine/load/`, `machine/state/`, `simctl/frontend/`,
+`simctl/debugger/`) and the crate root re-exports the historical public module paths,
+so crate-internal layout can grow without flattening the tree or changing callers.
+
 | Crate | Responsibility | Read |
 |---|---|---|
 | [isa](isa/) | typed ISA, decoder/encoder, formatter, CSR metadata, profiles | [isa-decoder](../../learn/code/isa-decoder.md) |

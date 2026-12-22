@@ -1,0 +1,800 @@
+//! One-hart fetch/decode/execute/trap machine.
+//!
+//! C1 flow: fetch a 32-bit word through Bus (alignment + access faults), decode to a typed
+//! Instruction (illegal/profile -> illegal-instruction trap with tval = raw bits), execute
+//! (exec.rs), then retire or enter an M-mode trap. Bus errors on load/store become access
+//! faults; no memory or test-exit policy lives here (machine owns that).
+
+use ir::event::{AccessKind, EventSink};
+use isa::{Extension, Profile, decode, decode_compressed};
+
+use crate::bus::Bus;
+use crate::exec::Exec;
+use crate::mmu::{self, MmuError};
+use crate::observe::Observation;
+use crate::state::State;
+use crate::trap::{Trap, TrapCause};
+
+/// Result of one step attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepOutcome {
+    Retired,
+    Trapped,
+}
+
+pub struct Hart {
+    pub(crate) state: State,
+    profile: Profile,
+    /// Observation-only step sequence; never serialized or used by execution.
+    obs_seq: u64,
+}
+
+impl Hart {
+    pub fn new(entry: u64, profile: Profile) -> Self {
+        Self::with_hartid(entry, profile, 0)
+    }
+
+    /// Build a hart with architectural hart id `hartid` (mhartid).
+    pub fn with_hartid(entry: u64, profile: Profile, hartid: u32) -> Self {
+        Self {
+            state: State::with_hartid(entry, profile, hartid),
+            profile,
+            obs_seq: 0,
+        }
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    pub fn hartid(&self) -> u32 {
+        self.state.hartid
+    }
+
+    pub fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    /// Write an integer register (boot ABI setup and tests). x0 stays zero.
+    pub fn write_register(&mut self, reg: isa::Reg, value: u64) {
+        self.state.write_x(reg, value);
+    }
+
+    /// Direct pc write for debug/checkpoint-restore seams (no derived cache depends on pc).
+    pub fn set_pc(&mut self, pc: u64) {
+        self.state.pc = pc;
+    }
+
+    /// Pre-validate a checkpoint state against this hart's immutable identity (hartid and
+    /// profile-derived fields) without mutating anything; used by transactional restore.
+    pub fn validate_restore(&self, state: &State) -> Result<(), crate::state::StateError> {
+        if state.hartid != self.state.hartid {
+            return Err(crate::state::StateError::HartIdMismatch {
+                expected: self.state.hartid,
+                found: state.hartid,
+            });
+        }
+        if state.misa != self.state.misa || state.epc_mask != self.state.epc_mask {
+            return Err(crate::state::StateError::ProfileMismatch);
+        }
+        Ok(())
+    }
+
+    /// Replace architectural state after compatibility checks; observation sequence resets.
+    pub fn restore_state(&mut self, state: State) -> Result<(), crate::state::StateError> {
+        self.validate_restore(&state)?;
+        self.state = state;
+        self.obs_seq = 0;
+        Ok(())
+    }
+
+    /// Debugger CSR read: bypasses privilege/FP-enable/TVM legality, keeps unknown checks.
+    pub fn debug_csr_read(&self, addr: isa::CsrAddr) -> Result<u64, crate::csr::CsrError> {
+        self.state.debug_csr_read(addr)
+    }
+
+    /// Debugger CSR write: bypasses privilege/FP-enable/TVM legality, keeps read-only/WARL.
+    pub fn debug_csr_write(
+        &mut self,
+        addr: isa::CsrAddr,
+        value: u64,
+    ) -> Result<(), crate::csr::CsrError> {
+        self.state.debug_csr_write(addr, value)
+    }
+
+    /// Trap registers active for the current privilege (debugger stop reasons).
+    pub fn trap_info(&self) -> crate::state::TrapInfo {
+        self.state.trap_info()
+    }
+
+    /// Debugger virtual-to-physical translation: same walk/PMP/permission checks as a guest
+    /// data access, but the page-table walk never writes A/D bits back (a debugger probe must
+    /// not mutate guest memory).
+    pub fn debug_translate(
+        &self,
+        va: u64,
+        size: u64,
+        access: AccessKind,
+        bus: &mut impl Bus,
+    ) -> Result<u64, MmuError> {
+        self.state.debug_translate(va, size, access, bus)
+    }
+
+    /// Execute one step attempt against the given bus.
+    pub fn step(&mut self, bus: &mut impl Bus) -> StepOutcome {
+        self.step_inner(bus, None)
+    }
+
+    /// Execute one step attempt and emit typed commit/access/trap events to `sink`.
+    ///
+    /// Observation is read-only and optional: the same step returns the same outcome and
+    /// leaves the same architectural state as `step`.
+    pub fn step_observed(&mut self, bus: &mut impl Bus, sink: &mut dyn EventSink) -> StepOutcome {
+        self.step_inner(bus, Some(sink))
+    }
+
+    fn step_inner(&mut self, bus: &mut impl Bus, sink: Option<&mut dyn EventSink>) -> StepOutcome {
+        let pc = self.state.pc;
+        let mut obs = match sink {
+            Some(sink) => {
+                let seq = self.obs_seq;
+                self.obs_seq = self.obs_seq.wrapping_add(1);
+                Observation::active(sink, seq, self.state.mode)
+            }
+            None => Observation::inactive(),
+        };
+        // C5-BOOT asynchronous interrupts: sample ACLINT/PLIC lines at the step boundary and
+        // take the highest-priority enabled pending interrupt before fetching. Delegated
+        // S-level interrupts target S, M-level interrupts target M; vectored tvec uses
+        // BASE + 4*cause. A taken interrupt records a trap event with no fetch event.
+        self.state.sync_irq_lines(bus.irq_lines(self.state.hartid));
+        if let Some(code) = self.state.pending_interrupt() {
+            self.state.enter_interrupt(code);
+            let next_pc = self.state.pc;
+            obs.trap(pc, (1u64 << 63) | code, 0, pc, next_pc);
+            self.state.tick(false);
+            return StepOutcome::Trapped;
+        }
+        // IALIGN is 16 with C and 32 without it. Fetch parcels are 16-bit; a 32-bit
+        // instruction may straddle a page boundary when pc % 4 == 2 (QEMU does the same
+        // two-parcel fetch), and a fault on the upper parcel reports that parcel's address.
+        let c_enabled = self.profile.contains(Extension::C);
+        let align_mask = if c_enabled { 1 } else { 3 };
+        if pc & align_mask != 0 {
+            return self.take_trap(
+                Trap::new(TrapCause::InstructionMisaligned, pc, pc),
+                &mut obs,
+            );
+        }
+        let (lo, lo_pa) = match self.fetch_parcel(bus, pc, pc) {
+            Ok(v) => v,
+            Err(trap) => return self.take_trap(trap, &mut obs),
+        };
+        let (bits, len) = if c_enabled && (lo & 0x3) != 0x3 {
+            (u32::from(lo), 2u8)
+        } else {
+            let hi_pc = pc.wrapping_add(2);
+            let (hi, _) = match self.fetch_parcel(bus, hi_pc, pc) {
+                Ok(v) => v,
+                Err(trap) => return self.take_trap(trap, &mut obs),
+            };
+            (u32::from(lo) | (u32::from(hi) << 16), 4u8)
+        };
+        if obs.is_active() {
+            // Fetch events use the virtual pc and the physical region's attributes.
+            let attrs = bus.memory_attrs(lo_pa);
+            obs.access(
+                pc,
+                AccessKind::Fetch,
+                pc,
+                u32::from(len),
+                Some(u64::from(bits)),
+                attrs,
+            );
+        }
+        let decoded = if len == 2 {
+            decode_compressed(bits as u16).map_err(|_| ())
+        } else {
+            decode(bits).map_err(|_| ())
+        };
+        let ins = match decoded {
+            Ok(ins) => ins,
+            Err(()) => {
+                return self.take_trap(
+                    Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
+                    &mut obs,
+                );
+            }
+        };
+        if !self.profile.allows(&ins) {
+            return self.take_trap(
+                Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
+                &mut obs,
+            );
+        }
+        // FP instructions require mstatus.FS != Off (QEMU REQUIRE_FPU); FP CSR accesses are
+        // checked inside State::csr_read/csr_write.
+        if matches!(
+            Profile::required_extension(ins.op),
+            Extension::F | Extension::D
+        ) && !self.state.fp_enabled()
+        {
+            return self.take_trap(
+                Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
+                &mut obs,
+            );
+        }
+        match self.execute(&ins, pc, bus, &mut obs) {
+            Exec::Next(next) => {
+                self.state.pc = next;
+                self.state.tick(true);
+                obs.commit(pc, &ins, next);
+                StepOutcome::Retired
+            }
+            Exec::Trap(trap) => self.take_trap(trap, &mut obs),
+        }
+    }
+
+    /// Fetch one 16-bit parcel through the MMU/PMP (fetch uses the real privilege mode;
+    /// MPRV never redirects instruction fetch). Returns the parcel and its physical address
+    /// for event attributes. Page faults carry the parcel's virtual address as tval; bus/PMP
+    /// failures are access faults. For a 32-bit instruction at pc%4==2, the upper parcel's
+    /// fault has epc=pc and tval=hi_pc, preserving the C3 straddle contract.
+    fn fetch_parcel(
+        &mut self,
+        bus: &mut impl Bus,
+        addr: u64,
+        epc: u64,
+    ) -> Result<(u16, u64), Trap> {
+        let ctx = self.state.translation_context(self.state.mode);
+        let pa = match mmu::translate(&self.state, addr, 2, AccessKind::Fetch, ctx, bus) {
+            Ok(pa) => pa,
+            Err(MmuError::PageFault) => {
+                return Err(Trap::new(TrapCause::InstructionPageFault, addr, epc));
+            }
+            Err(MmuError::AccessFault) => {
+                return Err(Trap::new(TrapCause::InstructionAccess, addr, epc));
+            }
+        };
+        match bus.fetch_half(pa) {
+            Ok(v) => Ok((v, pa)),
+            Err(_) => Err(Trap::new(TrapCause::InstructionAccess, addr, epc)),
+        }
+    }
+
+    fn take_trap(&mut self, trap: Trap, obs: &mut Observation<'_>) -> StepOutcome {
+        // Synchronous delegation: S/U traps go to S when medeleg[cause] is set; M never
+        // delegates. C5-BOOT adds asynchronous/mideleg delivery.
+        self.state
+            .enter_trap(trap.cause.code(), trap.tval, trap.epc);
+        let next_pc = self.state.pc;
+        obs.trap(trap.epc, trap.cause.code(), trap.tval, trap.epc, next_pc);
+        self.state.tick(false);
+        StepOutcome::Trapped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bus::BusError;
+    use ir::event::{AccessKind, Event, EventTrace, MemoryAttrs};
+
+    struct Words(Vec<u32>);
+
+    impl Bus for Words {
+        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+            let idx = (pc.wrapping_sub(0x8000_0000) / 4) as usize;
+            let w = self.0.get(idx).ok_or(BusError::Unmapped(pc))?;
+            Ok(if pc & 2 == 0 {
+                *w as u16
+            } else {
+                (*w >> 16) as u16
+            })
+        }
+        fn read(&mut self, addr: u64, _width: u32) -> Result<u64, BusError> {
+            Err(BusError::Unmapped(addr))
+        }
+        fn write(&mut self, addr: u64, _width: u32, _value: u64) -> Result<(), BusError> {
+            Err(BusError::Unmapped(addr))
+        }
+        fn memory_attrs(&self, _addr: u64) -> ir::event::MemoryAttrs {
+            ir::event::MemoryAttrs::ram()
+        }
+    }
+
+    fn profile() -> Profile {
+        Profile::rv64im_zicsr_zifencei()
+    }
+
+    #[test]
+    fn fetch_faults_become_access_and_misaligned_traps() {
+        let mut bus = Words(vec![]);
+        let mut h = Hart::new(0x8000_0000, profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 1);
+        assert_eq!(h.state().csr_read(isa::csr::MEPC).unwrap(), 0x8000_0000);
+
+        let mut h = Hart::new(0x8000_0002, profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 0);
+    }
+
+    #[test]
+    fn illegal_word_traps_with_tval_and_enters_m_mode() {
+        let mut bus = Words(vec![0x0000_0000]); // invalid opcode
+        let mut h = Hart::new(0x8000_0000, profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 2);
+        assert_eq!(h.state().csr_read(isa::csr::MTVAL).unwrap(), 0);
+        assert_eq!(h.state().mode(), isa::Privilege::Machine);
+    }
+
+    #[test]
+    fn mret_in_m_mode_stays_in_m_and_restores_mie() {
+        use isa::Privilege;
+        use isa::csr::{MCAUSE, MEPC, MSTATUS};
+        let mut bus = Words(vec![0x3020_0073]); // mret
+        let mut h = Hart::new(0x8000_0000, profile());
+        h.state.csr_write(MEPC, 0x8000_0010).unwrap();
+        h.state
+            .csr_write(MSTATUS, (3 << 11) | (1 << 3) | (1 << 7))
+            .unwrap();
+        assert_eq!(h.step(&mut bus), StepOutcome::Retired);
+        assert_eq!(h.state.pc(), 0x8000_0010);
+        assert_eq!(h.state.mode(), Privilege::Machine);
+        let m = h.state.csr_read(MSTATUS).unwrap();
+        assert_ne!(m & (1 << 3), 0, "MIE restored from MPIE");
+        assert_eq!(
+            m & (3 << 11),
+            0,
+            "mret sets MPP to U (least-privileged supported)"
+        );
+        assert_eq!(h.state.csr_read(MCAUSE).unwrap(), 0);
+    }
+
+    #[test]
+    fn mret_below_m_is_illegal_and_cannot_lower_privilege() {
+        use isa::Privilege;
+        use isa::csr::{MCAUSE, MEPC, MSTATUS, MTVAL};
+        let mut bus = Words(vec![0x3020_0073]); // mret
+        let mut h = Hart::new(0x8000_0000, profile());
+        // C4: S/U fetches require a PMP rule (default deny). Allow the code page, then run
+        // MRET in U-mode; MRET below M is illegal and traps to M with MPP=U.
+        h.state.pmp.addr_write(0, (0x8000_0000 >> 2) | 0x1ff);
+        h.state.pmp.cfg_write(0, 0x1f); // NAPOT 4 KiB, RWX
+        h.state.mode = Privilege::User;
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state.csr_read(MCAUSE).unwrap(), 2);
+        assert_eq!(h.state.csr_read(MTVAL).unwrap(), 0x3020_0073);
+        assert_eq!(h.state.csr_read(MEPC).unwrap(), 0x8000_0000);
+        assert_eq!(h.state.mode(), Privilege::Machine);
+        assert_eq!(
+            h.state.csr_read(MSTATUS).unwrap() & (3 << 11),
+            0,
+            "trap from U sets MPP=U"
+        );
+    }
+
+    #[test]
+    fn retire_advances_pc_and_counters() {
+        let mut bus = Words(vec![0x0010_0073]); // ebreak -> trap, not retire
+        let mut h = Hart::new(0x8000_0000, profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 3);
+        assert_eq!(h.state().csr_read(isa::csr::MEPC).unwrap(), 0x8000_0000);
+        assert_eq!(h.state().csr_read(isa::csr::MCYCLE).unwrap(), 1);
+        assert_eq!(h.state().csr_read(isa::csr::MINSTRET).unwrap(), 0);
+    }
+
+    #[test]
+    fn observed_step_emits_fetch_and_commit_without_changing_state() {
+        let mut bus = Words(vec![0x0010_0093]); // addi x1, x0, 1
+        let mut h = Hart::new(0x8000_0000, profile());
+        let mut trace = EventTrace::new();
+        assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Retired);
+
+        let events = trace.events();
+        assert_eq!(events.len(), 2);
+        match &events[0] {
+            Event::Access(access) => {
+                assert_eq!(access.seq, 0);
+                assert_eq!(access.kind, AccessKind::Fetch);
+                assert_eq!(access.pc, 0x8000_0000);
+                assert_eq!(access.addr, 0x8000_0000);
+                assert_eq!(access.width, 4);
+                assert_eq!(access.attrs, MemoryAttrs::ram());
+            }
+            other => panic!("expected fetch access, got {other:?}"),
+        }
+        match &events[1] {
+            Event::Commit(commit) => {
+                assert_eq!(commit.seq, 0);
+                assert_eq!(commit.pc, 0x8000_0000);
+                assert_eq!(commit.next_pc, 0x8000_0004);
+                assert_eq!(commit.instruction.op, isa::Op::Addi);
+                assert_eq!(commit.effects.reg_writes.bits(), 1 << 1);
+            }
+            other => panic!("expected commit, got {other:?}"),
+        }
+
+        let mut plain_bus = Words(vec![0x0010_0093]);
+        let mut plain = Hart::new(0x8000_0000, profile());
+        assert_eq!(plain.step(&mut plain_bus), StepOutcome::Retired);
+        assert_eq!(h.state(), plain.state());
+    }
+
+    #[test]
+    fn observed_trap_emits_fetch_then_trap_event() {
+        let mut bus = Words(vec![0x0000_0000]); // illegal instruction
+        let mut h = Hart::new(0x8000_0000, profile());
+        let mut trace = EventTrace::new();
+        assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Trapped);
+        let events = trace.events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(events[0], Event::Access(_)));
+        match &events[1] {
+            Event::Trap(trap) => {
+                assert_eq!(trap.seq, 0);
+                assert_eq!(trap.pc, 0x8000_0000);
+                assert_eq!(trap.cause, 2);
+                assert_eq!(trap.tval, 0);
+                assert_eq!(trap.epc, 0x8000_0000);
+                assert_eq!(trap.next_pc, 0);
+            }
+            other => panic!("expected trap event, got {other:?}"),
+        }
+    }
+
+    struct DataBus {
+        words: Vec<u32>,
+        write_seen: Option<(u64, u32, u64)>,
+    }
+
+    impl Bus for DataBus {
+        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+            let idx = (pc.wrapping_sub(0x8000_0000) / 4) as usize;
+            let w = self.words.get(idx).ok_or(BusError::Unmapped(pc))?;
+            Ok(if pc & 2 == 0 {
+                *w as u16
+            } else {
+                (*w >> 16) as u16
+            })
+        }
+        fn read(&mut self, addr: u64, width: u32) -> Result<u64, BusError> {
+            if addr == 0x200 && width == 8 {
+                Ok(0x1122_3344_5566_7788)
+            } else {
+                Err(BusError::Unmapped(addr))
+            }
+        }
+        fn write(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
+            self.write_seen = Some((addr, width, value));
+            Ok(())
+        }
+        fn memory_attrs(&self, addr: u64) -> MemoryAttrs {
+            if (0x0010_0000..0x0010_1000).contains(&addr) {
+                MemoryAttrs::device()
+            } else {
+                MemoryAttrs::ram()
+            }
+        }
+    }
+
+    #[test]
+    fn observed_load_and_store_emit_data_access_events() {
+        // addi x6, x0, 512; ld x5, 0(x6); sd x7, 0(x6)
+        let mut bus = DataBus {
+            words: vec![0x2000_0313, 0x0003_3283, 0x0073_3023],
+            write_seen: None,
+        };
+        let mut h = Hart::new(0x8000_0000, profile());
+        let mut trace = EventTrace::new();
+        for _ in 0..3 {
+            assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Retired);
+        }
+        let events = trace.events();
+        assert_eq!(events.len(), 8);
+        match &events[3] {
+            Event::Access(access) => {
+                assert_eq!(access.seq, 1);
+                assert_eq!(access.kind, AccessKind::Load);
+                assert_eq!(access.addr, 0x200);
+                assert_eq!(access.width, 8);
+                assert_eq!(access.value, Some(0x1122_3344_5566_7788));
+                assert_eq!(access.attrs, MemoryAttrs::ram());
+                assert_eq!(access.domain, ir::DomainTag::hart(isa::Privilege::Machine));
+            }
+            other => panic!("expected load access, got {other:?}"),
+        }
+        match &events[6] {
+            Event::Access(access) => {
+                assert_eq!(access.seq, 2);
+                assert_eq!(access.kind, AccessKind::Store);
+                assert_eq!(access.addr, 0x200);
+                assert_eq!(access.width, 8);
+                assert_eq!(access.value, Some(0));
+            }
+            other => panic!("expected store access, got {other:?}"),
+        }
+        assert_eq!(bus.write_seen, Some((0x200, 8, 0)));
+        assert_eq!(
+            h.state().read_x(isa::Reg::new(5).unwrap()),
+            0x1122_3344_5566_7788
+        );
+    }
+
+    // ---- C3: RVC fetch, page straddle, IALIGN and extension gating --------------------
+
+    use std::collections::BTreeMap;
+
+    struct HalfBus {
+        halves: BTreeMap<u64, u16>,
+    }
+
+    impl HalfBus {
+        fn new(halves: &[(u64, u16)]) -> Self {
+            Self {
+                halves: halves.iter().copied().collect(),
+            }
+        }
+    }
+
+    impl Bus for HalfBus {
+        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+            self.halves.get(&pc).copied().ok_or(BusError::Unmapped(pc))
+        }
+        fn read(&mut self, addr: u64, _width: u32) -> Result<u64, BusError> {
+            Err(BusError::Unmapped(addr))
+        }
+        fn write(&mut self, addr: u64, _width: u32, _value: u64) -> Result<(), BusError> {
+            Err(BusError::Unmapped(addr))
+        }
+        fn memory_attrs(&self, _addr: u64) -> MemoryAttrs {
+            MemoryAttrs::ram()
+        }
+    }
+
+    fn c3_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
+    }
+
+    #[test]
+    fn rvc_fetch_advances_by_instruction_length_and_keeps_fetch_widths() {
+        // c.addi a0, 1 ; c.addi a0, 1   at 0x8000_0000 / 0x8000_0002
+        let mut bus = HalfBus::new(&[(0x8000_0000, 0x0505), (0x8000_0002, 0x0505)]);
+        let mut h = Hart::new(0x8000_0000, c3_profile());
+        let mut trace = EventTrace::new();
+        assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Retired);
+        assert_eq!(h.state().pc, 0x8000_0002);
+        assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Retired);
+        assert_eq!(h.state().pc, 0x8000_0004);
+        assert_eq!(h.state().read_x(isa::Reg::new(10).unwrap()), 2);
+        let fetches: Vec<_> = trace
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Access(a) if a.kind == AccessKind::Fetch => Some((a.width, a.value)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fetches, vec![(2, Some(0x0505)), (2, Some(0x0505))]);
+    }
+
+    #[test]
+    fn unaligned_32_bit_instruction_at_pc_mod_4_eq_2_fetches_both_halves() {
+        // addi a0, a0, 1 = 0x0015_0513; low half at 0x...02, high at 0x...04.
+        let mut bus = HalfBus::new(&[(0x8000_0002, 0x0513), (0x8000_0004, 0x0015)]);
+        let mut h = Hart::new(0x8000_0002, c3_profile());
+        let mut trace = EventTrace::new();
+        assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Retired);
+        assert_eq!(h.state().pc, 0x8000_0006);
+        assert_eq!(h.state().read_x(isa::Reg::new(10).unwrap()), 1);
+        match &trace.events()[0] {
+            Event::Access(a) => {
+                assert_eq!(a.kind, AccessKind::Fetch);
+                assert_eq!(
+                    (a.addr, a.width, a.value),
+                    (0x8000_0002, 4, Some(0x0015_0513))
+                );
+            }
+            other => panic!("expected fetch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn page_straddle_fault_reports_upper_parcel_and_mepc_keeps_pc() {
+        // 32-bit instruction at 0x8000_0ffe: low parcel mapped, upper parcel on unmapped page.
+        let mut bus = HalfBus::new(&[(0x8000_0ffe, 0x0513)]);
+        let mut h = Hart::new(0x8000_0ffe, c3_profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 1);
+        assert_eq!(h.state().csr_read(isa::csr::MEPC).unwrap(), 0x8000_0ffe);
+        assert_eq!(h.state().csr_read(isa::csr::MTVAL).unwrap(), 0x8000_1000);
+        assert_eq!(h.state().pc, 0); // mtvec default 0
+    }
+
+    #[test]
+    fn compressed_instruction_at_page_end_does_not_prefetch_next_page() {
+        // c.addi a0, 1 at the last 2 bytes of a page: no fault, advances to 0x...1000.
+        let mut bus = HalfBus::new(&[(0x8000_0ffe, 0x0505)]);
+        let mut h = Hart::new(0x8000_0ffe, c3_profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Retired);
+        assert_eq!(h.state().pc, 0x8000_1000);
+        assert_eq!(h.state().read_x(isa::Reg::new(10).unwrap()), 1);
+    }
+
+    #[test]
+    fn without_c_ialign_is_32_and_16_bit_encodings_are_illegal() {
+        // C1 profile: pc % 4 != 0 is an instruction-address-misaligned trap.
+        let mut bus = HalfBus::new(&[(0x8000_0002, 0x0505), (0x8000_0004, 0x0000)]);
+        let mut h = Hart::new(0x8000_0002, profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 0);
+        assert_eq!(h.state().csr_read(isa::csr::MTVAL).unwrap(), 0x8000_0002);
+
+        // At an aligned pc the 16-bit parcel is read as a 32-bit word and fails to decode.
+        let mut bus = HalfBus::new(&[(0x8000_0000, 0x0505), (0x8000_0002, 0x0000)]);
+        let mut h = Hart::new(0x8000_0000, profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 2);
+        assert_eq!(h.state().csr_read(isa::csr::MTVAL).unwrap(), 0x0000_0505);
+    }
+
+    #[test]
+    fn profile_gating_rejects_a_f_b_ops_without_extension() {
+        // C1 profile: AMO, FP and bitmanip words all decode but are rejected by profile.
+        for (word, label) in [
+            (0x00b6_36afu32, "amoadd.d"),
+            (0x00a5_7553, "fadd.s"),
+            (0x6005_9513, "clz"),
+        ] {
+            let mut bus = Words(vec![word]);
+            let mut h = Hart::new(0x8000_0000, profile());
+            assert_eq!(h.step(&mut bus), StepOutcome::Trapped, "{label}");
+            assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 2, "{label}");
+            assert_eq!(
+                h.state().csr_read(isa::csr::MTVAL).unwrap(),
+                u64::from(word),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn fp_requires_mstatus_fs_and_updates_fs_flags_and_registers() {
+        // fadd.s fa2, fa0, fa1 (rm=dyn); fdiv.s fa2, fa0, fa1 (rm=dyn).
+        let fadd = 0x00b5_7653u32;
+        let fdiv = 0x18b5_7653u32;
+
+        // FS=0: FP instruction and FP CSR access are illegal.
+        let mut bus = Words(vec![fadd, 0x0030_22f3 /* csrr t0, fcsr */]);
+        let mut h = Hart::new(0x8000_0000, c3_profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 2);
+        assert_eq!(
+            h.state().csr_read(isa::csr::MTVAL).unwrap(),
+            u64::from(fadd)
+        );
+
+        // A trap redirects pc to mtvec (0), so use a fresh hart for the FP CSR case.
+        let mut bus = Words(vec![0x0030_22f3 /* csrr t0, fcsr */]);
+        let mut h = Hart::new(0x8000_0000, c3_profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 2);
+        assert_eq!(h.state().csr_read(isa::csr::MTVAL).unwrap(), 0x0030_22f3);
+
+        // Enable FS (Initial) and run 1.0 + 2.0 -> 3.0 with no flags; FS becomes Dirty.
+        let mut bus = Words(vec![fadd]);
+        let mut h = Hart::new(0x8000_0000, c3_profile());
+        h.state.csr_write(isa::csr::MSTATUS, 0x2000).unwrap();
+        h.state
+            .write_f(isa::Reg::f(10).unwrap(), 0xffff_ffff_3f80_0000);
+        h.state
+            .write_f(isa::Reg::f(11).unwrap(), 0xffff_ffff_4000_0000);
+        assert_eq!(h.step(&mut bus), StepOutcome::Retired);
+        assert_eq!(
+            h.state.read_f(isa::Reg::f(12).unwrap()),
+            0xffff_ffff_4040_0000
+        );
+        assert_eq!(h.state.fcsr & 0x1f, 0);
+        assert_eq!(h.state.mstatus & 0x6000, 0x6000);
+
+        // 1.0 / 0.0 raises DZ (architectural fflags bit 3) and produces +inf.
+        let mut bus = Words(vec![fdiv]);
+        let mut h = Hart::new(0x8000_0000, c3_profile());
+        h.state.csr_write(isa::csr::MSTATUS, 0x2000).unwrap();
+        h.state
+            .write_f(isa::Reg::f(10).unwrap(), 0xffff_ffff_3f80_0000);
+        h.state
+            .write_f(isa::Reg::f(11).unwrap(), 0xffff_ffff_0000_0000);
+        assert_eq!(h.step(&mut bus), StepOutcome::Retired);
+        assert_eq!(h.state.fcsr & 0x1f, 0x8);
+        assert_eq!(
+            h.state.read_f(isa::Reg::f(12).unwrap()),
+            0xffff_ffff_7f80_0000
+        );
+    }
+
+    #[test]
+    fn c5_misa_matches_oracle_base_without_b_bit() {
+        let h = Hart::new(0x8000_0000, c3_profile());
+        let misa = h.state.csr_read(isa::csr::MISA).unwrap();
+        // MXL=2 (RV64) and I/M/A/F/D/C; C5-BOOT matches QEMU's rv64imafdc base by leaving
+        // the B bit clear while Zba/Zbb/Zbs remain implemented (OpenSBI Base ISA parity).
+        assert_eq!(misa >> 62, 2);
+        for bit in [0u32, 2, 3, 5, 8, 12] {
+            assert_ne!(misa & (1 << bit), 0, "misa bit {bit}");
+        }
+        assert_eq!(misa & (1 << 1), 0, "B bit must stay clear like the oracle");
+    }
+
+    struct IrqBus {
+        words: Vec<u32>,
+        mtip: bool,
+        fetches: core::cell::Cell<usize>,
+    }
+
+    impl Bus for IrqBus {
+        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+            self.fetches.set(self.fetches.get() + 1);
+            let idx = (pc.wrapping_sub(0x8000_0000) / 4) as usize;
+            let w = self.words.get(idx).ok_or(BusError::Unmapped(pc))?;
+            Ok(if pc & 2 == 0 {
+                *w as u16
+            } else {
+                (*w >> 16) as u16
+            })
+        }
+        fn read(&mut self, addr: u64, _width: u32) -> Result<u64, BusError> {
+            Err(BusError::Unmapped(addr))
+        }
+        fn write(&mut self, addr: u64, _width: u32, _value: u64) -> Result<(), BusError> {
+            Err(BusError::Unmapped(addr))
+        }
+        fn memory_attrs(&self, _addr: u64) -> ir::event::MemoryAttrs {
+            ir::event::MemoryAttrs::ram()
+        }
+        fn irq_lines(&self, _hart: u32) -> crate::bus::IrqLines {
+            crate::bus::IrqLines {
+                mtip: self.mtip,
+                ..crate::bus::IrqLines::default()
+            }
+        }
+    }
+
+    #[test]
+    fn async_interrupt_traps_before_fetch_and_mret_resumes() {
+        // 0x8000_0000: addi x1, x0, 1 ; addi x1, x1, 1 ; ... ; 0x8000_0020: mret
+        let mut words = vec![0x0010_0093u32, 0x0010_8093];
+        words.resize(8, 0);
+        words.push(0x3020_0073);
+        let mut bus = IrqBus {
+            words,
+            mtip: true,
+            fetches: core::cell::Cell::new(0),
+        };
+        let mut h = Hart::new(0x8000_0000, profile());
+        h.state.csr_write(isa::csr::MIE, 1 << 7).unwrap();
+        h.state.csr_write(isa::csr::MSTATUS, 0x8).unwrap();
+        h.state.csr_write(isa::csr::MTVEC, 0x8000_0020).unwrap();
+        let mut trace = EventTrace::new();
+        assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Trapped);
+        assert_eq!(bus.fetches.get(), 0, "interrupt must be taken before fetch");
+        assert_eq!(
+            h.state.csr_read(isa::csr::MCAUSE).unwrap(),
+            (1u64 << 63) | 7
+        );
+        assert_eq!(h.state.csr_read(isa::csr::MEPC).unwrap(), 0x8000_0000);
+        assert_eq!(h.state.pc(), 0x8000_0020);
+        let events = trace.events();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(&events[0], Event::Trap(t) if t.cause == ((1u64 << 63) | 7)));
+        bus.mtip = false;
+        assert_eq!(h.step(&mut bus), StepOutcome::Retired); // mret
+        assert_eq!(h.state.pc(), 0x8000_0000);
+        assert_eq!(h.state.read_x(isa::Reg::RA), 0);
+        assert_eq!(h.step(&mut bus), StepOutcome::Retired);
+        assert_eq!(h.state.read_x(isa::Reg::RA), 1);
+    }
+}

@@ -8,3 +8,6 @@ license.workspace = true
 # crates; libc symbols are declared directly in the cfg-gated `linux` module.
 [dependencies]
 fabric = { path = "../fabric" }
+
+[lib]
+path = "lib.rs"
