@@ -114,3 +114,13 @@ not have to be redone. The H-specific remainder stays with H1: `henvcfg.ADUE`, t
 G-stage A/D updates, and the G-stage PTE-page epoch rules. The staged order after this change
 is X1 -> GDB symbols -> X2 -> AIA -> H1+T2 -> H2 -> H3; the frozen oracle and all existing
 gate semantics are still untouched.
+
+## Addendum (2026-12-23, second) — community-follow re-phasing
+[0018](0018-community-follow-strategy-and-rephasing.md) records the community-follow strategy
+(assess before a large feature/milestone; latest active LTS as mainline, latest dev/forked as
+reference) and re-phases the remaining stages to meaningful names: **X-AIA** (was AIA, on
+the Linux 7.3 LTS mainline), **H-STAGE2** (was H1+T2), **H-VIRT-IRQ** (was H2),
+**H-KVM-BOOT** (was H3 marker); X-CMO and the T-track items keep their tiers. ADR 0014's
+constraints (one vertical stage at a time, frozen QEMU 11.1.3 oracle and `ORACLE_*`
+profiles, one new profile/evidence per capability) are unchanged; 6.12.99 remains a
+legacy-LTS bring-up asset.

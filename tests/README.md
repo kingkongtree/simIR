@@ -17,7 +17,7 @@ Policy: docs/architecture/cli-config-testing.md and track/COVERAGE.md.
   UTs and the N-hart guest harness (default 2 harts, 1..=8, plus an 8-hart probe); D0 adds
   boot checkpoint identity/boot CLI, debug CSR/translate/MMIO-peek and GDB trap/SMP tests.
   Workspace UT/gate counts are in STATUS.md.
-- simctl/tests/vlite.rs (V-lite, I-008) — env-located upstream riscv-tests subset
+- simctl/tests/vlite.rs (**T-VLITE**, I-008) — env-located upstream riscv-tests subset
   (rv64ui/rv64um/rv64ua, via `SIM_RISCV_TESTS` or the sibling riscv-tests checkout) vs QEMU,
   a deterministic self-authored random-instruction differential (16 programs x 64 body
   instructions, UART checksum + exit compare vs QEMU), and an env-gated Spike/Sail HTIF
