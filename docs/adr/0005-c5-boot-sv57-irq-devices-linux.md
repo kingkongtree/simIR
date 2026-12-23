@@ -2,6 +2,9 @@
 
 **Status:** Implemented and pushed (C5-BOOT, 2026-12-20, `6b9c89fb`)
 **Supersedes:** none. Extends ADRs 0003 and 0004 and the frozen C4/C5 decisions.
+**Superseded in part by:** [0013](0013-real-tlb-translation-cache.md) — the "has no TLB /
+sfence.vma is an ordering no-op" statements and the rejected alternative "Adding a TLB in
+C5-BOOT", which the owner later requested as a modelled feature. The rest stands as written.
 
 ## Context
 

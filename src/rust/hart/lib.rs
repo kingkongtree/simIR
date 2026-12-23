@@ -18,7 +18,7 @@ pub(crate) use arch::{csr, state, trap};
 pub(crate) use execution::{exec, hart, observe};
 pub(crate) use ext::hooks;
 pub use memory::bus;
-pub(crate) use memory::{mmu, pmp};
+pub(crate) use memory::{mmu, pmp, tlb};
 
 pub use bus::{Bus, BusError, IrqLines};
 pub use csr::CsrError;
@@ -28,4 +28,5 @@ pub use ir::event::AccessKind;
 pub use mmu::MmuError;
 pub use pmp::{Pmp, PmpAccess, PmpDecodeError};
 pub use state::{State, StateError, TrapInfo};
+pub use tlb::{Tlb, TlbStats};
 pub use trap::{Trap, TrapCause};

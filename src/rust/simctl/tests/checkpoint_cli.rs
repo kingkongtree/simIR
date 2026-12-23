@@ -136,7 +136,7 @@ fn run_checkpoint_roundtrip_matches_uninterrupted_run() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("magic SIMIRCHK"), "{text}");
     assert!(
-        text.contains("format: version=2 format_abi=1 state_abi=1 device_abi=1"),
+        text.contains("format: version=2 format_abi=1 state_abi=2 device_abi=1"),
         "{text}"
     );
     assert!(text.contains("section: board"), "{text}");

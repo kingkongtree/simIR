@@ -12,6 +12,8 @@
 //! S-mode CSR matrix but read as zero / ignore writes while `mideleg` is absent, matching
 //! QEMU's read-only-zero behavior with `mideleg=0`.
 
+use crate::Extension;
+use crate::Profile;
 use crate::types::CsrAddr;
 
 /// Privilege modes in increasing order (U=0, S=1, M=3 per the RISC-V encoding).
@@ -68,6 +70,7 @@ pub const SSTATUS: CsrAddr = CsrAddr(0x100);
 pub const SIE: CsrAddr = CsrAddr(0x104);
 pub const STVEC: CsrAddr = CsrAddr(0x105);
 pub const SCOUNTEREN: CsrAddr = CsrAddr(0x106);
+pub const STIMECMP: CsrAddr = CsrAddr(0x14d);
 pub const SSCRATCH: CsrAddr = CsrAddr(0x140);
 pub const SEPC: CsrAddr = CsrAddr(0x141);
 pub const SCAUSE: CsrAddr = CsrAddr(0x142);
@@ -93,6 +96,12 @@ pub const PMPCFG2: CsrAddr = CsrAddr(0x3a2);
 pub const PMPADDR0: CsrAddr = CsrAddr(0x3b0);
 pub const MCYCLE: CsrAddr = CsrAddr(0xb00);
 pub const MINSTRET: CsrAddr = CsrAddr(0xb02);
+pub const MHPMCOUNTER3: CsrAddr = CsrAddr(0xb03);
+pub const MHPMEVENT3: CsrAddr = CsrAddr(0x323);
+pub const CYCLE: CsrAddr = CsrAddr(0xc00);
+pub const TIME: CsrAddr = CsrAddr(0xc01);
+pub const INSTRET: CsrAddr = CsrAddr(0xc02);
+pub const HPMCOUNTER3: CsrAddr = CsrAddr(0xc03);
 pub const MHARTID: CsrAddr = CsrAddr(0xf14);
 pub const MVENDORID: CsrAddr = CsrAddr(0xf11);
 pub const MARCHID: CsrAddr = CsrAddr(0xf12);
@@ -446,6 +455,150 @@ pub fn lookup(addr: CsrAddr) -> Option<&'static CsrSpec> {
     None
 }
 
+const ZICNTR_NAMES: [&str; 3] = ["cycle", "time", "instret"];
+
+const fn build_specs<const N: usize>(
+    base: u16,
+    names: [&'static str; N],
+    min_priv: Privilege,
+    read_only: bool,
+) -> [CsrSpec; N] {
+    let mut out = [CsrSpec {
+        addr: base,
+        name: "",
+        min_priv,
+        read_only,
+    }; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = CsrSpec {
+            addr: base + i as u16,
+            name: names[i],
+            min_priv,
+            read_only,
+        };
+        i += 1;
+    }
+    out
+}
+
+static ZICNTR_SPECS: [CsrSpec; 3] = build_specs(0xc00, ZICNTR_NAMES, Privilege::User, true);
+
+const HPMCOUNTER_NAMES: [&str; 16] = [
+    "hpmcounter3",
+    "hpmcounter4",
+    "hpmcounter5",
+    "hpmcounter6",
+    "hpmcounter7",
+    "hpmcounter8",
+    "hpmcounter9",
+    "hpmcounter10",
+    "hpmcounter11",
+    "hpmcounter12",
+    "hpmcounter13",
+    "hpmcounter14",
+    "hpmcounter15",
+    "hpmcounter16",
+    "hpmcounter17",
+    "hpmcounter18",
+];
+const MHPMCOUNTER_NAMES: [&str; 16] = [
+    "mhpmcounter3",
+    "mhpmcounter4",
+    "mhpmcounter5",
+    "mhpmcounter6",
+    "mhpmcounter7",
+    "mhpmcounter8",
+    "mhpmcounter9",
+    "mhpmcounter10",
+    "mhpmcounter11",
+    "mhpmcounter12",
+    "mhpmcounter13",
+    "mhpmcounter14",
+    "mhpmcounter15",
+    "mhpmcounter16",
+    "mhpmcounter17",
+    "mhpmcounter18",
+];
+const MHPMEVENT_NAMES: [&str; 29] = [
+    "mhpmevent3",
+    "mhpmevent4",
+    "mhpmevent5",
+    "mhpmevent6",
+    "mhpmevent7",
+    "mhpmevent8",
+    "mhpmevent9",
+    "mhpmevent10",
+    "mhpmevent11",
+    "mhpmevent12",
+    "mhpmevent13",
+    "mhpmevent14",
+    "mhpmevent15",
+    "mhpmevent16",
+    "mhpmevent17",
+    "mhpmevent18",
+    "mhpmevent19",
+    "mhpmevent20",
+    "mhpmevent21",
+    "mhpmevent22",
+    "mhpmevent23",
+    "mhpmevent24",
+    "mhpmevent25",
+    "mhpmevent26",
+    "mhpmevent27",
+    "mhpmevent28",
+    "mhpmevent29",
+    "mhpmevent30",
+    "mhpmevent31",
+];
+
+static HPMCOUNTER_SPECS: [CsrSpec; 16] =
+    build_specs(0xc03, HPMCOUNTER_NAMES, Privilege::User, true);
+static MHPMCOUNTER_SPECS: [CsrSpec; 16] =
+    build_specs(0xb03, MHPMCOUNTER_NAMES, Privilege::Machine, false);
+static MHPMEVENT_SPECS: [CsrSpec; 29] =
+    build_specs(0x323, MHPMEVENT_NAMES, Privilege::Machine, false);
+static STIMECMP_SPEC: CsrSpec = CsrSpec {
+    addr: 0x14d,
+    name: "stimecmp",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+
+/// Profile-aware CSR lookup (ADR 0015). The frozen table (`lookup`) stays the C3 view;
+/// extensions add their CSRs only when enabled by `profile`:
+///
+/// - `Zicntr`: `cycle`/`time`/`instret` (0xc00..0xc02).
+/// - `Zihpm`: `hpmcounter3..18` (0xc03..0xc12), `mhpmcounter3..18` (0xb03..0xb12) and
+///   `mhpmevent3..31` (0x323..0x33f). Counter indices 19..31 stay unimplemented
+///   (`pmu_avail_ctrs` covers counters 3..18), matching the QEMU 11.1.3 `ctr`/`mctr`
+///   predicates; `mhpmevent19..31` remain plain storage CSRs as probed from QEMU.
+/// - `Sstc`: `stimecmp` (0x14d).
+pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpec> {
+    if let Some(spec) = lookup(addr) {
+        return Some(spec);
+    }
+    let bits = addr.bits();
+    if profile.contains(Extension::Zicntr) && (0xc00..=0xc02).contains(&bits) {
+        return Some(&ZICNTR_SPECS[(bits - 0xc00) as usize]);
+    }
+    if profile.contains(Extension::Zihpm) {
+        if (0xc03..=0xc12).contains(&bits) {
+            return Some(&HPMCOUNTER_SPECS[(bits - 0xc03) as usize]);
+        }
+        if (0xb03..=0xb12).contains(&bits) {
+            return Some(&MHPMCOUNTER_SPECS[(bits - 0xb03) as usize]);
+        }
+        if (0x323..=0x33f).contains(&bits) {
+            return Some(&MHPMEVENT_SPECS[(bits - 0x323) as usize]);
+        }
+    }
+    if profile.contains(Extension::Sstc) && bits == STIMECMP.bits() {
+        return Some(&STIMECMP_SPEC);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,5 +634,61 @@ mod tests {
         assert!(lookup(MINSTRET).is_some());
         assert!(lookup(MCOUNTEREN).is_some());
         assert!(lookup(SCOUNTEREN).is_some());
+    }
+
+    #[test]
+    fn profile_lookup_adds_x1_csrs_only_for_x1() {
+        let frozen = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        let x1 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+        // Frozen view is unchanged even through lookup_profile.
+        for addr in [
+            CYCLE,
+            TIME,
+            INSTRET,
+            STIMECMP,
+            HPMCOUNTER3,
+            MHPMCOUNTER3,
+            MHPMEVENT3,
+        ] {
+            assert!(lookup_profile(addr, frozen).is_none(), "{addr:?}");
+            assert_eq!(lookup(addr), None);
+        }
+        assert_eq!(lookup_profile(CYCLE, x1).map(|s| s.name), Some("cycle"));
+        assert_eq!(lookup_profile(TIME, x1).map(|s| s.name), Some("time"));
+        assert_eq!(lookup_profile(INSTRET, x1).map(|s| s.name), Some("instret"));
+        assert!(lookup_profile(CYCLE, x1).unwrap().read_only);
+        assert_eq!(lookup_profile(TIME, x1).unwrap().min_priv, Privilege::User);
+        assert_eq!(
+            lookup_profile(STIMECMP, x1).map(|s| s.name),
+            Some("stimecmp")
+        );
+        assert_eq!(
+            lookup_profile(HPMCOUNTER3, x1).map(|s| s.name),
+            Some("hpmcounter3")
+        );
+        assert_eq!(
+            lookup_profile(CsrAddr(0xc12), x1).map(|s| s.name),
+            Some("hpmcounter18")
+        );
+        assert!(lookup_profile(CsrAddr(0xc13), x1).is_none());
+        assert_eq!(
+            lookup_profile(MHPMCOUNTER3, x1).map(|s| s.name),
+            Some("mhpmcounter3")
+        );
+        assert_eq!(
+            lookup_profile(CsrAddr(0xb12), x1).map(|s| s.name),
+            Some("mhpmcounter18")
+        );
+        assert!(lookup_profile(CsrAddr(0xb13), x1).is_none());
+        assert_eq!(
+            lookup_profile(MHPMEVENT3, x1).map(|s| s.name),
+            Some("mhpmevent3")
+        );
+        assert_eq!(
+            lookup_profile(CsrAddr(0x33f), x1).map(|s| s.name),
+            Some("mhpmevent31")
+        );
+        assert!(lookup_profile(CsrAddr(0x340), x1).map(|s| s.name) == Some("mscratch"));
+        assert_eq!(lookup(MSCRATCH).map(|s| s.name), Some("mscratch"));
     }
 }

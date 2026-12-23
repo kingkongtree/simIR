@@ -21,10 +21,12 @@ pub enum Extension {
     Zba,
     Zbb,
     Zbs,
+    Sstc,
+    Zihpm,
 }
 
 impl Extension {
-    pub const ALL: [Extension; 12] = [
+    pub const ALL: [Extension; 14] = [
         Extension::I,
         Extension::M,
         Extension::A,
@@ -37,6 +39,9 @@ impl Extension {
         Extension::Zba,
         Extension::Zbb,
         Extension::Zbs,
+        // Appended so every pre-existing profile keeps its bitmask (checkpoint identity).
+        Extension::Sstc,
+        Extension::Zihpm,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -53,6 +58,8 @@ impl Extension {
             Extension::Zba => "zba",
             Extension::Zbb => "zbb",
             Extension::Zbs => "zbs",
+            Extension::Sstc => "sstc",
+            Extension::Zihpm => "zihpm",
         }
     }
 
@@ -149,6 +156,30 @@ impl Profile {
                 .with(Extension::Zba)
                 .with(Extension::Zbb)
                 .with(Extension::Zbs),
+        }
+    }
+
+    /// X1 oracle profile: C3 breadth plus Zicntr, Sstc and Zihpm (ADR 0015).
+    ///
+    /// Kept as a separate profile so the frozen C3 bitmask, DTB output and Linux gate
+    /// digests are untouched. `Zicntr` (bit 8) was reserved before X1; it is enabled here.
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm() -> Self {
+        Self {
+            extensions: ExtensionSet::empty()
+                .with(Extension::I)
+                .with(Extension::M)
+                .with(Extension::A)
+                .with(Extension::F)
+                .with(Extension::D)
+                .with(Extension::C)
+                .with(Extension::Zicsr)
+                .with(Extension::Zifencei)
+                .with(Extension::Zicntr)
+                .with(Extension::Zba)
+                .with(Extension::Zbb)
+                .with(Extension::Zbs)
+                .with(Extension::Sstc)
+                .with(Extension::Zihpm),
         }
     }
 
@@ -376,6 +407,7 @@ mod tests {
         for profile in [
             Profile::rv64im_zicsr_zifencei(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm(),
         ] {
             assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
         }
@@ -383,6 +415,37 @@ mod tests {
         assert!(Profile::from_bits(all).is_some());
         assert!(Profile::from_bits(all | (1 << 31)).is_none());
         assert!(ExtensionSet::from_bits(1 << 20).is_none());
+        // New extension bits are adjacent to the old range; bit 14 is the first unknown.
+        assert_eq!(all, 0x3fff);
+        assert!(!Profile::from_bits(1 << 14).is_some());
+    }
+
+    #[test]
+    fn frozen_profile_bits_are_unchanged_by_appended_extensions() {
+        assert_eq!(Profile::rv64im_zicsr_zifencei().bits(), 0x0c3);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs().bits(),
+            0x0eff
+        );
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm().bits(),
+            0x3fff
+        );
+        assert_eq!(Extension::Sstc as u32, 12);
+        assert_eq!(Extension::Zihpm as u32, 13);
+    }
+
+    #[test]
+    fn x1_profile_is_explicit() {
+        let p = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+        assert!(p.contains(Extension::Zicntr));
+        assert!(p.contains(Extension::Sstc));
+        assert!(p.contains(Extension::Zihpm));
+        assert!(p.contains(Extension::Zicsr));
+        let frozen = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        assert!(!frozen.contains(Extension::Zicntr));
+        assert!(!frozen.contains(Extension::Sstc));
+        assert!(!frozen.contains(Extension::Zihpm));
     }
 
     #[test]

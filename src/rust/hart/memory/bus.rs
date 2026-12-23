@@ -64,6 +64,10 @@ pub trait Bus {
     fn write(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError>;
     /// Memory attributes for an address; used by typed access events (cache/device/etc.).
     fn memory_attrs(&self, addr: u64) -> MemoryAttrs;
+    /// Platform time source for the `time` CSR (ACLINT mtime). Default: 0.
+    fn time(&self) -> u64 {
+        0
+    }
     /// Interrupt lines for `hart` (MSIP/MTIP/MEIP/SEIP); sampled before fetch each step.
     /// Default: none.
     fn irq_lines(&self, hart: u32) -> IrqLines {
@@ -86,5 +90,26 @@ pub trait Bus {
     fn reservation_valid(&self, hart: u32) -> bool {
         let _ = hart;
         true
+    }
+    /// Register `page` (= a PTE address >> 12) as holding page-table entries a hart's
+    /// translation cache depends on. A bus that tracks the set bumps [`Bus::tlb_epoch`] when
+    /// any of those pages is written, which is what keeps the cache architecturally invisible
+    /// even if software rewrites a page table without executing a fence.
+    ///
+    /// Default: ignore (buses without the hook report a constant epoch, so entries stay valid
+    /// until a fence or a satp change).
+    fn watch_pte_page(&mut self, page: u64) {
+        let _ = page;
+    }
+    /// Generation counter bumped by a write to a watched page-table page. A cached
+    /// translation is reused only while this is unchanged. Default: constant 0.
+    fn tlb_epoch(&self) -> u64 {
+        0
+    }
+    /// Page-table store performed by the translator itself (the hardware A/D write-back).
+    /// Must not bump [`Bus::tlb_epoch`]: the value is derived from the cached PTE and only
+    /// sets A/D, which no cached translation fact depends on. Default: a plain write.
+    fn write_pte(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
+        self.write(addr, width, value)
     }
 }

@@ -244,13 +244,36 @@ fn kpi_formulas_match_hand_values() {
 #[test]
 fn linux_gate_rows_are_derived_from_recorded_counters() {
     // UP minimal-init gate (ADR 0005) and SMP minimal-init gate (ADR 0006): 1 tick per dispatch.
-    let up = derived("linux_up", 1, 158_463_660, 33_578, 339_200);
-    let smp = derived("linux_smp", 2, 440_314_451, 149_817, 810_277);
+    // Wall times are the TLB arm of the controlled A/B measured 2026-12-22 for ADR 0013: same
+    // host, same assets, same release profile and same two-gates-in-parallel shape as the
+    // uncached arm below, minutes apart. Steps/traps and every byte of both serial logs are
+    // identical between the arms, so the wall time is the only thing the TLB changes.
+    let up = derived("linux_up", 1, 158_463_660, 33_578, 119_149);
+    let smp = derived("linux_smp", 2, 440_314_451, 149_817, 318_963);
     for row in [up, smp] {
         assert_eq!(row.insts(), row.steps - row.traps);
         assert!(row.step_factor() > 1.0 && row.step_factor() < 1.01);
         assert!(row.rtf() > 1.0, "{} rtf {}", row.workload, row.rtf());
         println!("{}", row.row());
+    }
+    // Uncached-walker arm of the same A/B (HEAD `8d0c8607`, evidence/log/tlb/). Recorded here so
+    // the speedup is a checked fact rather than prose: 3.17x UP, 2.90x SMP.
+    let up_uncached = derived("linux_up_uncached", 1, 158_463_660, 33_578, 378_134);
+    let smp_uncached = derived("linux_smp_uncached", 2, 440_314_451, 149_817, 923_480);
+    for (uncached, cached) in [(up_uncached, up), (smp_uncached, smp)] {
+        assert_eq!(uncached.steps, cached.steps);
+        assert_eq!(uncached.traps, cached.traps);
+        let speedup = uncached.wall_ns as f64 / cached.wall_ns as f64;
+        assert!(
+            (2.8..3.3).contains(&speedup),
+            "{} speedup {speedup}",
+            cached.workload
+        );
+        println!("{}", uncached.row());
+        println!(
+            "PERF_SCALE workload={} harts={} tlb_speedup={speedup:.3}",
+            cached.workload, cached.harts
+        );
     }
 }
 

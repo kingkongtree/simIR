@@ -21,6 +21,7 @@ use crate::csr::{MSTATUS_MXR, MSTATUS_SUM};
 use crate::hooks::{TranslationContext, TranslationStage};
 use crate::pmp::{Pmp, PmpAccess};
 use crate::state::State;
+use crate::tlb::Tlb;
 
 pub const PGSHIFT: u64 = 12;
 const PTE_SIZE: u64 = 8;
@@ -72,9 +73,10 @@ fn pmp_check(pmp: &Pmp, addr: u64, size: u64, access: PmpAccess, mode: Privilege
     pmp.check(addr, size, access, mode)
 }
 
-/// Translate one virtual access to a physical address. For M-mode effective privilege or
-/// satp=Bare, returns the physical address after the PMP check. For S/U, walks the page
-/// table (PMP-checked as S-mode physical accesses), applies SUM/MXR and updates A/D.
+/// The uncached reference walker: reads every PTE from memory on every call, so it is the
+/// golden model the differential test compares `translate_cached` against. Execution never
+/// calls it; the debugger goes through `translate_read_only`.
+#[cfg(test)]
 pub(crate) fn translate(
     state: &State,
     va: u64,
@@ -87,8 +89,10 @@ pub(crate) fn translate(
 }
 
 /// Read-only translation for the debugger: same walk and permission/PMP/canonical checks as
-/// [`translate`], but never writes A/D bits back into page tables (a debugger read must not
-/// mutate guest memory).
+/// the reference walker, but never writes A/D bits back into page tables (a debugger read
+/// must not mutate guest memory). It deliberately bypasses the TLB: a cached leaf whose A/D
+/// bits are still clear would let a later guest access skip the write-back the uncached path
+/// performs.
 pub(crate) fn translate_read_only(
     state: &State,
     va: u64,
@@ -100,35 +104,118 @@ pub(crate) fn translate_read_only(
     translate_inner(state, va, size, access, ctx, bus, false)
 }
 
-fn translate_inner(
+/// Translate through the per-hart TLB. Architecturally identical to the uncached reference
+/// walker: only the PTE reads are elided, and only while no watched page-table page has been
+/// written since the leaf was cached.
+///
+/// For M-mode effective privilege or satp=Bare this is the identity mapping behind a PMP
+/// check. For S/U it consults the cache, walks on a miss, applies SUM/MXR and the required
+/// access, writes back A/D, and PMP-checks the final physical access.
+pub(crate) fn translate_cached(
     state: &State,
+    tlb: &mut Tlb,
     va: u64,
     size: u64,
     access: AccessKind,
     ctx: TranslationContext,
     bus: &mut impl Bus,
-    update_ad: bool,
 ) -> Result<u64, MmuError> {
+    let (levels, va_bits) = match classify(state, ctx)? {
+        Entry::Identity => return identity(state, va, size, access, ctx),
+        Entry::Paging { levels, va_bits } => (levels, va_bits),
+    };
+    if !canonical(va, va_bits) {
+        return Err(MmuError::PageFault);
+    }
+    let vpn = va >> PGSHIFT;
+    let satp = state.satp;
+    let epoch = bus.tlb_epoch();
+    let (index, mut leaf) = match tlb.lookup(satp, vpn, levels, epoch) {
+        Some(hit) => hit,
+        None => {
+            let walk = walk_leaf(state, va, levels, bus)?;
+            // Every PTE on the path is a fact the cached leaf depends on, not just the leaf
+            // itself: rewriting a non-leaf changes the mapping too.
+            for addr in walk.pte_addrs.iter().take(walk.len) {
+                bus.watch_pte_page(addr >> PGSHIFT);
+            }
+            (tlb.insert(satp, vpn, epoch, walk.leaf), walk.leaf)
+        }
+    };
+    let before = leaf.pte;
+    let pa = resolve_leaf(state, &mut leaf, va, size, access, ctx, bus, true)?;
+    if leaf.pte != before {
+        // A hardware A/D write-back changed the leaf in memory; converge the cached copy.
+        tlb.update_pte(index, leaf.pte);
+    }
+    Ok(pa)
+}
+
+/// The leaf of one page-table walk: everything needed to finish a translation. Permissions,
+/// PMP and the A/D write-back are applied to this by [`resolve_leaf`] so the cached and the
+/// uncached path share one implementation of the architectural rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Leaf {
+    /// Raw leaf PTE value; `resolve_leaf` refreshes it after a hardware A/D write-back.
+    pub(crate) pte: u64,
+    /// Physical address of the leaf PTE, i.e. the A/D write-back target.
+    pub(crate) pte_addr: u64,
+    /// `level * 9` of the leaf: 0 for a 4 KiB page, 9/18/27 for a superpage.
+    pub(crate) shift: u64,
+}
+
+/// Deepest walk (Sv57) bounds the PTE-address trail a cached leaf must watch.
+const MAX_LEVELS: usize = 5;
+
+/// A completed walk plus every PTE address it read, the leaf last.
+pub(crate) struct Walk {
+    pub(crate) leaf: Leaf,
+    pub(crate) pte_addrs: [u64; MAX_LEVELS],
+    pub(crate) len: usize,
+}
+
+/// Whether paging applies, and with what geometry.
+enum Entry {
+    /// Identity mapping: only the PMP check applies (M-mode effective privilege or Bare).
+    Identity,
+    /// Paging active: level count and canonical VA width in bits.
+    Paging { levels: u64, va_bits: u64 },
+}
+
+fn classify(state: &State, ctx: TranslationContext) -> Result<Entry, MmuError> {
     if ctx.stage != TranslationStage::FirstStage {
         // Two-stage translation is reserved for the H-track; fail closed if ever reached.
         return Err(MmuError::PageFault);
     }
     let mode = satp_mode(state.satp);
     if ctx.privilege == Privilege::Machine || mode == 0 {
-        return if pmp_check(&state.pmp, va, size, pmp_access(access), ctx.privilege) {
-            Ok(va)
-        } else {
-            Err(MmuError::AccessFault)
-        };
+        return Ok(Entry::Identity);
     }
-
-    let (levels, va_bits): (u64, u64) = match mode {
+    let (levels, va_bits) = match mode {
         8 => (3, 39),  // Sv39
         9 => (4, 48),  // Sv48
         10 => (5, 57), // Sv57 (C5-BOOT)
         _ => return Err(MmuError::PageFault),
     };
-    // Canonical VA check: bits above va_bits-1 must all equal the sign bit.
+    Ok(Entry::Paging { levels, va_bits })
+}
+
+fn identity(
+    state: &State,
+    va: u64,
+    size: u64,
+    access: AccessKind,
+    ctx: TranslationContext,
+) -> Result<u64, MmuError> {
+    if pmp_check(&state.pmp, va, size, pmp_access(access), ctx.privilege) {
+        Ok(va)
+    } else {
+        Err(MmuError::AccessFault)
+    }
+}
+
+/// Canonical VA check: bits above va_bits-1 must all equal the sign bit.
+fn canonical(va: u64, va_bits: u64) -> bool {
     let high = va >> va_bits;
     let sign = (va >> (va_bits - 1)) & 1;
     let expected_high = if sign == 1 {
@@ -136,18 +223,21 @@ fn translate_inner(
     } else {
         0
     };
-    if high != expected_high {
-        return Err(MmuError::PageFault);
-    }
+    high == expected_high
+}
 
+/// Walk the page table down to the leaf PTE. Implicit PTE reads are S-mode physical accesses
+/// subject to PMP (QEMU parity); PMA/transaction failures and PMP denials are access faults,
+/// everything else about an unusable PTE is a page fault.
+fn walk_leaf(state: &State, va: u64, levels: u64, bus: &mut impl Bus) -> Result<Walk, MmuError> {
     let mut base = satp_ppn(state.satp) << PGSHIFT;
-    let vpn = va >> PGSHIFT;
+    let mut pte_addrs = [0u64; MAX_LEVELS];
     for level in 0..levels {
         let ptshift = (levels - 1 - level) * 9;
         let idx = (va >> (PGSHIFT + ptshift)) & 0x1ff;
         let pte_addr = base + idx * PTE_SIZE;
+        pte_addrs[level as usize] = pte_addr;
 
-        // Implicit PTE reads are S-mode physical accesses, subject to PMP (QEMU parity).
         if !pmp_check(
             &state.pmp,
             pte_addr,
@@ -181,83 +271,136 @@ fn translate_inner(
         if ptshift > 0 && (ppn & ((1u64 << ptshift) - 1)) != 0 {
             return Err(MmuError::PageFault); // misaligned superpage
         }
-        // Only W without R is reserved; R|W|X is legal while W|X without R is reserved (Linux maps
-        // its early kernel image PAGE_KERNEL_EXEC = R|W|X; QEMU executes it, and C4's earlier W|X
-        // rejection was an over-restriction discovered by the C5-BOOT Linux bring-up).
-        if rwx & PTE_W != 0 && rwx & PTE_R == 0 {
-            return Err(MmuError::PageFault);
-        }
-        let mut prot = 0u8;
-        if rwx & PTE_R != 0 {
-            prot |= 1;
-        }
-        if rwx & PTE_W != 0 {
-            prot |= 2;
-        }
-        if rwx & PTE_X != 0 {
-            prot |= 4;
-            if state.mstatus & MSTATUS_MXR != 0 {
-                prot |= 1;
-            }
-        }
-        let is_user_page = pte & PTE_U != 0;
-        if is_user_page {
-            if ctx.privilege != Privilege::User {
-                if state.mstatus & MSTATUS_SUM == 0 {
-                    return Err(MmuError::PageFault);
-                }
-                // SUM permits read/write, never execute from U pages.
-                prot &= 1 | 2;
-            }
-        } else if ctx.privilege == Privilege::User {
-            return Err(MmuError::PageFault);
-        }
-        let needed = match access {
-            AccessKind::Fetch => 4,
-            AccessKind::Load => 1,
-            AccessKind::Store => 2,
-        };
-        if prot & needed == 0 {
-            return Err(MmuError::PageFault);
-        }
-
-        // Hardware A/D update (QEMU adue = !svade with svadu off in the frozen oracle).
-        // The debugger's read-only walk skips the write-back so a peek never mutates RAM.
-        let updated = pte
-            | PTE_A
-            | if access == AccessKind::Store {
-                PTE_D
-            } else {
-                0
-            };
-        if update_ad && updated != pte {
-            if !pmp_check(
-                &state.pmp,
+        return Ok(Walk {
+            leaf: Leaf {
+                pte,
                 pte_addr,
-                PTE_SIZE,
-                PmpAccess::Store,
-                Privilege::Supervisor,
-            ) {
-                return Err(MmuError::AccessFault);
-            }
-            if bus.write(pte_addr, 8, updated).is_err() {
-                // A PTE in non-RAM/read-only memory cannot be updated: page fault (QEMU).
-                return Err(MmuError::PageFault);
-            }
-        }
-
-        let mask = if ptshift == 0 {
-            0
-        } else {
-            (1u64 << ptshift) - 1
-        };
-        let paddr = (((ppn & !mask) | (vpn & mask)) << PGSHIFT) | (va & 0xfff);
-        if !pmp_check(&state.pmp, paddr, size, pmp_access(access), ctx.privilege) {
-            return Err(MmuError::AccessFault);
-        }
-        return Ok(paddr);
+                shift: ptshift,
+            },
+            pte_addrs,
+            len: level as usize + 1,
+        });
     }
     Err(MmuError::PageFault)
+}
+
+/// Apply the permission, SUM/MXR, A/D and final PMP rules to a walked (or cached) leaf and
+/// produce the physical address. `leaf.pte` is refreshed when A/D is written back.
+#[allow(clippy::too_many_arguments)]
+fn resolve_leaf(
+    state: &State,
+    leaf: &mut Leaf,
+    va: u64,
+    size: u64,
+    access: AccessKind,
+    ctx: TranslationContext,
+    bus: &mut impl Bus,
+    update_ad: bool,
+) -> Result<u64, MmuError> {
+    let pte = leaf.pte;
+    let rwx = pte & (PTE_R | PTE_W | PTE_X);
+    // Only W without R is reserved; R|W|X is legal while W|X without R is reserved (Linux maps
+    // its early kernel image PAGE_KERNEL_EXEC = R|W|X; QEMU executes it, and C4's earlier W|X
+    // rejection was an over-restriction discovered by the C5-BOOT Linux bring-up).
+    if rwx & PTE_W != 0 && rwx & PTE_R == 0 {
+        return Err(MmuError::PageFault);
+    }
+    let mut prot = 0u8;
+    if rwx & PTE_R != 0 {
+        prot |= 1;
+    }
+    if rwx & PTE_W != 0 {
+        prot |= 2;
+    }
+    if rwx & PTE_X != 0 {
+        prot |= 4;
+        if state.mstatus & MSTATUS_MXR != 0 {
+            prot |= 1;
+        }
+    }
+    let is_user_page = pte & PTE_U != 0;
+    if is_user_page {
+        if ctx.privilege != Privilege::User {
+            if state.mstatus & MSTATUS_SUM == 0 {
+                return Err(MmuError::PageFault);
+            }
+            // SUM permits read/write, never execute from U pages.
+            prot &= 1 | 2;
+        }
+    } else if ctx.privilege == Privilege::User {
+        return Err(MmuError::PageFault);
+    }
+    let needed = match access {
+        AccessKind::Fetch => 4,
+        AccessKind::Load => 1,
+        AccessKind::Store => 2,
+    };
+    if prot & needed == 0 {
+        return Err(MmuError::PageFault);
+    }
+
+    // Hardware A/D update (QEMU adue = !svade with svadu off in the frozen oracle).
+    // The debugger's read-only walk skips the write-back so a peek never mutates RAM.
+    let updated = pte
+        | PTE_A
+        | if access == AccessKind::Store {
+            PTE_D
+        } else {
+            0
+        };
+    if update_ad && updated != pte {
+        if !pmp_check(
+            &state.pmp,
+            leaf.pte_addr,
+            PTE_SIZE,
+            PmpAccess::Store,
+            Privilege::Supervisor,
+        ) {
+            return Err(MmuError::AccessFault);
+        }
+        // `write_pte` marks this as a translator-internal store: it must not invalidate the
+        // cache, because the value written is derived from the cached PTE and only sets A/D,
+        // which no cached translation fact depends on.
+        if bus.write_pte(leaf.pte_addr, 8, updated).is_err() {
+            // A PTE in non-RAM/read-only memory cannot be updated: page fault (QEMU).
+            return Err(MmuError::PageFault);
+        }
+        leaf.pte = updated;
+    }
+
+    let ppn = (leaf.pte >> 10) & PTE_PPN_MASK;
+    let vpn = va >> PGSHIFT;
+    let mask = if leaf.shift == 0 {
+        0
+    } else {
+        (1u64 << leaf.shift) - 1
+    };
+    let paddr = (((ppn & !mask) | (vpn & mask)) << PGSHIFT) | (va & 0xfff);
+    if !pmp_check(&state.pmp, paddr, size, pmp_access(access), ctx.privilege) {
+        return Err(MmuError::AccessFault);
+    }
+    Ok(paddr)
+}
+
+fn translate_inner(
+    state: &State,
+    va: u64,
+    size: u64,
+    access: AccessKind,
+    ctx: TranslationContext,
+    bus: &mut impl Bus,
+    update_ad: bool,
+) -> Result<u64, MmuError> {
+    let (levels, va_bits) = match classify(state, ctx)? {
+        Entry::Identity => return identity(state, va, size, access, ctx),
+        Entry::Paging { levels, va_bits } => (levels, va_bits),
+    };
+    if !canonical(va, va_bits) {
+        return Err(MmuError::PageFault);
+    }
+    let walk = walk_leaf(state, va, levels, bus)?;
+    let mut leaf = walk.leaf;
+    resolve_leaf(state, &mut leaf, va, size, access, ctx, bus, update_ad)
 }
 
 #[cfg(test)]
@@ -278,12 +421,19 @@ mod tests {
 
     struct Ram {
         bytes: Vec<u8>,
+        /// Sorted page numbers a cached leaf was read from, mirroring `machine::Memory`.
+        watch: Vec<u64>,
+        epoch: u64,
+        suppress: bool,
     }
 
     impl Ram {
         fn new() -> Self {
             Self {
                 bytes: vec![0; 0x8000],
+                watch: Vec::new(),
+                epoch: 0,
+                suppress: false,
             }
         }
         fn off(&self, addr: u64, width: u64) -> Result<usize, BusError> {
@@ -305,6 +455,11 @@ mod tests {
         fn nonleaf(pa: u64) -> u64 {
             (((pa >> 12) & 0xffff_fffffff) << 10) | PTE_V
         }
+        /// A guest-visible PTE store: goes through `Bus::write`, so it bumps the epoch exactly
+        /// like a real store to a page-table page.
+        fn poke_pte(&mut self, addr: u64, val: u64) {
+            Bus::write(self, addr, 8, val).expect("PTE page is RAM");
+        }
     }
 
     impl Bus for Ram {
@@ -324,10 +479,31 @@ mod tests {
             let o = self.off(addr, u64::from(width))?;
             let bytes = value.to_le_bytes();
             self.bytes[o..o + width as usize].copy_from_slice(&bytes[..width as usize]);
+            if !self.suppress {
+                let first = addr >> PGSHIFT;
+                let last = (addr + u64::from(width) - 1) >> PGSHIFT;
+                if (first..=last).any(|page| self.watch.binary_search(&page).is_ok()) {
+                    self.epoch = self.epoch.wrapping_add(1);
+                }
+            }
             Ok(())
         }
         fn memory_attrs(&self, _addr: u64) -> MemoryAttrs {
             MemoryAttrs::ram()
+        }
+        fn watch_pte_page(&mut self, page: u64) {
+            if let Err(index) = self.watch.binary_search(&page) {
+                self.watch.insert(index, page);
+            }
+        }
+        fn tlb_epoch(&self) -> u64 {
+            self.epoch
+        }
+        fn write_pte(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
+            self.suppress = true;
+            let result = Bus::write(self, addr, width, value);
+            self.suppress = false;
+            result
         }
     }
 
@@ -599,5 +775,280 @@ mod tests {
             translate(&s, 0xff00_0000_0000_0000, 8, AccessKind::Load, c, &mut ram),
             Err(MmuError::PageFault)
         );
+    }
+
+    /// Deterministic 64-bit LCG so a failing world replays exactly; the core crates take no
+    /// third-party dependency, and std's `RandomState` is seeded per process.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            self.0 >> 11
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    /// Second Sv39 level-1 table, holding the superpage leaf.
+    const L1_SUPER: u64 = BASE + 0x5000;
+    /// A VA inside the 2 MiB superpage that `diff_world` maps onto BASE.
+    const SUPER_VA: u64 = 0x0010_0000;
+    /// A VA whose root entry stays zero, i.e. an unmapped hole.
+    const HOLE_VA: u64 = 0x8000_0000;
+
+    /// A Sv39 world with a 4 KiB leaf, a 2 MiB superpage and a hole. Built without randomness
+    /// so both walkers start from byte-identical memory.
+    fn diff_world(ram: &mut Ram) -> State {
+        ram.pte(ROOT + 8, Ram::nonleaf(L1)); // VA 0x4000_0000 -> L1 -> L0 -> DATA
+        ram.pte(L1, Ram::nonleaf(L0));
+        ram.pte(L0, Ram::leaf(DATA, PTE_V | PTE_R | PTE_W | PTE_X));
+        ram.pte(ROOT, Ram::nonleaf(L1_SUPER)); // VA 0..2 MiB -> one superpage leaf at BASE
+        ram.pte(L1_SUPER, Ram::leaf(BASE, PTE_V | PTE_R | PTE_W));
+        state()
+    }
+
+    /// The translation cache must be architecturally invisible: across a long randomized run
+    /// mixing translations, unfenced page-table rewrites, ASID/SUM/MXR changes and fences, the
+    /// cached walker returns exactly the reference walker's results and leaves exactly the
+    /// same memory image (A/D write-backs included).
+    #[test]
+    fn cached_walker_is_bit_identical_to_the_uncached_reference() {
+        let mut plain = Ram::new();
+        let mut cached = Ram::new();
+        let mut s_plain = diff_world(&mut plain);
+        let mut s_cached = diff_world(&mut cached);
+        assert_eq!(plain.bytes, cached.bytes);
+        let mut tlb = Tlb::new();
+        let mut rng = Rng(0x515A_5E5B_C05A_B1E5);
+
+        let vas = [
+            VA,
+            VA + 8,
+            SUPER_VA,
+            SUPER_VA + 0x1000,
+            HOLE_VA,
+            0x0000_0040_0000_0000,
+        ];
+        let ptes = [ROOT, ROOT + 8, L1, L0, L1_SUPER];
+        let accesses = [AccessKind::Load, AccessKind::Store, AccessKind::Fetch];
+        let privs = [Privilege::Supervisor, Privilege::User, Privilege::Machine];
+        let leaf_flags = [
+            0,
+            PTE_V,
+            PTE_V | PTE_R,
+            PTE_V | PTE_R | PTE_W,
+            PTE_V | PTE_R | PTE_W | PTE_U,
+            PTE_V | PTE_X,
+            PTE_V | PTE_R | PTE_W | PTE_X | PTE_A | PTE_D,
+            PTE_V | PTE_W,
+            PTE_V | PTE_R | PTE_U,
+        ];
+
+        for step in 0..6000usize {
+            match rng.below(10) {
+                // Translate one access in both worlds and compare result and memory.
+                op if op < 6 => {
+                    let va = vas[rng.below(vas.len())];
+                    let access = accesses[rng.below(accesses.len())];
+                    let priv_mode = privs[rng.below(privs.len())];
+                    let size = 1u64 << rng.below(4);
+                    let c1 = s_plain.translation_context(priv_mode);
+                    let c2 = s_cached.translation_context(priv_mode);
+                    let a = translate(&s_plain, va, size, access, c1, &mut plain);
+                    let b =
+                        translate_cached(&s_cached, &mut tlb, va, size, access, c2, &mut cached);
+                    assert_eq!(
+                        a, b,
+                        "step {step}: va={va:#x} {access:?} {priv_mode:?} size={size}"
+                    );
+                    assert_eq!(plain.bytes, cached.bytes, "step {step}: memory diverged");
+                }
+                // Rewrite a page-table entry in both worlds, with no fence anywhere: the
+                // cached world must notice through the bus epoch alone.
+                op if op < 8 => {
+                    let addr = ptes[rng.below(ptes.len())];
+                    let value = if rng.below(4) == 0 {
+                        Ram::nonleaf([L0, L1, L1_SUPER][rng.below(3)])
+                    } else {
+                        let target = [DATA, BASE][rng.below(2)];
+                        Ram::leaf(target, leaf_flags[rng.below(leaf_flags.len())])
+                    };
+                    plain.poke_pte(addr, value);
+                    cached.poke_pte(addr, value);
+                }
+                // Change SUM/MXR and the ASID identically in both worlds.
+                8 => {
+                    let bits = rng.next() & (MSTATUS_SUM | MSTATUS_MXR);
+                    s_plain.mstatus = bits;
+                    s_cached.mstatus = bits;
+                    let satp =
+                        (8u64 << 60) | ((rng.next() & 3) << 44) | ((ROOT >> 12) & 0xffff_fffffff);
+                    s_plain.satp = satp;
+                    s_cached.satp = satp;
+                }
+                // A scoped or full SFENCE.VMA; only the cached world has anything to drop.
+                _ => {
+                    let addr = (rng.below(2) == 0).then_some(vas[rng.below(vas.len())]);
+                    let asid = (rng.below(2) == 0).then_some(satp_asid(s_cached.satp));
+                    tlb.sfence(addr, asid);
+                }
+            }
+        }
+        assert_eq!(plain.bytes, cached.bytes, "final memory image diverged");
+        // The run must actually have exercised both sides of the cache, or it proves nothing.
+        let stats = tlb.stats();
+        assert!(stats.hits > 100, "cache never hit: {stats:?}");
+        assert!(stats.walks > 100, "cache never missed: {stats:?}");
+        assert!(
+            stats.epoch_drops > 0,
+            "unfenced PTE rewrites never invalidated: {stats:?}"
+        );
+    }
+
+    /// Rewriting a PTE without executing any fence must not be served from the cache. This is
+    /// the property that makes the cache invisible unconditionally rather than only when the
+    /// guest is disciplined about SFENCE.VMA.
+    #[test]
+    fn an_unfenced_pte_rewrite_is_never_served_from_the_cache() {
+        let mut ram = Ram::new();
+        let s = map_leaf(&mut ram, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+        let c = ctx(&s, Privilege::Supervisor);
+        let mut tlb = Tlb::new();
+        let load = |tlb: &mut Tlb, ram: &mut Ram| {
+            translate_cached(&s, tlb, VA, 8, AccessKind::Load, c, ram)
+        };
+        assert_eq!(load(&mut tlb, &mut ram), Ok(DATA));
+        assert_eq!(tlb.stats().hits, 0);
+        assert_eq!(load(&mut tlb, &mut ram), Ok(DATA));
+        assert_eq!(tlb.stats().hits, 1);
+
+        // Remap the leaf to a different physical page with no fence at all.
+        let other = BASE + 0x7000;
+        ram.poke_pte(L0, Ram::leaf(other, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D));
+        assert_eq!(load(&mut tlb, &mut ram), Ok(other));
+        assert_eq!(tlb.stats().epoch_drops, 1);
+
+        // Rewriting a non-leaf PTE invalidates as well, even when the value is unchanged.
+        assert_eq!(load(&mut tlb, &mut ram), Ok(other));
+        assert_eq!(tlb.stats().hits, 2);
+        ram.poke_pte(L1, Ram::nonleaf(L0));
+        assert_eq!(load(&mut tlb, &mut ram), Ok(other));
+        assert_eq!(tlb.stats().epoch_drops, 2);
+    }
+
+    /// Only the walk is cached, never the decision: SUM/MXR, the effective privilege and the
+    /// required access are re-evaluated on every hit, so a change to them takes effect on the
+    /// next access with no fence and no flush.
+    #[test]
+    fn cached_entries_re_evaluate_permissions_on_every_hit() {
+        let mut ram = Ram::new();
+        let mut s = map_leaf(&mut ram, PTE_V | PTE_R | PTE_W | PTE_U);
+        let mut tlb = Tlb::new();
+        let tr = |s: &State, tlb: &mut Tlb, ram: &mut Ram, p, access| {
+            translate_cached(s, tlb, VA, 8, access, ctx(s, p), ram)
+        };
+
+        // S-mode against a U page: SUM gates it, and toggling SUM changes the cached answer.
+        let c = Privilege::Supervisor;
+        assert_eq!(
+            tr(&s, &mut tlb, &mut ram, c, AccessKind::Load),
+            Err(MmuError::PageFault)
+        );
+        s.mstatus |= MSTATUS_SUM;
+        assert_eq!(tr(&s, &mut tlb, &mut ram, c, AccessKind::Load), Ok(DATA));
+        s.mstatus &= !MSTATUS_SUM;
+        assert_eq!(
+            tr(&s, &mut tlb, &mut ram, c, AccessKind::Load),
+            Err(MmuError::PageFault)
+        );
+
+        // U-mode against the same cached leaf is allowed, and a store needs D.
+        assert_eq!(
+            tr(&s, &mut tlb, &mut ram, Privilege::User, AccessKind::Store),
+            Ok(DATA)
+        );
+
+        // MXR on an X-only leaf: the entry is reused, the verdict still flips.
+        let mut xram = Ram::new();
+        let mut xs = map_leaf(&mut xram, PTE_V | PTE_X | PTE_A | PTE_D);
+        let mut xtlb = Tlb::new();
+        assert_eq!(
+            tr(&xs, &mut xtlb, &mut xram, c, AccessKind::Load),
+            Err(MmuError::PageFault)
+        );
+        xs.mstatus |= MSTATUS_MXR;
+        assert_eq!(tr(&xs, &mut xtlb, &mut xram, c, AccessKind::Load), Ok(DATA));
+        assert_eq!(
+            tr(&xs, &mut xtlb, &mut xram, c, AccessKind::Store),
+            Err(MmuError::PageFault)
+        );
+        assert!(xtlb.stats().hits > 0);
+    }
+
+    /// A hardware A/D write-back must not invalidate the cache that performed it: the value is
+    /// derived from the cached PTE and only sets A/D, which no cached fact depends on.
+    #[test]
+    fn an_ad_write_back_keeps_the_entry_usable() {
+        let mut ram = Ram::new();
+        let s = map_leaf(&mut ram, PTE_V | PTE_R | PTE_W);
+        let c = ctx(&s, Privilege::Supervisor);
+        let mut tlb = Tlb::new();
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Load, c, &mut ram),
+            Ok(DATA)
+        );
+        assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+        assert_eq!(tlb.stats().epoch_drops, 0);
+        // The store sets D through the same cached entry.
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Store, c, &mut ram),
+            Ok(DATA)
+        );
+        assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A | PTE_D);
+        assert_eq!(tlb.stats().epoch_drops, 0);
+        assert_eq!(tlb.stats().hits, 1);
+        // The uncached reference leaves the same bits behind.
+        let mut plain = Ram::new();
+        let s2 = map_leaf(&mut plain, PTE_V | PTE_R | PTE_W);
+        let c2 = ctx(&s2, Privilege::Supervisor);
+        translate(&s2, VA, 8, AccessKind::Load, c2, &mut plain).unwrap();
+        translate(&s2, VA, 8, AccessKind::Store, c2, &mut plain).unwrap();
+        assert_eq!(plain.bytes, ram.bytes);
+    }
+
+    /// A satp change needs no fence: satp is part of every tag, so the old address space can
+    /// never be served into the new one.
+    #[test]
+    fn a_satp_change_is_immediate_without_a_fence() {
+        let mut ram = Ram::new();
+        let mut s = map_leaf(&mut ram, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+        let mut tlb = Tlb::new();
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Load, c, &mut ram),
+            Ok(DATA)
+        );
+        // Switch to a root whose entry for this VA is zero: the hole must fault at once.
+        let empty_root = BASE + 0x6000;
+        s.satp = (8u64 << 60) | ((empty_root >> 12) & 0xffff_fffffff);
+        let c2 = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Load, c2, &mut ram),
+            Err(MmuError::PageFault)
+        );
+        // Same ASID field, different root PPN: still no false hit.
+        s.satp = (8u64 << 60) | (1 << 44) | ((ROOT >> 12) & 0xffff_fffffff);
+        let c3 = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Load, c3, &mut ram),
+            Ok(DATA)
+        );
+        assert_eq!(tlb.stats().epoch_drops, 0);
     }
 }

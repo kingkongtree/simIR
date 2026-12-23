@@ -140,6 +140,16 @@ pub struct State {
     pub(crate) epc_mask: u64,
     /// Hart identifier (mhartid) and boot a0 argument on multi-hart boards.
     pub(crate) hartid: u32,
+    /// Selected ISA profile (not serialized; supplied by the hart/checkpoint profile).
+    pub(crate) profile: Profile,
+    /// Sstc timer compare (reset 0; meaningful only with `menvcfg.STCE`).
+    pub(crate) stimecmp: u64,
+    /// Last sampled platform time (ACLINT mtime), refreshed at every step boundary.
+    pub(crate) time: u64,
+    /// Zihpm counter storage for mhpmcounter3..18 (no event sampling in this model).
+    pub(crate) mhpmcounter: [u64; 16],
+    /// Zihpm event storage for mhpmevent3..31 (WARL mask applied on write).
+    pub(crate) mhpmevent: [u64; 29],
     /// LR/SC reservation: (virtual address, physical address, width, value observed).
     /// Cleared by SC or by a write to an overlapping range from any hart.
     pub(crate) reservation: Option<(u64, u64, u32, u64)>,
@@ -215,6 +225,11 @@ impl State {
             instret: 0,
             pmp: Pmp::new(),
             epc_mask,
+            profile,
+            stimecmp: 0,
+            time: 0,
+            mhpmcounter: [0; 16],
+            mhpmevent: [0; 29],
             reservation: None,
         }
     }
@@ -329,10 +344,12 @@ impl State {
         self.reservation
     }
 
-    /// Deterministic little-endian state payload (checkpoint `state_abi = 1`).
+    /// Deterministic little-endian state payload (checkpoint `state_abi = 2`).
     ///
     /// Derived fields (`misa`, `epc_mask`) are recomputed from the profile on decode and
-    /// never serialized; `x0` is implicit zero.
+    /// never serialized; `x0` is implicit zero. The payload carries the 25 architectural
+    /// u64 words (adding `stimecmp`/`time` over ABI 1), then the 16 `mhpmcounter` and 29
+    /// `mhpmevent` storage words (X1 Zihpm, ADR 0015).
     pub fn encode_checkpoint(&self, out: &mut Vec<u8>) {
         put_u64(out, self.pc);
         for value in &self.x[1..] {
@@ -367,6 +384,8 @@ impl State {
             self.satp,
             self.cycle,
             self.instret,
+            self.stimecmp,
+            self.time,
         ] {
             put_u64(out, value);
         }
@@ -384,6 +403,12 @@ impl State {
                 put_u64(out, value);
             }
             None => out.push(0),
+        }
+        for value in self.mhpmcounter {
+            put_u64(out, value);
+        }
+        for value in self.mhpmevent {
+            put_u64(out, value);
         }
     }
 
@@ -410,7 +435,7 @@ impl State {
         }
         let mode_bits = cur.u8()?;
         let mode = Privilege::from_bits(mode_bits).ok_or(StateError::InvalidMode(mode_bits))?;
-        let mut words = [0u64; 23];
+        let mut words = [0u64; 25];
         for word in &mut words {
             *word = cur.u64()?;
         }
@@ -444,6 +469,14 @@ impl State {
             }
             tag => return Err(StateError::InvalidReservationTag(tag)),
         };
+        let mut mhpmcounter = [0u64; 16];
+        for slot in &mut mhpmcounter {
+            *slot = cur.u64()?;
+        }
+        let mut mhpmevent = [0u64; 29];
+        for slot in &mut mhpmevent {
+            *slot = cur.u64()?;
+        }
         if cur.pos != bytes.len() {
             return Err(StateError::TrailingBytes);
         }
@@ -452,6 +485,7 @@ impl State {
         state.f = f;
         state.fcsr = fcsr;
         state.mode = mode;
+        state.profile = profile;
         [
             state.mstatus,
             state.mtvec,
@@ -476,8 +510,12 @@ impl State {
             state.satp,
             state.cycle,
             state.instret,
+            state.stimecmp,
+            state.time,
         ] = words;
         state.pmp = pmp;
+        state.mhpmcounter = mhpmcounter;
+        state.mhpmevent = mhpmevent;
         state.reservation = reservation;
         Ok(state)
     }
@@ -539,5 +577,76 @@ mod tests {
         assert_eq!((s.mstatus >> 34) & 3, 2, "SXL=2");
         assert_eq!(s.mstatus & MSTATUS_MPRV, 0);
         assert_eq!(s.mode, Privilege::Machine);
+    }
+
+    fn x1_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm()
+    }
+
+    #[test]
+    fn checkpoint_roundtrip_covers_x1_fields_pmu_storage_and_fails_closed() {
+        let x1 = x1_profile();
+        let mut s = State::with_hartid(0x8000_1234, x1, 3);
+        s.cycle = 0x1111;
+        s.instret = 0x2222;
+        s.time = 0x3333_4444_5555_6666;
+        s.stimecmp = 0x7777_8888_9999_aaaa;
+        s.menvcfg = 0x8000_0000_0000_00f1;
+        s.mcounteren = 0x7ffff;
+        s.scounteren = 0x7ffff;
+        s.mcountinhibit = 0x7fffd;
+        for (i, slot) in s.mhpmcounter.iter_mut().enumerate() {
+            *slot = 0x100 + i as u64;
+        }
+        for (i, slot) in s.mhpmevent.iter_mut().enumerate() {
+            *slot = 0x200 + i as u64;
+        }
+        let mut bytes = Vec::new();
+        s.encode_checkpoint(&mut bytes);
+        // ABI 2: 25 u64 words (with stimecmp/time) + 16 mhpmcounter + 29 mhpmevent.
+        let expected = 8 + 31 * 8 + 32 * 8 + 4 + 1 + 25 * 8 + 4 + 16 + 16 * 8 + 1 + 16 * 8 + 29 * 8;
+        assert_eq!(expected, 1226);
+        assert_eq!(bytes.len(), expected);
+        let decoded = State::decode_checkpoint(&bytes, x1, 3).unwrap();
+        assert_eq!(decoded, s);
+        assert_eq!(decoded.time, 0x3333_4444_5555_6666);
+        assert_eq!(decoded.stimecmp, 0x7777_8888_9999_aaaa);
+        assert_eq!(decoded.mhpmcounter[15], 0x10f);
+        assert_eq!(decoded.mhpmevent[28], 0x21c);
+        // Malformed payloads fail closed.
+        assert_eq!(
+            State::decode_checkpoint(&bytes[..bytes.len() - 1], x1, 3),
+            Err(StateError::Truncated)
+        );
+        let mut extra = bytes.clone();
+        extra.push(0);
+        assert_eq!(
+            State::decode_checkpoint(&extra, x1, 3),
+            Err(StateError::TrailingBytes)
+        );
+        assert_eq!(
+            State::decode_checkpoint(&bytes, x1, 4),
+            Err(StateError::HartIdMismatch {
+                expected: 4,
+                found: 3
+            })
+        );
+        // Profile-derived fields come from the decode profile, not the payload.
+        let frozen = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        let other = State::decode_checkpoint(&bytes, frozen, 3).unwrap();
+        assert_ne!(other, s);
+        assert_eq!(other.misa, State::with_hartid(0x8000_1234, frozen, 3).misa);
+    }
+
+    #[test]
+    fn checkpoint_roundtrip_preserves_frozen_profile_state() {
+        let frozen = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        let mut s = State::with_hartid(0x8000_0000, frozen, 0);
+        s.x[1] = 7;
+        s.reservation = Some((0x8000_1000, 0x8000_1000, 4, 0));
+        let mut bytes = Vec::new();
+        s.encode_checkpoint(&mut bytes);
+        let decoded = State::decode_checkpoint(&bytes, frozen, 0).unwrap();
+        assert_eq!(decoded, s);
     }
 }

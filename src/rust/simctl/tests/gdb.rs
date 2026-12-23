@@ -60,19 +60,18 @@ fn tiny_elf(entry: u64, code: &[u32]) -> Vec<u8> {
 
 /// addi a0,x0,5; addi a1,x0,7; lui t0,0x100; lui t1,0x5; addi t1,t1,0x555;
 /// sw t1,0(t0); jal x0,0. Instruction addresses: 0,4,8,c,10,14,18.
+const PROBE_CODE: [u32; 7] = [
+    0x0050_0513,
+    0x0070_0593,
+    0x0010_02b7,
+    0x0000_5337,
+    0x5553_0313,
+    0x0062_a023,
+    0x0000_006f,
+];
+
 fn probe_elf() -> Vec<u8> {
-    tiny_elf(
-        0x8000_0000,
-        &[
-            0x0050_0513,
-            0x0070_0593,
-            0x0010_02b7,
-            0x0000_5337,
-            0x5553_0313,
-            0x0062_a023,
-            0x0000_006f,
-        ],
-    )
+    tiny_elf(0x8000_0000, &PROBE_CODE)
 }
 
 /// jal x0,0: spins forever until interrupted or killed.
@@ -96,6 +95,216 @@ fn trap_elf() -> Vec<u8> {
             0x0073_2023, // sw t2,0(t1)
             0x0000_006f, // jal x0,0
         ],
+    )
+}
+
+const SHT_SYMTAB: u32 = 2;
+const SHT_STRTAB: u32 = 3;
+
+fn push_shdr(
+    b: &mut Vec<u8>,
+    name: u32,
+    kind: u32,
+    offset: u64,
+    size: u64,
+    link: u32,
+    entsize: u64,
+) {
+    let mut sh = [0u8; 64];
+    sh[0..4].copy_from_slice(&name.to_le_bytes());
+    sh[4..8].copy_from_slice(&kind.to_le_bytes());
+    sh[24..32].copy_from_slice(&offset.to_le_bytes());
+    sh[32..40].copy_from_slice(&size.to_le_bytes());
+    sh[40..44].copy_from_slice(&link.to_le_bytes());
+    sh[56..64].copy_from_slice(&entsize.to_le_bytes());
+    b.extend_from_slice(&sh);
+}
+
+fn uleb(mut value: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+    out
+}
+
+/// Minimal DWARF4 `.debug_line` unit with one file `src/probe.S` and `(addr, line)` rows.
+fn dwarf4_line_unit(rows: &[(u64, i64)], end: u64) -> Vec<u8> {
+    let mut header = vec![1u8, 1, 1, (-5i8) as u8, 14, 13];
+    header.extend_from_slice(&[0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]);
+    header.extend_from_slice(b"src\0\0");
+    header.extend_from_slice(b"probe.S\0");
+    header.extend_from_slice(&[1, 0, 0, 0]);
+    let mut program = Vec::new();
+    let mut cur_addr = 0u64;
+    let mut cur_line = 1i64;
+    for (index, &(addr, line)) in rows.iter().enumerate() {
+        if index == 0 {
+            program.extend_from_slice(&[0, 9, 2]); // DW_LNE_SET_ADDRESS
+            program.extend_from_slice(&addr.to_le_bytes());
+            program.extend_from_slice(&[4, 1]); // DW_LNS_SET_FILE 1
+        } else {
+            program.push(2); // DW_LNS_ADVANCE_PC
+            program.extend_from_slice(&uleb(addr - cur_addr));
+        }
+        if line != cur_line {
+            program.push(3); // DW_LNS_ADVANCE_LINE
+            assert!(line - cur_line > -64 && line - cur_line < 64);
+            program.push((line - cur_line) as i8 as u8);
+            cur_line = line;
+        }
+        program.push(1); // DW_LNS_COPY
+        cur_addr = addr;
+    }
+    program.push(2);
+    program.extend_from_slice(&uleb(end - cur_addr));
+    program.extend_from_slice(&[0, 1, 1]); // DW_LNE_END_SEQUENCE
+    let mut body = 4u16.to_le_bytes().to_vec();
+    body.extend_from_slice(&(header.len() as u32).to_le_bytes());
+    body.extend_from_slice(&header);
+    body.extend_from_slice(&program);
+    let mut unit = (body.len() as u32).to_le_bytes().to_vec();
+    unit.extend_from_slice(&body);
+    unit
+}
+
+/// Like [`tiny_elf`] but with `.symtab`/`.strtab` (and optional `.debug_line`).
+fn symbol_elf(
+    entry: u64,
+    code: &[u32],
+    symbols: &[(&str, u8, u64, u64)],
+    lines: Option<(&[(u64, i64)], u64)>,
+) -> Vec<u8> {
+    let code_bytes: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let phoff = 64u64;
+    let code_off = phoff + 56;
+    let mut b = vec![0u8; code_off as usize];
+    b.extend_from_slice(&code_bytes);
+
+    let mut strtab = vec![0u8];
+    let mut name_offs = Vec::new();
+    for (name, _, _, _) in symbols {
+        name_offs.push(strtab.len() as u32);
+        strtab.extend_from_slice(name.as_bytes());
+        strtab.push(0);
+    }
+    let mut symtab = vec![0u8; 24];
+    for ((_, kind, value, size), off) in symbols.iter().zip(&name_offs) {
+        let mut sh_entry = [0u8; 24];
+        sh_entry[0..4].copy_from_slice(&off.to_le_bytes());
+        sh_entry[4] = 0x10 | (kind & 0x0f);
+        sh_entry[6..8].copy_from_slice(&1u16.to_le_bytes());
+        sh_entry[8..16].copy_from_slice(&value.to_le_bytes());
+        sh_entry[16..24].copy_from_slice(&size.to_le_bytes());
+        symtab.extend_from_slice(&sh_entry);
+    }
+
+    let mut sections: Vec<(&str, u32, Vec<u8>, u32, u64)> = vec![
+        (".strtab", SHT_STRTAB, strtab, 0, 0),
+        (".symtab", SHT_SYMTAB, symtab, 1, 24),
+    ];
+    if let Some((rows, end)) = lines {
+        sections.push((".debug_line", 1, dwarf4_line_unit(rows, end), 0, 0));
+    }
+    let mut shstr = vec![0u8];
+    let mut sh_names = Vec::new();
+    for (name, ..) in &sections {
+        sh_names.push(shstr.len() as u32);
+        shstr.extend_from_slice(name.as_bytes());
+        shstr.push(0);
+    }
+    let shstrt_name = shstr.len() as u32;
+    shstr.extend_from_slice(b".shstrtab\0");
+    let shstr_index = (sections.len() + 1) as u16;
+
+    let mut offsets = Vec::new();
+    for (_, _, data, _, _) in &sections {
+        offsets.push(b.len() as u64);
+        b.extend_from_slice(data);
+    }
+    let shstrt_off = b.len() as u64;
+    b.extend_from_slice(&shstr);
+    let shoff = b.len() as u64;
+    b.extend_from_slice(&[0u8; 64]);
+    for (index, (_, kind, data, link, entsize)) in sections.iter().enumerate() {
+        push_shdr(
+            &mut b,
+            sh_names[index],
+            *kind,
+            offsets[index],
+            data.len() as u64,
+            *link,
+            *entsize,
+        );
+    }
+    push_shdr(
+        &mut b,
+        shstrt_name,
+        SHT_STRTAB,
+        shstrt_off,
+        shstr.len() as u64,
+        0,
+        0,
+    );
+
+    b[0..4].copy_from_slice(b"\x7fELF");
+    b[4] = 2;
+    b[5] = 1;
+    b[6] = 1;
+    b[16..18].copy_from_slice(&2u16.to_le_bytes());
+    b[18..20].copy_from_slice(&243u16.to_le_bytes());
+    b[20..24].copy_from_slice(&1u32.to_le_bytes());
+    b[24..32].copy_from_slice(&entry.to_le_bytes());
+    b[32..40].copy_from_slice(&phoff.to_le_bytes());
+    b[40..48].copy_from_slice(&shoff.to_le_bytes());
+    b[52..54].copy_from_slice(&64u16.to_le_bytes());
+    b[54..56].copy_from_slice(&56u16.to_le_bytes());
+    b[56..58].copy_from_slice(&1u16.to_le_bytes());
+    b[58..60].copy_from_slice(&64u16.to_le_bytes());
+    b[60..62].copy_from_slice(&((sections.len() + 2) as u16).to_le_bytes());
+    b[62..64].copy_from_slice(&shstr_index.to_le_bytes());
+    let ph = phoff as usize;
+    b[ph..ph + 4].copy_from_slice(&1u32.to_le_bytes());
+    b[ph + 4..ph + 8].copy_from_slice(&5u32.to_le_bytes());
+    b[ph + 8..ph + 16].copy_from_slice(&code_off.to_le_bytes());
+    b[ph + 16..ph + 24].copy_from_slice(&entry.to_le_bytes());
+    b[ph + 24..ph + 32].copy_from_slice(&entry.to_le_bytes());
+    b[ph + 32..ph + 40].copy_from_slice(&(code_bytes.len() as u64).to_le_bytes());
+    b[ph + 40..ph + 48].copy_from_slice(&(code_bytes.len() as u64).to_le_bytes());
+    b[ph + 48..ph + 52].copy_from_slice(&0x1000u32.to_le_bytes());
+    b
+}
+
+/// The probe program with `_start`/`main`/`probe_data` symbols and a two-row line table.
+fn probe_symbol_elf() -> Vec<u8> {
+    symbol_elf(
+        0x8000_0000,
+        &PROBE_CODE,
+        &[
+            ("_start", 2, 0x8000_0000, 0x10),
+            ("main", 2, 0x8000_0010, 0x0c),
+            ("probe_data", 1, 0x8000_0100, 0x10),
+        ],
+        Some((&[(0x8000_0000, 10), (0x8000_0010, 20)], 0x8000_001c)),
+    )
+}
+
+/// Extra `--symbols` layer: overrides `main` at 0x80000010 and repeats `probe_data`.
+fn overlay_symbol_elf() -> Vec<u8> {
+    symbol_elf(
+        0x9000_0000,
+        &[0x0000_006f],
+        &[
+            ("boot_main", 2, 0x8000_0010, 0x20),
+            ("probe_data", 1, 0x8000_0100, 0x10),
+        ],
+        None,
     )
 }
 
@@ -149,6 +358,15 @@ fn decode_hex_text(text: &str) -> String {
 fn qrcmd(command: &str) -> String {
     let hex: String = command.bytes().map(|byte| format!("{byte:02x}")).collect();
     format!("qRcmd,{hex}")
+}
+
+/// Send `monitor <command>`: console output is hex-encoded, errors stay raw `E01`.
+fn monitor(client: &mut Client, command: &str) -> String {
+    let reply = client.command(&qrcmd(command));
+    if reply == "E01" {
+        return reply;
+    }
+    decode_hex_text(&reply)
 }
 
 fn read_target_xml(client: &mut Client) -> String {
@@ -329,6 +547,10 @@ fn gdb_server_serves_minimal_rsp_over_loopback() {
     assert!(
         extra.contains("hart 0") && extra.contains("stopped"),
         "{extra}"
+    );
+    assert!(
+        !extra.contains("sym=") && !extra.contains("loc="),
+        "unsymbolized ELF must not add annotations: {extra}"
     );
     assert_eq!(client.command("qThreadExtraInfo,2"), "E01");
 
@@ -617,13 +839,13 @@ fn gdb_trap_stops_map_signals_and_expose_csr_reasons() {
         extra.contains("trap cause=0x2 epc=0x8000000c tval=0x0 delegated=false"),
         "{extra}"
     );
-    assert_eq!(client.command(&qrcmd("nope")), "E01");
+    assert_eq!(monitor(&mut client, "nope"), "E01");
 
     // With trap stops disabled the guest resumes and handles the trap itself (exits W00).
-    assert_eq!(client.command(&qrcmd("traps off")), "OK");
+    assert_eq!(monitor(&mut client, "traps off"), "OK");
     assert_eq!(client.command("c"), "W00");
     assert_eq!(client.command("?"), "W00");
-    assert_eq!(client.command(&qrcmd("traps on")), "OK");
+    assert_eq!(monitor(&mut client, "traps on"), "OK");
     assert_eq!(client.command("D"), "OK");
     server.finish();
     fs::remove_dir_all(&dir).unwrap();
@@ -675,7 +897,7 @@ fn gdb_virtual_memory_reads_and_mmio_peeks_do_not_mutate_guest() {
 
     // Physical mode shows the store at PA 0x80000100 and ignores the alias; the walk
     // must not have written A or D bits into either leaf PTE.
-    assert_eq!(client.command(&qrcmd("phys")), "OK");
+    assert_eq!(monitor(&mut client, "phys"), "OK");
     assert_eq!(client.command("m80000100,4"), "deadbeef");
     assert_eq!(client.command("m40000000,4"), "E14");
     assert_eq!(
@@ -687,9 +909,9 @@ fn gdb_virtual_memory_reads_and_mmio_peeks_do_not_mutate_guest() {
     // Safe MMIO peeks: UART LSR readable, test-exit and unsafe windows fail closed.
     assert_eq!(client.command("m10000005,1"), "60");
     assert_eq!(client.command("m00100000,4"), "E14");
-    assert_eq!(client.command(&qrcmd("virt")), "OK");
+    assert_eq!(monitor(&mut client, "virt"), "OK");
     assert_eq!(client.command("m40000100,4"), "deadbeef");
-    assert_eq!(client.command(&qrcmd("bogus")), "E01");
+    assert_eq!(monitor(&mut client, "bogus"), "E01");
     assert_eq!(client.command("D"), "OK");
     server.finish();
     fs::remove_dir_all(&dir).unwrap();
@@ -794,6 +1016,131 @@ fn gdb_checkpoint_out_and_in_reproduce_breakpoint_stop() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn gdb_monitor_symbol_commands_and_thread_annotations() {
+    let dir = tmp_dir("symbols");
+    let elf = dir.join("probe.elf");
+    let overlay = dir.join("boot.elf");
+    let bad = dir.join("bad.elf");
+    fs::write(&elf, probe_symbol_elf()).unwrap();
+    fs::write(&overlay, overlay_symbol_elf()).unwrap();
+    fs::write(&bad, b"not an elf").unwrap();
+    let server = Server::spawn(&elf, &["--port", "0", "--symbols", path_str(&overlay)]);
+    let mut client = server.connect();
+
+    // Stop replies keep their format; thread extra info gains symbol and line annotations.
+    assert_eq!(client.command("?"), "T05thread:1;");
+    let extra = decode_hex_text(&client.command("qThreadExtraInfo,1"));
+    assert!(extra.contains("sym=_start+0x0"), "{extra}");
+    assert!(extra.contains("loc=src/probe.S:10"), "{extra}");
+
+    // `monitor sym <addr>`: containment, later-layer precedence, and nearest-preceding.
+    assert_eq!(
+        monitor(&mut client, "sym 0x80000004"),
+        "sym: _start+0x4 (0x80000004)"
+    );
+    assert_eq!(
+        monitor(&mut client, "sym 80000014"),
+        "sym: boot_main+0x4 (0x80000014)",
+        "--symbols layer must win over the target ELF"
+    );
+    assert_eq!(
+        monitor(&mut client, "sym 0x80000104"),
+        "sym: probe_data+0x4 (0x80000104)"
+    );
+    assert_eq!(monitor(&mut client, "sym 0x70000000"), "no symbol");
+    assert_eq!(monitor(&mut client, "sym bogus"), "E01");
+
+    // `monitor syms [filter]` merges layers, de-duplicates, sorts by address and filters.
+    let all = monitor(&mut client, "syms");
+    assert!(all.starts_with("syms: 4 matching\n"), "{all}");
+    assert!(all.contains("_start +0x80000000 0x10\n"), "{all}");
+    assert!(all.contains("boot_main +0x80000010 0x20\n"), "{all}");
+    assert!(all.contains("main +0x80000010 0xc\n"), "{all}");
+    assert!(all.contains("probe_data +0x80000100 0x10\n"), "{all}");
+    assert!(
+        all.find("_start").unwrap() < all.find("boot_main").unwrap()
+            && all.find("boot_main").unwrap() < all.find("main").unwrap()
+            && all.find("main").unwrap() < all.find("probe_data").unwrap(),
+        "syms must be address sorted: {all}"
+    );
+    assert_eq!(
+        monitor(&mut client, "syms boot"),
+        "syms: 1 matching\nboot_main +0x80000010 0x20\n"
+    );
+    assert_eq!(monitor(&mut client, "syms zzz"), "syms: 0 matching\n");
+
+    // `monitor line <addr>` resolves .debug_line rows and end_sequence boundaries.
+    assert_eq!(monitor(&mut client, "line 0x80000000"), "src/probe.S:10");
+    assert_eq!(monitor(&mut client, "line 0x8000000c"), "src/probe.S:10");
+    assert_eq!(monitor(&mut client, "line 0x80000010"), "src/probe.S:20");
+    assert_eq!(monitor(&mut client, "line 0x80000018"), "src/probe.S:20");
+    assert_eq!(monitor(&mut client, "line 0x8000001c"), "no line");
+    assert_eq!(monitor(&mut client, "line 0x70000000"), "no line");
+    assert_eq!(monitor(&mut client, "line zz"), "E01");
+
+    // `monitor break <name>` arms a server-side breakpoint at the symbol address. GDB
+    // does not know these, so stops report plain SIGTRAP instead of `swbreak`.
+    assert_eq!(
+        monitor(&mut client, "break main"),
+        "break: main at 0x80000010"
+    );
+    assert_eq!(
+        monitor(&mut client, "break _start+0x8"),
+        "break: _start+0x8 at 0x80000008"
+    );
+    assert_eq!(monitor(&mut client, "break missing"), "no symbol: missing");
+    assert_eq!(monitor(&mut client, "break"), "E01");
+    assert_eq!(client.command("c"), "T05thread:1;");
+    let g = client.command("g");
+    assert_eq!(reg_from_g(&g, 32), 0x8000_0008);
+    assert_eq!(client.command("z0,80000008,4"), "OK");
+    assert_eq!(client.command("c"), "T05thread:1;");
+    let g = client.command("g");
+    assert_eq!(reg_from_g(&g, 32), 0x8000_0010);
+    assert_eq!(reg_from_g(&g, 10), 5, "instructions before main ran");
+    let extra = decode_hex_text(&client.command("qThreadExtraInfo,1"));
+    assert!(extra.contains("breakpoint"), "{extra}");
+    assert!(extra.contains("sym=boot_main+0x0"), "{extra}");
+    assert!(extra.contains("loc=src/probe.S:20"), "{extra}");
+    assert_eq!(client.command("z0,80000010,4"), "OK");
+    assert_eq!(client.command("c"), "W00");
+    assert_eq!(client.command("D"), "OK");
+    server.finish();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn gdb_debug_symbols_flag_fails_closed_on_bad_or_missing_files() {
+    let dir = tmp_dir("symbols-err");
+    let elf = dir.join("probe.elf");
+    let bad = dir.join("bad.elf");
+    fs::write(&elf, probe_symbol_elf()).unwrap();
+    fs::write(&bad, b"not an elf").unwrap();
+    let missing = dir.join("missing.elf");
+    for (path, needle) in [
+        (&bad, "cannot parse symbols"),
+        (&missing, "cannot read symbols"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_simctl"))
+            .args([
+                "debug",
+                "gdb",
+                path_str(&elf),
+                "--port",
+                "0",
+                "--symbols",
+                path_str(path),
+            ])
+            .output()
+            .expect("spawn simctl debug gdb");
+        assert_eq!(output.status.code(), Some(2), "{needle}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(needle), "{stderr}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 fn path_str(path: &Path) -> &str {
     path.to_str().expect("utf-8 temp path")
 }
@@ -843,7 +1190,7 @@ fn real_gdb_client_debugs_the_guest_when_available() {
     };
     let dir = tmp_dir("real-gdb");
     let elf = dir.join("probe.elf");
-    fs::write(&elf, probe_elf()).unwrap();
+    fs::write(&elf, probe_symbol_elf()).unwrap();
     let server = Server::spawn(&elf, &["--port", "0"]);
     let output = Command::new(gdb)
         .args([
@@ -862,6 +1209,10 @@ fn real_gdb_client_debugs_the_guest_when_available() {
             "-ex",
             "info registers pc",
             "-ex",
+            "monitor sym 0x8000000c",
+            "-ex",
+            "monitor line 0x80000004",
+            "-ex",
             "x/1xw 0x80000000",
             "-ex",
             "si",
@@ -874,6 +1225,7 @@ fn real_gdb_client_debugs_the_guest_when_available() {
         .expect("spawn real gdb");
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    let combined = format!("{stdout}{stderr}");
     assert!(
         output.status.success(),
         "real gdb failed ({gdb}):\nstdout:\n{stdout}\nstderr:\n{stderr}"
@@ -881,6 +1233,14 @@ fn real_gdb_client_debugs_the_guest_when_available() {
     assert!(
         stdout.contains("0x8000000c"),
         "real gdb breakpoint did not stop at 0x8000000c:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        combined.contains("sym: _start+0xc (0x8000000c)"),
+        "real gdb monitor sym failed:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        combined.contains("src/probe.S:10"),
+        "real gdb monitor line failed:\n{stdout}\n{stderr}"
     );
     assert!(
         stdout.contains("0x00500513"),
@@ -891,8 +1251,54 @@ fn real_gdb_client_debugs_the_guest_when_available() {
         "real gdb single-step did not advance pc:\n{stdout}\n{stderr}"
     );
     let server_stderr = server.finish();
+
+    // A second session: `monitor break <name>` then continue stops at the symbol address.
+    let server = Server::spawn(&elf, &["--port", "0"]);
+    let output = Command::new(gdb)
+        .args([
+            "--batch",
+            "--nx",
+            "-ex",
+            "set architecture riscv:rv64",
+            "-ex",
+            "set confirm off",
+            "-ex",
+            &format!("target remote 127.0.0.1:{}", server.port),
+            "-ex",
+            "monitor break main",
+            "-ex",
+            "continue",
+            "-ex",
+            "info registers pc",
+            "-ex",
+            "monitor sym 0x80000010",
+            "-ex",
+            "detach",
+        ])
+        .output()
+        .expect("spawn real gdb");
+    let stdout2 = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr2 = String::from_utf8_lossy(&output.stderr).to_string();
+    let combined2 = format!("{stdout2}{stderr2}");
+    assert!(
+        output.status.success(),
+        "real gdb failed ({gdb}):\nstdout:\n{stdout2}\nstderr:\n{stderr2}"
+    );
+    assert!(
+        combined2.contains("break: main at 0x80000010"),
+        "real gdb monitor break did not resolve main:\n{stdout2}\n{stderr2}"
+    );
+    assert!(
+        stdout2.contains("0x80000010"),
+        "real gdb did not stop at main after monitor break:\n{stdout2}\n{stderr2}"
+    );
+    assert!(
+        combined2.contains("sym: main+0x0 (0x80000010)"),
+        "real gdb monitor sym failed:\n{stdout2}\n{stderr2}"
+    );
+    let server_stderr2 = server.finish();
     eprintln!(
-        "REAL_GDB_EVIDENCE client={gdb} server_stderr={server_stderr:?} gdb_stdout:\n{stdout}"
+        "REAL_GDB_EVIDENCE client={gdb} server_stderr={server_stderr:?} gdb_stdout:\n{stdout}\nREAL_GDB_EVIDENCE_SYMBOLS server_stderr={server_stderr2:?} gdb_stdout:\n{stdout2}"
     );
     fs::remove_dir_all(&dir).unwrap();
 }

@@ -13,11 +13,15 @@
 //!   Ctrl-C (`SIGINT`), exit (`Wxx`). Traps stop the whole machine with a mapped signal
 //!   (`mcause` based); `monitor traps off` lets the guest handle them.
 //! - SMP: all-stop; every stop names the triggering thread (`thread:<tid>`, tid = hart+1),
-//!   `qC` reports the current thread, `qThreadExtraInfo` describes per-hart stop reasons.
+//!   `qC` reports the current thread, `qThreadExtraInfo` describes per-hart stop reasons
+//!   and annotates `sym=<name>+0x<off>` / `loc=<file>:<line>` when symbols are loaded.
 //! - Breakpoints: `Z0`/`z0` tracked by address (memory untouched).
+//! - Symbols (ADR 0016): the target ELF's `.symtab`/`.dynsym` and optional `--symbols`
+//!   layers feed `monitor sym <addr>`, `monitor syms [filter]`, `monitor break <name>`,
+//!   and `monitor line <addr>`; minimal DWARF `.debug_line` gives addr -> file:line.
 //!
-//! No external crates, no ELF/DWARF symbol parsing, no runtime switches: the client supplies
-//! addresses.
+//! No external crates, no runtime switches: the client supplies addresses and symbol
+//! resolution stays in `elfsym` (zero-dependency ELF/DWARF byte parsing).
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -27,6 +31,7 @@ use hart::{AccessKind, CsrError, Hart, State, TrapInfo};
 use isa::{CsrAddr, Reg};
 use machine::{Machine, Memory, SmpMachine, StepOutcome};
 
+use crate::debugger::elfsym::Symbols;
 use crate::debugger::rsp;
 
 /// Maximum bytes per `m`/`M` request; larger requests are answered `E14`.
@@ -154,12 +159,12 @@ impl Target {
 /// The listening address is printed to stderr after a successful bind; with `--port 0` the
 /// printed port is the OS-assigned one, which loopback tests and users parse. The target is
 /// returned once the session ends so the CLI can persist `--checkpoint-out` at the last stop.
-pub(crate) fn serve(target: Target, port: u16) -> std::io::Result<Target> {
+pub(crate) fn serve(target: Target, port: u16, symbols: Symbols) -> std::io::Result<Target> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let addr = listener.local_addr()?;
     eprintln!("simctl: gdb server listening on {addr}");
     let (stream, _peer) = listener.accept()?;
-    let mut session = Session::new(target);
+    let mut session = Session::new(target, symbols);
     session.run(stream)?;
     Ok(session.target)
 }
@@ -198,6 +203,10 @@ struct Session {
     /// Software breakpoint addresses. The stub never patches guest memory; a stop is
     /// reported (`T05thread:<tid>;swbreak:;`) when the next executed pc is one of these.
     breakpoints: BTreeSet<u64>,
+    /// Breakpoints armed by `monitor break <name>` (a subset of `breakpoints`). GDB
+    /// clients do not know about them, so stops report plain SIGTRAP instead of `swbreak`
+    /// (a `swbreak` stop at an unknown pc is treated as spurious and auto-resumed).
+    symbol_breakpoints: BTreeSet<u64>,
     /// Virtual-address memory mode (default true); `monitor phys` switches to physical.
     virtual_memory: bool,
     /// Stop on guest traps (default true); `monitor traps off` lets the guest handle them.
@@ -207,10 +216,12 @@ struct Session {
     last_tid: u32,
     /// Last stop reply payload (T/W packet), returned for `?`.
     last_stop: String,
+    /// Layered ELF symbols for monitor queries and stop annotations.
+    symbols: Symbols,
 }
 
 impl Session {
-    fn new(target: Target) -> Self {
+    fn new(target: Target, symbols: Symbols) -> Self {
         let harts = match &target {
             Target::Single(_) => 1,
             Target::Smp(machine) => machine.hart_count() as u32,
@@ -220,11 +231,13 @@ impl Session {
             selected: None,
             continue_selected: None,
             breakpoints: BTreeSet::new(),
+            symbol_breakpoints: BTreeSet::new(),
             virtual_memory: true,
             trap_stops: true,
             stops: vec![StopReason::Stopped; harts as usize],
             last_tid: 0,
             last_stop: stop_reply(SIGTRAP, 0, false),
+            symbols,
         }
     }
 
@@ -774,27 +787,27 @@ impl Session {
         reply
     }
 
-    /// Hart that would next execute at a tracked breakpoint, if any.
-    fn breakpoint_at_next(&self, harts: Option<u32>) -> Option<u32> {
+    /// Hart and pc that would next execute at a tracked breakpoint, if any.
+    fn breakpoint_at_next(&self, harts: Option<u32>) -> Option<(u32, u64)> {
         match &self.target {
-            Target::Single(machine) => self
-                .breakpoints
-                .contains(&machine.state().pc())
-                .then_some(0),
+            Target::Single(machine) => {
+                let pc = machine.state().pc();
+                self.breakpoints.contains(&pc).then_some((0, pc))
+            }
             Target::Smp(machine) => {
                 let hart = harts.unwrap_or_else(|| machine.next_hart());
                 machine
                     .state(hart)
                     .filter(|state| self.breakpoints.contains(&state.pc()))
-                    .map(|_| hart)
+                    .map(|state| (hart, state.pc()))
             }
         }
     }
 
-    fn breakpoint_hit_after_step(&self, hart: u32) -> Option<u32> {
+    fn breakpoint_hit_after_step(&self, hart: u32) -> Option<(u32, u64)> {
         self.state(hart)
             .filter(|state| self.breakpoints.contains(&state.pc()))
-            .map(|_| hart)
+            .map(|state| (hart, state.pc()))
     }
 
     fn continue_target(
@@ -815,8 +828,9 @@ impl Session {
     ) -> std::io::Result<Option<String>> {
         let mut steps = 0u64;
         loop {
-            if let Some(trigger) = self.breakpoint_at_next(harts) {
-                let reply = self.complete_stop(trigger, StopReason::Breakpoint, SIGTRAP, true);
+            if let Some((trigger, addr)) = self.breakpoint_at_next(harts) {
+                let swbreak = !self.symbol_breakpoints.contains(&addr);
+                let reply = self.complete_stop(trigger, StopReason::Breakpoint, SIGTRAP, swbreak);
                 return Ok(Some(reply));
             }
             // Poll the socket for Ctrl-C without consulting a wall clock; every 256 steps
@@ -859,8 +873,9 @@ impl Session {
                 }
                 StepOutcome::Retired | StepOutcome::Trapped => {}
             }
-            if let Some(trigger) = self.breakpoint_hit_after_step(dispatched) {
-                let reply = self.complete_stop(trigger, StopReason::Breakpoint, SIGTRAP, true);
+            if let Some((trigger, addr)) = self.breakpoint_hit_after_step(dispatched) {
+                let swbreak = !self.symbol_breakpoints.contains(&addr);
+                let reply = self.complete_stop(trigger, StopReason::Breakpoint, SIGTRAP, swbreak);
                 return Ok(Some(reply));
             }
             steps += 1;
@@ -914,8 +929,10 @@ impl Session {
         }
         if insert {
             self.breakpoints.insert(addr);
+            self.symbol_breakpoints.remove(&addr);
         } else {
             self.breakpoints.remove(&addr);
+            self.symbol_breakpoints.remove(&addr);
         }
         b"OK".to_vec()
     }
@@ -963,24 +980,80 @@ impl Session {
         let Ok(text) = std::str::from_utf8(&bytes) else {
             return b"E01".to_vec();
         };
-        match text.trim() {
+        match self.monitor_text(text.trim()) {
+            // RSP `qRcmd` replies are hex-encoded console output; errors stay raw `E01`.
+            Some(reply) => hex_text(&reply),
+            None => b"E01".to_vec(),
+        }
+    }
+
+    fn monitor_text(&mut self, text: &str) -> Option<String> {
+        if let Some(rest) = text.strip_prefix("sym ") {
+            let addr = parse_monitor_addr(rest.trim())?;
+            return Some(match self.symbols.lookup_addr(addr) {
+                Some(hit) => format!("sym: {}+0x{:x} (0x{:x})", hit.name, hit.offset, addr),
+                None => "no symbol".to_string(),
+            });
+        }
+        if text == "syms" || text.starts_with("syms ") {
+            let filter = text.strip_prefix("syms").unwrap_or("").trim();
+            let filter = (!filter.is_empty()).then_some(filter);
+            const LIMIT: usize = 64;
+            let (list, total) = self.symbols.list(filter, LIMIT);
+            let mut out = format!("syms: {total} matching\n");
+            for symbol in &list {
+                out.push_str(&format!(
+                    "{} +0x{:x} 0x{:x}\n",
+                    symbol.name, symbol.addr, symbol.size
+                ));
+            }
+            if total > list.len() {
+                out.push_str(&format!("... showing {} of {total}\n", list.len()));
+            }
+            return Some(out);
+        }
+        if let Some(rest) = text.strip_prefix("break ") {
+            let name = rest.trim();
+            if name.is_empty() {
+                return None;
+            }
+            return Some(match self.symbols.lookup_name(name) {
+                Some(addr) => {
+                    self.breakpoints.insert(addr);
+                    self.symbol_breakpoints.insert(addr);
+                    format!(
+                        "break: {name} at {}",
+                        crate::debugger::elfsym::format_addr(addr)
+                    )
+                }
+                None => format!("no symbol: {name}"),
+            });
+        }
+        if let Some(rest) = text.strip_prefix("line ") {
+            let addr = parse_monitor_addr(rest.trim())?;
+            return Some(match self.symbols.line_for(addr) {
+                Some(hit) => format!("{}:{}", hit.file, hit.line),
+                None => "no line".to_string(),
+            });
+        }
+        match text {
             "phys" => {
                 self.virtual_memory = false;
-                b"OK".to_vec()
+                Some("OK".to_string())
             }
             "virt" => {
                 self.virtual_memory = true;
-                b"OK".to_vec()
+                Some("OK".to_string())
             }
             "traps on" | "trap on" => {
                 self.trap_stops = true;
-                b"OK".to_vec()
+                Some("OK".to_string())
             }
             "traps off" | "trap off" => {
                 self.trap_stops = false;
-                b"OK".to_vec()
+                Some("OK".to_string())
             }
-            _ => b"E01".to_vec(),
+            _ => None,
         }
     }
 
@@ -1002,17 +1075,15 @@ impl Session {
             StopReason::AllStop => "stopped: all-stop".to_string(),
             StopReason::Exited(code) => format!("exited: code={code}"),
         };
-        let text = format!(
-            "hart {hart} mode={:?} pc=0x{:x} {reason}",
-            state.mode(),
-            state.pc()
-        );
-        let mut out = Vec::with_capacity(text.len() * 2);
-        for byte in text.bytes() {
-            out.push(HEX[usize::from(byte >> 4)]);
-            out.push(HEX[usize::from(byte & 0x0f)]);
+        let pc = state.pc();
+        let mut text = format!("hart {hart} mode={:?} pc=0x{:x} {reason}", state.mode(), pc);
+        if let Some(hit) = self.symbols.lookup_addr(pc) {
+            text.push_str(&format!(" sym={}+0x{:x}", hit.name, hit.offset));
         }
-        Some(out)
+        if let Some(line) = self.symbols.line_for(pc) {
+            text.push_str(&format!(" loc={}:{}", line.file, line.line));
+        }
+        Some(hex_text(&text))
     }
 
     fn query_packet(&mut self, text: &str) -> Vec<u8> {
@@ -1301,6 +1372,26 @@ fn parse_hex_u64(text: &str) -> Option<u64> {
             .checked_add(u64::from(hex_nibble(byte)?))?;
     }
     Some(value)
+}
+
+/// Hex-encode console text for RSP `qRcmd` replies and `qThreadExtraInfo`.
+fn hex_text(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() * 2);
+    for byte in text.bytes() {
+        out.push(HEX[usize::from(byte >> 4)]);
+        out.push(HEX[usize::from(byte & 0x0f)]);
+    }
+    out
+}
+
+/// Monitor addresses accept an optional `0x` prefix on top of bare hex.
+fn parse_monitor_addr(text: &str) -> Option<u64> {
+    let trimmed = text.trim();
+    let digits = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    parse_hex_u64(digits)
 }
 
 fn parse_hex_u64_le(bytes: &[u8]) -> Option<u64> {

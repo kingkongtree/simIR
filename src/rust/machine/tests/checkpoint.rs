@@ -363,3 +363,75 @@ fn smp_checkpoint_preserves_round_robin_cursor_and_continuation() {
         assert_eq!(restored.state(hartid), full.state(hartid));
     }
 }
+
+#[test]
+fn x1_profile_checkpoint_preserves_stimecmp_stip_pmu_and_time() {
+    use isa::csr;
+    let x1 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+    // nop ; jal x0, 0 (spin without trapping)
+    let code = [0x0000_0013u32, 0x0000_006fu32];
+    let bytes: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let elf = tiny_elf(0x8000_0000, &bytes);
+    let mut board = BoardSpec::qemu_virt();
+    board.default_profile = x1;
+    let mut machine = Machine::new(&elf, &board).expect("load x1 board");
+    machine
+        .hart_mut()
+        .debug_csr_write(csr::MENVCFG, !0)
+        .unwrap();
+    machine
+        .hart_mut()
+        .debug_csr_write(csr::MHPMCOUNTER3, 0xabc)
+        .unwrap();
+    machine
+        .hart_mut()
+        .debug_csr_write(csr::MHPMEVENT3, 0x5)
+        .unwrap();
+    assert_eq!(machine.step(), StepOutcome::Retired);
+    assert_eq!(machine.step(), StepOutcome::Retired);
+    let sampled_time = machine.state().csr_read(csr::TIME).unwrap();
+    assert!(sampled_time > 0, "ACLINT mtime advances during steps");
+    // Arm stimecmp at the current time so STIP is pending (level derived).
+    machine
+        .hart_mut()
+        .debug_csr_write(csr::STIMECMP, sampled_time)
+        .unwrap();
+    assert_ne!(machine.state().csr_read(csr::MIP).unwrap() & (1 << 5), 0);
+    let snapshot = machine.save_checkpoint().expect("save x1 state");
+    let info = machine::verify_checkpoint(&snapshot).expect("verify x1 checkpoint");
+    assert_eq!(info.state_abi, 2);
+
+    // Mutate every X1 field plus the time counter, then restore.
+    machine
+        .hart_mut()
+        .debug_csr_write(csr::STIMECMP, 0xffff_ffff_ffff_ffff)
+        .unwrap();
+    machine
+        .hart_mut()
+        .debug_csr_write(csr::MHPMCOUNTER3, 0)
+        .unwrap();
+    machine
+        .hart_mut()
+        .debug_csr_write(csr::MHPMEVENT3, 0)
+        .unwrap();
+    machine.hart_mut().debug_csr_write(csr::MENVCFG, 0).unwrap();
+    assert_eq!(machine.step(), StepOutcome::Retired);
+    let mut restored = Machine::new(&elf, &board).unwrap();
+    restored.restore_checkpoint(&snapshot).expect("restore x1");
+    assert_eq!(restored.save_checkpoint().unwrap(), snapshot);
+    let state = restored.state();
+    assert_eq!(state.csr_read(csr::STIMECMP).unwrap(), sampled_time);
+    assert_eq!(state.csr_read(csr::TIME).unwrap(), sampled_time);
+    assert_eq!(state.csr_read(csr::MENVCFG).unwrap(), 0x8000_0000_0000_00f1);
+    assert_ne!(state.csr_read(csr::MIP).unwrap() & (1 << 5), 0);
+    assert_eq!(state.csr_read(csr::MHPMCOUNTER3).unwrap(), 0xabc);
+    assert_eq!(state.csr_read(csr::HPMCOUNTER3).unwrap(), 0xabc);
+    assert_eq!(state.csr_read(csr::MHPMEVENT3).unwrap(), 0x5);
+    // A frozen-profile hart on the same board must refuse the X1 checkpoint profile.
+    let frozen_profile = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+    let mut frozen = Machine::with_profile(&elf, frozen_profile, &board).unwrap();
+    assert!(matches!(
+        frozen.restore_checkpoint(&snapshot),
+        Err(CheckpointError::ProfileMismatch { .. })
+    ));
+}

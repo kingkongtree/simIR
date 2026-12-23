@@ -213,6 +213,12 @@ pub struct KernelStats {
     pub plic_input_writes: u64,
 }
 
+/// Page granularity of the translation-cache watch set (Sv39/48/57 all use 4 KiB PTE pages).
+const TLB_PAGE_SHIFT: u64 = 12;
+/// A single store wider than this many pages bumps the epoch unconditionally instead of
+/// scanning every page it touches; conservative, and it bounds the per-store work.
+const TLB_WATCH_SPAN: u64 = 64;
+
 /// Sparse page-backed RAM plus the board's statically lowered devices.
 pub struct Memory {
     ram: Vec<MemRegion>,
@@ -234,6 +240,15 @@ pub struct Memory {
     /// Per-hart LR reservation `(physical address, width)`; writes to an overlapping range
     /// clear any matching slot.
     reservations: [Option<(u64, u32)>; MAX_HARTS],
+    /// Sorted set of page numbers a hart's translation cache read a PTE from. A store to any
+    /// of them bumps `tlb_epoch`, which is what keeps the cache architecturally invisible
+    /// even when software rewrites a page table without executing a fence.
+    tlb_watch: Vec<u64>,
+    /// Translation-cache generation; a hart reuses a cached leaf only while it matches.
+    tlb_epoch: u64,
+    /// Set while the translator itself writes a PTE (hardware A/D update) so that store does
+    /// not invalidate the cache that produced it.
+    tlb_suppress: bool,
 }
 
 /// Decoded checkpoint memory state that passed every cross-check; nothing in the live
@@ -547,6 +562,9 @@ impl Memory {
             harts,
             stats: KernelStats::default(),
             reservations: [None; MAX_HARTS],
+            tlb_watch: Vec::new(),
+            tlb_epoch: 0,
+            tlb_suppress: false,
         };
         mem.sync_plic();
         Ok(mem)
@@ -784,6 +802,22 @@ impl Memory {
                     *slot = None;
                 }
             }
+        }
+    }
+
+    /// A store landed on `[addr, addr + width)`. If it touches a page some hart's translation
+    /// cache read a PTE from, bump the epoch so those cached leaves stop being trusted.
+    /// Writes wider than a few pages are handled conservatively: one bump covers them all.
+    fn note_pte_write(&mut self, addr: u64, width: u64) {
+        if self.tlb_suppress || self.tlb_watch.is_empty() || width == 0 {
+            return;
+        }
+        let first = addr >> TLB_PAGE_SHIFT;
+        let last = addr.saturating_add(width - 1) >> TLB_PAGE_SHIFT;
+        let bump = last.saturating_sub(first) > TLB_WATCH_SPAN
+            || (first..=last).any(|page| self.tlb_watch.binary_search(&page).is_ok());
+        if bump {
+            self.tlb_epoch = self.tlb_epoch.wrapping_add(1);
         }
     }
 
@@ -1042,6 +1076,7 @@ impl Memory {
             .load(addr, input)
             .map_err(|error| ram_error(error, addr))?;
         self.invalidate_reservations(addr, input.len().min(u32::MAX as usize) as u32);
+        self.note_pte_write(addr, input.len() as u64);
         Ok(())
     }
 
@@ -1493,12 +1528,14 @@ impl Bus for Memory {
                 .write_in_page(addr, &bytes[..width as usize])
                 .map_err(|error| ram_error(error, addr))?;
             self.invalidate_reservations(addr, width);
+            self.note_pte_write(addr, u64::from(width));
             return Ok(());
         }
         for i in 0..width as u64 {
             self.write_u8(addr.wrapping_add(i), (value >> (8 * i)) as u8)?;
         }
         self.invalidate_reservations(addr, width);
+        self.note_pte_write(addr, u64::from(width));
         Ok(())
     }
 
@@ -1508,6 +1545,17 @@ impl Bus for Memory {
         } else {
             MemoryAttrs::ram()
         }
+    }
+
+    fn time(&self) -> u64 {
+        self.aclint
+            .and_then(|index| {
+                self.slots[index]
+                    .device
+                    .peek(devices::aclint::MTIME_OFFSET, 8)
+                    .ok()
+            })
+            .unwrap_or(0)
     }
 
     fn irq_lines(&self, hart: u32) -> IrqLines {
@@ -1544,6 +1592,25 @@ impl Bus for Memory {
         self.reservations
             .get(hart as usize)
             .is_some_and(|r| r.is_some())
+    }
+
+    fn watch_pte_page(&mut self, page: u64) {
+        if let Err(index) = self.tlb_watch.binary_search(&page) {
+            self.tlb_watch.insert(index, page);
+        }
+    }
+
+    fn tlb_epoch(&self) -> u64 {
+        self.tlb_epoch
+    }
+
+    fn write_pte(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
+        // The hardware A/D write-back is derived from the cached PTE and only sets A/D, which
+        // no cached translation fact depends on, so it must not invalidate the cache.
+        self.tlb_suppress = true;
+        let result = self.write(addr, width, value);
+        self.tlb_suppress = false;
+        result
     }
 }
 

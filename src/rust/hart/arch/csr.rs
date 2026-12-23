@@ -10,10 +10,18 @@
 use std::fmt;
 
 use isa::CsrAddr;
+use isa::Extension;
 use isa::csr::{self, Privilege};
 
 use crate::bus::IrqLines;
 use crate::state::State;
+
+/// True for pmpcfg0-15 (0x3a0-0x3af) and pmpaddr0-63 (0x3b0-0x3ef): the CSRs whose writes
+/// change PMP rules. A cached translation was produced by implicit PTE reads that PMP gated
+/// and a cache hit skips those reads, so a rule change must drop the whole cache.
+pub(crate) fn is_pmp_csr(addr: CsrAddr) -> bool {
+    (csr::PMPCFG0.bits()..=0x3ef).contains(&addr.bits())
+}
 
 pub(crate) const MSTATUS_SIE: u64 = 1 << 1;
 pub(crate) const MSTATUS_MIE: u64 = 1 << 3;
@@ -64,7 +72,12 @@ pub(crate) const SSTATUS_READ_MASK: u64 = MSTATUS_SIE
     | MSTATUS_UXL_MASK;
 
 const MCOUNTINHIBIT_MASK: u64 = 0b101; // CY + IR
+const MCOUNTINHIBIT_MASK_X1: u64 = 0x7fffd; // CY + IR + HPM3..18
 pub(crate) const MCOUNTEREN_MASK: u64 = 0x7; // CY | TM | IR (Zicntr/Zihpm off in oracle)
+pub(crate) const MCOUNTEREN_MASK_X1: u64 = 0x7ffff; // CY | TM | IR | HPM3..18
+/// Zihpm mhpmevent write mask: ~MHPMEVENT_FILTER_MASK | MINH | UINH | SINH
+/// (QEMU probe: write ~0 -> 0xf3ff_ffff_ffff_ffff).
+pub(crate) const MHPMEVENT_WRITE_MASK: u64 = 0xf3ff_ffff_ffff_ffff;
 
 /// Frozen QEMU 11.1.3 `medeleg` write mask (probe: write ~0 -> 0xf4b7ff). Bits for causes
 /// C4 never generates (H/VS/guest, SW check) are storage-only; C4 generates synchronous
@@ -78,6 +91,8 @@ pub(crate) const MIE_WRITE_MASK: u64 = 0xffff_ffff_ffff_0aaa;
 const MIP_SW_MASK: u64 = 0x666;
 const S_INTERRUPT_MASK: u64 = (1 << 1) | (1 << 5) | (1 << 9);
 const MENVCFG_MASK: u64 = 0xf1;
+const MENVCFG_STCE: u64 = 1 << 63;
+const MIP_STIP: u64 = 1 << 5;
 
 const SATP_MASK: u64 = u64::MAX;
 pub(crate) const SATP_MODE_BARE: u64 = 0;
@@ -123,9 +138,39 @@ fn with_sd(mstatus: u64) -> u64 {
 }
 
 impl State {
+    /// QEMU `ctr` predicate for cycle/time/instret/hpmcounter3..18 (ADR 0015).
+    fn check_counter_access(&self, addr: CsrAddr) -> Result<(), CsrError> {
+        let bits = addr.bits();
+        if !(csr::CYCLE.bits()..=0xc12).contains(&bits) {
+            return Ok(());
+        }
+        let index = bits - csr::CYCLE.bits();
+        if self.mode < Privilege::Machine && (self.mcounteren >> index) & 1 == 0 {
+            return Err(CsrError::Illegal(addr));
+        }
+        if self.mode == Privilege::User && (self.scounteren >> index) & 1 == 0 {
+            return Err(CsrError::Illegal(addr));
+        }
+        Ok(())
+    }
+
+    /// QEMU `sstc` predicate for stimecmp: M allowed, S requires mcounteren.TM and
+    /// menvcfg.STCE, lower modes fail the metadata privilege check.
+    fn check_stimecmp_access(&self, addr: CsrAddr) -> Result<(), CsrError> {
+        if addr != csr::STIMECMP || self.mode == Privilege::Machine {
+            return Ok(());
+        }
+        let tm = (self.mcounteren >> 1) & 1 != 0;
+        let stce = self.menvcfg & MENVCFG_STCE != 0;
+        if !(tm && stce) {
+            return Err(CsrError::Illegal(addr));
+        }
+        Ok(())
+    }
+
     /// Read a CSR with privilege/read-only/TVM legality from isa metadata.
     pub fn csr_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
-        let spec = csr::lookup(addr).ok_or(CsrError::Unknown(addr))?;
+        let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
         if self.mode < spec.min_priv {
             return Err(CsrError::Privilege(addr));
         }
@@ -139,14 +184,16 @@ impl State {
         {
             return Err(CsrError::Illegal(addr));
         }
+        self.check_counter_access(addr)?;
+        self.check_stimecmp_access(addr)?;
         self.read_csr_value(addr)
     }
 
-    /// Debugger read of an implemented CSR: bypasses privilege, FP-enable and TVM legality
-    /// (the debugger acts for the whole machine), but still rejects unknown CSRs and honors
-    /// read masks and derived SD. Never mutates state.
+    /// Debugger read of an implemented CSR: bypasses privilege, FP-enable, TVM and
+    /// counter/Sstc predicates (the debugger acts for the whole machine), but still rejects
+    /// unknown CSRs and honors read masks and derived SD. Never mutates state.
     pub fn debug_csr_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
-        csr::lookup(addr).ok_or(CsrError::Unknown(addr))?;
+        csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
         self.read_csr_value(addr)
     }
 
@@ -189,6 +236,19 @@ impl State {
             }
             csr::MCYCLE => self.cycle,
             csr::MINSTRET => self.instret,
+            csr::CYCLE => self.cycle,
+            csr::TIME => self.time,
+            csr::INSTRET => self.instret,
+            csr::STIMECMP => self.stimecmp,
+            a if (csr::HPMCOUNTER3.bits()..=0xc12).contains(&a.bits()) => {
+                self.mhpmcounter[(a.bits() - csr::HPMCOUNTER3.bits()) as usize]
+            }
+            a if (csr::MHPMCOUNTER3.bits()..=0xb12).contains(&a.bits()) => {
+                self.mhpmcounter[(a.bits() - csr::MHPMCOUNTER3.bits()) as usize]
+            }
+            a if (csr::MHPMEVENT3.bits()..=0x33f).contains(&a.bits()) => {
+                self.mhpmevent[(a.bits() - csr::MHPMEVENT3.bits()) as usize]
+            }
             csr::MHARTID => u64::from(self.hartid),
             csr::MVENDORID | csr::MARCHID | csr::MIMPID => 0,
             csr::FFLAGS => u64::from(self.fcsr & 0x1f),
@@ -201,7 +261,7 @@ impl State {
 
     /// Write a CSR with privilege/read-only/WARL rules.
     pub fn csr_write(&mut self, addr: CsrAddr, value: u64) -> Result<(), CsrError> {
-        let spec = csr::lookup(addr).ok_or(CsrError::Unknown(addr))?;
+        let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
         if self.mode < spec.min_priv {
             return Err(CsrError::Privilege(addr));
         }
@@ -217,14 +277,17 @@ impl State {
         {
             return Err(CsrError::Illegal(addr));
         }
+        self.check_counter_access(addr)?;
+        self.check_stimecmp_access(addr)?;
         self.write_csr_value(addr, value)
     }
 
-    /// Debugger write of an implemented CSR: bypasses privilege, FP-enable and TVM legality
-    /// (debugger register writes set FP CSRs even with FS=Off, matching the debug spec), while
-    /// keeping read-only and WARL rules. FP CSR writes still mark FS Dirty.
+    /// Debugger write of an implemented CSR: bypasses privilege, FP-enable, TVM and
+    /// counter/Sstc predicates (debugger register writes set FP CSRs even with FS=Off,
+    /// matching the debug spec), while keeping read-only and WARL rules. FP CSR writes still
+    /// mark FS Dirty.
     pub fn debug_csr_write(&mut self, addr: CsrAddr, value: u64) -> Result<(), CsrError> {
-        let spec = csr::lookup(addr).ok_or(CsrError::Unknown(addr))?;
+        let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
         if spec.read_only {
             return Err(CsrError::ReadOnly(addr));
         }
@@ -251,9 +314,43 @@ impl State {
             csr::MIDELEG => self.mideleg = value & MIDELEG_MASK,
             csr::MIE => self.mie = value & MIE_WRITE_MASK,
             csr::MIP => self.write_mip(value),
-            csr::MENVCFG => self.menvcfg = value & MENVCFG_MASK,
-            csr::MCOUNTEREN => self.mcounteren = value & MCOUNTEREN_MASK,
-            csr::SCOUNTEREN => self.scounteren = value & MCOUNTEREN_MASK,
+            csr::MENVCFG => {
+                let mask = if self.profile.contains(Extension::Sstc) {
+                    MENVCFG_MASK | MENVCFG_STCE
+                } else {
+                    MENVCFG_MASK
+                };
+                let old_stce = self.menvcfg & MENVCFG_STCE != 0;
+                let new = value & mask;
+                let new_stce = new & MENVCFG_STCE != 0;
+                if self.profile.contains(Extension::Sstc) {
+                    if old_stce && !new_stce {
+                        // QEMU riscv_timer_stce_changed(disable): clear STIP.
+                        self.mip_sw &= !MIP_STIP;
+                    } else if !old_stce && new_stce {
+                        // QEMU riscv_timer_stce_changed(enable): STIP follows timecmp,
+                        // never a stale software STIP.
+                        self.mip_sw &= !MIP_STIP;
+                    }
+                }
+                self.menvcfg = new;
+            }
+            csr::MCOUNTEREN => {
+                let mask = if self.profile.contains(Extension::Zihpm) {
+                    MCOUNTEREN_MASK_X1
+                } else {
+                    MCOUNTEREN_MASK
+                };
+                self.mcounteren = value & mask;
+            }
+            csr::SCOUNTEREN => {
+                let mask = if self.profile.contains(Extension::Zihpm) {
+                    MCOUNTEREN_MASK_X1
+                } else {
+                    MCOUNTEREN_MASK
+                };
+                self.scounteren = value & mask;
+            }
             csr::MTVEC => {
                 if (value & 0b11) < 2 {
                     self.mtvec = value;
@@ -294,9 +391,25 @@ impl State {
                 let mask = self.mideleg & (1 << 1);
                 self.mip_sw = (self.mip_sw & !mask) | (value & mask);
             }
-            csr::MCOUNTINHIBIT => self.mcountinhibit = value & MCOUNTINHIBIT_MASK,
+            csr::MCOUNTINHIBIT => {
+                let mask = if self.profile.contains(Extension::Zihpm) {
+                    MCOUNTINHIBIT_MASK_X1
+                } else {
+                    MCOUNTINHIBIT_MASK
+                };
+                self.mcountinhibit = value & mask;
+            }
             csr::MCYCLE => self.cycle = value,
             csr::MINSTRET => self.instret = value,
+            csr::STIMECMP => self.stimecmp = value,
+            a if (csr::MHPMCOUNTER3.bits()..=0xb12).contains(&a.bits()) => {
+                let index = (a.bits() - csr::MHPMCOUNTER3.bits()) as usize;
+                self.mhpmcounter[index] = value;
+            }
+            a if (csr::MHPMEVENT3.bits()..=0x33f).contains(&a.bits()) => {
+                let index = (a.bits() - csr::MHPMEVENT3.bits()) as usize;
+                self.mhpmevent[index] = value & MHPMEVENT_WRITE_MASK;
+            }
             csr::PMPCFG0 => self.pmp.cfg_write(0, value),
             csr::PMPCFG2 => self.pmp.cfg_write(8, value),
             a if (0x3b0..=0x3bf).contains(&a.bits()) => {
@@ -345,9 +458,17 @@ impl State {
         self.mstatus = new;
     }
 
-    /// Current mip value: writable software bits OR platform hardware lines.
+    /// Current mip value: writable software bits OR platform hardware lines, plus the
+    /// Sstc STIP level (STCE=1 and time >= stimecmp).
     pub(crate) fn mip_value(&self) -> u64 {
-        (self.mip_sw & MIP_SW_MASK) | self.mip_hw
+        let mut v = (self.mip_sw & MIP_SW_MASK) | self.mip_hw;
+        if self.profile.contains(Extension::Sstc)
+            && self.menvcfg & MENVCFG_STCE != 0
+            && self.time >= self.stimecmp
+        {
+            v |= MIP_STIP;
+        }
+        v
     }
 
     /// Sample platform interrupt lines at a step boundary (ACLINT/PLIC).
@@ -356,7 +477,15 @@ impl State {
     }
 
     fn write_mip(&mut self, value: u64) {
-        self.mip_sw = (self.mip_sw & !MIP_SW_MASK) | (value & MIP_SW_MASK);
+        let mut mask = MIP_SW_MASK;
+        if self.profile.contains(Extension::Sstc)
+            && self.mode == Privilege::Machine
+            && self.menvcfg & MENVCFG_STCE != 0
+        {
+            // QEMU write_mip: with Sstc and STCE=1, M-mode cannot write STIP.
+            mask &= !MIP_STIP;
+        }
+        self.mip_sw = (self.mip_sw & !MIP_SW_MASK) | (value & mask);
     }
 
     /// Pick the enabled pending interrupt for the current mode, or None.
@@ -1100,5 +1229,247 @@ mod tests {
         s.mode = Privilege::Supervisor;
         s.mstatus = MSTATUS_SIE;
         assert_eq!(s.pending_interrupt(), Some(1));
+    }
+
+    // ---- X1: Sstc + Zicntr + Zihpm (ADR 0015) ----------------------------------------
+
+    fn x1_state() -> State {
+        State::new(
+            0x8000_0000,
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm(),
+        )
+    }
+
+    #[test]
+    fn frozen_profile_keeps_x1_csrs_unknown_and_masks_frozen() {
+        let mut s = state();
+        for addr in [
+            csr::CYCLE,
+            csr::TIME,
+            csr::INSTRET,
+            csr::STIMECMP,
+            csr::HPMCOUNTER3,
+            csr::MHPMCOUNTER3,
+            csr::MHPMEVENT3,
+            CsrAddr(0xc12),
+            CsrAddr(0x33f),
+        ] {
+            assert_eq!(s.csr_read(addr), Err(CsrError::Unknown(addr)), "{addr:?}");
+            assert_eq!(
+                s.csr_write(addr, 0),
+                Err(CsrError::Unknown(addr)),
+                "{addr:?}"
+            );
+            assert_eq!(
+                s.debug_csr_read(addr),
+                Err(CsrError::Unknown(addr)),
+                "{addr:?}"
+            );
+        }
+        s.csr_write(csr::MCOUNTEREN, !0).unwrap();
+        assert_eq!(s.csr_read(csr::MCOUNTEREN).unwrap(), MCOUNTEREN_MASK);
+        s.mode = Privilege::Supervisor;
+        s.csr_write(csr::SCOUNTEREN, !0).unwrap();
+        assert_eq!(s.csr_read(csr::SCOUNTEREN).unwrap(), MCOUNTEREN_MASK);
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::MCOUNTINHIBIT, !0).unwrap();
+        assert_eq!(s.csr_read(csr::MCOUNTINHIBIT).unwrap(), MCOUNTINHIBIT_MASK);
+        s.csr_write(csr::MENVCFG, !0).unwrap();
+        assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), MENVCFG_MASK);
+        // A bus time sample never derives STIP without the Sstc profile bit.
+        s.time = 0x10;
+        s.stimecmp = 0;
+        assert_eq!(s.mip_value() & MIP_STIP, 0);
+    }
+
+    #[test]
+    fn x1_warl_masks_and_reset_values_match_qemu_probe() {
+        let mut s = x1_state();
+        // Reset values (evidence/log/x1/qemu-x1-probe.log).
+        assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::MHPMCOUNTER3).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::MHPMEVENT3).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::TIME).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::CYCLE).unwrap(), 0);
+        s.csr_write(csr::MCOUNTEREN, !0).unwrap();
+        assert_eq!(s.csr_read(csr::MCOUNTEREN).unwrap(), MCOUNTEREN_MASK_X1);
+        s.mode = Privilege::Supervisor;
+        s.csr_write(csr::SCOUNTEREN, !0).unwrap();
+        assert_eq!(s.csr_read(csr::SCOUNTEREN).unwrap(), MCOUNTEREN_MASK_X1);
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::MCOUNTINHIBIT, !0).unwrap();
+        assert_eq!(
+            s.csr_read(csr::MCOUNTINHIBIT).unwrap(),
+            MCOUNTINHIBIT_MASK_X1
+        );
+        s.csr_write(csr::MENVCFG, !0).unwrap();
+        assert_eq!(
+            s.csr_read(csr::MENVCFG).unwrap(),
+            MENVCFG_MASK | MENVCFG_STCE
+        );
+    }
+
+    #[test]
+    fn x1_counters_follow_ctr_predicate_and_stay_read_only() {
+        let mut s = x1_state();
+        s.cycle = 0x11;
+        s.instret = 0x22;
+        s.time = 0x33;
+        // M-mode reads regardless of mcounteren; writes are read-only.
+        assert_eq!(s.csr_read(csr::CYCLE).unwrap(), 0x11);
+        assert_eq!(s.csr_read(csr::TIME).unwrap(), 0x33);
+        assert_eq!(s.csr_read(csr::INSTRET).unwrap(), 0x22);
+        for addr in [csr::CYCLE, csr::TIME, csr::INSTRET] {
+            assert_eq!(s.csr_write(addr, 1), Err(CsrError::ReadOnly(addr)));
+        }
+        // S-mode reads need the matching mcounteren bit.
+        s.mode = Privilege::Supervisor;
+        assert_eq!(s.csr_read(csr::CYCLE), Err(CsrError::Illegal(csr::CYCLE)));
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::MCOUNTEREN, 0x1).unwrap();
+        s.mode = Privilege::Supervisor;
+        assert_eq!(s.csr_read(csr::CYCLE).unwrap(), 0x11);
+        assert_eq!(s.csr_read(csr::TIME), Err(CsrError::Illegal(csr::TIME)));
+        // U-mode needs mcounteren and scounteren bits.
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::MCOUNTEREN, 0x7).unwrap();
+        s.mode = Privilege::User;
+        assert_eq!(s.csr_read(csr::CYCLE), Err(CsrError::Illegal(csr::CYCLE)));
+        s.mode = Privilege::Supervisor;
+        s.csr_write(csr::SCOUNTEREN, 0x7).unwrap();
+        s.mode = Privilege::User;
+        assert_eq!(s.csr_read(csr::CYCLE).unwrap(), 0x11);
+        assert_eq!(s.csr_read(csr::TIME).unwrap(), 0x33);
+        assert_eq!(s.csr_read(csr::INSTRET).unwrap(), 0x22);
+        // S-mode ignores scounteren.
+        s.mode = Privilege::Supervisor;
+        s.csr_write(csr::SCOUNTEREN, 0).unwrap();
+        assert_eq!(s.csr_read(csr::CYCLE).unwrap(), 0x11);
+        // Debugger reads bypass the counter predicate but keep read-only/write WARL.
+        s.mode = Privilege::User;
+        assert_eq!(s.debug_csr_read(csr::CYCLE).unwrap(), 0x11);
+        assert_eq!(s.debug_csr_read(csr::TIME).unwrap(), 0x33);
+        assert_eq!(
+            s.debug_csr_write(csr::CYCLE, 1),
+            Err(CsrError::ReadOnly(csr::CYCLE))
+        );
+        // hpmcounter3 is gated by mcounteren bit 3 under the same ctr predicate.
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::MCOUNTEREN, 0x7).unwrap();
+        s.mode = Privilege::Supervisor;
+        assert_eq!(
+            s.csr_read(csr::HPMCOUNTER3),
+            Err(CsrError::Illegal(csr::HPMCOUNTER3))
+        );
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::MCOUNTEREN, 0x7ffff).unwrap();
+        s.mode = Privilege::Supervisor;
+        assert_eq!(s.csr_read(csr::HPMCOUNTER3).unwrap(), 0);
+    }
+
+    #[test]
+    fn x1_pmu_storage_and_event_warl_mask() {
+        let mut s = x1_state();
+        s.csr_write(csr::MHPMCOUNTER3, 0x1111_2222).unwrap();
+        assert_eq!(s.csr_read(csr::MHPMCOUNTER3).unwrap(), 0x1111_2222);
+        assert_eq!(s.csr_read(csr::HPMCOUNTER3).unwrap(), 0x1111_2222);
+        assert_eq!(
+            s.csr_write(csr::HPMCOUNTER3, 1),
+            Err(CsrError::ReadOnly(csr::HPMCOUNTER3))
+        );
+        // Highest implemented counter is 18 (mhpmcounter18 0xb12 / hpmcounter18 0xc12).
+        s.csr_write(CsrAddr(0xb12), 0x3333).unwrap();
+        assert_eq!(s.csr_read(CsrAddr(0xc12)).unwrap(), 0x3333);
+        // mhpmevent3..31 are storage-only CSRs with the probed WARL mask.
+        s.csr_write(csr::MHPMEVENT3, !0).unwrap();
+        assert_eq!(s.csr_read(csr::MHPMEVENT3).unwrap(), MHPMEVENT_WRITE_MASK);
+        assert_eq!(MHPMEVENT_WRITE_MASK, 0xf3ff_ffff_ffff_ffff);
+        s.csr_write(csr::MHPMEVENT3, 0).unwrap();
+        s.csr_write(CsrAddr(0x33f), 0x5).unwrap();
+        assert_eq!(s.csr_read(CsrAddr(0x33f)).unwrap(), 0x5);
+        assert_eq!(s.csr_read(csr::MHPMEVENT3).unwrap(), 0);
+        // Counter indices 19..31 are unimplemented (QEMU traps on them).
+        assert_eq!(
+            s.csr_read(CsrAddr(0xb13)),
+            Err(CsrError::Unknown(CsrAddr(0xb13)))
+        );
+        assert_eq!(
+            s.csr_read(CsrAddr(0xc13)),
+            Err(CsrError::Unknown(CsrAddr(0xc13)))
+        );
+        assert_eq!(
+            s.csr_write(CsrAddr(0xb13), 1),
+            Err(CsrError::Unknown(CsrAddr(0xb13)))
+        );
+    }
+
+    #[test]
+    fn x1_sstc_stimecmp_predicate_and_stip_level() {
+        let mut s = x1_state();
+        // Reset stimecmp=0, STCE=0: no derived STIP even at time 0 >= 0.
+        assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::MIP).unwrap(), 0);
+        // M-mode writes/reads stimecmp unconditionally.
+        s.csr_write(csr::STIMECMP, 0x0123_4567_89ab_cdef).unwrap();
+        assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 0x0123_4567_89ab_cdef);
+        // S-mode requires both mcounteren.TM and menvcfg.STCE.
+        s.mode = Privilege::Supervisor;
+        assert_eq!(
+            s.csr_read(csr::STIMECMP),
+            Err(CsrError::Illegal(csr::STIMECMP))
+        );
+        assert_eq!(
+            s.csr_write(csr::STIMECMP, 0),
+            Err(CsrError::Illegal(csr::STIMECMP))
+        );
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::MENVCFG, MENVCFG_STCE).unwrap();
+        s.mode = Privilege::Supervisor;
+        assert_eq!(
+            s.csr_read(csr::STIMECMP),
+            Err(CsrError::Illegal(csr::STIMECMP)),
+            "STCE alone is not enough without mcounteren.TM"
+        );
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::MCOUNTEREN, 1 << 1).unwrap();
+        s.mode = Privilege::Supervisor;
+        assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 0x0123_4567_89ab_cdef);
+        s.csr_write(csr::STIMECMP, 0x100).unwrap();
+        assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 0x100);
+        // U-mode fails the Supervisor privilege check.
+        s.mode = Privilege::User;
+        assert_eq!(
+            s.csr_read(csr::STIMECMP),
+            Err(CsrError::Privilege(csr::STIMECMP))
+        );
+        // Debugger bypasses the Sstc predicate.
+        assert_eq!(s.debug_csr_read(csr::STIMECMP).unwrap(), 0x100);
+        s.debug_csr_write(csr::STIMECMP, 0x200).unwrap();
+        assert_eq!(s.debug_csr_read(csr::STIMECMP).unwrap(), 0x200);
+        // STIP level: STCE=1 and time >= stimecmp.
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::STIMECMP, 0x10).unwrap();
+        s.time = 0x0f;
+        assert_eq!(s.csr_read(csr::MIP).unwrap() & MIP_STIP, 0);
+        s.time = 0x10;
+        assert_eq!(s.csr_read(csr::MIP).unwrap() & MIP_STIP, MIP_STIP);
+        // write_mip masks STIP while Sstc + STCE=1 in M-mode.
+        s.csr_write(csr::MIP, MIP_STIP).unwrap();
+        assert_eq!(s.csr_read(csr::MIP).unwrap() & MIP_STIP, MIP_STIP);
+        // STCE 1 -> 0 clears the derived/pending STIP.
+        s.csr_write(csr::MENVCFG, 0).unwrap();
+        assert_eq!(s.csr_read(csr::MIP).unwrap() & MIP_STIP, 0);
+        // With STCE off STIP is software-writable; enabling STCE clears it.
+        s.csr_write(csr::STIMECMP, 0x1000).unwrap();
+        s.csr_write(csr::MIP, MIP_STIP).unwrap();
+        assert_eq!(s.csr_read(csr::MIP).unwrap() & MIP_STIP, MIP_STIP);
+        s.csr_write(csr::MENVCFG, MENVCFG_STCE).unwrap();
+        assert_eq!(
+            s.csr_read(csr::MIP).unwrap() & MIP_STIP,
+            0,
+            "STCE 0->1 drops a stale software STIP while time < stimecmp"
+        );
+        s.time = 0x1000;
+        assert_eq!(s.csr_read(csr::MIP).unwrap() & MIP_STIP, MIP_STIP);
     }
 }

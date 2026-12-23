@@ -1,7 +1,17 @@
 # simIR — learning-first RISC-V simulator (reset 2026-12-17)
 
 Correctness first, typed design, guest-binary evidence, few docs, no release pressure.
-**Current state: C5-PLATFORM checkpoint + GDB RSP leaf pushed 2026-12-22 as `14ccb8e4` (ADR 0011/0012); C6-PLATFORM `28df3df4` (C5-SMP `fdbfa4bc`; C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed). The working-tree cycle on top adds D0 debug hardening (84-register target.xml/CSR access, virtual memory + read-only MMIO peeks, trap stop reasons/signals, SMP all-stop/vCont/qC, gdb checkpoint in/out), boot-loaded checkpoint v2 with asset-identity binding and `boot --checkpoint-in/--checkpoint-out/--checkpoint-at N` (cumulative steps; real Linux boot evidence in gitignored evidence/log/d0-linux-ckpt/), and V-lite (I-008: 86 upstream riscv-tests rv64ui/um/ua, 16-program controlled random differential vs QEMU, env-gated Spike/Sail HTIF tool probe SKIP). Tier 1 remaining: I-062 UART parity; config file/global flags/`check doctor` remain planned. C2 cosim bridge/adapters are Tier 4 demand-gated.**
+**Current state: C5-PLATFORM checkpoint + GDB RSP leaf pushed 2026-12-22 as `14ccb8e4` (ADR 0011/0012); C6-PLATFORM `28df3df4` (C5-SMP `fdbfa4bc`; C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed). The working-tree cycle on top adds a real per-hart TLB (ADR 0013: architecturally invisible, both Linux gate logs byte-identical and steps/traps unchanged, 3.17x/2.90x faster cold UP/SMP boot in a controlled A/B) plus a built Linux 6.12.99 host-kernel asset (KVM/IMSIC/APLIC-MSI/DWARF; not booted yet), X1 profile Sstc/Zicntr/Zihpm (ADR 0015; STATE_ABI 2, `--profile c5|x1`, 4 new X1 guests + ignored X1 Linux gate), GDB ELF symbols (ADR 0016; `elfsym.rs`, `--symbols`, monitor `sym|syms|break|line`), and the four-track H/AIA/X phasing (ADR 0014), D0 debug hardening (84-register target.xml/CSR access, virtual memory + read-only MMIO peeks, trap stop reasons/signals, SMP all-stop/vCont/qC, gdb checkpoint in/out), boot-loaded checkpoint v2 with asset-identity binding and `boot --checkpoint-in/--checkpoint-out/--checkpoint-at N` (cumulative steps; real Linux boot evidence in gitignored evidence/log/d0-linux-ckpt/), and V-lite (I-008: 86 upstream riscv-tests rv64ui/um/ua, 16-program controlled random differential vs QEMU, env-gated Spike/Sail HTIF tool probe SKIP). Tier 1 remaining: I-062 UART parity; config file/global flags/`check doctor` remain planned. C2 cosim bridge/adapters are Tier 4 demand-gated.**
+Real TLB (ADR 0013): every hart owns a private 64-set x 4-way translation cache that stores only
+walk results (leaf PTE, its physical address, its shift) and never a permission/PMP/A-D verdict,
+so SUM/MXR/MPRV, privilege, the required access, the final PMP check and the A/D write-back
+re-run on every hit. Invalidation: `satp` in the tag, a bus epoch bumped by any store to a watched
+page-table page (an unfenced PTE rewrite is never served stale), `sfence.vma` scoped by rs1
+address / rs2 ASID, a PMP rule write, and a cold checkpoint restore. The cache is derived state on
+`Hart` (not `State`, never serialized, no ABI change); the uncached walker stays as a
+`#[cfg(test)]` golden model with a 6000-step randomized differential test, and the ignored
+`simctl/tests/tlb_stats.rs` reports 0.9998/0.9999 hit rates on the real UP/SMP Linux boots.
+See [ADR 0013](docs/adr/0013-real-tlb-translation-cache.md) and `track/PERF.md`.
 C5-PLATFORM/D0 (ADR 0011/0012) is an own fail-closed checkpoint container (`machine::checkpoint`,
 hand-written SHA-256, format v2 with 9 ordered sections `board boot devices harts memory meta
 profile ram scheduler`, ELF or boot-asset identity binding, derived state excluded,
@@ -13,12 +23,25 @@ zero-dependency GDB RSP wire codec & single-client loopback leaf server (`simctl
 virtual memory via read-only `debug_translate`, read-only MMIO peeks, trap signals/stop
 reasons with `monitor traps|phys|virt`, RAM-only writes, address-tracked breakpoints, SMP
 all-stop with real `qC` and `vCont` subset; tested against real `gdb-multiarch 17.1`. GDB
-still has no ELF/DWARF symbols. V-lite (`simctl/tests/vlite.rs`) runs env-located upstream
+ELF symbols (ADR 0016, zero-dependency `elfsym.rs`): `.symtab`/`.dynsym` + `.strtab` and a
+minimal DWARF 4/5 `.debug_line`, `--symbols FILE` layering, monitor `sym|syms|break|line`,
+`qThreadExtraInfo` `sym=`/`loc=` annotations; still no `.debug_info` variables/types/
+expression evaluation. V-lite (`simctl/tests/vlite.rs`) runs env-located upstream
 riscv-tests rv64ui/rv64um/rv64ua (86 passed) and a 16-program controlled random differential
-vs QEMU, with env-gated Spike/Sail HTIF tool probe (SKIP when absent). 387 passed Rust UTs
-(+1 ignored machine helper = 388 listed) + 38 passed default integration tests + 15 ignored
-tests; 37-guest differential unchanged.
-See [ADR 0011](docs/adr/0011-checkpoint-container.md) and [ADR 0012](docs/adr/0012-gdb-rsp-leaf.md).
+vs QEMU, with env-gated Spike/Sail HTIF tool probe (SKIP when absent). 418 passed Rust UTs
+(+1 ignored machine helper) + 42 passed default integration tests + 18 ignored tests;
+37-guest differential unchanged (plus 4 new `tests/guest-x1/` guests on `--profile x1`).
+See [ADR 0011](docs/adr/0011-checkpoint-container.md),
+[ADR 0012](docs/adr/0012-gdb-rsp-leaf.md) and
+[ADR 0016](docs/adr/0016-gdb-elf-symbols.md).
+X1 profile (ADR 0015): opt-in `--profile x1` adds Sstc + Zicntr + Zihpm on top of the frozen
+c5 oracle (`rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm`, bits 12/13 appended,
+c5 stays `0x0eff`): `isa::csr::lookup_profile` (cycle/time/instret, hpmcounter3..18,
+mhpmcounter3..18, mhpmevent3..31, stimecmp), `State` profile/stimecmp/sampled `time` +
+PMU storage words (`STATE_ABI` 2; ABI-1 checkpoints fail closed), `Bus::time()` from ACLINT
+`mtime`, derived STIP + `menvcfg.STCE`, DTB `sstc/zicntr/zihpm`, PMU storage-only.
+Phasing in [ADR 0014](docs/adr/0014-h-aia-x-t-phasing.md).
+See [ADR 0015](docs/adr/0015-x1-oracle-profile-sstc-zicntr-zihpm.md).
 C6-PLATFORM (ADR 0007) delivers ARCH, DEVICE-CORE, DEVICE-IR and DEVICE-EXT (pushed):
 concrete device models live in `devices` (fabric keeps contracts/RamStore/route plans),
 Memory lowers windows/IRQ routes at construction, an opt-in verified/lowered DeviceIr
@@ -36,7 +59,8 @@ harts, 1..=8 via `SMP_HARTS`) with 4 guests vs QEMU `-smp 2` plus an 8-hart harn
 and ignored/cached QEMU/simIR minimal-init SMP Linux gates (extra markers
 `Platform HART Count : 2` and `smp: Brought up 1 node, 2 CPUs`). Real OpenSBI v1.9 HSM runs
 unchanged; there is no SMT or host-thread scheduler. Cold simIR Linux boot remains minutes in
-the canonical interpreter (no TLB/JIT; full-rootfs unpack is interpreter-bound, I-055), so it
+the canonical interpreter (no JIT; the real TLB of ADR 0013 cut the cold UP/SMP boots 3.17x/2.90x
+with byte-identical logs, and full-rootfs unpack is still interpreter-bound, I-055), so it
 is ignored, cached and background and never a default check; QEMU remains the fast oracle.
 See [ADR 0006](docs/adr/0006-c5-smp-multi-hart.md), [STATUS.md](STATUS.md) and
 [PLAN.md](PLAN.md).
@@ -59,10 +83,12 @@ presets (qemu-virt, qemu-virt-1g, bare), board RAM/test-exit injection, zero-fil
 direct memory, JIT, fast fetch/memory, ...) remain **host acceleration** in
 [track/HOST-ACCEL.md](track/HOST-ACCEL.md) and are deferred; the C4/C5 QEMU oracle is frozen
 to testkit::ORACLE_CPU (H and QEMU-default extras off; PMP 16/2-bit/54, priv v1.12; guest +
-Linux markers enforce it). Rust tests listed: 387 passed UTs (+1 ignored machine helper = 388
-listed) + 38 passed default integration tests + 14 ignored integration tests (6 Linux gates + 6 perf measurements:
-2 microbenchmark + 4 phased Linux boot + 1 qsd e2e + 1 chardev probe); guest differential: 37 binaries
-(36 pass + 1 expected negative) vs QEMU 11.1.3; KB eval 62/62; fmt/clippy/tests/KB run by
+Linux markers enforce it). Rust tests in the current working tree (TLB + X1 + GDB symbols):
+418 passed UTs (+1 ignored machine helper) + 42 passed default integration tests + 17
+ignored integration tests (6 Linux gates + 1 X1 Linux gate + 6 perf measurements +
+2 tlb_stats + 1 qsd e2e + 1 chardev probe) + 1 ignored DTB helper UT; guest differential:
+37 binaries (36 pass + 1 expected negative) vs QEMU 11.1.3 plus 4 X1 guests vs
+`ORACLE_X1_CPU`; KB eval 66/66; fmt/clippy/tests/KB run by
 scripts/check.sh. Learn
 the code in [learn/code/](learn/code/README.md); timing data and simulator cost KPIs (RTF,
 MIPS, step factor, SMP hart-count and phased full-Linux-boot scaling) in

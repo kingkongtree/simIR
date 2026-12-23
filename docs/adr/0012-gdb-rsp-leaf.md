@@ -4,6 +4,10 @@ Date: 2026-12-22 (D0 debug hardening: trap stop semantics, CSR/target.xml, virtu
 memory + MMIO peeks, SMP all-stop/vCont, checkpoint round-trip).
 Status: accepted and implemented (Tier 1, ADR 0010). First RSP leaf pushed in
 14ccb8e4; D0 capabilities in the D0 debug-hardening change.
+**Superseded in part by:** [0016](0016-gdb-elf-symbols.md) — the "no ELF/DWARF symbol
+parsing" limitation below is lifted by `simctl/debugger/elfsym.rs` (`.symtab`/`.dynsym` +
+minimal `.debug_line`, `--symbols`, monitor `sym|syms|break|line`, stop-reply format
+unchanged); `.debug_info` variables/types/expressions remain out of scope.
 
 ## Context
 F-GDB (GDB stub) was scheduled after checkpoint in Tier 1 and is the first debug

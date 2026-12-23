@@ -10,7 +10,7 @@
 use std::fmt;
 
 use hart::Hart;
-use isa::Profile;
+use isa::{Extension, Profile};
 
 use crate::board::{BoardSpec, MemRegion, PAGE_SIZE, QEMU_VIRT_RAM_BASE};
 use crate::checkpoint::CheckpointError;
@@ -276,7 +276,7 @@ pub fn dtb_for_layout(
     let (rtc_base, rtc_size) = dev("goldfish-rtc")?;
     let (plic_base, plic_size) = dev("plic")?;
     let (aclint_base, aclint_size) = dev("aclint")?;
-    let cfg = DtbConfig {
+    let mut cfg = DtbConfig {
         ram_base: layout.ram.base,
         ram_size: layout.ram.size,
         harts: board.harts,
@@ -311,6 +311,17 @@ pub fn dtb_for_layout(
         },
         ..DtbConfig::qemu_virt_1g()
     };
+    // X1 profile extensions are advertised in the CPU node; the frozen profile emits the
+    // default list byte-for-byte unchanged (ADR 0015).
+    for ext in [
+        (Extension::Sstc, "sstc"),
+        (Extension::Zicntr, "zicntr"),
+        (Extension::Zihpm, "zihpm"),
+    ] {
+        if board.default_profile.contains(ext.0) {
+            cfg.isa_extensions.push(ext.1.to_string());
+        }
+    }
     Ok(build_dtb(&cfg))
 }
 
@@ -925,6 +936,50 @@ mod tests {
         assert!(two_dtb.windows(6).any(|w| w == b"cpu@1\0"));
         assert!(up_dtb.windows(6).all(|w| w != b"cpu@1\0"));
         assert!(two_dtb.len() > up_dtb.len());
+    }
+
+    #[test]
+    fn dtb_advertises_x1_extensions_only_for_x1_profile() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let frozen = BoardSpec::qemu_virt();
+        let (_, frozen_dtb) = prepare_boot(&frozen, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        // Frozen profile emits the unchanged extension list and riscv,isa string.
+        let frozen_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs\0";
+        assert!(
+            frozen_dtb
+                .windows(frozen_isa.len())
+                .any(|w| w == frozen_isa)
+        );
+        for ext in [
+            b"sstc\0".as_slice(),
+            b"zicntr\0".as_slice(),
+            b"zihpm\0".as_slice(),
+        ] {
+            assert!(
+                frozen_dtb.windows(ext.len()).all(|w| w != ext),
+                "frozen dtb must not advertise {ext:?}"
+            );
+        }
+        // X1 appends sstc/zicntr/zihpm to both riscv,isa-extensions and riscv,isa.
+        let mut x1_board = BoardSpec::qemu_virt();
+        x1_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+        let (_, x1_dtb) = prepare_boot(&x1_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let x1_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm\0";
+        assert!(x1_dtb.windows(x1_isa.len()).any(|w| w == x1_isa));
+        for ext in [
+            b"sstc\0".as_slice(),
+            b"zicntr\0".as_slice(),
+            b"zihpm\0".as_slice(),
+        ] {
+            assert!(
+                x1_dtb.windows(ext.len()).any(|w| w == ext),
+                "x1 dtb missing {ext:?}"
+            );
+        }
+        assert!(x1_dtb.len() > frozen_dtb.len());
     }
 
     #[test]

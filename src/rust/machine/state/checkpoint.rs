@@ -27,7 +27,7 @@ use crate::sha256::{hex, sha256};
 pub const MAGIC: &[u8; 8] = b"SIMIRCHK";
 pub const FORMAT_VERSION: u32 = 2;
 pub const FORMAT_ABI: u32 = 1;
-pub const STATE_ABI: u32 = 1;
+pub const STATE_ABI: u32 = 2;
 pub const DEVICE_ABI: u32 = 1;
 pub const SECTION_CODEC_VERSION: u32 = 1;
 pub const HEADER_LEN: usize = 140;
@@ -963,7 +963,7 @@ mod tests {
         for (offset, value, expected) in [
             (8, 3, CheckpointError::UnsupportedFormatVersion(3)),
             (12, 2, CheckpointError::UnsupportedFormatAbi(2)),
-            (16, 2, CheckpointError::UnsupportedStateAbi(2)),
+            (16, 1, CheckpointError::UnsupportedStateAbi(1)),
             (20, 2, CheckpointError::UnsupportedDeviceAbi(2)),
         ] {
             let mut bad = bytes.clone();

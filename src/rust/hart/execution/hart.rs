@@ -13,6 +13,7 @@ use crate::exec::Exec;
 use crate::mmu::{self, MmuError};
 use crate::observe::Observation;
 use crate::state::State;
+use crate::tlb::{Tlb, TlbStats};
 use crate::trap::{Trap, TrapCause};
 
 /// Result of one step attempt.
@@ -27,6 +28,9 @@ pub struct Hart {
     profile: Profile,
     /// Observation-only step sequence; never serialized or used by execution.
     obs_seq: u64,
+    /// Per-hart translation cache. Derived state: it changes no architectural result, is
+    /// never serialized, and starts cold on every restore.
+    pub(crate) tlb: Tlb,
 }
 
 impl Hart {
@@ -40,6 +44,7 @@ impl Hart {
             state: State::with_hartid(entry, profile, hartid),
             profile,
             obs_seq: 0,
+            tlb: Tlb::new(),
         }
     }
 
@@ -74,18 +79,41 @@ impl Hart {
                 found: state.hartid,
             });
         }
-        if state.misa != self.state.misa || state.epc_mask != self.state.epc_mask {
+        if state.misa != self.state.misa
+            || state.epc_mask != self.state.epc_mask
+            || state.profile != self.state.profile
+        {
             return Err(crate::state::StateError::ProfileMismatch);
         }
         Ok(())
     }
 
-    /// Replace architectural state after compatibility checks; observation sequence resets.
+    /// Replace architectural state after compatibility checks; observation sequence resets
+    /// and the translation cache starts cold (a checkpoint never carries derived state).
     pub fn restore_state(&mut self, state: State) -> Result<(), crate::state::StateError> {
         self.validate_restore(&state)?;
         self.state = state;
         self.obs_seq = 0;
+        self.tlb.flush();
         Ok(())
+    }
+
+    /// Translation-cache counters (observation-only; two runs may differ here and nowhere).
+    pub fn tlb_stats(&self) -> TlbStats {
+        self.tlb.stats()
+    }
+
+    /// `SFENCE.VMA rs1, rs2`: drop cached translations scoped by address and/or ASID, where
+    /// `None` is the x0 encoding ("all"). Now that a TLB exists the fence has an effect on
+    /// the cache, and none at all on architectural state.
+    pub(crate) fn sfence_vma(&mut self, addr: Option<u64>, asid: Option<u16>) {
+        self.tlb.sfence(addr, asid);
+    }
+
+    /// A PMP rule changed. Cached leaves were produced by implicit PTE reads that PMP gated,
+    /// and a hit skips those reads, so every entry must go (QEMU also flushes on rule updates).
+    pub(crate) fn flush_tlb(&mut self) {
+        self.tlb.flush();
     }
 
     /// Debugger CSR read: bypasses privilege/FP-enable/TVM legality, keeps unknown checks.
@@ -99,7 +127,11 @@ impl Hart {
         addr: isa::CsrAddr,
         value: u64,
     ) -> Result<(), crate::csr::CsrError> {
-        self.state.debug_csr_write(addr, value)
+        let result = self.state.debug_csr_write(addr, value);
+        if result.is_ok() && crate::csr::is_pmp_csr(addr) {
+            self.flush_tlb();
+        }
+        result
     }
 
     /// Trap registers active for the current privilege (debugger stop reasons).
@@ -147,6 +179,9 @@ impl Hart {
         // take the highest-priority enabled pending interrupt before fetching. Delegated
         // S-level interrupts target S, M-level interrupts target M; vectored tvec uses
         // BASE + 4*cause. A taken interrupt records a trap event with no fetch event.
+        // Sstc/Zicntr time source: sample platform time at the step boundary before
+        // interrupt lines are evaluated so `time`/`mip.STIP` see the same instant.
+        self.state.time = bus.time();
         self.state.sync_irq_lines(bus.irq_lines(self.state.hartid));
         if let Some(code) = self.state.pending_interrupt() {
             self.state.enter_interrupt(code);
@@ -247,7 +282,15 @@ impl Hart {
         epc: u64,
     ) -> Result<(u16, u64), Trap> {
         let ctx = self.state.translation_context(self.state.mode);
-        let pa = match mmu::translate(&self.state, addr, 2, AccessKind::Fetch, ctx, bus) {
+        let pa = match mmu::translate_cached(
+            &self.state,
+            &mut self.tlb,
+            addr,
+            2,
+            AccessKind::Fetch,
+            ctx,
+            bus,
+        ) {
             Ok(pa) => pa,
             Err(MmuError::PageFault) => {
                 return Err(Trap::new(TrapCause::InstructionPageFault, addr, epc));
@@ -796,5 +839,96 @@ mod tests {
         assert_eq!(h.state.read_x(isa::Reg::RA), 0);
         assert_eq!(h.step(&mut bus), StepOutcome::Retired);
         assert_eq!(h.state.read_x(isa::Reg::RA), 1);
+    }
+
+    // ---- X1: time sampling and Sstc S timer interrupt (ADR 0015) ----------------------
+
+    struct TimeBus {
+        words: Vec<u32>,
+        time: u64,
+    }
+
+    impl Bus for TimeBus {
+        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+            let idx = (pc.wrapping_sub(0x8000_0000) / 4) as usize;
+            let w = self.words.get(idx).ok_or(BusError::Unmapped(pc))?;
+            Ok(if pc & 2 == 0 {
+                *w as u16
+            } else {
+                (*w >> 16) as u16
+            })
+        }
+        fn read(&mut self, addr: u64, _width: u32) -> Result<u64, BusError> {
+            Err(BusError::Unmapped(addr))
+        }
+        fn write(&mut self, addr: u64, _width: u32, _value: u64) -> Result<(), BusError> {
+            Err(BusError::Unmapped(addr))
+        }
+        fn memory_attrs(&self, _addr: u64) -> MemoryAttrs {
+            MemoryAttrs::ram()
+        }
+        fn time(&self) -> u64 {
+            self.time
+        }
+    }
+
+    fn x1_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm()
+    }
+
+    #[test]
+    fn bus_time_is_sampled_at_every_step_boundary() {
+        let mut bus = TimeBus {
+            words: vec![0x0010_0093, 0x0010_8093], // addi x1, x0, 1 ; addi x1, x1, 1
+            time: 0x1234,
+        };
+        let mut h = Hart::new(0x8000_0000, x1_profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Retired);
+        assert_eq!(h.state().time, 0x1234);
+        assert_eq!(h.state().csr_read(isa::csr::TIME).unwrap(), 0x1234);
+        bus.time = 0x5678;
+        assert_eq!(h.step(&mut bus), StepOutcome::Retired);
+        assert_eq!(h.state().time, 0x5678);
+        assert_eq!(h.state().csr_read(isa::csr::TIME).unwrap(), 0x5678);
+    }
+
+    #[test]
+    fn stimecmp_expiry_raises_delegated_s_timer_interrupt() {
+        let mut bus = TimeBus {
+            words: vec![0x0010_0093],
+            time: 0x0ff,
+        };
+        let mut h = Hart::new(0x8000_0000, x1_profile());
+        let s = &mut h.state;
+        s.csr_write(isa::csr::MIDELEG, 1 << 5).unwrap();
+        s.csr_write(isa::csr::MIE, 1 << 5).unwrap();
+        s.csr_write(isa::csr::STVEC, 0x8000_0200).unwrap();
+        s.csr_write(isa::csr::MCOUNTEREN, 1 << 1).unwrap();
+        s.csr_write(isa::csr::MENVCFG, 1 << 63).unwrap();
+        s.csr_write(isa::csr::STIMECMP, 0x100).unwrap();
+        s.mode = isa::Privilege::Supervisor;
+        s.mstatus |= 1 << 1; // SIE
+        // Before expiry STIP is low and the interrupt is not pending.
+        assert_eq!(
+            h.state().debug_csr_read(isa::csr::MIP).unwrap() & (1 << 5),
+            0
+        );
+        assert_eq!(h.state().pending_interrupt(), None);
+        // At expiry the step boundary samples time, derives STIP and takes cause 5 in S.
+        bus.time = 0x100;
+        assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
+        assert_eq!(h.state().time, 0x100);
+        assert_eq!(
+            h.state().csr_read(isa::csr::SCAUSE).unwrap(),
+            (1u64 << 63) | 5
+        );
+        assert_eq!(h.state().csr_read(isa::csr::SEPC).unwrap(), 0x8000_0000);
+        assert_eq!(h.state().csr_read(isa::csr::STVAL).unwrap(), 0);
+        assert_eq!(h.state().mode(), isa::Privilege::Supervisor);
+        assert_eq!(h.state().pc(), 0x8000_0200);
+        assert_ne!(
+            h.state().debug_csr_read(isa::csr::MIP).unwrap() & (1 << 5),
+            0
+        );
     }
 }

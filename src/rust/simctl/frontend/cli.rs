@@ -10,6 +10,32 @@ use timing::{BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfi
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const PROFILE_NAME: &str = "rv64imafdc_zicsr_zifencei_zba_zbb_zbs";
 
+/// Typed `--profile c5|x1`: c5 is the frozen profile, x1 adds Sstc/Zicntr/Zihpm (ADR 0015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProfileArg {
+    C5,
+    X1,
+}
+
+fn parse_profile(value: &str) -> Result<ProfileArg, String> {
+    match value {
+        "c5" => Ok(ProfileArg::C5),
+        "x1" => Ok(ProfileArg::X1),
+        other => Err(format!("--profile: expected c5 or x1, got '{other}'")),
+    }
+}
+
+impl ProfileArg {
+    fn profile(self) -> isa::Profile {
+        match self {
+            ProfileArg::C5 => isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+            ProfileArg::X1 => {
+                isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm()
+            }
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     Run(RunArgs),
@@ -82,6 +108,8 @@ pub(crate) struct DebugArgs {
     pub elf: PathBuf,
     pub board: BoardSpec,
     pub port: u16,
+    /// Extra ELF files whose symbols are layered over the target ELF (repeatable).
+    pub symbols: Vec<PathBuf>,
     /// Restore this checkpoint after loading the ELF and board, before serving.
     pub checkpoint_in: Option<PathBuf>,
     /// Save an ELF or boot checkpoint when the debug session ends.
@@ -249,6 +277,8 @@ fn parse_debug(args: &[String]) -> Result<Command, String> {
     let mut board = BoardSpec::qemu_virt();
     let mut harts: Option<u32> = None;
     let mut port: u16 = 1234;
+    let mut profile = ProfileArg::C5;
+    let mut symbols: Vec<PathBuf> = Vec::new();
     let mut checkpoint_in: Option<PathBuf> = None;
     let mut checkpoint_out: Option<PathBuf> = None;
     let mut i = 1;
@@ -260,6 +290,10 @@ fn parse_debug(args: &[String]) -> Result<Command, String> {
         match a.as_str() {
             "--board" => board = parse_board(&next_value(args, &mut i, "--board")?)?,
             "--harts" => harts = Some(parse_harts(&next_value(args, &mut i, "--harts")?)?),
+            "--profile" => profile = parse_profile(&next_value(args, &mut i, "--profile")?)?,
+            "--symbols" => {
+                symbols.push(PathBuf::from(next_value(args, &mut i, "--symbols")?));
+            }
             "--port" => {
                 let value = next_value(args, &mut i, "--port")?;
                 port = value
@@ -296,10 +330,12 @@ fn parse_debug(args: &[String]) -> Result<Command, String> {
     if let Some(harts) = harts {
         board = board.with_harts(harts);
     }
+    board.default_profile = profile.profile();
     Ok(Command::Debug(DebugArgs {
         elf,
         board,
         port,
+        symbols,
         checkpoint_in,
         checkpoint_out,
     }))
@@ -317,11 +353,17 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
     let mut checkpoint_in: Option<PathBuf> = None;
     let mut checkpoint_out: Option<PathBuf> = None;
     let mut checkpoint_at: Option<u64> = None;
+    let mut profile = ProfileArg::C5;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
         if a == "-h" || a == "--help" {
             return Ok(Command::Help);
+        }
+        if a == "--profile" {
+            let value = next_value(args, &mut i, "--profile")?;
+            profile = parse_profile(&value)?;
+            continue;
         }
         if a == "--max-steps" {
             let value = next_value(args, &mut i, "--max-steps")?;
@@ -407,6 +449,7 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
     if let Some(harts) = harts {
         board = board.with_harts(harts);
     }
+    board.default_profile = profile.profile();
     if let Some(at) = checkpoint_at {
         if at > max_steps {
             return Err(format!(
@@ -474,6 +517,7 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
     let mut l2_latency = 8u32;
     let mut l3_latency = 20u32;
     let mut memory_latency = 100u32;
+    let mut profile = ProfileArg::C5;
 
     let mut i = 0;
     while i < args.len() {
@@ -497,6 +541,10 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
             "--board" => {
                 let value = next_value(args, &mut i, "--board")?;
                 board = parse_board(&value)?;
+            }
+            "--profile" => {
+                let value = next_value(args, &mut i, "--profile")?;
+                profile = parse_profile(&value)?;
             }
             "--max-steps" => {
                 let value = next_value(args, &mut i, "--max-steps")?;
@@ -586,6 +634,7 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
         },
     };
     config.validate().map_err(|e| e.to_string())?;
+    board.default_profile = profile.profile();
     Ok(Command::Timing(TimingArgs {
         elf,
         max_steps,
@@ -621,6 +670,7 @@ fn parse_boot(args: &[String]) -> Result<Command, String> {
     let mut checkpoint_in: Option<PathBuf> = None;
     let mut checkpoint_out: Option<PathBuf> = None;
     let mut checkpoint_at: Option<u64> = None;
+    let mut profile = ProfileArg::C5;
     let mut i = 1;
     while i < args.len() {
         let a = &args[i];
@@ -639,6 +689,7 @@ fn parse_boot(args: &[String]) -> Result<Command, String> {
             }
             "--append" => append = next_value(args, &mut i, "--append")?,
             "--board" => board = parse_board(&next_value(args, &mut i, "--board")?)?,
+            "--profile" => profile = parse_profile(&next_value(args, &mut i, "--profile")?)?,
             "--max-steps" => {
                 let value = next_value(args, &mut i, "--max-steps")?;
                 max_steps = parse_u64(&value, "--max-steps")?;
@@ -695,7 +746,8 @@ fn parse_boot(args: &[String]) -> Result<Command, String> {
             return Err("--checkpoint-at requires --checkpoint-out".into());
         }
     }
-    let board = board.with_harts(harts.unwrap_or(default_harts));
+    let mut board = board.with_harts(harts.unwrap_or(default_harts));
+    board.default_profile = profile.profile();
     Ok(Command::Boot(BootArgs {
         bios,
         kernel,
@@ -718,14 +770,17 @@ pub(crate) fn usage() -> String {
 Usage:
   simctl run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
+                   [--profile c5|x1]
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
   simctl timing <elf> [options]                     timing model over the same board
   simctl boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
   simctl boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
-  simctl boot ... [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
+  simctl boot ... [--profile c5|x1] [--checkpoint-in FILE] [--checkpoint-out FILE]
+                  [--checkpoint-at N]
   simctl inspect dtb <file>                         verify + discovery summary (no execution)
   simctl ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
   simctl debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
+                 [--profile c5|x1] [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
   simctl --version                                  print version, profile and build artifact
   simctl --help                                     print this help
@@ -734,6 +789,12 @@ Boards: {boards} (default qemu-virt; qemu-virt-1g = 1 GiB for Linux boot tests;
 qemu-virt-full = fw_cfg + 8 virtio-mmio slots; bare = RAM only, no test-exit). The ELF
 must fit the board's RAM; --harts N (1..=8) selects the hart count (1 = Machine,
 2..=8 = deterministic round-robin SmpMachine).
+
+Profile options (ADR 0015; c5 is the frozen default, no runtime env switches):
+  --profile c5|x1 (c5)              c5 = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
+                                    x1 = c5 + Sstc/Zicntr/Zihpm (new oracle profile). Applies
+                                    to run, timing, boot and debug gdb; the checkpoint's board
+                                    and profile sections bind the chosen profile.
 
 Run platform options:
   --dtb FILE                        external DTB replaces the board preset (no --board/--harts)
@@ -757,6 +818,9 @@ Debug options (ADR 0012; minimal RSP leaf, zero external crates):
   --board NAME (qemu-virt)          board preset (same as run)
   --harts N (1)                     hart count 1..=8 (1 = Machine, 2..=8 = SmpMachine)
   --port N (1234)                   TCP port on 127.0.0.1; 0 asks the OS for a free port
+  --profile c5|x1 (c5)              ISA profile (same as run)
+  --symbols FILE                    extra ELF symbols layered over the target ELF (repeatable;
+                                    ADR 0016); target ELF symtab is loaded automatically
   --checkpoint-in FILE              restore FILE before serving (after ELF + board load)
   --checkpoint-out FILE             save a checkpoint at session end (breakpoint/stop state)
 
@@ -1058,6 +1122,7 @@ mod tests {
                 elf: PathBuf::from("guest.elf"),
                 board: BoardSpec::qemu_virt(),
                 port: 1234,
+                symbols: Vec::new(),
                 checkpoint_in: None,
                 checkpoint_out: None,
             })
@@ -1527,6 +1592,78 @@ mod tests {
         ] {
             assert!(parse(&args(&bad)).is_err(), "must reject {bad:?}");
         }
+    }
+
+    #[test]
+    fn parses_profile_and_debug_symbols() {
+        let x1 = isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+        let c5 = isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        for argv in [
+            vec!["run", "guest.elf", "--profile", "x1"],
+            vec!["timing", "guest.elf", "--profile", "x1"],
+            vec![
+                "boot",
+                "linux",
+                "--bios",
+                "f",
+                "--kernel",
+                "k",
+                "--initrd",
+                "i",
+                "--profile",
+                "x1",
+            ],
+            vec!["debug", "gdb", "guest.elf", "--profile", "x1"],
+        ] {
+            let parsed = parse(&args(&argv)).unwrap();
+            let board = match &parsed {
+                Command::Run(a) => &a.board,
+                Command::Timing(a) => &a.board,
+                Command::Boot(a) => &a.board,
+                Command::Debug(a) => &a.board,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(board.default_profile, x1, "--profile x1 for {argv:?}");
+        }
+        let Command::Run(run) = parse(&args(&["run", "guest.elf", "--profile", "c5"])).unwrap()
+        else {
+            panic!("expected run");
+        };
+        assert_eq!(run.board.default_profile, c5);
+        // --profile combines with --dtb and --harts; default stays c5.
+        let Command::Run(run) = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--dtb",
+            "b.dtb",
+            "--profile",
+            "x1",
+        ]))
+        .unwrap() else {
+            panic!("expected run");
+        };
+        assert_eq!(run.board.default_profile, x1);
+        assert!(parse(&args(&["run", "guest.elf", "--profile", "y2"])).is_err());
+        assert!(parse(&args(&["run", "guest.elf", "--profile"])).is_err());
+        assert!(parse(&args(&["debug", "gdb", "a", "--profile", "nope"])).is_err());
+
+        let Command::Debug(debug) = parse(&args(&[
+            "debug",
+            "gdb",
+            "guest.elf",
+            "--symbols",
+            "vmlinux",
+            "--symbols",
+            "extra.elf",
+        ]))
+        .unwrap() else {
+            panic!("expected debug");
+        };
+        assert_eq!(
+            debug.symbols,
+            vec![PathBuf::from("vmlinux"), PathBuf::from("extra.elf")]
+        );
+        assert!(parse(&args(&["debug", "gdb", "a", "--symbols"])).is_err());
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 **Status:** Accepted (C4 implementation, 2026-12-20; reviewed and pushed 194b1e1a)
 **Supersedes:** none. Extends ADR 0003 and the frozen C4/C5 decisions recorded in PLAN.md.
+**Superseded in part by:** [0013](0013-real-tlb-translation-cache.md) — decision 4's "no TLB"
+and the `sfence.vma` ordering no-op. Everything else here (PTE format, A/D policy, PMP, trap
+priority) stands; the wording below is kept as the historical C4 record.
 
 ## Context
 

@@ -138,7 +138,11 @@ fn cmd_run(run: RunArgs) -> ExitCode {
                 }
             };
             match machine::board_from_dtb(&dtb) {
-                Ok(board) => board,
+                Ok(mut board) => {
+                    // --profile is orthogonal to --dtb; the DTB cannot carry the X1 profile.
+                    board.default_profile = run.board.default_profile;
+                    board
+                }
                 Err(error) => {
                     eprintln!("simctl: cannot parse {}: {error}", path.display());
                     return ExitCode::from(2);
@@ -487,9 +491,44 @@ fn cmd_ckpt(ckpt: CkptArgs) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Load the target ELF's symbols (ignored when absent/unsymbolized) plus every explicit
+/// `--symbols` layer; explicit layers fail closed with exit 2 (ADR 0016).
+fn load_symbols(
+    target: &PathBuf,
+    extra: &[PathBuf],
+) -> Result<debugger::elfsym::Symbols, ExitCode> {
+    let mut symbols = debugger::elfsym::Symbols::new();
+    if let Ok(bytes) = std::fs::read(target)
+        && let Ok(table) = debugger::elfsym::SymbolTable::parse(&bytes)
+    {
+        symbols.push(table);
+    }
+    for path in extra {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("simctl: cannot read symbols {}: {error}", path.display());
+                return Err(ExitCode::from(2));
+            }
+        };
+        match debugger::elfsym::SymbolTable::parse(&bytes) {
+            Ok(table) => symbols.push(table),
+            Err(error) => {
+                eprintln!("simctl: cannot parse symbols {}: {error}", path.display());
+                return Err(ExitCode::from(2));
+            }
+        }
+    }
+    Ok(symbols)
+}
+
 fn cmd_debug(debug: DebugArgs) -> ExitCode {
     let bytes = match read_elf(&debug.elf) {
         Ok(bytes) => bytes,
+        Err(code) => return code,
+    };
+    let symbols = match load_symbols(&debug.elf, &debug.symbols) {
+        Ok(symbols) => symbols,
         Err(code) => return code,
     };
     let loaded = if debug.board.harts == 1 {
@@ -517,7 +556,7 @@ fn cmd_debug(debug: DebugArgs) -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    let target = match gdb::serve(target, debug.port) {
+    let target = match gdb::serve(target, debug.port, symbols) {
         Ok(target) => target,
         Err(error) => {
             eprintln!("simctl: gdb server failed: {error}");

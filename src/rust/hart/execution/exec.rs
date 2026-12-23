@@ -9,7 +9,7 @@ use ir::event::AccessKind;
 use isa::{Imm, Instruction, Op, Privilege, Reg, fp};
 
 use crate::bus::Bus;
-use crate::csr::{MSTATUS_FS_MASK, MSTATUS_TSR, MSTATUS_TVM, wfi_legal};
+use crate::csr::{MSTATUS_FS_MASK, MSTATUS_TSR, MSTATUS_TVM, is_pmp_csr, wfi_legal};
 use crate::hart::Hart;
 use crate::mmu::{self, MmuError};
 use crate::observe::Observation;
@@ -343,14 +343,27 @@ impl Hart {
                 }
             }
             Op::SfenceVma => {
-                // sfence.vma: legal in M and S; U illegal; S with TVM illegal. No TLB is
-                // cached in C4, so the flush itself is a no-op; satp changes are immediate.
+                // sfence.vma: legal in M and S; U illegal; S with TVM illegal. It orders the
+                // preceding page-table writes before the following accesses and drops the
+                // matching cached translations (rs1 = address, rs2 = ASID, x0 = all). A satp
+                // change needs no fence here because satp is part of every TLB tag.
                 let legal = match self.state.mode {
                     Privilege::Machine => true,
                     Privilege::Supervisor => self.state.mstatus & MSTATUS_TVM == 0,
                     Privilege::User => false,
                 };
                 if legal {
+                    let addr = match ins.rs1 {
+                        Some(reg) if reg != Reg::ZERO => Some(self.state.read_x(reg)),
+                        _ => None,
+                    };
+                    let asid = match ins.rs2 {
+                        Some(reg) if reg != Reg::ZERO => {
+                            Some((self.state.read_x(reg) & 0xffff) as u16)
+                        }
+                        _ => None,
+                    };
+                    self.sfence_vma(addr, asid);
                     Exec::Next(next)
                 } else {
                     illegal(pc, ins.raw.bits)
@@ -463,7 +476,7 @@ impl Hart {
     }
 
     fn translate_data(
-        &self,
+        &mut self,
         va: u64,
         size: u64,
         access: AccessKind,
@@ -472,7 +485,7 @@ impl Hart {
     ) -> Result<u64, Trap> {
         let mode = self.state.effective_data_priv();
         let ctx = self.state.translation_context(mode);
-        match mmu::translate(&self.state, va, size, access, ctx, bus) {
+        match mmu::translate_cached(&self.state, &mut self.tlb, va, size, access, ctx, bus) {
             Ok(pa) => Ok(pa),
             Err(MmuError::PageFault) => Err(Trap::new(
                 match access {
@@ -1218,8 +1231,13 @@ impl Hart {
             Op::Csrrc | Op::Csrrci => old & !src,
             _ => unreachable!(),
         };
-        if do_write && self.state.csr_write(csr, new).is_err() {
-            return Exec::Trap(Trap::new(TrapCause::IllegalInstruction, raw, pc));
+        if do_write {
+            if self.state.csr_write(csr, new).is_err() {
+                return Exec::Trap(Trap::new(TrapCause::IllegalInstruction, raw, pc));
+            }
+            if is_pmp_csr(csr) {
+                self.flush_tlb();
+            }
         }
         if let Some(rd) = ins.rd {
             self.state.write_x(rd, old);
