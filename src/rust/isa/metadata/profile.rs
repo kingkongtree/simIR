@@ -23,10 +23,11 @@ pub enum Extension {
     Zbs,
     Sstc,
     Zihpm,
+    Svadu,
 }
 
 impl Extension {
-    pub const ALL: [Extension; 14] = [
+    pub const ALL: [Extension; 15] = [
         Extension::I,
         Extension::M,
         Extension::A,
@@ -42,6 +43,8 @@ impl Extension {
         // Appended so every pre-existing profile keeps its bitmask (checkpoint identity).
         Extension::Sstc,
         Extension::Zihpm,
+        // Appended for X2 (ADR 0017); every earlier profile bitmask stays unchanged.
+        Extension::Svadu,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -60,6 +63,7 @@ impl Extension {
             Extension::Zbs => "zbs",
             Extension::Sstc => "sstc",
             Extension::Zihpm => "zihpm",
+            Extension::Svadu => "svadu",
         }
     }
 
@@ -180,6 +184,31 @@ impl Profile {
                 .with(Extension::Zbs)
                 .with(Extension::Sstc)
                 .with(Extension::Zihpm),
+        }
+    }
+
+    /// X2 oracle profile: X1 plus Svadu (hardware A/D update gated by `menvcfg.ADUE`).
+    ///
+    /// Appending Svadu keeps the frozen C3/C5, C1 and X1 bitmasks, DTB output and
+    /// checkpoint identities unchanged (ADR 0017).
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu() -> Self {
+        Self {
+            extensions: ExtensionSet::empty()
+                .with(Extension::I)
+                .with(Extension::M)
+                .with(Extension::A)
+                .with(Extension::F)
+                .with(Extension::D)
+                .with(Extension::C)
+                .with(Extension::Zicsr)
+                .with(Extension::Zifencei)
+                .with(Extension::Zicntr)
+                .with(Extension::Zba)
+                .with(Extension::Zbb)
+                .with(Extension::Zbs)
+                .with(Extension::Sstc)
+                .with(Extension::Zihpm)
+                .with(Extension::Svadu),
         }
     }
 
@@ -408,6 +437,7 @@ mod tests {
             Profile::rv64im_zicsr_zifencei(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu(),
         ] {
             assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
         }
@@ -415,9 +445,9 @@ mod tests {
         assert!(Profile::from_bits(all).is_some());
         assert!(Profile::from_bits(all | (1 << 31)).is_none());
         assert!(ExtensionSet::from_bits(1 << 20).is_none());
-        // New extension bits are adjacent to the old range; bit 14 is the first unknown.
-        assert_eq!(all, 0x3fff);
-        assert!(!Profile::from_bits(1 << 14).is_some());
+        // New extension bits are adjacent to the old range; bit 15 is the first unknown.
+        assert_eq!(all, 0x7fff);
+        assert!(!Profile::from_bits(1 << 15).is_some());
     }
 
     #[test]
@@ -431,8 +461,13 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm().bits(),
             0x3fff
         );
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu().bits(),
+            0x7fff
+        );
         assert_eq!(Extension::Sstc as u32, 12);
         assert_eq!(Extension::Zihpm as u32, 13);
+        assert_eq!(Extension::Svadu as u32, 14);
     }
 
     #[test]
@@ -446,6 +481,19 @@ mod tests {
         assert!(!frozen.contains(Extension::Zicntr));
         assert!(!frozen.contains(Extension::Sstc));
         assert!(!frozen.contains(Extension::Zihpm));
+    }
+
+    #[test]
+    fn x2_profile_is_explicit() {
+        let p = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        assert!(p.contains(Extension::Svadu));
+        assert!(p.contains(Extension::Sstc));
+        assert!(p.contains(Extension::Zicntr));
+        assert!(p.contains(Extension::Zihpm));
+        let x1 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+        let frozen = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        assert!(!x1.contains(Extension::Svadu));
+        assert!(!frozen.contains(Extension::Svadu));
     }
 
     #[test]

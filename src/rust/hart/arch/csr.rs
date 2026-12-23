@@ -91,6 +91,7 @@ pub(crate) const MIE_WRITE_MASK: u64 = 0xffff_ffff_ffff_0aaa;
 const MIP_SW_MASK: u64 = 0x666;
 const S_INTERRUPT_MASK: u64 = (1 << 1) | (1 << 5) | (1 << 9);
 const MENVCFG_MASK: u64 = 0xf1;
+pub(crate) const MENVCFG_ADUE: u64 = 1 << 61;
 const MENVCFG_STCE: u64 = 1 << 63;
 const MIP_STIP: u64 = 1 << 5;
 
@@ -315,11 +316,13 @@ impl State {
             csr::MIE => self.mie = value & MIE_WRITE_MASK,
             csr::MIP => self.write_mip(value),
             csr::MENVCFG => {
-                let mask = if self.profile.contains(Extension::Sstc) {
-                    MENVCFG_MASK | MENVCFG_STCE
-                } else {
-                    MENVCFG_MASK
-                };
+                let mut mask = MENVCFG_MASK;
+                if self.profile.contains(Extension::Sstc) {
+                    mask |= MENVCFG_STCE;
+                }
+                if self.profile.contains(Extension::Svadu) {
+                    mask |= MENVCFG_ADUE;
+                }
                 let old_stce = self.menvcfg & MENVCFG_STCE != 0;
                 let new = value & mask;
                 let new_stce = new & MENVCFG_STCE != 0;
@@ -1280,6 +1283,34 @@ mod tests {
         s.time = 0x10;
         s.stimecmp = 0;
         assert_eq!(s.mip_value() & MIP_STIP, 0);
+    }
+
+    fn x2_state() -> State {
+        State::new(
+            0x8000_0000,
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu(),
+        )
+    }
+
+    #[test]
+    fn x2_menvcfg_reset_and_adue_warl_match_qemu_probe() {
+        let mut s = x2_state();
+        // evidence/log/x2/qemu-x2-probe.log: svadu=true reset=0x2000_0000_0000_0000.
+        assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), MENVCFG_ADUE);
+        s.csr_write(csr::MENVCFG, !0).unwrap();
+        assert_eq!(
+            s.csr_read(csr::MENVCFG).unwrap(),
+            MENVCFG_MASK | MENVCFG_ADUE | MENVCFG_STCE
+        );
+        s.csr_write(csr::MENVCFG, 0).unwrap();
+        assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), 0);
+        s.csr_write(csr::MENVCFG, MENVCFG_ADUE).unwrap();
+        assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), MENVCFG_ADUE);
+        // ADUE is X2-only: X1 and frozen profiles reject it.
+        for mut other in [x1_state(), state()] {
+            other.csr_write(csr::MENVCFG, !0).unwrap();
+            assert_eq!(other.csr_read(csr::MENVCFG).unwrap() & MENVCFG_ADUE, 0);
+        }
     }
 
     #[test]

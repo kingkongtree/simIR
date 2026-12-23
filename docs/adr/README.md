@@ -19,6 +19,7 @@ consequences; one page each; add only when a decision is actually made.
 - [0014 — H/AIA/X-track phasing: one vertical stage at a time on a frozen oracle](0014-h-aia-x-t-phasing.md) (accepted 2026-12-23: X1 -> GDB symbols -> AIA -> H1+T2 -> H2 -> H3 marker-level; X2 after H1; frozen oracle/profile untouched)
 - [0015 — X1 oracle profile: Sstc + Zicntr + Zihpm](0015-x1-oracle-profile-sstc-zicntr-zihpm.md) (implemented 2026-12-23 in working tree: new profile bits 12/13, `--profile c5|x1`, profile-gated CSRs, State profile + stimecmp/time + PMU storage, STATE_ABI 2, bus time sampling, STIP derivation, DTB extensions; frozen c5 unchanged)
 - [0016 — GDB ELF symbols: zero-dependency `.symtab` + minimal `.debug_line`](0016-gdb-elf-symbols.md) (implemented 2026-12-23 in working tree: `simctl/debugger/elfsym.rs`, `monitor sym|syms|break|line`, `--symbols` layering, qThreadExtraInfo annotations; no `.debug_info`/expressions/watchpoints)
+- [0017 — X2 oracle profile: Svadu and `menvcfg.ADUE`-gated hardware A/D updates](0017-x2-svadu-profile.md) (implemented 2026-12-23, pulled ahead of AIA/H1 by owner decision: bit 14 `Extension::Svadu`, X2 bits `0x7fff`, `menvcfg.ADUE` bit 61 + reset, `resolve_leaf` ADUE gate/fault without write-back, DTB `svadu`, `--profile c5|x1|x2`, guest differential + checkpoint split/resume; frozen c5/X1 unchanged)
 
 Architecture drafts live in docs/architecture/. Proposed but not accepted design notes stay
 in ignored .stage/ or evidence/log until the owner decides. All fast paths (DMI-style direct

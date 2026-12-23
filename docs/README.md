@@ -13,7 +13,7 @@ release and the old learn tree) are archived in git history at 796a6b4c and are 
 | Beta / 3rd-party user | [interfaces/beta-user.md](interfaces/beta-user.md) | current status (reset, not ready), future scope, reporting |
 | Ecosystem / 3rd-party developer | [interfaces/ecosystem-developer.md](interfaces/ecosystem-developer.md) | adding peripherals, IR frontends, host backends, co-sim adapters; evidence gates |
 
-## Architecture (reviewed 2026-12-17; C5-SMP pushed 2026-12-21; C6 ARCH/CORE/IR/EXT/HOSTACCEL/COSIM-probe pushed 2026-12-22 as `28df3df4`, ADR 0007/0008/0009; C5-PLATFORM checkpoint + GDB RSP leaf pushed `14ccb8e4`, ADR 0011/0012; working tree adds D0 debug hardening + boot checkpoint v2 + V-lite, I-008 fixed; Tier 1 remaining = I-062)
+## Architecture (reviewed 2026-12-17; C5-SMP pushed 2026-12-21; C6 ARCH/CORE/IR/EXT/HOSTACCEL/COSIM-probe pushed 2026-12-22 as `28df3df4`, ADR 0007/0008/0009; C5-PLATFORM checkpoint + GDB RSP leaf pushed `14ccb8e4`, ADR 0011/0012; X1 `0ce95c4a` adds real TLB ADR 0013, X1 profile ADR 0015, GDB ELF symbols ADR 0016 and H/AIA/X phasing ADR 0014; working tree adds X2 Svadu ADR 0017; Tier 1 remaining = I-062)
 Start with [architecture/README.md](architecture/README.md) — goals, crate map, decisions,
 open questions per cycle.
 - [architecture/isa-ir.md](architecture/isa-ir.md) — typed ISA, decoder/encoder, CSR, bytes/
@@ -45,7 +45,9 @@ open questions per cycle.
   0005-c5-boot-sv57-irq-devices-linux; C5-SMP: 0006-c5-smp-multi-hart; C6: 0007-c6-platform-
   kernel-device-seams, 0008-c6-hostaccel-vhost-leaf, 0009-c6-cosim-probe-gated;
   deferred re-evaluation: 0010-dependency-tiers-dialect-first; C5-PLATFORM: 0011-checkpoint-
-  container, 0012-gdb-rsp-leaf; all fast paths
+  container, 0012-gdb-rsp-leaf; X-track: 0013-real-tlb-translation-cache, 0014-h-aia-x-t-
+  phasing, 0015-x1-oracle-profile-sstc-zicntr-zihpm, 0016-gdb-elf-symbols, 0017-x2-svadu-
+  profile; all fast paths
   (DMI/JIT/fast fetch/memory) are tracked as host acceleration in track/HOST-ACCEL.md and deferred)
 - Architecture evolution: update the relevant architecture doc + ADR when a decision changes;
   no dual truth.

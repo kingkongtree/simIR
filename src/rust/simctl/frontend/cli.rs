@@ -10,18 +10,21 @@ use timing::{BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfi
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const PROFILE_NAME: &str = "rv64imafdc_zicsr_zifencei_zba_zbb_zbs";
 
-/// Typed `--profile c5|x1`: c5 is the frozen profile, x1 adds Sstc/Zicntr/Zihpm (ADR 0015).
+/// Typed `--profile c5|x1|x2`: c5 is the frozen profile, x1 adds Sstc/Zicntr/Zihpm
+/// (ADR 0015), x2 adds Svadu/ADUE (ADR 0017).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProfileArg {
     C5,
     X1,
+    X2,
 }
 
 fn parse_profile(value: &str) -> Result<ProfileArg, String> {
     match value {
         "c5" => Ok(ProfileArg::C5),
         "x1" => Ok(ProfileArg::X1),
-        other => Err(format!("--profile: expected c5 or x1, got '{other}'")),
+        "x2" => Ok(ProfileArg::X2),
+        other => Err(format!("--profile: expected c5, x1 or x2, got '{other}'")),
     }
 }
 
@@ -31,6 +34,9 @@ impl ProfileArg {
             ProfileArg::C5 => isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
             ProfileArg::X1 => {
                 isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm()
+            }
+            ProfileArg::X2 => {
+                isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu()
             }
         }
     }
@@ -770,17 +776,17 @@ pub(crate) fn usage() -> String {
 Usage:
   simctl run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
-                   [--profile c5|x1]
+                   [--profile c5|x1|x2]
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
   simctl timing <elf> [options]                     timing model over the same board
   simctl boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
   simctl boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
-  simctl boot ... [--profile c5|x1] [--checkpoint-in FILE] [--checkpoint-out FILE]
+  simctl boot ... [--profile c5|x1|x2] [--checkpoint-in FILE] [--checkpoint-out FILE]
                   [--checkpoint-at N]
   simctl inspect dtb <file>                         verify + discovery summary (no execution)
   simctl ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
   simctl debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
-                 [--profile c5|x1] [--symbols FILE]...
+                 [--profile c5|x1|x2] [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
   simctl --version                                  print version, profile and build artifact
   simctl --help                                     print this help
@@ -790,11 +796,12 @@ qemu-virt-full = fw_cfg + 8 virtio-mmio slots; bare = RAM only, no test-exit). T
 must fit the board's RAM; --harts N (1..=8) selects the hart count (1 = Machine,
 2..=8 = deterministic round-robin SmpMachine).
 
-Profile options (ADR 0015; c5 is the frozen default, no runtime env switches):
-  --profile c5|x1 (c5)              c5 = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
-                                    x1 = c5 + Sstc/Zicntr/Zihpm (new oracle profile). Applies
-                                    to run, timing, boot and debug gdb; the checkpoint's board
-                                    and profile sections bind the chosen profile.
+Profile options (ADR 0015/0017; c5 is the frozen default, no runtime env switches):
+  --profile c5|x1|x2 (c5)           c5 = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
+                                    x1 = c5 + Sstc/Zicntr/Zihpm; x2 = x1 + Svadu (hardware
+                                    A/D gated by menvcfg.ADUE). Applies to run, timing, boot
+                                    and debug gdb; the checkpoint's board and profile
+                                    sections bind the chosen profile.
 
 Run platform options:
   --dtb FILE                        external DTB replaces the board preset (no --board/--harts)
@@ -818,7 +825,7 @@ Debug options (ADR 0012; minimal RSP leaf, zero external crates):
   --board NAME (qemu-virt)          board preset (same as run)
   --harts N (1)                     hart count 1..=8 (1 = Machine, 2..=8 = SmpMachine)
   --port N (1234)                   TCP port on 127.0.0.1; 0 asks the OS for a free port
-  --profile c5|x1 (c5)              ISA profile (same as run)
+  --profile c5|x1|x2 (c5)           ISA profile (same as run)
   --symbols FILE                    extra ELF symbols layered over the target ELF (repeatable;
                                     ADR 0016); target ELF symtab is loaded automatically
   --checkpoint-in FILE              restore FILE before serving (after ELF + board load)
@@ -1596,34 +1603,37 @@ mod tests {
 
     #[test]
     fn parses_profile_and_debug_symbols() {
-        let x1 = isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
         let c5 = isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
-        for argv in [
-            vec!["run", "guest.elf", "--profile", "x1"],
-            vec!["timing", "guest.elf", "--profile", "x1"],
-            vec![
-                "boot",
-                "linux",
-                "--bios",
-                "f",
-                "--kernel",
-                "k",
-                "--initrd",
-                "i",
-                "--profile",
-                "x1",
-            ],
-            vec!["debug", "gdb", "guest.elf", "--profile", "x1"],
-        ] {
-            let parsed = parse(&args(&argv)).unwrap();
-            let board = match &parsed {
-                Command::Run(a) => &a.board,
-                Command::Timing(a) => &a.board,
-                Command::Boot(a) => &a.board,
-                Command::Debug(a) => &a.board,
-                other => panic!("unexpected command: {other:?}"),
-            };
-            assert_eq!(board.default_profile, x1, "--profile x1 for {argv:?}");
+        let x1 = isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+        let x2 = isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        for (arg, want) in [("x1", x1), ("x2", x2)] {
+            for argv in [
+                vec!["run", "guest.elf", "--profile", arg],
+                vec!["timing", "guest.elf", "--profile", arg],
+                vec![
+                    "boot",
+                    "linux",
+                    "--bios",
+                    "f",
+                    "--kernel",
+                    "k",
+                    "--initrd",
+                    "i",
+                    "--profile",
+                    arg,
+                ],
+                vec!["debug", "gdb", "guest.elf", "--profile", arg],
+            ] {
+                let parsed = parse(&args(&argv)).unwrap();
+                let board = match &parsed {
+                    Command::Run(a) => &a.board,
+                    Command::Timing(a) => &a.board,
+                    Command::Boot(a) => &a.board,
+                    Command::Debug(a) => &a.board,
+                    other => panic!("unexpected command: {other:?}"),
+                };
+                assert_eq!(board.default_profile, want, "--profile {arg} for {argv:?}");
+            }
         }
         let Command::Run(run) = parse(&args(&["run", "guest.elf", "--profile", "c5"])).unwrap()
         else {

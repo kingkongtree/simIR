@@ -8,16 +8,18 @@
 //! the final physical access become access faults; translation failures become page faults,
 //! matching QEMU's `raise_mmu_exception` mapping. The effective privilege (MPRV) and
 //! SUM/MXR are applied here; paging is active only for S/U effective modes and a non-Bare
-//! `satp` mode. Page-table walks themselves run as S-mode physical accesses.
+//! `satp` mode. Page-table walks themselves run as S-mode physical accesses. The X2 profile
+//! enables Svadu (ADR 0017): `menvcfg.ADUE` then gates the hardware update and a missing A
+//! (or D on a store) raises a page fault without writing the PTE back.
 //!
 //! H hooks: the context type is accepted but only `TranslationStage::FirstStage` executes in
 //! C4. Two-stage translation is the H-track; no H code is reached.
 
 use ir::event::AccessKind;
-use isa::Privilege;
+use isa::{Extension, Privilege};
 
 use crate::bus::Bus;
-use crate::csr::{MSTATUS_MXR, MSTATUS_SUM};
+use crate::csr::{MENVCFG_ADUE, MSTATUS_MXR, MSTATUS_SUM};
 use crate::hooks::{TranslationContext, TranslationStage};
 use crate::pmp::{Pmp, PmpAccess};
 use crate::state::State;
@@ -339,7 +341,18 @@ fn resolve_leaf(
         return Err(MmuError::PageFault);
     }
 
-    // Hardware A/D update (QEMU adue = !svade with svadu off in the frozen oracle).
+    // Hardware A/D update. QEMU's adue = svadu ? menvcfg.ADUE : !svade; simIR has no svade,
+    // so frozen/C5 and X1 profiles (no Svadu) keep ADUE effectively true, while X2 gates
+    // updates on menvcfg.ADUE. With ADUE=0, missing A (or D on a store) faults without
+    // touching the PTE. QEMU checks this before is_debug, so debug walks fault too.
+    let adue = if state.profile.contains(Extension::Svadu) {
+        state.menvcfg & MENVCFG_ADUE != 0
+    } else {
+        true
+    };
+    if !adue && (pte & PTE_A == 0 || (access == AccessKind::Store && pte & PTE_D == 0)) {
+        return Err(MmuError::PageFault);
+    }
     // The debugger's read-only walk skips the write-back so a peek never mutates RAM.
     let updated = pte
         | PTE_A
@@ -348,7 +361,7 @@ fn resolve_leaf(
         } else {
             0
         };
-    if update_ad && updated != pte {
+    if update_ad && adue && updated != pte {
         if !pmp_check(
             &state.pmp,
             leaf.pte_addr,
@@ -715,6 +728,134 @@ mod tests {
         );
         let pte = ram.read(L0, 8).unwrap();
         assert_eq!(pte & (PTE_A | PTE_D), PTE_A | PTE_D);
+    }
+
+    fn x2_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu()
+    }
+
+    fn map_leaf_adue(ram: &mut Ram, flags: u64, adue: bool) -> State {
+        let mut s = map_leaf(ram, flags);
+        s.profile = x2_profile();
+        s.menvcfg = if adue { MENVCFG_ADUE } else { 0 };
+        s
+    }
+
+    #[test]
+    fn svadu_adue_gates_ad_faults_and_write_back() {
+        // ADUE=0: A/D must already be set; faults leave the PTE untouched.
+        let cases = [
+            (
+                PTE_V | PTE_R | PTE_W,
+                AccessKind::Load,
+                Err(MmuError::PageFault),
+            ),
+            (
+                PTE_V | PTE_R | PTE_W,
+                AccessKind::Store,
+                Err(MmuError::PageFault),
+            ),
+            (PTE_V | PTE_R | PTE_W | PTE_A, AccessKind::Load, Ok(DATA)),
+            (
+                PTE_V | PTE_R | PTE_W | PTE_A,
+                AccessKind::Store,
+                Err(MmuError::PageFault),
+            ),
+            (
+                PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+                AccessKind::Load,
+                Ok(DATA),
+            ),
+            (
+                PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+                AccessKind::Store,
+                Ok(DATA),
+            ),
+            (
+                PTE_V | PTE_R | PTE_X,
+                AccessKind::Fetch,
+                Err(MmuError::PageFault),
+            ),
+            (PTE_V | PTE_R | PTE_X | PTE_A, AccessKind::Fetch, Ok(DATA)),
+        ];
+        for (flags, access, want) in cases {
+            let mut ram = Ram::new();
+            let s = map_leaf_adue(&mut ram, flags, false);
+            let c = ctx(&s, Privilege::Supervisor);
+            let before = ram.read(L0, 8).unwrap();
+            assert_eq!(
+                translate(&s, VA, 8, access, c, &mut ram),
+                want,
+                "flags={flags:#x} {access:?}"
+            );
+            assert_eq!(
+                ram.read(L0, 8).unwrap(),
+                before,
+                "ADUE=0 must not write back"
+            );
+        }
+
+        // ADUE=1: load/fetch set A, store sets A|D.
+        let mut ram = Ram::new();
+        let s = map_leaf_adue(&mut ram, PTE_V | PTE_R | PTE_W, true);
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate(&s, VA, 8, AccessKind::Load, c, &mut ram),
+            Ok(DATA)
+        );
+        assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+        let mut ram = Ram::new();
+        let s = map_leaf_adue(&mut ram, PTE_V | PTE_R | PTE_W, true);
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate(&s, VA, 8, AccessKind::Store, c, &mut ram),
+            Ok(DATA)
+        );
+        assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A | PTE_D);
+        let mut ram = Ram::new();
+        let s = map_leaf_adue(&mut ram, PTE_V | PTE_R | PTE_W | PTE_X, true);
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate(&s, VA, 8, AccessKind::Fetch, c, &mut ram),
+            Ok(DATA)
+        );
+        assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+
+        // Debug read-only walk keeps the ADUE check (faults) but never writes A/D.
+        let mut ram = Ram::new();
+        let s = map_leaf_adue(&mut ram, PTE_V | PTE_R | PTE_W, false);
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate_read_only(&s, VA, 8, AccessKind::Load, c, &mut ram),
+            Err(MmuError::PageFault)
+        );
+        let mut ram = Ram::new();
+        let s = map_leaf_adue(&mut ram, PTE_V | PTE_R | PTE_W | PTE_A, false);
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate_read_only(&s, VA, 8, AccessKind::Load, c, &mut ram),
+            Ok(DATA)
+        );
+        assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+
+        // Cached walker: ADUE=0 fault does not write back; raising ADUE proceeds and
+        // converges the cached leaf after the A/D write-back.
+        let mut ram = Ram::new();
+        let mut s = map_leaf_adue(&mut ram, PTE_V | PTE_R | PTE_W, false);
+        let mut tlb = Tlb::new();
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Store, c, &mut ram),
+            Err(MmuError::PageFault)
+        );
+        assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), 0);
+        s.menvcfg = MENVCFG_ADUE;
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Store, c, &mut ram),
+            Ok(DATA)
+        );
+        assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A | PTE_D);
     }
 
     #[test]

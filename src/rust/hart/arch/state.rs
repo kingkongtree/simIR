@@ -5,7 +5,7 @@
 
 use isa::{Extension, Privilege, Profile, Reg};
 
-use crate::csr::{MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_RESET};
+use crate::csr::{MENVCFG_ADUE, MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_RESET};
 use crate::hooks::TranslationContext;
 use crate::mmu;
 use crate::pmp::{Pmp, PmpDecodeError};
@@ -211,7 +211,12 @@ impl State {
             mie: 0,
             mip_sw: 0,
             mip_hw: 0,
-            menvcfg: 0,
+            // QEMU reset: !svade && svadu sets ADUE (X2); frozen/X1 profiles stay 0.
+            menvcfg: if profile.contains(Extension::Svadu) {
+                MENVCFG_ADUE
+            } else {
+                0
+            },
             mcounteren: 0,
             mcountinhibit: 0,
             stvec: 0,
@@ -581,6 +586,22 @@ mod tests {
 
     fn x1_profile() -> Profile {
         Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm()
+    }
+
+    #[test]
+    fn x2_svadu_profile_resets_menvcfg_adue_and_preserves_it_in_checkpoints() {
+        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let mut s = State::with_hartid(0x8000_0000, x2, 0);
+        assert_eq!(s.menvcfg, MENVCFG_ADUE);
+        assert_eq!(State::with_hartid(0x8000_0000, x1_profile(), 0).menvcfg, 0);
+        let frozen = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        assert_eq!(State::with_hartid(0x8000_0000, frozen, 0).menvcfg, 0);
+        s.menvcfg = 0;
+        let mut bytes = Vec::new();
+        s.encode_checkpoint(&mut bytes);
+        let decoded = State::decode_checkpoint(&bytes, x2, 0).unwrap();
+        assert_eq!(decoded, s);
+        assert_eq!(decoded.menvcfg, 0);
     }
 
     #[test]

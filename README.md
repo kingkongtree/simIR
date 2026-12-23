@@ -1,7 +1,7 @@
 # simIR — learning-first RISC-V simulator (reset 2026-12-17)
 
 Correctness first, typed design, guest-binary evidence, few docs, no release pressure.
-**Current state: C5-PLATFORM checkpoint + GDB RSP leaf pushed 2026-12-22 as `14ccb8e4` (ADR 0011/0012); C6-PLATFORM `28df3df4` (C5-SMP `fdbfa4bc`; C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed). The working-tree cycle on top adds a real per-hart TLB (ADR 0013: architecturally invisible, both Linux gate logs byte-identical and steps/traps unchanged, 3.17x/2.90x faster cold UP/SMP boot in a controlled A/B) plus a built Linux 6.12.99 host-kernel asset (KVM/IMSIC/APLIC-MSI/DWARF; not booted yet), X1 profile Sstc/Zicntr/Zihpm (ADR 0015; STATE_ABI 2, `--profile c5|x1`, 4 new X1 guests + ignored X1 Linux gate), GDB ELF symbols (ADR 0016; `elfsym.rs`, `--symbols`, monitor `sym|syms|break|line`), and the four-track H/AIA/X phasing (ADR 0014), D0 debug hardening (84-register target.xml/CSR access, virtual memory + read-only MMIO peeks, trap stop reasons/signals, SMP all-stop/vCont/qC, gdb checkpoint in/out), boot-loaded checkpoint v2 with asset-identity binding and `boot --checkpoint-in/--checkpoint-out/--checkpoint-at N` (cumulative steps; real Linux boot evidence in gitignored evidence/log/d0-linux-ckpt/), and V-lite (I-008: 86 upstream riscv-tests rv64ui/um/ua, 16-program controlled random differential vs QEMU, env-gated Spike/Sail HTIF tool probe SKIP). Tier 1 remaining: I-062 UART parity; config file/global flags/`check doctor` remain planned. C2 cosim bridge/adapters are Tier 4 demand-gated.**
+**Current state: C5-PLATFORM checkpoint + GDB RSP leaf pushed 2026-12-22 as `14ccb8e4` (ADR 0011/0012); C6-PLATFORM `28df3df4` (C5-SMP `fdbfa4bc`; C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed). X1 (real per-hart TLB ADR 0013, X1 profile Sstc/Zicntr/Zihpm ADR 0015, GDB ELF symbols ADR 0016, four-track phasing ADR 0014) is committed `0ce95c4a`; the working tree on top is the X2 cycle — Svadu (ADR 0017): opt-in `--profile x2` adds `Extension::Svadu` (bit 14, bits `0x7fff`; frozen c5 `0x0eff` and X1 `0x3fff` unchanged), `menvcfg.ADUE` (bit 61, reset ADUE when Svadu, mask `0xa000_0000_0000_00f1`), `resolve_leaf` gating hardware A/D on ADUE (ADUE=0 + missing A or store missing D -> page fault without write-back, even on the debug read-only walk), DTB `svadu` for X2 only, STATE_ABI stays 2, 2 new X2 guests vs QEMU `ORACLE_X2_CPU` + checkpoint split/resume gate; frozen oracle/testkit/linux_boot unchanged. Tier 1 remaining: I-062 UART parity; config file/global flags/`check doctor` remain planned. C2 cosim bridge/adapters are Tier 4 demand-gated.**
 Real TLB (ADR 0013): every hart owns a private 64-set x 4-way translation cache that stores only
 walk results (leaf PTE, its physical address, its shift) and never a permission/PMP/A-D verdict,
 so SUM/MXR/MPRV, privilege, the required access, the final PMP check and the A/D write-back
@@ -28,9 +28,10 @@ minimal DWARF 4/5 `.debug_line`, `--symbols FILE` layering, monitor `sym|syms|br
 `qThreadExtraInfo` `sym=`/`loc=` annotations; still no `.debug_info` variables/types/
 expression evaluation. V-lite (`simctl/tests/vlite.rs`) runs env-located upstream
 riscv-tests rv64ui/rv64um/rv64ua (86 passed) and a 16-program controlled random differential
-vs QEMU, with env-gated Spike/Sail HTIF tool probe (SKIP when absent). 418 passed Rust UTs
-(+1 ignored machine helper) + 42 passed default integration tests + 18 ignored tests;
-37-guest differential unchanged (plus 4 new `tests/guest-x1/` guests on `--profile x1`).
+vs QEMU, with env-gated Spike/Sail HTIF tool probe (SKIP when absent). 422 passed Rust UTs
+(+1 ignored machine helper) + 44 passed default integration tests + 18 ignored tests;
+37-guest differential unchanged (plus 4 new `tests/guest-x1/` guests on `--profile x1` and
+2 `tests/guest-x2/` guests on `--profile x2`).
 See [ADR 0011](docs/adr/0011-checkpoint-container.md),
 [ADR 0012](docs/adr/0012-gdb-rsp-leaf.md) and
 [ADR 0016](docs/adr/0016-gdb-elf-symbols.md).
@@ -42,6 +43,15 @@ PMU storage words (`STATE_ABI` 2; ABI-1 checkpoints fail closed), `Bus::time()` 
 `mtime`, derived STIP + `menvcfg.STCE`, DTB `sstc/zicntr/zihpm`, PMU storage-only.
 Phasing in [ADR 0014](docs/adr/0014-h-aia-x-t-phasing.md).
 See [ADR 0015](docs/adr/0015-x1-oracle-profile-sstc-zicntr-zihpm.md).
+X2 profile — Svadu (ADR 0017, working tree): opt-in `--profile x2` appends `Extension::Svadu`
+(bit 14; `rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu`, bits `0x7fff`;
+c5 `0x0eff`/X1 `0x3fff` unchanged). `menvcfg.ADUE` (bit 61, reset ADUE when Svadu, X2 mask
+`0xa000_0000_0000_00f1`) gates hardware A/D updates in `resolve_leaf`: ADUE=0 faults without
+write-back if A is clear (or a store's D is clear), including the debug read-only walk;
+ADUE=1 keeps the frozen behaviour; DTB advertises `svadu` for X2 only; STATE_ABI stays 2
+(X2 profile is bound in the profile section, mixed restore fails closed). Pulled ahead of
+AIA/H1 by owner decision (ADR 0014 addendum); the H remainder (`henvcfg.ADUE`, two-stage/
+G-stage A/D) stays in H1. See [ADR 0017](docs/adr/0017-x2-svadu-profile.md).
 C6-PLATFORM (ADR 0007) delivers ARCH, DEVICE-CORE, DEVICE-IR and DEVICE-EXT (pushed):
 concrete device models live in `devices` (fabric keeps contracts/RamStore/route plans),
 Memory lowers windows/IRQ routes at construction, an opt-in verified/lowered DeviceIr
@@ -83,12 +93,12 @@ presets (qemu-virt, qemu-virt-1g, bare), board RAM/test-exit injection, zero-fil
 direct memory, JIT, fast fetch/memory, ...) remain **host acceleration** in
 [track/HOST-ACCEL.md](track/HOST-ACCEL.md) and are deferred; the C4/C5 QEMU oracle is frozen
 to testkit::ORACLE_CPU (H and QEMU-default extras off; PMP 16/2-bit/54, priv v1.12; guest +
-Linux markers enforce it). Rust tests in the current working tree (TLB + X1 + GDB symbols):
-418 passed UTs (+1 ignored machine helper) + 42 passed default integration tests + 17
-ignored integration tests (6 Linux gates + 1 X1 Linux gate + 6 perf measurements +
-2 tlb_stats + 1 qsd e2e + 1 chardev probe) + 1 ignored DTB helper UT; guest differential:
+Linux markers enforce it). Rust tests in the current working tree (X2 on top of committed X1 `0ce95c4a`):
+422 passed UTs (+1 ignored machine helper) + 44 passed default integration tests + 18
+ignored tests (6 Linux gates + 1 X1 Linux gate + 6 perf measurements +
+2 tlb_stats + 1 qsd e2e + 1 chardev probe); guest differential:
 37 binaries (36 pass + 1 expected negative) vs QEMU 11.1.3 plus 4 X1 guests vs
-`ORACLE_X1_CPU`; KB eval 66/66; fmt/clippy/tests/KB run by
+`ORACLE_X1_CPU` and 2 X2 guests vs `ORACLE_X2_CPU`; KB eval 68/68; fmt/clippy/tests/KB run by
 scripts/check.sh. Learn
 the code in [learn/code/](learn/code/README.md); timing data and simulator cost KPIs (RTF,
 MIPS, step factor, SMP hart-count and phased full-Linux-boot scaling) in
@@ -98,7 +108,7 @@ board/boot/Linux/SMP design in
 Not a beta, no release/tag, no performance/security claims.
 Start here:
 1. [PLAN.md](PLAN.md) — one-page plan, reviewed decisions, cycles, working rules.
-2. [STATUS.md](STATUS.md) — current cycle (D0 debug hardening + boot checkpoint + V-lite working tree; C5-PLATFORM `14ccb8e4` and C6-PLATFORM `28df3df4` pushed; direction verdict: continue; Tier 1 remaining = I-062), open risks.
+2. [STATUS.md](STATUS.md) — current cycle (X2 Svadu working tree on top of committed X1 `0ce95c4a` and pushed C5-PLATFORM `14ccb8e4` / C6-PLATFORM `28df3df4`; direction verdict: continue; Tier 1 remaining = I-062), open risks.
 3. [learn/code/README.md](learn/code/README.md) — guided code reading + exercises (code is
    learning material; source and guest tests are indexed in the KB/RAG).
 4. [track/](track/) — feature, ISA, issue, coverage, perf and host-acceleration trackers.

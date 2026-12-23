@@ -105,3 +105,12 @@ Three facts constrain any staging:
 - Any statement elsewhere that "no TLB / no symbols / no extensions" is stale once the
   corresponding stage lands; the stage ADRs supersede those statements rather than editing
   history.
+
+## Addendum (2026-12-23) — X2 pulled ahead of AIA/H1
+Owner decision: X2 (Svadu, [0017](0017-x2-svadu-profile.md)) moves ahead of AIA and H1.
+The S-mode first-stage `menvcfg.ADUE` gate is independent of `hgatp`/two-stage translation and
+was a small vertical slice on the new X2 profile (`--profile x2`), so implementing it now does
+not have to be redone. The H-specific remainder stays with H1: `henvcfg.ADUE`, two-stage and
+G-stage A/D updates, and the G-stage PTE-page epoch rules. The staged order after this change
+is X1 -> GDB symbols -> X2 -> AIA -> H1+T2 -> H2 -> H3; the frozen oracle and all existing
+gate semantics are still untouched.

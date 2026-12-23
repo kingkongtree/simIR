@@ -311,12 +311,13 @@ pub fn dtb_for_layout(
         },
         ..DtbConfig::qemu_virt_1g()
     };
-    // X1 profile extensions are advertised in the CPU node; the frozen profile emits the
-    // default list byte-for-byte unchanged (ADR 0015).
+    // X1/X2 profile extensions are advertised in the CPU node; the frozen profile emits
+    // the default list byte-for-byte unchanged (ADR 0015, ADR 0017).
     for ext in [
         (Extension::Sstc, "sstc"),
         (Extension::Zicntr, "zicntr"),
         (Extension::Zihpm, "zihpm"),
+        (Extension::Svadu, "svadu"),
     ] {
         if board.default_profile.contains(ext.0) {
             cfg.isa_extensions.push(ext.1.to_string());
@@ -939,7 +940,7 @@ mod tests {
     }
 
     #[test]
-    fn dtb_advertises_x1_extensions_only_for_x1_profile() {
+    fn dtb_advertises_x1_and_x2_extensions_only_for_their_profiles() {
         let fw = vec![0u8; 0x1000];
         let kernel = vec![0u8; 0x1000];
         let initrd = vec![0u8; 0x1000];
@@ -956,6 +957,7 @@ mod tests {
             b"sstc\0".as_slice(),
             b"zicntr\0".as_slice(),
             b"zihpm\0".as_slice(),
+            b"svadu\0".as_slice(),
         ] {
             assert!(
                 frozen_dtb.windows(ext.len()).all(|w| w != ext),
@@ -979,7 +981,27 @@ mod tests {
                 "x1 dtb missing {ext:?}"
             );
         }
+        assert!(x1_dtb.windows(6).all(|w| w != b"svadu\0"));
         assert!(x1_dtb.len() > frozen_dtb.len());
+        // X2 = X1 + svadu, appended after x1's extension string (ADR 0017).
+        let mut x2_board = BoardSpec::qemu_virt();
+        x2_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let (_, x2_dtb) = prepare_boot(&x2_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let x2_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu\0";
+        assert!(x2_dtb.windows(x2_isa.len()).any(|w| w == x2_isa));
+        for ext in [
+            b"sstc\0".as_slice(),
+            b"zicntr\0".as_slice(),
+            b"zihpm\0".as_slice(),
+            b"svadu\0".as_slice(),
+        ] {
+            assert!(
+                x2_dtb.windows(ext.len()).any(|w| w == ext),
+                "x2 dtb missing {ext:?}"
+            );
+        }
+        assert!(x2_dtb.len() > x1_dtb.len());
     }
 
     #[test]
