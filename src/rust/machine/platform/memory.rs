@@ -234,6 +234,10 @@ pub struct Memory {
     aclint: Option<usize>,
     plic: Option<usize>,
     uart: Option<usize>,
+    imsic_m: Option<usize>,
+    imsic_s: Option<usize>,
+    aplic_m: Option<usize>,
+    aplic_s: Option<usize>,
     clock_ticks: u64,
     harts: usize,
     stats: KernelStats,
@@ -502,6 +506,18 @@ impl Memory {
         let aclint = index_of(DeviceKind::Aclint);
         let plic = index_of(DeviceKind::Plic);
         let uart = index_of(DeviceKind::Uart8250);
+        let imsic_m = slots
+            .iter()
+            .position(|slot| matches!(slot.spec, DeviceSpec::Imsic { mmode: true, .. }));
+        let imsic_s = slots
+            .iter()
+            .position(|slot| matches!(slot.spec, DeviceSpec::Imsic { mmode: false, .. }));
+        let aplic_m = slots
+            .iter()
+            .position(|slot| matches!(slot.spec, DeviceSpec::Aplic { mmode: true, .. }));
+        let aplic_s = slots
+            .iter()
+            .position(|slot| matches!(slot.spec, DeviceSpec::Aplic { mmode: false, .. }));
         let irq_routes = board
             .irq_wires
             .iter()
@@ -558,6 +574,10 @@ impl Memory {
             aclint,
             plic,
             uart,
+            imsic_m,
+            imsic_s,
+            aplic_m,
+            aplic_s,
             clock_ticks: 1,
             harts,
             stats: KernelStats::default(),
@@ -779,7 +799,15 @@ impl Memory {
     }
 
     fn sync_plic(&mut self) {
-        let Some(plic) = self.plic else {
+        self.sync_wired_irqs();
+        self.sync_aia();
+    }
+
+    /// Sample routed device levels and drive the board's external interrupt controller
+    /// (PLIC or M-level APLIC). Unchanged routes are skipped, so the write counter only
+    /// counts real input-level edges.
+    fn sync_wired_irqs(&mut self) {
+        let Some(controller) = self.plic.or(self.aplic_m) else {
             return;
         };
         for route in &mut self.irq_routes {
@@ -787,9 +815,73 @@ impl Memory {
             if level == route.level {
                 continue;
             }
-            self.slots[plic].device.set_input_level(route.source, level);
+            self.slots[controller]
+                .device
+                .set_input_level(route.source, level);
             route.level = level;
             self.stats.plic_input_writes = self.stats.plic_input_writes.saturating_add(1);
+        }
+    }
+
+    /// Propagate APLIC child-domain requests and MSI deliveries until the queues settle.
+    /// The loop is bounded: each round drains every pending queue, and a stationary board
+    /// exits immediately.
+    fn sync_aia(&mut self) {
+        let Some(aplic_m) = self.aplic_m else {
+            return;
+        };
+        const MAX_AIA_ROUNDS: usize = 64;
+        for _ in 0..MAX_AIA_ROUNDS {
+            let mut progressed = false;
+            let child_requests = match &mut self.slots[aplic_m].device {
+                DeviceModel::Native(NativeDevice::Aplic(aplic)) => aplic.take_child_requests(),
+                _ => Vec::new(),
+            };
+            if !child_requests.is_empty() {
+                progressed = true;
+                for request in child_requests {
+                    // Board validation and the APLIC state codec allow at most one child domain,
+                    // so a validated delegated request always carries `child_idx == 0`.
+                    if request.child_idx == 0
+                        && let Some(aplic_s) = self.aplic_s
+                    {
+                        self.slots[aplic_s]
+                            .device
+                            .set_input_level(request.irq, request.level);
+                    }
+                }
+            }
+            let mut msi_requests = Vec::new();
+            for index in [Some(aplic_m), self.aplic_s].into_iter().flatten() {
+                let requests = match &mut self.slots[index].device {
+                    DeviceModel::Native(NativeDevice::Aplic(aplic)) => aplic.take_msi_requests(),
+                    _ => Vec::new(),
+                };
+                for request in requests {
+                    let address = match &self.slots[aplic_m].device {
+                        DeviceModel::Native(NativeDevice::Aplic(root)) => {
+                            root.msi_address(request.s_level, request.hart_idx, request.guest_idx)
+                        }
+                        _ => 0,
+                    };
+                    msi_requests.push((request.s_level, address, request.eiid));
+                }
+            }
+            for (s_level, address, eiid) in msi_requests {
+                progressed = true;
+                let target = if s_level { self.imsic_s } else { self.imsic_m };
+                if let Some(target) = target {
+                    let offset = address.wrapping_sub(self.slots[target].base);
+                    if let DeviceModel::Native(NativeDevice::Imsic(imsic)) =
+                        &mut self.slots[target].device
+                    {
+                        let _ = imsic.msi_write(offset, eiid);
+                    }
+                }
+            }
+            if !progressed {
+                break;
+            }
         }
     }
 
@@ -1316,8 +1408,67 @@ impl Memory {
                     ));
                 }
             }
+        } else if let Some(aplic_index) = self.aplic_m {
+            let Some(NativeDevice::Aplic(root)) = restored_devices.get(aplic_index) else {
+                return Err(CheckpointError::Corrupt(
+                    "APLIC M slot is not an APLIC device",
+                ));
+            };
+            let sources = root.num_sources() as usize + 1;
+            let mut expected = vec![false; sources];
+            let mut wired = vec![false; sources];
+            for route in &self.irq_routes {
+                let source = route.source as usize;
+                if source == 0 || source >= sources {
+                    return Err(CheckpointError::Corrupt(
+                        "IRQ route source outside APLIC range",
+                    ));
+                }
+                let level = restored_devices
+                    .get(route.device)
+                    .and_then(NativeDevice::irq_level)
+                    .unwrap_or(false);
+                if wired[source] && expected[source] != level {
+                    return Err(CheckpointError::Corrupt(
+                        "IRQ routes share an APLIC source with different levels",
+                    ));
+                }
+                wired[source] = true;
+                expected[source] = level;
+            }
+            for (source, &level) in expected.iter().enumerate().skip(1) {
+                let source = source as u32;
+                if let Some(child) = root.delegated_child(source) {
+                    if child != 0 {
+                        return Err(CheckpointError::Corrupt(
+                            "APLIC delegated source names an absent child",
+                        ));
+                    }
+                    let Some(child_index) = self.aplic_s else {
+                        return Err(CheckpointError::Corrupt(
+                            "APLIC delegated source without an S-level child",
+                        ));
+                    };
+                    let Some(NativeDevice::Aplic(child)) = restored_devices.get(child_index) else {
+                        return Err(CheckpointError::Corrupt(
+                            "APLIC S slot is not an APLIC device",
+                        ));
+                    };
+                    if child.input_level(source) != Some(level) {
+                        return Err(CheckpointError::Corrupt(
+                            "APLIC child input level disagrees with routed device",
+                        ));
+                    }
+                } else if root.input_level(source) != Some(level) {
+                    return Err(CheckpointError::Corrupt(
+                        "APLIC input level disagrees with routed device",
+                    ));
+                }
+            }
         } else if !self.irq_routes.is_empty() {
-            return Err(CheckpointError::Corrupt("IRQ route without a PLIC"));
+            return Err(CheckpointError::Corrupt(
+                "IRQ route without an interrupt controller",
+            ));
         }
 
         // I-061: the bus reservation table and each hart's architectural reservation must
@@ -1564,15 +1715,51 @@ impl Bus for Memory {
             .aclint
             .map(|index| self.slots[index].device.hart_irqs(h))
             .unwrap_or((false, false, false, false));
-        let (_, _, meip, seip) = self
-            .plic
-            .map(|index| self.slots[index].device.hart_irqs(h))
-            .unwrap_or((false, false, false, false));
+        let mut meip = false;
+        let mut seip = false;
+        for index in [
+            self.plic,
+            self.aplic_m,
+            self.aplic_s,
+            self.imsic_m,
+            self.imsic_s,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let (_, _, m, s) = self.slots[index].device.hart_irqs(h);
+            meip |= m;
+            seip |= s;
+        }
         IrqLines {
             msip,
             mtip,
             meip,
             seip,
+        }
+    }
+
+    fn imsic_rmw(
+        &mut self,
+        hart: u32,
+        privilege: isa::Privilege,
+        isel: u16,
+        new_val: u64,
+        wr_mask: u64,
+    ) -> Result<u64, BusError> {
+        let slot = match privilege {
+            isa::Privilege::Machine => self.imsic_m,
+            isa::Privilege::Supervisor => self.imsic_s,
+            isa::Privilege::User => None,
+        };
+        let Some(index) = slot else {
+            return Err(BusError::Unmapped(0));
+        };
+        match &mut self.slots[index].device {
+            DeviceModel::Native(NativeDevice::Imsic(imsic)) => imsic
+                .rmw(hart as usize, privilege.bits(), isel, new_val, wr_mask)
+                .map_err(fabric_error),
+            _ => Err(BusError::Unmapped(0)),
         }
     }
 

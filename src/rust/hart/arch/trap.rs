@@ -4,7 +4,10 @@
 //! the fetch/execute paths and makes traces/teaching readable. C1 implements M-mode trap
 //! entry only; page-fault variants are reserved for the MMU cycle.
 
+use ir::event::AccessKind;
 use isa::Privilege;
+
+use crate::mmu::MmuFaultKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u64)]
@@ -19,10 +22,15 @@ pub enum TrapCause {
     StoreAccess = 7,
     EcallFromU = 8,
     EcallFromS = 9,
+    EcallFromVS = 10,
     EcallFromM = 11,
     InstructionPageFault = 12,
     LoadPageFault = 13,
     StorePageFault = 15,
+    InstructionGuestPageFault = 20,
+    LoadGuestPageFault = 21,
+    VirtualInstruction = 22,
+    StoreGuestPageFault = 23,
 }
 
 impl TrapCause {
@@ -42,10 +50,15 @@ impl TrapCause {
             TrapCause::StoreAccess => "store-access",
             TrapCause::EcallFromU => "ecall-from-u",
             TrapCause::EcallFromS => "ecall-from-s",
+            TrapCause::EcallFromVS => "ecall-from-vs",
             TrapCause::EcallFromM => "ecall-from-m",
             TrapCause::InstructionPageFault => "instruction-page-fault",
             TrapCause::LoadPageFault => "load-page-fault",
             TrapCause::StorePageFault => "store-page-fault",
+            TrapCause::InstructionGuestPageFault => "instruction-guest-page-fault",
+            TrapCause::LoadGuestPageFault => "load-guest-page-fault",
+            TrapCause::VirtualInstruction => "virtual-instruction",
+            TrapCause::StoreGuestPageFault => "store-guest-page-fault",
         }
     }
 
@@ -55,6 +68,33 @@ impl TrapCause {
             Privilege::Supervisor => TrapCause::EcallFromS,
             Privilege::Machine => TrapCause::EcallFromM,
         }
+    }
+
+    /// ECALL cause with hypervisor context: a VS-mode ECALL reports cause 10.
+    pub const fn ecall_in(mode: Privilege, virt: bool) -> Self {
+        match mode {
+            Privilege::User => TrapCause::EcallFromU,
+            Privilege::Supervisor if virt => TrapCause::EcallFromVS,
+            Privilege::Supervisor => TrapCause::EcallFromS,
+            Privilege::Machine => TrapCause::EcallFromM,
+        }
+    }
+}
+
+/// Map an MMU fault class and access kind onto the architectural synchronous cause
+/// (QEMU raise_mmu_exception: a two-stage failure is a guest-page fault, a PMP/PMA denial is
+/// an access fault, and any remaining translation failure is a page fault).
+pub(crate) fn mmu_fault_cause(access: AccessKind, kind: MmuFaultKind) -> TrapCause {
+    match (access, kind) {
+        (AccessKind::Fetch, MmuFaultKind::Page) => TrapCause::InstructionPageFault,
+        (AccessKind::Fetch, MmuFaultKind::GuestPage) => TrapCause::InstructionGuestPageFault,
+        (AccessKind::Fetch, MmuFaultKind::Access) => TrapCause::InstructionAccess,
+        (AccessKind::Load, MmuFaultKind::Page) => TrapCause::LoadPageFault,
+        (AccessKind::Load, MmuFaultKind::GuestPage) => TrapCause::LoadGuestPageFault,
+        (AccessKind::Load, MmuFaultKind::Access) => TrapCause::LoadAccess,
+        (AccessKind::Store, MmuFaultKind::Page) => TrapCause::StorePageFault,
+        (AccessKind::Store, MmuFaultKind::GuestPage) => TrapCause::StoreGuestPageFault,
+        (AccessKind::Store, MmuFaultKind::Access) => TrapCause::StoreAccess,
     }
 }
 
@@ -86,7 +126,12 @@ mod tests {
         assert_eq!(TrapCause::StoreAccess.code(), 7);
         assert_eq!(TrapCause::EcallFromU.code(), 8);
         assert_eq!(TrapCause::EcallFromS.code(), 9);
+        assert_eq!(TrapCause::EcallFromVS.code(), 10);
         assert_eq!(TrapCause::EcallFromM.code(), 11);
+        assert_eq!(TrapCause::InstructionGuestPageFault.code(), 20);
+        assert_eq!(TrapCause::LoadGuestPageFault.code(), 21);
+        assert_eq!(TrapCause::VirtualInstruction.code(), 22);
+        assert_eq!(TrapCause::StoreGuestPageFault.code(), 23);
     }
 
     #[test]
@@ -97,5 +142,17 @@ mod tests {
             TrapCause::EcallFromS
         );
         assert_eq!(TrapCause::ecall(Privilege::Machine), TrapCause::EcallFromM);
+        assert_eq!(
+            TrapCause::ecall_in(Privilege::Supervisor, true),
+            TrapCause::EcallFromVS
+        );
+        assert_eq!(
+            TrapCause::ecall_in(Privilege::Supervisor, false),
+            TrapCause::EcallFromS
+        );
+        assert_eq!(
+            TrapCause::ecall_in(Privilege::User, true),
+            TrapCause::EcallFromU
+        );
     }
 }

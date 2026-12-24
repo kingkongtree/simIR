@@ -286,7 +286,9 @@ pub fn format_instruction(ins: &Instruction) -> String {
         Op::Fence | Op::FenceI | Op::Ecall | Op::Ebreak | Op::Mret | Op::Sret | Op::Wfi => {
             m.to_string()
         }
-        Op::SfenceVma => format!("{m} {}, {}", rs1(ins), rs2(ins)),
+        Op::SfenceVma | Op::HfenceVvma | Op::HfenceGvma => {
+            format!("{m} {}, {}", rs1(ins), rs2(ins))
+        }
         Op::Csrrw | Op::Csrrs | Op::Csrrc => {
             format!(
                 "{m} {}, {}, {}",

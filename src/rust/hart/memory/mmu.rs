@@ -12,18 +12,25 @@
 //! enables Svadu (ADR 0017): `menvcfg.ADUE` then gates the hardware update and a missing A
 //! (or D on a store) raises a page fault without writing the PTE back.
 //!
-//! H hooks: the context type is accepted but only `TranslationStage::FirstStage` executes in
-//! C4. Two-stage translation is the H-track; no H code is reached.
+//! H (ADR 0020): a `TranslationStage::TwoStage` context runs VS-stage (Sv39/Sv48/Sv57)
+//! followed by G-stage (Sv39x4/Sv48x4/Sv57x4: 11-bit root index, 41/50/59-bit non-negative
+//! GPAs). A VS leaf yields a GPA that G-stage maps to a physical address, and the final
+//! access is PMP-checked in the original effective mode. VS-stage PTE accesses (and VS A/D
+//! write-backs) are themselves G-stage translated, so a G-stage failure during an indirect
+//! PTE access reports a guest-page fault against the VS PTE's GPA. All rules mirror QEMU
+//! 11.1.3 `get_physical_address`/`riscv_cpu_tlb_fill`; the full fault detail (kind,
+//! two-stage/indirect flags, guest-physical fault address) is carried by [`MmuFault`] and
+//! collapsed by [`coarse`] for callers that only need page-vs-access.
 
 use ir::event::AccessKind;
 use isa::{Extension, Privilege};
 
 use crate::bus::Bus;
-use crate::csr::{MENVCFG_ADUE, MSTATUS_MXR, MSTATUS_SUM};
+use crate::csr::{HENVCFG_ADUE, MENVCFG_ADUE, MSTATUS_MPRV, MSTATUS_MXR, MSTATUS_SUM};
 use crate::hooks::{TranslationContext, TranslationStage};
 use crate::pmp::{Pmp, PmpAccess};
 use crate::state::State;
-use crate::tlb::Tlb;
+use crate::tlb::{Tlb, TlbStage};
 
 pub const PGSHIFT: u64 = 12;
 const PTE_SIZE: u64 = 8;
@@ -49,6 +56,73 @@ pub enum MmuError {
     AccessFault,
 }
 
+/// Full architectural fault class for the H-aware path (QEMU `raise_mmu_exception`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MmuFaultKind {
+    Page,
+    GuestPage,
+    Access,
+}
+
+/// Detailed translation fault: maps directly onto the trap cause, `two_stage_lookup` /
+/// `two_stage_indirect_lookup` latches and `guest_phys_fault_addr` (written to htval/mtval2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MmuFault {
+    pub(crate) kind: MmuFaultKind,
+    /// QEMU `mmuidx_2stage(mmu_idx)`: the access used a two-stage context.
+    pub(crate) two_stage: bool,
+    /// G-stage failure while translating a VS-stage PTE (guest-physical htval is `guest_phys`).
+    pub(crate) indirect: bool,
+    /// Guest-physical fault address already shifted right by 2, as htval expects (0 when
+    /// the fault has no guest-physical address, e.g. PMP denials or direct VS faults).
+    pub(crate) guest_phys: u64,
+}
+
+impl MmuFault {
+    const fn new(kind: MmuFaultKind, two_stage: bool, indirect: bool, guest_phys: u64) -> Self {
+        Self {
+            kind,
+            two_stage,
+            indirect,
+            guest_phys,
+        }
+    }
+}
+
+/// Failure inside one walk or resolve step before it is mapped to [`MmuFault`].
+///
+/// * `Translate`: invalid PTE/VA/permission/AD failure (page fault class).
+/// * `Pmp` / `Pma`: implicit PTE access denied by PMP / failed at the bus (access fault).
+/// * `GStage { pte_gpa }`: a VS-stage PTE access failed at G-stage (indirect guest fault).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StageFail {
+    Translate,
+    Pmp,
+    Pma,
+    GStage { pte_gpa: u64 },
+}
+
+/// Single-stage (host) or identity failure mapping.
+fn single_fault(fail: StageFail) -> MmuFault {
+    match fail {
+        StageFail::Translate => MmuFault::new(MmuFaultKind::Page, false, false, 0),
+        StageFail::Pmp | StageFail::Pma | StageFail::GStage { .. } => {
+            MmuFault::new(MmuFaultKind::Access, false, false, 0)
+        }
+    }
+}
+
+/// VS-stage failure mapping in a two-stage context.
+fn vs_fault(fail: StageFail) -> MmuFault {
+    match fail {
+        StageFail::Translate => MmuFault::new(MmuFaultKind::Page, true, false, 0),
+        StageFail::Pmp | StageFail::Pma => MmuFault::new(MmuFaultKind::Access, true, false, 0),
+        StageFail::GStage { pte_gpa } => {
+            MmuFault::new(MmuFaultKind::GuestPage, true, true, pte_gpa >> 2)
+        }
+    }
+}
+
 /// Active translation mode from satp.MODE. C5-BOOT accepts Bare/Sv39/Sv48/Sv57; other values are
 /// rejected by satp WARL and treated as a page fault defensively.
 pub(crate) fn satp_mode(satp: u64) -> u64 {
@@ -61,6 +135,35 @@ pub(crate) fn satp_ppn(satp: u64) -> u64 {
 
 pub(crate) fn satp_asid(satp: u64) -> u16 {
     ((satp >> 44) & 0xffff) as u16
+}
+
+/// hgatp.MODE / VMID / PPN (RV64 format: mode 63:60, vmid 57:44, ppn 43:0).
+pub(crate) fn hgatp_mode(hgatp: u64) -> u64 {
+    (hgatp >> 60) & 0xf
+}
+
+pub(crate) fn hgatp_vmid(hgatp: u64) -> u16 {
+    ((hgatp >> 44) & 0x3fff) as u16
+}
+
+pub(crate) fn hgatp_ppn(hgatp: u64) -> u64 {
+    hgatp & ((1u64 << 44) - 1)
+}
+
+/// True when a data access under `virt` needs translation rather than a bare identity
+/// mapping: either the VS-stage root (`satp` while V=1, `vsatp` for background two-stage)
+/// or `hgatp` enables paging.
+pub(crate) fn paging_active(state: &State, virt: bool) -> bool {
+    if virt {
+        let root = if state.virtual_enabled {
+            state.satp
+        } else {
+            state.vsatp
+        };
+        satp_mode(root) != 0 || hgatp_mode(state.hgatp) != 0
+    } else {
+        satp_mode(state.satp) != 0
+    }
 }
 
 fn pmp_access(access: AccessKind) -> PmpAccess {
@@ -87,7 +190,21 @@ pub(crate) fn translate(
     ctx: TranslationContext,
     bus: &mut impl Bus,
 ) -> Result<u64, MmuError> {
-    translate_inner(state, va, size, access, ctx, bus, true)
+    translate_fault(state, va, size, access, ctx, bus).map_err(coarse)
+}
+
+/// Uncached reference walker with the full architectural fault detail (tests).
+#[cfg(test)]
+pub(crate) fn translate_fault(
+    state: &State,
+    va: u64,
+    size: u64,
+    access: AccessKind,
+    ctx: TranslationContext,
+    bus: &mut impl Bus,
+) -> Result<u64, MmuFault> {
+    let mut slot: Option<&mut Tlb> = None;
+    translate_impl(state, &mut slot, va, size, access, ctx, bus, true)
 }
 
 /// Read-only translation for the debugger: same walk and permission/PMP/canonical checks as
@@ -103,16 +220,32 @@ pub(crate) fn translate_read_only(
     ctx: TranslationContext,
     bus: &mut impl Bus,
 ) -> Result<u64, MmuError> {
-    translate_inner(state, va, size, access, ctx, bus, false)
+    let mut slot: Option<&mut Tlb> = None;
+    translate_impl(state, &mut slot, va, size, access, ctx, bus, false).map_err(coarse)
+}
+
+/// Translate through the per-hart TLB, reporting the precise H fault (guest-page fault,
+/// indirect G-stage failure, guest-physical fault address) for trap/htval routing.
+pub(crate) fn translate_cached_fault(
+    state: &State,
+    tlb: &mut Tlb,
+    va: u64,
+    size: u64,
+    access: AccessKind,
+    ctx: TranslationContext,
+    bus: &mut impl Bus,
+) -> Result<u64, MmuFault> {
+    let mut slot = Some(tlb);
+    translate_impl(state, &mut slot, va, size, access, ctx, bus, true)
 }
 
 /// Translate through the per-hart TLB. Architecturally identical to the uncached reference
 /// walker: only the PTE reads are elided, and only while no watched page-table page has been
-/// written since the leaf was cached.
-///
-/// For M-mode effective privilege or satp=Bare this is the identity mapping behind a PMP
-/// check. For S/U it consults the cache, walks on a miss, applies SUM/MXR and the required
-/// access, writes back A/D, and PMP-checks the final physical access.
+/// written since the leaf was cached. Both stages of a two-stage context are cached; see the
+/// [`crate::tlb`] module for the tags and invalidation rules. Execution calls
+/// [`translate_cached_fault`] directly (it needs the fault detail); tests use this coarse
+/// wrapper.
+#[cfg(test)]
 pub(crate) fn translate_cached(
     state: &State,
     tlb: &mut Tlb,
@@ -122,46 +255,30 @@ pub(crate) fn translate_cached(
     ctx: TranslationContext,
     bus: &mut impl Bus,
 ) -> Result<u64, MmuError> {
-    let (levels, va_bits) = match classify(state, ctx)? {
-        Entry::Identity => return identity(state, va, size, access, ctx),
-        Entry::Paging { levels, va_bits } => (levels, va_bits),
-    };
-    if !canonical(va, va_bits) {
-        return Err(MmuError::PageFault);
-    }
-    let vpn = va >> PGSHIFT;
-    let satp = state.satp;
-    let epoch = bus.tlb_epoch();
-    let (index, mut leaf) = match tlb.lookup(satp, vpn, levels, epoch) {
-        Some(hit) => hit,
-        None => {
-            let walk = walk_leaf(state, va, levels, bus)?;
-            // Every PTE on the path is a fact the cached leaf depends on, not just the leaf
-            // itself: rewriting a non-leaf changes the mapping too.
-            for addr in walk.pte_addrs.iter().take(walk.len) {
-                bus.watch_pte_page(addr >> PGSHIFT);
-            }
-            (tlb.insert(satp, vpn, epoch, walk.leaf), walk.leaf)
-        }
-    };
-    let before = leaf.pte;
-    let pa = resolve_leaf(state, &mut leaf, va, size, access, ctx, bus, true)?;
-    if leaf.pte != before {
-        // A hardware A/D write-back changed the leaf in memory; converge the cached copy.
-        tlb.update_pte(index, leaf.pte);
-    }
-    Ok(pa)
+    translate_cached_fault(state, tlb, va, size, access, ctx, bus).map_err(coarse)
 }
 
-/// The leaf of one page-table walk: everything needed to finish a translation. Permissions,
-/// PMP and the A/D write-back are applied to this by [`resolve_leaf`] so the cached and the
-/// uncached path share one implementation of the architectural rules.
+/// Collapse a detailed H-aware fault to the two architectural classes existing callers use.
+fn coarse(fault: MmuFault) -> MmuError {
+    match fault.kind {
+        MmuFaultKind::Access => MmuError::AccessFault,
+        MmuFaultKind::Page | MmuFaultKind::GuestPage => MmuError::PageFault,
+    }
+}
+
+/// The leaf of one page-table walk or one stage's translation: everything needed to finish a
+/// translation. Permissions and the A/D write-back are applied by [`check_and_resolve`] so
+/// the cached and the uncached path share one implementation of the architectural rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Leaf {
-    /// Raw leaf PTE value; `resolve_leaf` refreshes it after a hardware A/D write-back.
+    /// Raw leaf PTE value; refreshed after a hardware A/D write-back.
     pub(crate) pte: u64,
     /// Physical address of the leaf PTE, i.e. the A/D write-back target.
     pub(crate) pte_addr: u64,
+    /// Guest physical address of the leaf PTE for a VS-stage leaf (equal to `pte_addr`
+    /// for host and G-stage leaves). The VS A/D write-back is a guest-physical store that
+    /// G-stage must permit.
+    pub(crate) pte_gpa: u64,
     /// `level * 9` of the leaf: 0 for a 4 KiB page, 9/18/27 for a superpage.
     pub(crate) shift: u64,
 }
@@ -176,44 +293,38 @@ pub(crate) struct Walk {
     pub(crate) len: usize,
 }
 
-/// Whether paging applies, and with what geometry.
-enum Entry {
-    /// Identity mapping: only the PMP check applies (M-mode effective privilege or Bare).
-    Identity,
-    /// Paging active: level count and canonical VA width in bits.
-    Paging { levels: u64, va_bits: u64 },
+/// Active-walk geometry. `widened` is 0 for a first-stage walk and 2 for G-stage
+/// (Sv39x4/Sv48x4/Sv57x4), widening the first-level index by two bits and the address by
+/// the same.
+#[derive(Debug, Clone, Copy)]
+struct Geometry {
+    levels: u64,
+    va_bits: u64,
+    widened: u64,
 }
 
-fn classify(state: &State, ctx: TranslationContext) -> Result<Entry, MmuError> {
-    if ctx.stage != TranslationStage::FirstStage {
-        // Two-stage translation is reserved for the H-track; fail closed if ever reached.
-        return Err(MmuError::PageFault);
-    }
-    let mode = satp_mode(state.satp);
-    if ctx.privilege == Privilege::Machine || mode == 0 {
-        return Ok(Entry::Identity);
-    }
-    let (levels, va_bits) = match mode {
-        8 => (3, 39),  // Sv39
-        9 => (4, 48),  // Sv48
-        10 => (5, 57), // Sv57 (C5-BOOT)
-        _ => return Err(MmuError::PageFault),
+fn geometry(mode: u64, widened: u64) -> Option<Geometry> {
+    let levels = match mode {
+        8 => 3,  // Sv39 / Sv39x4
+        9 => 4,  // Sv48 / Sv48x4
+        10 => 5, // Sv57 / Sv57x4
+        _ => return None,
     };
-    Ok(Entry::Paging { levels, va_bits })
+    Some(Geometry {
+        levels,
+        va_bits: PGSHIFT + levels * 9 + widened,
+        widened,
+    })
 }
 
-fn identity(
-    state: &State,
-    va: u64,
-    size: u64,
-    access: AccessKind,
-    ctx: TranslationContext,
-) -> Result<u64, MmuError> {
-    if pmp_check(&state.pmp, va, size, pmp_access(access), ctx.privilege) {
-        Ok(va)
-    } else {
-        Err(MmuError::AccessFault)
-    }
+/// First-stage (host or VS) geometry: 39/48/57-bit sign-extended VAs.
+fn first_stage_geometry(mode: u64) -> Option<Geometry> {
+    geometry(mode, 0)
+}
+
+/// G-stage geometry: 41/50/59-bit non-negative GPAs (`addr >> va_bits == 0`).
+fn gstage_geometry(mode: u64) -> Option<Geometry> {
+    geometry(mode, 2)
 }
 
 /// Canonical VA check: bits above va_bits-1 must all equal the sign bit.
@@ -228,84 +339,127 @@ fn canonical(va: u64, va_bits: u64) -> bool {
     high == expected_high
 }
 
-/// Walk the page table down to the leaf PTE. Implicit PTE reads are S-mode physical accesses
-/// subject to PMP (QEMU parity); PMA/transaction failures and PMP denials are access faults,
-/// everything else about an unusable PTE is a page fault.
-fn walk_leaf(state: &State, va: u64, levels: u64, bus: &mut impl Bus) -> Result<Walk, MmuError> {
-    let mut base = satp_ppn(state.satp) << PGSHIFT;
-    let mut pte_addrs = [0u64; MAX_LEVELS];
-    for level in 0..levels {
-        let ptshift = (levels - 1 - level) * 9;
-        let idx = (va >> (PGSHIFT + ptshift)) & 0x1ff;
-        let pte_addr = base + idx * PTE_SIZE;
-        pte_addrs[level as usize] = pte_addr;
-
-        if !pmp_check(
-            &state.pmp,
-            pte_addr,
-            PTE_SIZE,
-            PmpAccess::Load,
-            Privilege::Supervisor,
-        ) {
-            return Err(MmuError::AccessFault);
-        }
-        let pte = match bus.read(pte_addr, 8) {
-            Ok(v) => v,
-            // QEMU maps PTE PMA/transaction failures to an access fault.
-            Err(_) => return Err(MmuError::AccessFault),
-        };
-        if pte & PTE_RESERVED != 0 || pte & PTE_V == 0 {
-            return Err(MmuError::PageFault);
-        }
-        let rwx = pte & (PTE_R | PTE_W | PTE_X);
-        if rwx == 0 {
-            // Non-leaf PTE: D/A/U are reserved here.
-            if pte & (PTE_D | PTE_A | PTE_U) != 0 {
-                return Err(MmuError::PageFault);
-            }
-            let ppn = (pte >> 10) & PTE_PPN_MASK;
-            base = ppn << PGSHIFT;
-            continue;
-        }
-
-        // Leaf PTE.
-        let ppn = (pte >> 10) & PTE_PPN_MASK;
-        if ptshift > 0 && (ppn & ((1u64 << ptshift) - 1)) != 0 {
-            return Err(MmuError::PageFault); // misaligned superpage
-        }
-        return Ok(Walk {
-            leaf: Leaf {
-                pte,
-                pte_addr,
-                shift: ptshift,
-            },
-            pte_addrs,
-            len: level as usize + 1,
-        });
-    }
-    Err(MmuError::PageFault)
+/// What one walked PTE means before any privilege/permission/AD rule is applied.
+enum PteStep {
+    /// Non-leaf: the next table base address.
+    Next(u64),
+    /// Leaf PTE (caller applies the leaf rules).
+    Leaf,
 }
 
-/// Apply the permission, SUM/MXR, A/D and final PMP rules to a walked (or cached) leaf and
-/// produce the physical address. `leaf.pte` is refreshed when A/D is written back.
-#[allow(clippy::too_many_arguments)]
-fn resolve_leaf(
-    state: &State,
-    leaf: &mut Leaf,
-    va: u64,
-    size: u64,
+/// Shared PTE decode/validation for host, G-stage and VS walks (QEMU
+/// `get_physical_address` loop body): reserved bits, V, non-leaf reserved D/A/U, and leaf
+/// PPN alignment.
+fn decode_pte(pte: u64, ptshift: u64) -> Result<PteStep, StageFail> {
+    if pte & PTE_RESERVED != 0 || pte & PTE_V == 0 {
+        return Err(StageFail::Translate);
+    }
+    let rwx = pte & (PTE_R | PTE_W | PTE_X);
+    if rwx == 0 {
+        // Non-leaf PTE: D/A/U are reserved here.
+        if pte & (PTE_D | PTE_A | PTE_U) != 0 {
+            return Err(StageFail::Translate);
+        }
+        let ppn = (pte >> 10) & PTE_PPN_MASK;
+        return Ok(PteStep::Next(ppn << PGSHIFT));
+    }
+    let ppn = (pte >> 10) & PTE_PPN_MASK;
+    if ptshift > 0 && (ppn & ((1u64 << ptshift) - 1)) != 0 {
+        return Err(StageFail::Translate); // misaligned superpage
+    }
+    Ok(PteStep::Leaf)
+}
+
+/// QEMU `adue = svadu ? menvcfg.ADUE : !svade`; simIR has no svade. A VS-stage walk while
+/// V=1 additionally requires `henvcfg.ADUE` (QEMU gates this on
+/// `first_stage && two_stage && virt_enabled`; background MPRV+MPV uses menvcfg only).
+fn adue_first_stage(state: &State, ctx: TranslationContext) -> bool {
+    let adue = if state.profile.contains(Extension::Svadu) {
+        state.menvcfg & MENVCFG_ADUE != 0
+    } else {
+        true
+    };
+    if ctx.stage == TranslationStage::TwoStage && state.virtual_enabled {
+        adue && state.henvcfg & HENVCFG_ADUE != 0
+    } else {
+        adue
+    }
+}
+
+/// G-stage ADUE is gated by menvcfg only (never henvcfg).
+fn adue_gstage(state: &State) -> bool {
+    if state.profile.contains(Extension::Svadu) {
+        state.menvcfg & MENVCFG_ADUE != 0
+    } else {
+        true
+    }
+}
+
+/// First-stage MXR (QEMU `get_physical_address`): mstatus.MXR always applies for a
+/// first-stage walk, background two-stage also ORs vsstatus.MXR, and while V=1 the saved HS
+/// mstatus also applies (so it overrides both VS- and G-stage execute-only permissions).
+fn mxr_first_stage(state: &State, ctx: TranslationContext) -> bool {
+    let mut mxr = state.mstatus & MSTATUS_MXR != 0;
+    if ctx.stage == TranslationStage::TwoStage && !state.virtual_enabled {
+        mxr |= state.vsstatus & MSTATUS_MXR != 0;
+    }
+    if state.virtual_enabled {
+        mxr |= state.mstatus_hs & MSTATUS_MXR != 0;
+    }
+    mxr
+}
+
+/// G-stage MXR: while V=1 only the HS mstatus applies; with V=0 (background two-stage) the
+/// host mstatus applies. The VS/guest status never grants execute permission at G-stage.
+fn gstage_mxr(state: &State) -> bool {
+    let status = if state.virtual_enabled {
+        state.mstatus_hs
+    } else {
+        state.mstatus
+    };
+    status & MSTATUS_MXR != 0
+}
+
+/// SUM source for a first-stage walk. QEMU `riscv_env_mmu_index` selects vsstatus when an
+/// MPRV data access modifies the privilege and the access is two-stage (background), else
+/// mstatus (which while V=1 holds the VS status). SUM never applies to U-mode accesses, and
+/// the G-stage walk always uses U-mode with SUM clear.
+fn sum_enabled(state: &State, ctx: TranslationContext) -> bool {
+    let mode_modified = state.mode == Privilege::Machine && state.mstatus & MSTATUS_MPRV != 0;
+    let status = if mode_modified && ctx.stage == TranslationStage::TwoStage {
+        state.vsstatus
+    } else {
+        state.mstatus
+    };
+    status & MSTATUS_SUM != 0
+}
+
+/// Result of the leaf permission/AD rules: the PTE value after a possible A/D update and
+/// the physical/guest-physical address the leaf maps `addr` to.
+struct LeafCheck {
+    updated: u64,
+    paddr: u64,
+}
+
+/// Apply the leaf rules shared by every stage (QEMU `get_physical_address` leaf block):
+/// reserved RWX, R/W/X protection (MXR, U bit vs privilege/SUM), the required access, and
+/// the ADUE rule (missing A, or D on a store, faults with ADUE=0; otherwise `updated` sets
+/// them). The write-back itself is done by the caller after any stage-specific store checks.
+fn check_and_resolve(
+    leaf: &Leaf,
+    addr: u64,
     access: AccessKind,
-    ctx: TranslationContext,
-    bus: &mut impl Bus,
-    update_ad: bool,
-) -> Result<u64, MmuError> {
+    privilege: Privilege,
+    sum: bool,
+    mxr: bool,
+    adue: bool,
+) -> Result<LeafCheck, StageFail> {
     let pte = leaf.pte;
     let rwx = pte & (PTE_R | PTE_W | PTE_X);
     // Only W without R is reserved; R|W|X is legal while W|X without R is reserved (Linux maps
-    // its early kernel image PAGE_KERNEL_EXEC = R|W|X; QEMU executes it, and C4's earlier W|X
-    // rejection was an over-restriction discovered by the C5-BOOT Linux bring-up).
+    // its early kernel image PAGE_KERNEL_EXEC = R|W|X; QEMU executes it).
     if rwx & PTE_W != 0 && rwx & PTE_R == 0 {
-        return Err(MmuError::PageFault);
+        return Err(StageFail::Translate);
     }
     let mut prot = 0u8;
     if rwx & PTE_R != 0 {
@@ -316,21 +470,22 @@ fn resolve_leaf(
     }
     if rwx & PTE_X != 0 {
         prot |= 4;
-        if state.mstatus & MSTATUS_MXR != 0 {
+        if mxr {
             prot |= 1;
         }
     }
-    let is_user_page = pte & PTE_U != 0;
-    if is_user_page {
-        if ctx.privilege != Privilege::User {
-            if state.mstatus & MSTATUS_SUM == 0 {
-                return Err(MmuError::PageFault);
+    if pte & PTE_U != 0 {
+        if privilege != Privilege::User {
+            if !sum {
+                return Err(StageFail::Translate);
             }
             // SUM permits read/write, never execute from U pages.
             prot &= 1 | 2;
         }
-    } else if ctx.privilege == Privilege::User {
-        return Err(MmuError::PageFault);
+    } else if privilege != Privilege::Supervisor {
+        // Supervisor PTE flags require S mode; U-mode (and hence G-stage, which walks as U)
+        // cannot use a non-U leaf.
+        return Err(StageFail::Translate);
     }
     let needed = match access {
         AccessKind::Fetch => 4,
@@ -338,22 +493,10 @@ fn resolve_leaf(
         AccessKind::Store => 2,
     };
     if prot & needed == 0 {
-        return Err(MmuError::PageFault);
+        return Err(StageFail::Translate);
     }
-
-    // Hardware A/D update. QEMU's adue = svadu ? menvcfg.ADUE : !svade; simIR has no svade,
-    // so frozen/C5 and X1 profiles (no Svadu) keep ADUE effectively true, while X2 gates
-    // updates on menvcfg.ADUE. With ADUE=0, missing A (or D on a store) faults without
-    // touching the PTE. QEMU checks this before is_debug, so debug walks fault too.
-    let adue = if state.profile.contains(Extension::Svadu) {
-        state.menvcfg & MENVCFG_ADUE != 0
-    } else {
-        true
-    };
-    if !adue && (pte & PTE_A == 0 || (access == AccessKind::Store && pte & PTE_D == 0)) {
-        return Err(MmuError::PageFault);
-    }
-    // The debugger's read-only walk skips the write-back so a peek never mutates RAM.
+    // Hardware A/D update. With ADUE=0 a missing A (or D on a store) faults without touching
+    // the PTE; QEMU checks this before is_debug, so debug walks fault too.
     let updated = pte
         | PTE_A
         | if access == AccessKind::Store {
@@ -361,7 +504,211 @@ fn resolve_leaf(
         } else {
             0
         };
-    if update_ad && adue && updated != pte {
+    if !adue && updated != pte {
+        return Err(StageFail::Translate);
+    }
+    let ppn = (pte >> 10) & PTE_PPN_MASK;
+    let vpn = addr >> PGSHIFT;
+    let mask = if leaf.shift == 0 {
+        0
+    } else {
+        (1u64 << leaf.shift) - 1
+    };
+    let paddr = (((ppn & !mask) | (vpn & mask)) << PGSHIFT) | (addr & 0xfff);
+    Ok(LeafCheck { updated, paddr })
+}
+
+/// Walk a host first-stage page table down to the leaf PTE. Implicit PTE reads are S-mode
+/// physical accesses subject to PMP (QEMU parity): PMP denials, PMA/transaction failures
+/// and unusable PTEs map through [`single_fault`] the same way as before.
+fn walk_host_leaf(
+    state: &State,
+    va: u64,
+    geom: Geometry,
+    bus: &mut impl Bus,
+) -> Result<Walk, StageFail> {
+    let mut base = satp_ppn(state.satp) << PGSHIFT;
+    let mut pte_addrs = [0u64; MAX_LEVELS];
+    for level in 0..geom.levels {
+        let ptshift = (geom.levels - 1 - level) * 9;
+        let idx_bits = if level == 0 { 9 + geom.widened } else { 9 };
+        let idx = (va >> (PGSHIFT + ptshift)) & ((1u64 << idx_bits) - 1);
+        let pte_addr = base + idx * PTE_SIZE;
+        pte_addrs[level as usize] = pte_addr;
+
+        if !pmp_check(
+            &state.pmp,
+            pte_addr,
+            PTE_SIZE,
+            PmpAccess::Load,
+            Privilege::Supervisor,
+        ) {
+            return Err(StageFail::Pmp);
+        }
+        let pte = bus.read(pte_addr, 8).map_err(|_| StageFail::Pma)?;
+        match decode_pte(pte, ptshift)? {
+            PteStep::Next(next_base) => base = next_base,
+            PteStep::Leaf => {
+                return Ok(Walk {
+                    leaf: Leaf {
+                        pte,
+                        pte_addr,
+                        pte_gpa: pte_addr,
+                        shift: ptshift,
+                    },
+                    pte_addrs,
+                    len: level as usize + 1,
+                });
+            }
+        }
+    }
+    Err(StageFail::Translate)
+}
+
+/// Walk a G-stage page table down to the leaf PTE. Same PTE/PMP/PMA rules as the host walk
+/// except for the widened root index; `hgatp` supplies the root.
+fn walk_gstage_leaf(
+    state: &State,
+    gpa: u64,
+    geom: Geometry,
+    bus: &mut impl Bus,
+) -> Result<Walk, StageFail> {
+    let mut base = hgatp_ppn(state.hgatp) << PGSHIFT;
+    let mut pte_addrs = [0u64; MAX_LEVELS];
+    for level in 0..geom.levels {
+        let ptshift = (geom.levels - 1 - level) * 9;
+        let idx_bits = if level == 0 { 9 + geom.widened } else { 9 };
+        let idx = (gpa >> (PGSHIFT + ptshift)) & ((1u64 << idx_bits) - 1);
+        let pte_addr = base + idx * PTE_SIZE;
+        pte_addrs[level as usize] = pte_addr;
+
+        if !pmp_check(
+            &state.pmp,
+            pte_addr,
+            PTE_SIZE,
+            PmpAccess::Load,
+            Privilege::Supervisor,
+        ) {
+            return Err(StageFail::Pmp);
+        }
+        let pte = bus.read(pte_addr, 8).map_err(|_| StageFail::Pma)?;
+        match decode_pte(pte, ptshift)? {
+            PteStep::Next(next_base) => base = next_base,
+            PteStep::Leaf => {
+                return Ok(Walk {
+                    leaf: Leaf {
+                        pte,
+                        pte_addr,
+                        pte_gpa: pte_addr,
+                        shift: ptshift,
+                    },
+                    pte_addrs,
+                    len: level as usize + 1,
+                });
+            }
+        }
+    }
+    Err(StageFail::Translate)
+}
+
+/// Walk a VS-stage page table down to the leaf PTE. The table bases are guest-physical: every
+/// level first G-stage translates `base` (as a U-mode load) to get the host address of the
+/// PTE, while the PTE's own read is a host S-mode physical access subject to PMP/PMA. Any
+/// G-stage failure on a level reports the VS PTE's GPA (`base + idx*8 >> 2` is the htval
+/// encoding) via `StageFail::GStage`.
+fn walk_vs_leaf(
+    state: &State,
+    tlb: &mut Option<&mut Tlb>,
+    va: u64,
+    root_ppn: u64,
+    geom: Geometry,
+    update_ad: bool,
+    bus: &mut impl Bus,
+) -> Result<Walk, StageFail> {
+    let mut base = root_ppn << PGSHIFT;
+    let mut pte_addrs = [0u64; MAX_LEVELS];
+    for level in 0..geom.levels {
+        let ptshift = (geom.levels - 1 - level) * 9;
+        let idx_bits = if level == 0 { 9 + geom.widened } else { 9 };
+        let idx = (va >> (PGSHIFT + ptshift)) & ((1u64 << idx_bits) - 1);
+        let pte_gpa = base + idx * PTE_SIZE;
+        let vbase = gstage_translate(state, tlb, base, AccessKind::Load, update_ad, bus)
+            .map_err(|_| StageFail::GStage { pte_gpa })?;
+        let pte_addr = vbase + idx * PTE_SIZE;
+        pte_addrs[level as usize] = pte_addr;
+
+        if !pmp_check(
+            &state.pmp,
+            pte_addr,
+            PTE_SIZE,
+            PmpAccess::Load,
+            Privilege::Supervisor,
+        ) {
+            return Err(StageFail::Pmp);
+        }
+        let pte = bus.read(pte_addr, 8).map_err(|_| StageFail::Pma)?;
+        match decode_pte(pte, ptshift)? {
+            PteStep::Next(next_base) => base = next_base,
+            PteStep::Leaf => {
+                return Ok(Walk {
+                    leaf: Leaf {
+                        pte,
+                        pte_addr,
+                        pte_gpa,
+                        shift: ptshift,
+                    },
+                    pte_addrs,
+                    len: level as usize + 1,
+                });
+            }
+        }
+    }
+    Err(StageFail::Translate)
+}
+
+/// Translate a guest physical address through G-stage (`hgatp`) for a U-mode access.
+/// A Bare `hgatp` maps identity without any G-stage canonical/PTE/PMP rules. G-stage leaves
+/// are cached under `TlbStage::GStage`; their A/D write-back is a host S-mode store to the
+/// G-stage PTE, PMP-checked and written through `write_pte` (no epoch bump).
+fn gstage_translate(
+    state: &State,
+    tlb: &mut Option<&mut Tlb>,
+    gpa: u64,
+    access: AccessKind,
+    update_ad: bool,
+    bus: &mut impl Bus,
+) -> Result<u64, StageFail> {
+    let hgatp = state.hgatp;
+    let mode = hgatp_mode(hgatp);
+    if mode == 0 {
+        return Ok(gpa);
+    }
+    let geom = gstage_geometry(mode).ok_or(StageFail::Translate)?;
+    if gpa >> geom.va_bits != 0 {
+        return Err(StageFail::Translate);
+    }
+    let vpn = gpa >> PGSHIFT;
+    let epoch = bus.tlb_epoch();
+    let mxr = gstage_mxr(state);
+    let adue = adue_gstage(state);
+    let (index, leaf) = match tlb
+        .as_deref_mut()
+        .and_then(|t| t.lookup_stage(TlbStage::GStage, hgatp, 0, vpn, geom.levels, epoch))
+    {
+        Some(hit) => (Some(hit.0), hit.1),
+        None => {
+            let walk = walk_gstage_leaf(state, gpa, geom, bus)?;
+            for addr in walk.pte_addrs.iter().take(walk.len) {
+                bus.watch_pte_page(addr >> PGSHIFT);
+            }
+            let index = tlb
+                .as_deref_mut()
+                .map(|t| t.insert_stage(TlbStage::GStage, hgatp, 0, vpn, epoch, walk.leaf));
+            (index, walk.leaf)
+        }
+    };
+    let check = check_and_resolve(&leaf, gpa, access, Privilege::User, false, mxr, adue)?;
+    if update_ad && check.updated != leaf.pte {
         if !pmp_check(
             &state.pmp,
             leaf.pte_addr,
@@ -369,58 +716,279 @@ fn resolve_leaf(
             PmpAccess::Store,
             Privilege::Supervisor,
         ) {
-            return Err(MmuError::AccessFault);
+            return Err(StageFail::Pmp);
         }
-        // `write_pte` marks this as a translator-internal store: it must not invalidate the
-        // cache, because the value written is derived from the cached PTE and only sets A/D,
-        // which no cached translation fact depends on.
-        if bus.write_pte(leaf.pte_addr, 8, updated).is_err() {
-            // A PTE in non-RAM/read-only memory cannot be updated: page fault (QEMU).
-            return Err(MmuError::PageFault);
+        if bus.write_pte(leaf.pte_addr, 8, check.updated).is_err() {
+            return Err(StageFail::Translate);
         }
-        leaf.pte = updated;
+        if let (Some(i), Some(t)) = (index, tlb.as_deref_mut()) {
+            t.update_pte(i, check.updated);
+        }
     }
-
-    let ppn = (leaf.pte >> 10) & PTE_PPN_MASK;
-    let vpn = va >> PGSHIFT;
-    let mask = if leaf.shift == 0 {
-        0
-    } else {
-        (1u64 << leaf.shift) - 1
-    };
-    let paddr = (((ppn & !mask) | (vpn & mask)) << PGSHIFT) | (va & 0xfff);
-    if !pmp_check(&state.pmp, paddr, size, pmp_access(access), ctx.privilege) {
-        return Err(MmuError::AccessFault);
-    }
-    Ok(paddr)
+    Ok(check.paddr)
 }
 
-fn translate_inner(
+/// Apply the host first-stage leaf rules, write back A/D, and PMP-check the final access.
+#[allow(clippy::too_many_arguments)]
+fn resolve_host_leaf(
     state: &State,
+    leaf: &mut Leaf,
     va: u64,
     size: u64,
     access: AccessKind,
     ctx: TranslationContext,
     bus: &mut impl Bus,
     update_ad: bool,
-) -> Result<u64, MmuError> {
-    let (levels, va_bits) = match classify(state, ctx)? {
-        Entry::Identity => return identity(state, va, size, access, ctx),
-        Entry::Paging { levels, va_bits } => (levels, va_bits),
-    };
-    if !canonical(va, va_bits) {
-        return Err(MmuError::PageFault);
+) -> Result<u64, StageFail> {
+    let mxr = mxr_first_stage(state, ctx);
+    let sum = sum_enabled(state, ctx);
+    let adue = adue_first_stage(state, ctx);
+    let check = check_and_resolve(leaf, va, access, ctx.privilege, sum, mxr, adue)?;
+    if update_ad && check.updated != leaf.pte {
+        if !pmp_check(
+            &state.pmp,
+            leaf.pte_addr,
+            PTE_SIZE,
+            PmpAccess::Store,
+            Privilege::Supervisor,
+        ) {
+            return Err(StageFail::Pmp);
+        }
+        // `write_pte` marks this as a translator-internal store: it must not invalidate the
+        // cache, because the value written is derived from the cached PTE and only sets A/D,
+        // which no cached translation fact depends on.
+        if bus.write_pte(leaf.pte_addr, 8, check.updated).is_err() {
+            // A PTE in non-RAM/read-only memory cannot be updated: page fault (QEMU).
+            return Err(StageFail::Translate);
+        }
+        leaf.pte = check.updated;
     }
-    let walk = walk_leaf(state, va, levels, bus)?;
-    let mut leaf = walk.leaf;
-    resolve_leaf(state, &mut leaf, va, size, access, ctx, bus, update_ad)
+    if !pmp_check(
+        &state.pmp,
+        check.paddr,
+        size,
+        pmp_access(access),
+        ctx.privilege,
+    ) {
+        return Err(StageFail::Pmp);
+    }
+    Ok(check.paddr)
+}
+
+/// Apply the VS-stage leaf rules and return the GPA. The A/D write-back is a guest-physical
+/// store that must first be permitted by G-stage (re-translated with store semantics against
+/// `pte_gpa`); that store can itself update G-stage A/D bits. It is then a host S-mode store
+/// to `pte_addr` (PMP-checked) written through `write_pte`. The final PMP check happens after
+/// G-stage maps the GPA.
+#[allow(clippy::too_many_arguments)]
+fn resolve_vs_leaf(
+    state: &State,
+    tlb: &mut Option<&mut Tlb>,
+    leaf: &mut Leaf,
+    va: u64,
+    access: AccessKind,
+    ctx: TranslationContext,
+    update_ad: bool,
+    bus: &mut impl Bus,
+) -> Result<u64, StageFail> {
+    let mxr = mxr_first_stage(state, ctx);
+    let sum = sum_enabled(state, ctx);
+    let adue = adue_first_stage(state, ctx);
+    let check = check_and_resolve(leaf, va, access, ctx.privilege, sum, mxr, adue)?;
+    if update_ad && check.updated != leaf.pte {
+        let pte_gpa = leaf.pte_gpa;
+        gstage_translate(state, tlb, pte_gpa, AccessKind::Store, update_ad, bus)
+            .map_err(|_| StageFail::GStage { pte_gpa })?;
+        if !pmp_check(
+            &state.pmp,
+            leaf.pte_addr,
+            PTE_SIZE,
+            PmpAccess::Store,
+            Privilege::Supervisor,
+        ) {
+            return Err(StageFail::Pmp);
+        }
+        if bus.write_pte(leaf.pte_addr, 8, check.updated).is_err() {
+            return Err(StageFail::Translate);
+        }
+        leaf.pte = check.updated;
+    }
+    Ok(check.paddr)
+}
+
+/// Two-stage translation (VS-stage then G-stage) with the precise QEMU fault mapping:
+/// VS-stage failures are page/access faults with `two_stage=true`; VS table walk failures
+/// at G-stage are indirect guest-page faults carrying the VS PTE's GPA; G-stage failures on
+/// the final GPA are guest-page faults (translate/PMA) or access faults (PMP), and the final
+/// PMP check is an access fault in the original effective mode.
+#[allow(clippy::too_many_arguments)]
+fn translate_two_stage(
+    state: &State,
+    tlb: &mut Option<&mut Tlb>,
+    va: u64,
+    size: u64,
+    access: AccessKind,
+    ctx: TranslationContext,
+    bus: &mut impl Bus,
+    update_ad: bool,
+) -> Result<u64, MmuFault> {
+    let root_satp = if state.virtual_enabled {
+        state.satp
+    } else {
+        state.vsatp
+    };
+    let vs_mode = satp_mode(root_satp);
+    let gpa = if vs_mode == 0 {
+        va
+    } else {
+        let geom = first_stage_geometry(vs_mode).ok_or_else(|| vs_fault(StageFail::Translate))?;
+        if !canonical(va, geom.va_bits) {
+            return Err(vs_fault(StageFail::Translate));
+        }
+        let vpn = va >> PGSHIFT;
+        let vmid = hgatp_vmid(state.hgatp);
+        let epoch = bus.tlb_epoch();
+        let (index, mut leaf) = match tlb
+            .as_deref_mut()
+            .and_then(|t| t.lookup_stage(TlbStage::Guest, root_satp, vmid, vpn, geom.levels, epoch))
+        {
+            Some(hit) => (Some(hit.0), hit.1),
+            None => {
+                let walk = walk_vs_leaf(state, tlb, va, satp_ppn(root_satp), geom, update_ad, bus)
+                    .map_err(vs_fault)?;
+                // Every VS PTE on the path is watched at its host physical address, so a
+                // guest store that rewrites the table bumps the epoch even without a fence.
+                for addr in walk.pte_addrs.iter().take(walk.len) {
+                    bus.watch_pte_page(addr >> PGSHIFT);
+                }
+                let index = tlb.as_deref_mut().map(|t| {
+                    t.insert_stage(TlbStage::Guest, root_satp, vmid, vpn, epoch, walk.leaf)
+                });
+                (index, walk.leaf)
+            }
+        };
+        let before = leaf.pte;
+        let gpa = resolve_vs_leaf(state, tlb, &mut leaf, va, access, ctx, update_ad, bus)
+            .map_err(vs_fault)?;
+        if leaf.pte != before
+            && let (Some(i), Some(t)) = (index, tlb.as_deref_mut())
+        {
+            t.update_pte(i, leaf.pte);
+        }
+        gpa
+    };
+    let pa = if hgatp_mode(state.hgatp) == 0 {
+        gpa
+    } else {
+        match gstage_translate(state, tlb, gpa, access, update_ad, bus) {
+            Ok(pa) => pa,
+            Err(StageFail::Translate) => {
+                return Err(MmuFault::new(
+                    MmuFaultKind::GuestPage,
+                    true,
+                    false,
+                    gpa >> 2,
+                ));
+            }
+            Err(StageFail::Pmp) => {
+                return Err(MmuFault::new(MmuFaultKind::Access, true, false, 0));
+            }
+            Err(StageFail::Pma) => {
+                return Err(MmuFault::new(MmuFaultKind::Access, true, false, gpa >> 2));
+            }
+            Err(StageFail::GStage { .. }) => {
+                return Err(MmuFault::new(
+                    MmuFaultKind::GuestPage,
+                    true,
+                    false,
+                    gpa >> 2,
+                ));
+            }
+        }
+    };
+    if !pmp_check(&state.pmp, pa, size, pmp_access(access), ctx.privilege) {
+        return Err(MmuFault::new(MmuFaultKind::Access, true, false, 0));
+    }
+    Ok(pa)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn translate_impl(
+    state: &State,
+    tlb: &mut Option<&mut Tlb>,
+    va: u64,
+    size: u64,
+    access: AccessKind,
+    ctx: TranslationContext,
+    bus: &mut impl Bus,
+    update_ad: bool,
+) -> Result<u64, MmuFault> {
+    if ctx.privilege == Privilege::Machine {
+        return identity(state, va, size, access, ctx).map_err(single_fault);
+    }
+    if ctx.stage == TranslationStage::TwoStage {
+        return translate_two_stage(state, tlb, va, size, access, ctx, bus, update_ad);
+    }
+    let mode = satp_mode(state.satp);
+    if mode == 0 {
+        return identity(state, va, size, access, ctx).map_err(single_fault);
+    }
+    let geom = first_stage_geometry(mode).ok_or_else(|| single_fault(StageFail::Translate))?;
+    if !canonical(va, geom.va_bits) {
+        return Err(single_fault(StageFail::Translate));
+    }
+    let vpn = va >> PGSHIFT;
+    let satp = state.satp;
+    let epoch = bus.tlb_epoch();
+    let (index, mut leaf) = match tlb
+        .as_deref_mut()
+        .and_then(|t| t.lookup(satp, vpn, geom.levels, epoch))
+    {
+        Some(hit) => (Some(hit.0), hit.1),
+        None => {
+            let walk = walk_host_leaf(state, va, geom, bus).map_err(single_fault)?;
+            // Every PTE on the path is a fact the cached leaf depends on, not just the leaf
+            // itself: rewriting a non-leaf changes the mapping too.
+            for addr in walk.pte_addrs.iter().take(walk.len) {
+                bus.watch_pte_page(addr >> PGSHIFT);
+            }
+            let index = tlb
+                .as_deref_mut()
+                .map(|t| t.insert(satp, vpn, epoch, walk.leaf));
+            (index, walk.leaf)
+        }
+    };
+    let before = leaf.pte;
+    let pa = resolve_host_leaf(state, &mut leaf, va, size, access, ctx, bus, update_ad)
+        .map_err(single_fault)?;
+    if leaf.pte != before {
+        // A hardware A/D write-back changed the leaf in memory; converge the cached copy.
+        if let (Some(i), Some(t)) = (index, tlb.as_deref_mut()) {
+            t.update_pte(i, leaf.pte);
+        }
+    }
+    Ok(pa)
+}
+
+fn identity(
+    state: &State,
+    va: u64,
+    size: u64,
+    access: AccessKind,
+    ctx: TranslationContext,
+) -> Result<u64, StageFail> {
+    if pmp_check(&state.pmp, va, size, pmp_access(access), ctx.privilege) {
+        Ok(va)
+    } else {
+        Err(StageFail::Pmp)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bus::BusError;
-    use crate::csr::{MSTATUS_MPRV, MSTATUS_MXR, MSTATUS_SUM};
+    use crate::csr::{HENVCFG_ADUE, MSTATUS_MPRV, MSTATUS_MPV, MSTATUS_MXR, MSTATUS_SUM};
     use crate::pmp::Pmp;
     use ir::event::MemoryAttrs;
     use isa::Profile;
@@ -443,7 +1011,7 @@ mod tests {
     impl Ram {
         fn new() -> Self {
             Self {
-                bytes: vec![0; 0x8000],
+                bytes: vec![0; 0x20000],
                 watch: Vec::new(),
                 epoch: 0,
                 suppress: false,
@@ -536,12 +1104,12 @@ mod tests {
     }
 
     fn ctx(s: &State, p: Privilege) -> TranslationContext {
-        s.translation_context(p)
+        s.translation_context(p, false)
     }
 
     fn tr(s: &State, ram: &mut Ram, va: u64, access: AccessKind) -> Result<u64, MmuError> {
-        let p = s.effective_data_priv();
-        translate(s, va, 8, access, ctx(s, p), ram)
+        let (p, virt) = s.effective_data_priv();
+        translate(s, va, 8, access, s.translation_context(p, virt), ram)
     }
 
     #[test]
@@ -587,15 +1155,15 @@ mod tests {
     fn mprv_effective_privilege_applies_only_in_m_mode() {
         let mut s = state();
         s.mstatus = (1u64 << 11) | MSTATUS_MPRV; // MPP=S
-        assert_eq!(s.effective_data_priv(), Privilege::Supervisor);
+        assert_eq!(s.effective_data_priv(), (Privilege::Supervisor, false));
         s.mstatus = MSTATUS_MPRV; // MPP=U
-        assert_eq!(s.effective_data_priv(), Privilege::User);
+        assert_eq!(s.effective_data_priv(), (Privilege::User, false));
         s.mstatus = 0;
-        assert_eq!(s.effective_data_priv(), Privilege::Machine);
+        assert_eq!(s.effective_data_priv(), (Privilege::Machine, false));
         // In S mode MPRV has no effect (it also cannot normally be set there).
         s.mode = Privilege::Supervisor;
         s.mstatus = MSTATUS_MPRV; // MPP=U
-        assert_eq!(s.effective_data_priv(), Privilege::Supervisor);
+        assert_eq!(s.effective_data_priv(), (Privilege::Supervisor, false));
     }
 
     #[test]
@@ -999,8 +1567,8 @@ mod tests {
                     let access = accesses[rng.below(accesses.len())];
                     let priv_mode = privs[rng.below(privs.len())];
                     let size = 1u64 << rng.below(4);
-                    let c1 = s_plain.translation_context(priv_mode);
-                    let c2 = s_cached.translation_context(priv_mode);
+                    let c1 = s_plain.translation_context(priv_mode, false);
+                    let c2 = s_cached.translation_context(priv_mode, false);
                     let a = translate(&s_plain, va, size, access, c1, &mut plain);
                     let b =
                         translate_cached(&s_cached, &mut tlb, va, size, access, c2, &mut cached);
@@ -1191,5 +1759,831 @@ mod tests {
             Ok(DATA)
         );
         assert_eq!(tlb.stats().epoch_drops, 0);
+    }
+
+    // ---- H (ADR 0020): two-stage translation ----
+
+    fn h_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h()
+    }
+
+    fn h_state() -> State {
+        let mut s = State::new(BASE, h_profile());
+        s.pmp.addr_write(0, (1u64 << 54) - 1);
+        s.pmp.cfg_write(0, 0x1f); // NAPOT allow-all RWX
+        s
+    }
+
+    // Host physical pages of the two-stage world.
+    const H_VS_ROOT: u64 = BASE + 0x8000;
+    const H_VS_L1: u64 = BASE + 0x9000;
+    const H_VS_L0: u64 = BASE + 0xa000;
+    const H_DATA: u64 = BASE + 0xb000;
+    const H_G_ROOT: u64 = BASE + 0xc000;
+    const H_G_L1: u64 = BASE + 0xd000;
+    const H_ALT: u64 = BASE + 0xf000;
+    // Guest-physical windows: the VS tables live in the 0x20_0000 2 MiB window and the data
+    // pages in the separate 0x40_0000 window, so G-stage can map one without the other.
+    const GPA_VS_ROOT: u64 = 0x0020_8000;
+    const GPA_VS_L1: u64 = 0x0020_9000;
+    const GPA_VS_L0: u64 = 0x0020_a000;
+    const GPA_DATA: u64 = 0x0040_b000;
+    const GPA_ALT: u64 = 0x0040_f000;
+    const H_VMID: u64 = 3;
+
+    fn hgatp_val(vmid: u64, root: u64) -> u64 {
+        (8u64 << 60) | ((vmid & 0x3fff) << 44) | ((root >> 12) & 0xffff_fffffff)
+    }
+
+    const fn pf(two_stage: bool, guest_phys: u64) -> MmuFault {
+        MmuFault::new(MmuFaultKind::Page, two_stage, false, guest_phys)
+    }
+
+    const fn gpf(indirect: bool, guest_phys: u64) -> MmuFault {
+        MmuFault::new(MmuFaultKind::GuestPage, true, indirect, guest_phys)
+    }
+
+    const fn af(two_stage: bool, guest_phys: u64) -> MmuFault {
+        MmuFault::new(MmuFaultKind::Access, two_stage, false, guest_phys)
+    }
+
+    /// Two-stage Sv39 world with MPRV disabled: VS tables map VA -> GPA_DATA, G-stage maps
+    /// the VS table window (GPA 0x20_0000..) and the data window (GPA 0x40_0000..) to RAM.
+    fn two_stage_world(ram: &mut Ram, vs_flags: u64, g_flags: u64) -> State {
+        ram.pte(H_VS_ROOT + 8, Ram::nonleaf(GPA_VS_L1));
+        ram.pte(H_VS_L1, Ram::nonleaf(GPA_VS_L0));
+        ram.pte(H_VS_L0, Ram::leaf(GPA_DATA, vs_flags));
+        ram.pte(H_G_ROOT, Ram::nonleaf(H_G_L1));
+        ram.pte(H_G_L1 + 8, Ram::leaf(BASE, g_flags));
+        ram.pte(H_G_L1 + 16, Ram::leaf(BASE, g_flags));
+        let mut s = h_state();
+        s.satp = (8u64 << 60) | ((GPA_VS_ROOT >> 12) & 0xffff_fffffff);
+        s.hgatp = hgatp_val(H_VMID, H_G_ROOT);
+        s
+    }
+
+    /// Two-stage world running in VS mode (V=1) with henvcfg.ADUE set.
+    fn vs_world(ram: &mut Ram, vs_flags: u64, g_flags: u64) -> State {
+        let mut s = two_stage_world(ram, vs_flags, g_flags);
+        s.virtual_enabled = true;
+        s.mode = Privilege::Supervisor;
+        s.henvcfg = HENVCFG_ADUE;
+        s
+    }
+
+    fn tr_fault(s: &State, ram: &mut Ram, va: u64, access: AccessKind) -> Result<u64, MmuFault> {
+        let (p, virt) = s.effective_data_priv();
+        translate_fault(s, va, 8, access, s.translation_context(p, virt), ram)
+    }
+
+    fn tr_cached_fault(
+        s: &State,
+        tlb: &mut Tlb,
+        ram: &mut Ram,
+        va: u64,
+        access: AccessKind,
+    ) -> Result<u64, MmuFault> {
+        let (p, virt) = s.effective_data_priv();
+        translate_cached_fault(s, tlb, va, 8, access, s.translation_context(p, virt), ram)
+    }
+
+    #[test]
+    fn two_stage_golden_mapping_offsets_and_permissions() {
+        // Load through VS -> GPA_DATA -> G-stage -> H_DATA: both A bits are set.
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W,
+            PTE_V | PTE_R | PTE_W | PTE_U,
+        );
+        assert_eq!(tr_fault(&s, &mut ram, VA, AccessKind::Load), Ok(H_DATA));
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+        assert_eq!(ram.read(H_G_L1 + 16, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+        // The page offset is preserved through both stages; a store sets D in both leaves.
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA + 0x123, AccessKind::Store),
+            Ok(H_DATA + 0x123)
+        );
+        assert_eq!(
+            ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D),
+            PTE_A | PTE_D
+        );
+        assert_eq!(
+            ram.read(H_G_L1 + 16, 8).unwrap() & (PTE_A | PTE_D),
+            PTE_A | PTE_D
+        );
+        // The VS leaf is RW, not X: fetch fails in the VS stage with no guest-physical addr.
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Fetch),
+            Err(pf(true, 0))
+        );
+
+        // Final G leaf without U: G-stage walks as U and refuses the non-U leaf.
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        ram.pte(
+            H_G_L1 + 16,
+            Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D),
+        );
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA + 0x123, AccessKind::Load),
+            Err(gpf(false, (GPA_DATA + 0x123) >> 2))
+        );
+
+        // Final G leaf read-only: load succeeds, store is a final-stage guest-page fault.
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_U | PTE_A | PTE_D,
+        );
+        assert_eq!(tr_fault(&s, &mut ram, VA, AccessKind::Load), Ok(H_DATA));
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Store),
+            Err(gpf(false, GPA_DATA >> 2))
+        );
+
+        // VS leaf read-only: store fails in the VS stage itself.
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Store),
+            Err(pf(true, 0))
+        );
+    }
+
+    #[test]
+    fn two_stage_fault_classes_and_indirect_guest_phys_addr() {
+        // Final G-stage miss: guest-page fault with the final GPA (not the PTE's).
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        ram.pte(H_G_L1 + 16, 0);
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA + 0x123, AccessKind::Load),
+            Err(gpf(false, (GPA_DATA + 0x123) >> 2))
+        );
+
+        // GPA outside the G-stage canonical width (Sv39x4 allows 41 bits).
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        ram.pte(
+            H_VS_L0,
+            Ram::leaf(1 << 41, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D),
+        );
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(gpf(false, (1u64 << 41) >> 2))
+        );
+
+        // Final G-stage walk reads a PTE outside RAM: access fault carrying the final GPA.
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        ram.pte(H_G_L1 + 16, Ram::nonleaf(BASE + 0x30000));
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA + 0x123, AccessKind::Load),
+            Err(af(true, (GPA_DATA + 0x123) >> 2))
+        );
+
+        // G-stage denies the root table window: indirect guest-page fault against the VS
+        // root PTE's GPA (the PTE the walk was about to read).
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        ram.pte(H_G_L1 + 8, 0);
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(gpf(true, (GPA_VS_ROOT + 8) >> 2))
+        );
+
+        // G-stage root outside RAM: the VS table translation fails at the bus, still an
+        // indirect guest-page fault against the VS PTE's GPA.
+        let mut ram = Ram::new();
+        let mut s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        s.hgatp = hgatp_val(H_VMID, BASE + 0x30000);
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(gpf(true, (GPA_VS_ROOT + 8) >> 2))
+        );
+
+        // PMP allows only the G-stage tables: the implicit VS PTE read is an access fault.
+        let mut ram = Ram::new();
+        let mut s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        s.pmp = Pmp::new();
+        s.pmp.addr_write(0, H_G_ROOT >> 2);
+        s.pmp.addr_write(1, (H_G_ROOT + 0x2000) >> 2);
+        s.pmp.cfg_write(1, 0x0f); // TOR RWX: [H_G_ROOT, H_G_ROOT + 0x2000)
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(af(true, 0))
+        );
+
+        // G-stage maps the VS table window to RAM outside the bar: the VS PTE read fails at
+        // the bus, which is an access fault (not a guest-page fault).
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        ram.pte(
+            H_G_L1 + 8,
+            Ram::leaf(0x8020_0000, PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D),
+        );
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(af(true, 0))
+        );
+    }
+
+    #[test]
+    fn two_stage_vs_ad_write_back_requires_gstage_store() {
+        // VS leaf needs A; its write-back is a GPA store that a read-only G-stage leaf denies.
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W,
+            PTE_V | PTE_R | PTE_U | PTE_A | PTE_D,
+        );
+        // The data window stays writable so only the VS PTE's data GPA is write-protected.
+        ram.pte(
+            H_G_L1 + 16,
+            Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D),
+        );
+        let before = ram.read(H_VS_L0, 8).unwrap();
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(gpf(true, GPA_VS_L0 >> 2))
+        );
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap(), before);
+        assert_eq!(before & (PTE_A | PTE_D), 0);
+
+        // G-stage allows the store, but PMP (R-only) denies the host VS PTE write.
+        let mut ram = Ram::new();
+        let mut s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        s.pmp.cfg_write(0, 0x19); // NAPOT R only
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(af(true, 0))
+        );
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), 0);
+
+        // A G-stage A/D write-back needs PMP S-store too; denial leaves the G PTE untouched.
+        let mut ram = Ram::new();
+        let mut s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        ram.pte(H_G_L1 + 16, Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U));
+        s.pmp.cfg_write(0, 0x19); // NAPOT R only
+        let g_before = ram.read(H_G_L1 + 16, 8).unwrap();
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(af(true, 0))
+        );
+        assert_eq!(ram.read(H_G_L1 + 16, 8).unwrap(), g_before);
+        assert_eq!(g_before & (PTE_A | PTE_D), 0);
+    }
+
+    #[test]
+    fn two_stage_adue_and_background_privilege_rules() {
+        // V=1: the VS first stage needs both menvcfg.ADUE and henvcfg.ADUE.
+        let mut ram = Ram::new();
+        let mut s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        s.henvcfg = 0;
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(pf(true, 0))
+        );
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), 0);
+        s.henvcfg = HENVCFG_ADUE;
+        s.menvcfg = 0;
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(pf(true, 0))
+        );
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), 0);
+        s.menvcfg = MENVCFG_ADUE;
+        assert_eq!(tr_fault(&s, &mut ram, VA, AccessKind::Load), Ok(H_DATA));
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+
+        // G-stage ADUE is gated by menvcfg only; henvcfg.ADUE alone does not enable it.
+        let mut ram = Ram::new();
+        let mut s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        ram.pte(H_G_L1 + 16, Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U));
+        s.menvcfg = 0;
+        s.henvcfg = HENVCFG_ADUE;
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(gpf(false, GPA_DATA >> 2))
+        );
+        assert_eq!(ram.read(H_G_L1 + 16, 8).unwrap() & (PTE_A | PTE_D), 0);
+        s.menvcfg = MENVCFG_ADUE;
+        assert_eq!(tr_fault(&s, &mut ram, VA, AccessKind::Load), Ok(H_DATA));
+        assert_eq!(ram.read(H_G_L1 + 16, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+
+        // Background MPRV+MPV: SUM and the VS first-stage ADUE source come from vsstatus and
+        // menvcfg; henvcfg does not gate a background VS walk.
+        let mut ram = Ram::new();
+        let mut s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_U,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        s.vsatp = s.satp;
+        s.satp = 0;
+        s.virtual_enabled = false;
+        s.mode = Privilege::Machine;
+        s.mstatus = (1u64 << 11) | MSTATUS_MPRV | MSTATUS_MPV; // MPP=S, MPV=1
+        s.henvcfg = 0;
+        s.menvcfg = MENVCFG_ADUE;
+        s.vsstatus = 0;
+        assert_eq!(s.effective_data_priv(), (Privilege::Supervisor, true));
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(pf(true, 0))
+        );
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), 0);
+        // mstatus.SUM does not apply: the background two-stage access reads vsstatus.SUM.
+        s.mstatus |= MSTATUS_SUM;
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(pf(true, 0))
+        );
+        s.vsstatus |= MSTATUS_SUM;
+        assert_eq!(tr_fault(&s, &mut ram, VA, AccessKind::Load), Ok(H_DATA));
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+    }
+
+    #[test]
+    fn two_stage_debug_read_only_and_cache_invalidation() {
+        // Debug read-only keeps the A/D checks but writes neither stage's A/D bits.
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W,
+            PTE_V | PTE_R | PTE_W | PTE_U,
+        );
+        let (p, virt) = s.effective_data_priv();
+        let c = s.translation_context(p, virt);
+        assert_eq!(
+            translate_read_only(&s, VA, 8, AccessKind::Load, c, &mut ram),
+            Ok(H_DATA)
+        );
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), 0);
+        assert_eq!(ram.read(H_G_L1 + 8, 8).unwrap() & (PTE_A | PTE_D), 0);
+        assert_eq!(ram.read(H_G_L1 + 16, 8).unwrap() & (PTE_A | PTE_D), 0);
+
+        // Cached two-stage walk: A/D write-backs leave both stages' cached leaves usable.
+        let mut ram = Ram::new();
+        let s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W,
+            PTE_V | PTE_R | PTE_W | PTE_U,
+        );
+        let mut tlb = Tlb::new();
+        assert_eq!(
+            tr_cached_fault(&s, &mut tlb, &mut ram, VA, AccessKind::Load),
+            Ok(H_DATA)
+        );
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+        assert_eq!(ram.read(H_G_L1 + 16, 8).unwrap() & (PTE_A | PTE_D), PTE_A);
+        assert_eq!(tlb.stats().epoch_drops, 0);
+        assert_eq!(
+            tr_cached_fault(&s, &mut tlb, &mut ram, VA, AccessKind::Store),
+            Ok(H_DATA)
+        );
+        assert_eq!(
+            ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D),
+            PTE_A | PTE_D
+        );
+        assert_eq!(
+            ram.read(H_G_L1 + 16, 8).unwrap() & (PTE_A | PTE_D),
+            PTE_A | PTE_D
+        );
+        assert_eq!(tlb.stats().epoch_drops, 0);
+        assert!(tlb.stats().hits >= 2);
+
+        // Rewriting a G-stage PTE bumps the epoch: the cached VS walk is dropped and redone.
+        ram.poke_pte(
+            H_G_L1 + 8,
+            Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D),
+        );
+        assert_eq!(
+            tr_cached_fault(&s, &mut tlb, &mut ram, VA, AccessKind::Load),
+            Ok(H_DATA)
+        );
+        assert!(tlb.stats().epoch_drops > 0);
+
+        // Rewriting the VS leaf remaps the guest with no fence.
+        ram.poke_pte(
+            H_VS_L0,
+            Ram::leaf(GPA_ALT, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D),
+        );
+        assert_eq!(
+            tr_cached_fault(&s, &mut tlb, &mut ram, VA, AccessKind::Load),
+            Ok(H_ALT)
+        );
+
+        // A debug walk with henvcfg.ADUE clear faults and leaves the VS leaf untouched.
+        let mut ram = Ram::new();
+        let mut s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W,
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        s.henvcfg = 0;
+        let (p, virt) = s.effective_data_priv();
+        let c = s.translation_context(p, virt);
+        assert_eq!(
+            translate_read_only(&s, VA, 8, AccessKind::Load, c, &mut ram),
+            Err(MmuError::PageFault)
+        );
+        assert_eq!(ram.read(H_VS_L0, 8).unwrap() & (PTE_A | PTE_D), 0);
+    }
+
+    #[test]
+    fn gstage_sv39x4_widened_root_index_and_vs_superpage() {
+        // Sv39x4 root index is 11 bits: bit 39 of the GPA selects root[512].
+        let mut ram = Ram::new();
+        ram.pte(H_VS_ROOT + 8, Ram::nonleaf(GPA_VS_L1));
+        ram.pte(H_VS_L1, Ram::nonleaf(GPA_VS_L0));
+        let high_gpa = 0x0080_0020_b000;
+        ram.pte(
+            H_VS_L0,
+            Ram::leaf(high_gpa, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D),
+        );
+        let g_root = BASE + 0x10000;
+        let g_l1 = BASE + 0x12000;
+        ram.pte(g_root, Ram::nonleaf(g_l1));
+        ram.pte(g_root + 512 * 8, Ram::nonleaf(g_l1));
+        ram.pte(
+            g_l1 + 8,
+            Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D),
+        );
+        let mut s = h_state();
+        s.virtual_enabled = true;
+        s.mode = Privilege::Supervisor;
+        s.henvcfg = HENVCFG_ADUE;
+        s.satp = (8u64 << 60) | ((GPA_VS_ROOT >> 12) & 0xffff_fffffff);
+        s.hgatp = hgatp_val(H_VMID, g_root);
+        assert_eq!(tr_fault(&s, &mut ram, VA, AccessKind::Load), Ok(H_DATA));
+
+        // VS 2 MiB superpage: the leaf covers VA 0x20_0000.. and maps to GPA 0x20_0000..
+        let mut ram = Ram::new();
+        ram.pte(H_VS_ROOT, Ram::nonleaf(GPA_VS_L1));
+        ram.pte(
+            H_VS_L1 + 8,
+            Ram::leaf(0x0020_0000, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D),
+        );
+        ram.pte(H_G_ROOT, Ram::nonleaf(H_G_L1));
+        ram.pte(
+            H_G_L1 + 8,
+            Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D),
+        );
+        ram.pte(
+            H_G_L1 + 16,
+            Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D),
+        );
+        let mut s = h_state();
+        s.virtual_enabled = true;
+        s.mode = Privilege::Supervisor;
+        s.henvcfg = HENVCFG_ADUE;
+        s.satp = (8u64 << 60) | ((GPA_VS_ROOT >> 12) & 0xffff_fffffff);
+        s.hgatp = hgatp_val(H_VMID, H_G_ROOT);
+        assert_eq!(
+            tr_fault(&s, &mut ram, 0x0020_0000 + 0x1234, AccessKind::Load),
+            Ok(BASE + 0x1234)
+        );
+
+        // VS Bare (satp=0) with G-stage active: the VA is the GPA.
+        let mut ram = Ram::new();
+        ram.pte(H_G_ROOT, Ram::nonleaf(H_G_L1));
+        ram.pte(
+            H_G_L1 + 16,
+            Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D),
+        );
+        let mut s = h_state();
+        s.virtual_enabled = true;
+        s.mode = Privilege::Supervisor;
+        s.henvcfg = HENVCFG_ADUE;
+        s.satp = 0;
+        s.hgatp = hgatp_val(H_VMID, H_G_ROOT);
+        assert_eq!(
+            tr_fault(&s, &mut ram, GPA_DATA + 0x40, AccessKind::Load),
+            Ok(H_DATA + 0x40)
+        );
+
+        // Both stages Bare: identity plus the final PMP check in the original mode.
+        let mut ram = Ram::new();
+        let mut s = h_state();
+        s.virtual_enabled = true;
+        s.mode = Privilege::Supervisor;
+        s.satp = 0;
+        s.hgatp = 0;
+        assert_eq!(
+            tr_fault(&s, &mut ram, BASE + 0x5000, AccessKind::Load),
+            Ok(BASE + 0x5000)
+        );
+        s.pmp.cfg_write(0, 0x19); // NAPOT R only
+        assert_eq!(
+            tr_fault(&s, &mut ram, BASE + 0x5000, AccessKind::Load),
+            Ok(BASE + 0x5000)
+        );
+        assert_eq!(
+            tr_fault(&s, &mut ram, BASE + 0x5000, AccessKind::Store),
+            Err(af(true, 0))
+        );
+    }
+
+    /// Two-stage world for the differential test: VS 4 KiB leaves at two VAs, a VS 2 MiB
+    /// superpage, a hole, and host first-stage tables for V=0 accesses.
+    fn two_stage_diff_world(ram: &mut Ram) -> State {
+        ram.pte(H_VS_ROOT, Ram::nonleaf(GPA_VS_L1));
+        ram.pte(H_VS_ROOT + 8, Ram::nonleaf(GPA_VS_L1));
+        ram.pte(H_VS_L1, Ram::nonleaf(GPA_VS_L0));
+        ram.pte(H_VS_L1 + 8, Ram::leaf(0x0020_0000, PTE_V | PTE_R | PTE_W));
+        ram.pte(H_VS_L0, Ram::leaf(GPA_DATA, PTE_V | PTE_R | PTE_W));
+        ram.pte(H_VS_L0 + 8, Ram::leaf(GPA_ALT, PTE_V | PTE_R | PTE_W));
+        ram.pte(H_G_ROOT, Ram::nonleaf(H_G_L1));
+        ram.pte(H_G_L1 + 8, Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U));
+        ram.pte(H_G_L1 + 16, Ram::leaf(BASE, PTE_V | PTE_R | PTE_W | PTE_U));
+        // Host tables for V=0 first-stage accesses.
+        ram.pte(ROOT + 8, Ram::nonleaf(L1));
+        ram.pte(L1, Ram::nonleaf(L0));
+        ram.pte(L0, Ram::leaf(DATA, PTE_V | PTE_R | PTE_W));
+        ram.pte(ROOT, Ram::nonleaf(L1_SUPER));
+        ram.pte(L1_SUPER, Ram::leaf(BASE, PTE_V | PTE_R | PTE_W));
+        let mut s = h_state();
+        s.satp = (8u64 << 60) | ((ROOT >> 12) & 0xffff_fffffff);
+        s.vsatp = (8u64 << 60) | ((GPA_VS_ROOT >> 12) & 0xffff_fffffff);
+        s.hgatp = hgatp_val(H_VMID, H_G_ROOT);
+        s.virtual_enabled = true;
+        s.mode = Privilege::Supervisor;
+        s.henvcfg = HENVCFG_ADUE;
+        s
+    }
+
+    /// The two-stage cache must be architecturally invisible: across a long randomized run
+    /// mixing two-stage and host/background translations, unfenced page-table rewrites in
+    /// both stages, status/ADUE changes and HFENCE/SFENCE, `translate_cached_fault` returns
+    /// exactly `translate_fault`'s result (fault kind, flags and guest-physical address
+    /// included) and leaves a byte-identical memory image.
+    #[test]
+    fn two_stage_cached_walker_is_bit_identical_to_the_uncached_reference() {
+        let mut plain = Ram::new();
+        let mut cached = Ram::new();
+        let mut s_plain = two_stage_diff_world(&mut plain);
+        let mut s_cached = two_stage_diff_world(&mut cached);
+        assert_eq!(plain.bytes, cached.bytes);
+        let mut tlb = Tlb::new();
+        let mut rng = Rng(0x2A57_7A9E_5B0C_1D3F);
+
+        let vas = [
+            VA,
+            VA + 0x1000,
+            VA + 0x0020_0000,
+            0x0020_0000 + 0x40,
+            0x0020_8000,
+            HOLE_VA,
+            0x0000_0040_0000_0000,
+        ];
+        let gpas = [GPA_DATA, GPA_ALT, GPA_VS_ROOT, 0x0020_0000];
+        let ptes = [
+            H_VS_ROOT,
+            H_VS_ROOT + 8,
+            H_VS_L1,
+            H_VS_L1 + 8,
+            H_VS_L0,
+            H_VS_L0 + 8,
+            H_G_ROOT,
+            H_G_L1 + 8,
+            H_G_L1 + 16,
+        ];
+        let accesses = [AccessKind::Load, AccessKind::Store, AccessKind::Fetch];
+        let flags_pool = [
+            0u64,
+            PTE_V,
+            PTE_V | PTE_R,
+            PTE_V | PTE_R | PTE_W,
+            PTE_V | PTE_R | PTE_W | PTE_U,
+            PTE_V | PTE_R | PTE_X,
+            PTE_V | PTE_R | PTE_W | PTE_X | PTE_A | PTE_D,
+            PTE_V | PTE_R | PTE_U,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D,
+            PTE_V | PTE_W,
+        ];
+        let rand_status = |r: &mut Rng| -> u64 {
+            let mut v = 0;
+            if r.below(2) == 0 {
+                v |= MSTATUS_SUM;
+            }
+            if r.below(2) == 0 {
+                v |= MSTATUS_MXR;
+            }
+            v
+        };
+
+        for step in 0..4000usize {
+            match rng.below(12) {
+                // Translate one access in both worlds and compare result and memory.
+                op if op < 6 => {
+                    let va = vas[rng.below(vas.len())];
+                    let access = accesses[rng.below(accesses.len())];
+                    let size = 1u64 << rng.below(4);
+                    let (p1, v1) = s_plain.effective_data_priv();
+                    let (p2, v2) = s_cached.effective_data_priv();
+                    let c1 = s_plain.translation_context(p1, v1);
+                    let c2 = s_cached.translation_context(p2, v2);
+                    let a = translate_fault(&s_plain, va, size, access, c1, &mut plain);
+                    let b = translate_cached_fault(
+                        &s_cached,
+                        &mut tlb,
+                        va,
+                        size,
+                        access,
+                        c2,
+                        &mut cached,
+                    );
+                    assert_eq!(
+                        a, b,
+                        "step {step}: va={va:#x} {access:?} size={size} {p1:?}/{v1}"
+                    );
+                    assert_eq!(plain.bytes, cached.bytes, "step {step}: memory diverged");
+                }
+                // Rewrite one page-table entry in both worlds with no fence anywhere.
+                op if op < 8 => {
+                    let addr = ptes[rng.below(ptes.len())];
+                    let value = match rng.below(12) {
+                        0 if addr == H_VS_ROOT || addr == H_VS_ROOT + 8 => Ram::nonleaf(GPA_VS_L1),
+                        1 if addr == H_VS_L1 || addr == H_VS_L1 + 8 => Ram::nonleaf(GPA_VS_L0),
+                        2 if addr == H_G_ROOT || addr == H_G_L1 + 8 || addr == H_G_L1 + 16 => {
+                            Ram::nonleaf(H_G_L1)
+                        }
+                        3 if (H_G_ROOT..=H_G_L1 + 24).contains(&addr) => {
+                            Ram::nonleaf(BASE + 0x30000)
+                        }
+                        _ => {
+                            let pa = if addr >= H_G_ROOT {
+                                [BASE, 0x8020_0000][rng.below(2)]
+                            } else if addr == H_VS_ROOT || addr == H_VS_ROOT + 8 {
+                                [GPA_DATA, GPA_ALT, GPA_VS_L1][rng.below(3)]
+                            } else {
+                                [GPA_DATA, GPA_ALT, 0x0080_0020_b000][rng.below(3)]
+                            };
+                            Ram::leaf(pa, flags_pool[rng.below(flags_pool.len())])
+                        }
+                    };
+                    plain.poke_pte(addr, value);
+                    cached.poke_pte(addr, value);
+                }
+                // Switch privilege/V mode, ADUE bits and status in both worlds identically.
+                op if op < 10 => {
+                    let scenario = rng.below(6);
+                    let vmid = rng.next() & 3;
+                    let asid = (rng.next() & 0xf) << 44;
+                    let mpp = if rng.below(2) == 0 { 1u64 << 11 } else { 0 };
+                    let sum_mxr = rand_status(&mut rng);
+                    let vs_bits = rand_status(&mut rng);
+                    let hs_bits = rand_status(&mut rng);
+                    let adue_m = rng.below(4) != 0;
+                    let adue_h = rng.below(2) == 0;
+                    for s in [&mut s_plain, &mut s_cached] {
+                        s.menvcfg = if adue_m { MENVCFG_ADUE } else { 0 };
+                        s.henvcfg = if adue_h { HENVCFG_ADUE } else { 0 };
+                        s.mstatus_hs = hs_bits;
+                        s.vsstatus = vs_bits;
+                        match scenario {
+                            0 => {
+                                s.virtual_enabled = true;
+                                s.mode = if mpp == 0 {
+                                    Privilege::User
+                                } else {
+                                    Privilege::Supervisor
+                                };
+                                s.satp =
+                                    (8u64 << 60) | asid | ((GPA_VS_ROOT >> 12) & 0xffff_fffffff);
+                                s.vsatp = 0;
+                                s.hgatp = hgatp_val(vmid, H_G_ROOT);
+                                s.mstatus = sum_mxr;
+                            }
+                            1 => {
+                                s.virtual_enabled = false;
+                                s.mode = if mpp == 0 {
+                                    Privilege::User
+                                } else {
+                                    Privilege::Supervisor
+                                };
+                                s.satp = (8u64 << 60) | asid | ((ROOT >> 12) & 0xffff_fffffff);
+                                s.hgatp = 0;
+                                s.mstatus = sum_mxr;
+                            }
+                            2 => {
+                                s.virtual_enabled = false;
+                                s.mode = Privilege::Machine;
+                                s.mstatus = mpp | MSTATUS_MPRV | MSTATUS_MPV | sum_mxr;
+                                s.satp = 0;
+                                s.vsatp =
+                                    (8u64 << 60) | asid | ((GPA_VS_ROOT >> 12) & 0xffff_fffffff);
+                                s.hgatp = hgatp_val(vmid, H_G_ROOT);
+                            }
+                            3 => {
+                                s.virtual_enabled = false;
+                                s.mode = Privilege::Machine;
+                                s.mstatus = sum_mxr;
+                                s.satp = (8u64 << 60) | asid | ((ROOT >> 12) & 0xffff_fffffff);
+                                s.hgatp = 0;
+                            }
+                            4 => {
+                                s.virtual_enabled = true;
+                                s.mode = if mpp == 0 {
+                                    Privilege::User
+                                } else {
+                                    Privilege::Supervisor
+                                };
+                                s.satp = 0;
+                                s.vsatp = 0;
+                                s.hgatp = hgatp_val(vmid, H_G_ROOT);
+                                s.mstatus = sum_mxr;
+                            }
+                            _ => {
+                                s.virtual_enabled = false;
+                                s.mode = Privilege::Machine;
+                                s.mstatus = mpp | MSTATUS_MPRV | MSTATUS_MPV | sum_mxr;
+                                s.satp = 0;
+                                s.vsatp = 0;
+                                s.hgatp = hgatp_val(vmid, H_G_ROOT);
+                            }
+                        }
+                    }
+                }
+                // A scoped or full HFENCE.VVMA / HFENCE.GVMA / SFENCE.VMA / flush.
+                _ => {
+                    let vmid = (rng.next() & 3) as u16;
+                    let addr_va = (rng.below(2) == 0).then_some(vas[rng.below(vas.len())]);
+                    let addr_gpa = (rng.below(2) == 0).then_some(gpas[rng.below(gpas.len())]);
+                    let asid = (rng.below(2) == 0).then_some((rng.next() & 0xf) as u16);
+                    let vmid_scope = (rng.below(2) == 0).then_some((rng.next() & 3) as u16);
+                    match rng.below(5) {
+                        0 => tlb.hfence_vvma(vmid, addr_va, asid),
+                        1 => tlb.hfence_gvma(addr_gpa, vmid_scope),
+                        2 => tlb.sfence_guest(vmid, addr_va, asid),
+                        3 => tlb.sfence(addr_va, asid),
+                        _ => tlb.flush(),
+                    }
+                }
+            }
+        }
+        assert_eq!(plain.bytes, cached.bytes, "final memory image diverged");
+        let stats = tlb.stats();
+        assert!(stats.hits > 20, "cache never hit: {stats:?}");
+        assert!(stats.walks > 20, "cache never missed: {stats:?}");
+        assert!(
+            stats.epoch_drops > 20,
+            "unfenced PTE rewrites never invalidated: {stats:?}"
+        );
     }
 }

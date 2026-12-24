@@ -537,13 +537,19 @@ fn decode_system(f: &Fields) -> Result<Instruction, DecodeError> {
     if f.funct3 == 0 {
         // sfence.vma: funct7=0x09, rd=0, rs1/rs2 arbitrary (x0 means all). S-mode
         // privileged instruction; legality (TVM/privilege) is checked in execute.
-        if (f.word >> 25) == 0x09 {
+        let fence_op = match f.word >> 25 {
+            0x09 => Some(Op::SfenceVma),
+            0x11 => Some(Op::HfenceVvma),
+            0x31 => Some(Op::HfenceGvma),
+            _ => None,
+        };
+        if let Some(op) = fence_op {
             if f.rd_bits != 0 {
-                return Err(DecodeError::new(f.word, "sfence.vma requires rd=0"));
+                return Err(DecodeError::new(f.word, "fence requires rd=0"));
             }
             return Ok(Instruction {
                 raw: f.raw(),
-                op: Op::SfenceVma,
+                op,
                 rd: None,
                 rs1: Some(f.rs1),
                 rs2: Some(f.rs2),

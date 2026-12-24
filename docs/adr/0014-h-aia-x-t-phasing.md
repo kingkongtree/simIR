@@ -124,3 +124,11 @@ the Linux 7.3 LTS mainline), **H-STAGE2** (was H1+T2), **H-VIRT-IRQ** (was H2),
 constraints (one vertical stage at a time, frozen QEMU 11.1.3 oracle and `ORACLE_*`
 profiles, one new profile/evidence per capability) are unchanged; 6.12.99 remains a
 legacy-LTS bring-up asset.
+
+## Addendum (2026-12-23, third) — X-AIA implemented
+[X-AIA](0019-x-aia-smaia-ssaia-profile-aia-devices-linux.md) lands as `--profile aia` (bits
+0x1ffff: Smaia/Ssaia appended after X2's bit 14), `qemu-virt-aia(-1g)` boards, AIA CSRs,
+IMSIC/APLIC devices, DTB and the ignored/cached Linux 7.3 LTS gate; T-UART-PARITY (I-062)
+lands in the same iteration. The frozen oracle/profile/gates are untouched. 7.3 LTS boots
+with `zicbom=false,zicboz=false`, so **X-CMO remains conditional** (It6 decision point).
+Next stage: **H-STAGE2** on a new `h` profile.

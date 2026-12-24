@@ -15,16 +15,18 @@ mod timer;
 
 pub use board::qemu_virt;
 pub use boot::fw_cfg;
-pub use interrupt::{aclint, plic};
+pub use interrupt::{aclint, aplic, imsic, plic};
 pub(crate) use model::{codec, ir, native, registry};
 pub use serial::uart8250;
 pub use storage::{virtio_blk, virtio_mmio};
 pub use timer::goldfish_rtc;
 
 pub use aclint::Aclint;
+pub use aplic::Aplic;
 pub use codec::DeviceStateError;
 pub use fw_cfg::FwCfg;
 pub use goldfish_rtc::GoldfishRtc;
+pub use imsic::Imsic;
 pub use ir::test_exit_ir;
 pub use native::{DeviceKind, DeviceSpec, NativeDevice, TestExit};
 pub use plic::Plic;

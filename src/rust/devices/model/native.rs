@@ -1,7 +1,7 @@
 use fabric::{Device, DeviceEffect, DmaRequest, FabricError};
 
 use crate::codec::{DeviceStateError, StateDecoder, put_u8, put_u32};
-use crate::{Aclint, FwCfg, GoldfishRtc, Plic, Uart8250, VirtioMmio};
+use crate::{Aclint, Aplic, FwCfg, GoldfishRtc, Imsic, Plic, Uart8250, VirtioMmio};
 
 /// Stable identity used by validation and IRQ wiring, never for hot-path string dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -13,6 +13,8 @@ pub enum DeviceKind {
     GoldfishRtc,
     FwCfg,
     VirtioMmio,
+    Imsic,
+    Aplic,
 }
 
 impl DeviceKind {
@@ -27,6 +29,8 @@ impl DeviceKind {
             Self::GoldfishRtc => 4,
             Self::FwCfg => 5,
             Self::VirtioMmio => 6,
+            Self::Imsic => 7,
+            Self::Aplic => 8,
         }
     }
 
@@ -39,6 +43,8 @@ impl DeviceKind {
             Self::GoldfishRtc => "goldfish-rtc",
             Self::FwCfg => "fw-cfg",
             Self::VirtioMmio => "virtio-mmio",
+            Self::Imsic => "imsic",
+            Self::Aplic => "aplic",
         }
     }
 }
@@ -46,13 +52,50 @@ impl DeviceKind {
 /// Typed device descriptions retained as the board/DTB construction contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceSpec {
-    TestExit { base: u64, size: u64 },
-    Aclint { base: u64, size: u64 },
-    Plic { base: u64, size: u64, ndev: u32 },
-    Uart8250 { base: u64, size: u64 },
-    GoldfishRtc { base: u64, size: u64 },
-    FwCfg { base: u64, size: u64 },
-    VirtioMmio { base: u64, size: u64 },
+    TestExit {
+        base: u64,
+        size: u64,
+    },
+    Aclint {
+        base: u64,
+        size: u64,
+    },
+    Plic {
+        base: u64,
+        size: u64,
+        ndev: u32,
+    },
+    Uart8250 {
+        base: u64,
+        size: u64,
+    },
+    GoldfishRtc {
+        base: u64,
+        size: u64,
+    },
+    FwCfg {
+        base: u64,
+        size: u64,
+    },
+    VirtioMmio {
+        base: u64,
+        size: u64,
+    },
+    Imsic {
+        base: u64,
+        size: u64,
+        num_ids: u32,
+        mmode: bool,
+    },
+    Aplic {
+        base: u64,
+        size: u64,
+        num_sources: u32,
+        iprio_bits: u32,
+        msimode: bool,
+        mmode: bool,
+        children: bool,
+    },
 }
 
 impl DeviceSpec {
@@ -65,6 +108,7 @@ impl DeviceSpec {
             | Self::GoldfishRtc { base, size }
             | Self::FwCfg { base, size }
             | Self::VirtioMmio { base, size } => (base, size),
+            Self::Imsic { base, size, .. } | Self::Aplic { base, size, .. } => (base, size),
         }
     }
 
@@ -77,6 +121,8 @@ impl DeviceSpec {
             Self::GoldfishRtc { .. } => DeviceKind::GoldfishRtc,
             Self::FwCfg { .. } => DeviceKind::FwCfg,
             Self::VirtioMmio { .. } => DeviceKind::VirtioMmio,
+            Self::Imsic { .. } => DeviceKind::Imsic,
+            Self::Aplic { .. } => DeviceKind::Aplic,
         }
     }
 
@@ -214,6 +260,8 @@ pub enum NativeDevice {
     GoldfishRtc(GoldfishRtc),
     FwCfg(FwCfg),
     VirtioMmio(VirtioMmio),
+    Imsic(Imsic),
+    Aplic(Aplic),
 }
 
 impl NativeDevice {
@@ -226,23 +274,57 @@ impl NativeDevice {
             Self::GoldfishRtc(_) => DeviceKind::GoldfishRtc,
             Self::FwCfg(_) => DeviceKind::FwCfg,
             Self::VirtioMmio(_) => DeviceKind::VirtioMmio,
+            Self::Imsic(_) => DeviceKind::Imsic,
+            Self::Aplic(_) => DeviceKind::Aplic,
         }
     }
 
     pub fn spec(&self) -> DeviceSpec {
-        let (base, size) = (self.base(), self.size());
-        match self.kind() {
-            DeviceKind::TestExit => DeviceSpec::TestExit { base, size },
-            DeviceKind::Aclint => DeviceSpec::Aclint { base, size },
-            DeviceKind::Plic => DeviceSpec::Plic {
-                base,
-                size,
-                ndev: self.ndev().unwrap_or(crate::qemu_virt::PLIC_NDEV),
+        match self {
+            Self::TestExit(device) => DeviceSpec::TestExit {
+                base: device.base(),
+                size: device.size(),
             },
-            DeviceKind::Uart8250 => DeviceSpec::Uart8250 { base, size },
-            DeviceKind::GoldfishRtc => DeviceSpec::GoldfishRtc { base, size },
-            DeviceKind::FwCfg => DeviceSpec::FwCfg { base, size },
-            DeviceKind::VirtioMmio => DeviceSpec::VirtioMmio { base, size },
+            Self::Aclint(device) => DeviceSpec::Aclint {
+                base: device.base(),
+                size: device.size(),
+            },
+            Self::Plic(device) => DeviceSpec::Plic {
+                base: device.base(),
+                size: device.size(),
+                ndev: device.ndev(),
+            },
+            Self::Uart8250(device) => DeviceSpec::Uart8250 {
+                base: device.base(),
+                size: device.size(),
+            },
+            Self::GoldfishRtc(device) => DeviceSpec::GoldfishRtc {
+                base: device.base(),
+                size: device.size(),
+            },
+            Self::FwCfg(device) => DeviceSpec::FwCfg {
+                base: device.base(),
+                size: device.size(),
+            },
+            Self::VirtioMmio(device) => DeviceSpec::VirtioMmio {
+                base: device.base(),
+                size: device.size(),
+            },
+            Self::Imsic(device) => DeviceSpec::Imsic {
+                base: device.base(),
+                size: device.size(),
+                num_ids: device.num_ids(),
+                mmode: device.mmode(),
+            },
+            Self::Aplic(device) => DeviceSpec::Aplic {
+                base: device.base(),
+                size: device.size(),
+                num_sources: device.num_sources(),
+                iprio_bits: device.iprio_bits(),
+                msimode: device.msimode(),
+                mmode: device.mmode(),
+                children: device.num_children() > 0,
+            },
         }
     }
 
@@ -276,6 +358,7 @@ impl NativeDevice {
                 device.set_level(source, level);
                 true
             }
+            Self::Aplic(device) => device.request(source, level),
             _ => false,
         }
     }
@@ -284,6 +367,24 @@ impl NativeDevice {
         match self {
             Self::Aclint(device) => (device.msip(hart), device.mtip(hart), false, false),
             Self::Plic(device) => (false, false, device.meip(hart), device.seip(hart)),
+            Self::Aplic(device) => {
+                let line = device.line(hart);
+                (
+                    false,
+                    false,
+                    line && device.drives_meip(),
+                    line && device.drives_seip(),
+                )
+            }
+            Self::Imsic(device) => {
+                let line = device.line(hart);
+                (
+                    false,
+                    false,
+                    line && device.mmode(),
+                    line && !device.mmode(),
+                )
+            }
             _ => (false, false, false, false),
         }
     }
@@ -297,6 +398,8 @@ impl NativeDevice {
             Self::Plic(device) => device.peek(offset, width),
             Self::Uart8250(device) => device.peek(offset, width),
             Self::GoldfishRtc(device) => device.peek(offset, width),
+            Self::Imsic(device) => device.peek(offset, width),
+            Self::Aplic(device) => device.peek(offset, width),
             other => Err(FabricError::BadAccess {
                 addr: other.base().saturating_add(offset),
                 width,
@@ -359,6 +462,8 @@ impl NativeDevice {
             Self::GoldfishRtc(device) => device.encode_state(out),
             Self::FwCfg(device) => device.encode_state(out),
             Self::VirtioMmio(device) => device.encode_state(out),
+            Self::Imsic(device) => device.encode_state(out),
+            Self::Aplic(device) => device.encode_state(out),
         }
     }
 
@@ -368,7 +473,7 @@ impl NativeDevice {
         let Some((&tag, payload)) = bytes.split_first() else {
             return Err(DeviceStateError::Truncated);
         };
-        if tag > 6 {
+        if tag > 8 {
             return Err(DeviceStateError::BadTag {
                 field: "device.kind",
                 value: u64::from(tag),
@@ -385,6 +490,8 @@ impl NativeDevice {
             Self::GoldfishRtc(device) => device.restore_state(payload),
             Self::FwCfg(device) => device.restore_state(payload),
             Self::VirtioMmio(device) => device.restore_state(payload),
+            Self::Imsic(device) => device.restore_state(payload),
+            Self::Aplic(device) => device.restore_state(payload),
         }
     }
 }
@@ -399,6 +506,8 @@ impl Device for NativeDevice {
             Self::GoldfishRtc(device) => device.base(),
             Self::FwCfg(device) => device.base(),
             Self::VirtioMmio(device) => device.base(),
+            Self::Imsic(device) => device.base(),
+            Self::Aplic(device) => device.base(),
         }
     }
 
@@ -411,6 +520,8 @@ impl Device for NativeDevice {
             Self::GoldfishRtc(device) => device.size(),
             Self::FwCfg(device) => device.size(),
             Self::VirtioMmio(device) => device.size(),
+            Self::Imsic(device) => device.size(),
+            Self::Aplic(device) => device.size(),
         }
     }
 
@@ -423,6 +534,8 @@ impl Device for NativeDevice {
             Self::GoldfishRtc(device) => device.read(offset, width),
             Self::FwCfg(device) => device.read(offset, width),
             Self::VirtioMmio(device) => device.read(offset, width),
+            Self::Imsic(device) => device.read(offset, width),
+            Self::Aplic(device) => device.read(offset, width),
         }
     }
 
@@ -435,6 +548,8 @@ impl Device for NativeDevice {
             Self::GoldfishRtc(device) => device.write(offset, width, value),
             Self::FwCfg(device) => device.write(offset, width, value),
             Self::VirtioMmio(device) => device.write(offset, width, value),
+            Self::Imsic(device) => device.write(offset, width, value),
+            Self::Aplic(device) => device.write(offset, width, value),
         }
     }
 

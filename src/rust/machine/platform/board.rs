@@ -11,7 +11,7 @@
 use std::fmt;
 
 use devices::DeviceKind;
-use isa::Profile;
+use isa::{Extension, Profile};
 
 pub use devices::DeviceSpec;
 
@@ -41,6 +41,17 @@ pub const QEMU_VIRT_ACLINT_SIZE: u64 = 0x1_0000;
 pub const QEMU_VIRT_PLIC_BASE: u64 = 0x0c00_0000;
 pub const QEMU_VIRT_PLIC_SIZE: u64 = 0x60_0000;
 pub const QEMU_VIRT_PLIC_NDEV: u32 = 95;
+/// QEMU virt AIA: per-hart IMSIC M/S interrupt files at 0x2400_0000 / 0x2800_0000.
+pub const QEMU_VIRT_IMSIC_M_BASE: u64 = 0x2400_0000;
+pub const QEMU_VIRT_IMSIC_S_BASE: u64 = 0x2800_0000;
+pub const QEMU_VIRT_IMSIC_HART_SIZE: u64 = 0x1000;
+pub const QEMU_VIRT_IMSIC_NUM_IDS: u32 = 0xff;
+/// QEMU virt AIA: M/S APLIC domains (96 sources, 3 priority bits, MSI delivery).
+pub const QEMU_VIRT_APLIC_M_BASE: u64 = 0x0c00_0000;
+pub const QEMU_VIRT_APLIC_S_BASE: u64 = 0x0d00_0000;
+pub const QEMU_VIRT_APLIC_SIZE: u64 = 0x8000;
+pub const QEMU_VIRT_APLIC_NUM_SOURCES: u32 = 96;
+pub const QEMU_VIRT_APLIC_PRIO_BITS: u32 = 3;
 /// QEMU virt NS16550A UART (PLIC source 10).
 pub const QEMU_VIRT_UART_BASE: u64 = 0x1000_0000;
 pub const QEMU_VIRT_UART_SIZE: u64 = 0x100;
@@ -153,6 +164,11 @@ pub enum BoardError {
     InvalidIrqSource(u32),
     DuplicateIrqWire(DeviceKind),
     MissingIrqController,
+    AiaRequiresProfile,
+    AiaRequiresImsic,
+    PlicForbiddenWithAia,
+    MixedIrqControllers,
+    InvalidDeviceGeometry { index: usize, detail: &'static str },
     Backend(fabric::RouteError),
     Ram(fabric::RamError),
     DevicePathCount { paths: usize, devices: usize },
@@ -206,7 +222,25 @@ impl fmt::Display for BoardError {
             BoardError::DuplicateIrqWire(kind) => {
                 write!(f, "duplicate IRQ wire for {} device", kind.name())
             }
-            BoardError::MissingIrqController => write!(f, "IRQ wires require a PLIC"),
+            BoardError::MissingIrqController => write!(f, "IRQ wires require a PLIC or APLIC"),
+            BoardError::AiaRequiresProfile => {
+                write!(
+                    f,
+                    "AIA devices require the Smaia and Ssaia profile extensions"
+                )
+            }
+            BoardError::AiaRequiresImsic => {
+                write!(f, "Smaia/Ssaia profile requires an IMSIC device")
+            }
+            BoardError::PlicForbiddenWithAia => {
+                write!(f, "PLIC is incompatible with the Smaia/Ssaia profile")
+            }
+            BoardError::MixedIrqControllers => {
+                write!(f, "board mixes PLIC and AIA interrupt controllers")
+            }
+            BoardError::InvalidDeviceGeometry { index, detail } => {
+                write!(f, "device {index} geometry invalid: {detail}")
+            }
             BoardError::Backend(error) => error.fmt(f),
             BoardError::Ram(error) => error.fmt(f),
             BoardError::DevicePathCount { paths, devices } => {
@@ -303,6 +337,82 @@ pub fn qemu_virt_device_paths() -> Vec<String> {
     .collect()
 }
 
+/// X-AIA oracle profile: X2 plus Smaia/Ssaia.
+pub const fn qemu_virt_aia_profile() -> Profile {
+    Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia()
+}
+
+/// Device list matching QEMU virt with `-machine virt,aia=aplic-imsic`: sifive_test + RTC +
+/// ACLINT + UART + M/S IMSIC + M/S APLIC (no PLIC), in frontend registry order.
+pub fn qemu_virt_aia_devices(harts: u32) -> Vec<DeviceSpec> {
+    let harts = harts.clamp(1, MAX_HARTS);
+    let imsic_size = QEMU_VIRT_IMSIC_HART_SIZE * u64::from(harts);
+    vec![
+        DeviceSpec::TestExit {
+            base: QEMU_VIRT_TEST_EXIT_BASE,
+            size: QEMU_VIRT_TEST_EXIT_SIZE,
+        },
+        DeviceSpec::GoldfishRtc {
+            base: QEMU_VIRT_RTC_BASE,
+            size: QEMU_VIRT_RTC_SIZE,
+        },
+        DeviceSpec::Aclint {
+            base: QEMU_VIRT_ACLINT_BASE,
+            size: QEMU_VIRT_ACLINT_SIZE,
+        },
+        DeviceSpec::Uart8250 {
+            base: QEMU_VIRT_UART_BASE,
+            size: QEMU_VIRT_UART_SIZE,
+        },
+        DeviceSpec::Imsic {
+            base: QEMU_VIRT_IMSIC_M_BASE,
+            size: imsic_size,
+            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: true,
+        },
+        DeviceSpec::Imsic {
+            base: QEMU_VIRT_IMSIC_S_BASE,
+            size: imsic_size,
+            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+        },
+        DeviceSpec::Aplic {
+            base: QEMU_VIRT_APLIC_M_BASE,
+            size: QEMU_VIRT_APLIC_SIZE,
+            num_sources: QEMU_VIRT_APLIC_NUM_SOURCES,
+            iprio_bits: QEMU_VIRT_APLIC_PRIO_BITS,
+            msimode: true,
+            mmode: true,
+            children: true,
+        },
+        DeviceSpec::Aplic {
+            base: QEMU_VIRT_APLIC_S_BASE,
+            size: QEMU_VIRT_APLIC_SIZE,
+            num_sources: QEMU_VIRT_APLIC_NUM_SOURCES,
+            iprio_bits: QEMU_VIRT_APLIC_PRIO_BITS,
+            msimode: true,
+            mmode: false,
+            children: false,
+        },
+    ]
+}
+
+pub fn qemu_virt_aia_device_paths() -> Vec<String> {
+    [
+        "/soc/test@100000",
+        "/soc/rtc@101000",
+        "/soc/clint@2000000",
+        "/soc/serial@10000000",
+        "/soc/interrupt-controller@24000000",
+        "/soc/interrupt-controller@28000000",
+        "/soc/interrupt-controller@c000000",
+        "/soc/interrupt-controller@d000000",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
 impl BoardSpec {
     /// QEMU RISC-V `virt` with default 128 MiB RAM and the sifive_test finisher at
     /// 0x0010_0000. Used by the bare-metal guest harness and as the CLI default.
@@ -392,15 +502,60 @@ impl BoardSpec {
         }
     }
 
+    /// QEMU RISC-V `virt` with `-machine virt,aia=aplic-imsic` and 128 MiB RAM.
+    pub fn qemu_virt_aia() -> Self {
+        Self {
+            name: "qemu-virt-aia",
+            harts: 1,
+            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
+            devices: qemu_virt_aia_devices(1),
+            device_paths: qemu_virt_aia_device_paths(),
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: qemu_virt_irq_wires(),
+            default_profile: qemu_virt_aia_profile(),
+        }
+    }
+
+    /// QEMU RISC-V `virt` AIA with `-m 1024` (1 GiB RAM), for Linux AIA boot tests.
+    pub fn qemu_virt_aia_1g() -> Self {
+        Self {
+            name: "qemu-virt-aia-1g",
+            harts: 1,
+            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_1G_RAM_SIZE)],
+            devices: qemu_virt_aia_devices(1),
+            device_paths: qemu_virt_aia_device_paths(),
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: qemu_virt_irq_wires(),
+            default_profile: qemu_virt_aia_profile(),
+        }
+    }
+
     /// Builder helper: request `harts` harts; `validate` rejects values outside 1..=8.
+    /// IMSIC windows are resized to one 4 KiB page per hart so geometry stays consistent.
     pub fn with_harts(mut self, harts: u32) -> Self {
+        if (1..=MAX_HARTS).contains(&harts) {
+            for device in &mut self.devices {
+                if let DeviceSpec::Imsic { size, .. } = device {
+                    *size = QEMU_VIRT_IMSIC_HART_SIZE * u64::from(harts);
+                }
+            }
+        }
         self.harts = harts;
         self
     }
 
     /// Static registry of named presets.
     pub fn names() -> &'static [&'static str] {
-        &["qemu-virt", "qemu-virt-1g", "qemu-virt-full", "bare"]
+        &[
+            "qemu-virt",
+            "qemu-virt-1g",
+            "qemu-virt-full",
+            "qemu-virt-aia",
+            "qemu-virt-aia-1g",
+            "bare",
+        ]
     }
 
     /// Resolve a named preset; unknown names return None (CLI converts to a usage error).
@@ -409,6 +564,8 @@ impl BoardSpec {
             "qemu-virt" => Some(Self::qemu_virt()),
             "qemu-virt-1g" => Some(Self::qemu_virt_1g()),
             "qemu-virt-full" => Some(Self::qemu_virt_full()),
+            "qemu-virt-aia" => Some(Self::qemu_virt_aia()),
+            "qemu-virt-aia-1g" => Some(Self::qemu_virt_aia_1g()),
             "bare" => Some(Self::bare()),
             _ => None,
         }
@@ -465,6 +622,7 @@ impl BoardSpec {
         }
         let mut test_exits = 0usize;
         let mut seen_kinds: Vec<DeviceKind> = Vec::new();
+        let mut seen_aia: Vec<(DeviceKind, bool)> = Vec::new();
         for (i, d) in self.devices.iter().enumerate() {
             let (base, size) = d.base_size();
             let end = base
@@ -475,6 +633,55 @@ impl BoardSpec {
             }
             if base % 4 != 0 || size % 4 != 0 {
                 return Err(BoardError::DeviceNotAligned { index: i });
+            }
+            match d {
+                DeviceSpec::Imsic { num_ids, size, .. } => {
+                    if *size != u64::from(self.harts) * QEMU_VIRT_IMSIC_HART_SIZE {
+                        return Err(BoardError::InvalidDeviceGeometry {
+                            index: i,
+                            detail: "IMSIC size must be harts * 0x1000",
+                        });
+                    }
+                    if !(0x7f..=0x7ff).contains(num_ids) || (num_ids & 0x7f) != 0x7f {
+                        return Err(BoardError::InvalidDeviceGeometry {
+                            index: i,
+                            detail: "IMSIC num_ids must be 0x7f..=0x7ff with low 7 bits set",
+                        });
+                    }
+                }
+                DeviceSpec::Aplic {
+                    size,
+                    num_sources,
+                    iprio_bits,
+                    msimode,
+                    ..
+                } => {
+                    if !(1..=1023).contains(num_sources) {
+                        return Err(BoardError::InvalidDeviceGeometry {
+                            index: i,
+                            detail: "APLIC num_sources must be 1..=1023",
+                        });
+                    }
+                    if !(1..=8).contains(iprio_bits) {
+                        return Err(BoardError::InvalidDeviceGeometry {
+                            index: i,
+                            detail: "APLIC iprio_bits must be 1..=8",
+                        });
+                    }
+                    let idc_end = 0x4000
+                        + if *msimode {
+                            0
+                        } else {
+                            u64::from(self.harts) * 32
+                        };
+                    if *size < idc_end {
+                        return Err(BoardError::InvalidDeviceGeometry {
+                            index: i,
+                            detail: "APLIC window must cover all IDCs",
+                        });
+                    }
+                }
+                _ => {}
             }
             for (j, r) in self.ram.iter().enumerate() {
                 if r.base < end && base < r.end().unwrap_or(u64::MAX) {
@@ -497,23 +704,58 @@ impl BoardSpec {
                 }
             } else {
                 let kind = d.device_kind();
-                // Singleton rules come from the frontend registry, not a hardcoded list:
-                // multi-instance transports (virtio-mmio) may repeat.
-                let singleton = devices::frontends()
-                    .iter()
-                    .find(|frontend| frontend.kind == kind)
-                    .is_none_or(|frontend| frontend.singleton);
-                if singleton && seen_kinds.contains(&kind) {
-                    return Err(BoardError::DuplicateDevice { kind: kind.name() });
+                // IMSIC/APLIC are multi-instance frontends, but at most one per privilege
+                // level (M/S) may exist; everything else uses the registry singleton flag.
+                if let DeviceSpec::Imsic { mmode, .. } | DeviceSpec::Aplic { mmode, .. } = d {
+                    let key = (kind, *mmode);
+                    if seen_aia.contains(&key) {
+                        return Err(BoardError::DuplicateDevice { kind: kind.name() });
+                    }
+                    seen_aia.push(key);
+                    seen_kinds.push(kind);
+                } else {
+                    // Singleton rules come from the frontend registry, not a hardcoded list:
+                    // multi-instance transports (virtio-mmio) may repeat.
+                    let singleton = devices::frontends()
+                        .iter()
+                        .find(|frontend| frontend.kind == kind)
+                        .is_none_or(|frontend| frontend.singleton);
+                    if singleton && seen_kinds.contains(&kind) {
+                        return Err(BoardError::DuplicateDevice { kind: kind.name() });
+                    }
+                    seen_kinds.push(kind);
                 }
-                seen_kinds.push(kind);
             }
         }
+        let has_aia = self
+            .devices
+            .iter()
+            .any(|d| matches!(d, DeviceSpec::Imsic { .. } | DeviceSpec::Aplic { .. }));
         let plic_ndev = self.devices.iter().find_map(|device| match *device {
             DeviceSpec::Plic { ndev, .. } => Some(ndev),
             _ => None,
         });
-        if !self.irq_wires.is_empty() && plic_ndev.is_none() {
+        if has_aia && plic_ndev.is_some() {
+            return Err(BoardError::MixedIrqControllers);
+        }
+        let has_smaia = self.default_profile.contains(Extension::Smaia);
+        let has_ssaia = self.default_profile.contains(Extension::Ssaia);
+        if has_aia && !(has_smaia && has_ssaia) {
+            return Err(BoardError::AiaRequiresProfile);
+        }
+        if plic_ndev.is_some() && (has_smaia || has_ssaia) {
+            return Err(BoardError::PlicForbiddenWithAia);
+        }
+        let aplic_sources = self.devices.iter().find_map(|device| match *device {
+            DeviceSpec::Aplic {
+                num_sources,
+                mmode: true,
+                ..
+            } => Some(num_sources),
+            _ => None,
+        });
+        let irq_controller = plic_ndev.or(aplic_sources);
+        if !self.irq_wires.is_empty() && irq_controller.is_none() {
             return Err(BoardError::MissingIrqController);
         }
         let mut wired = Vec::new();
@@ -525,7 +767,7 @@ impl BoardSpec {
             {
                 return Err(BoardError::UnknownIrqDevice(wire.device));
             }
-            if wire.source == 0 || plic_ndev.is_none_or(|ndev| wire.source > ndev) {
+            if wire.source == 0 || irq_controller.is_none_or(|limit| wire.source > limit) {
                 return Err(BoardError::InvalidIrqSource(wire.source));
             }
             let instance = (wire.device, wire.base);
@@ -533,6 +775,44 @@ impl BoardSpec {
                 return Err(BoardError::DuplicateIrqWire(wire.device));
             }
             wired.push(instance);
+        }
+        // APLIC topology matches the DTB validation: an S-level child domain needs an M-level
+        // root, and an M-level root advertising children needs the S-level child domain.
+        let mut aplic_m: Option<(usize, bool)> = None;
+        let mut aplic_s: Option<usize> = None;
+        for (i, d) in self.devices.iter().enumerate() {
+            match d {
+                DeviceSpec::Aplic {
+                    mmode: true,
+                    children,
+                    ..
+                } => aplic_m = Some((i, *children)),
+                DeviceSpec::Aplic { mmode: false, .. } => aplic_s = Some(i),
+                _ => {}
+            }
+        }
+        if let Some((index, children)) = aplic_m {
+            if children && aplic_s.is_none() {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "APLIC children require an S-level child APLIC",
+                });
+            }
+        } else if let Some(index) = aplic_s {
+            return Err(BoardError::InvalidDeviceGeometry {
+                index,
+                detail: "S-level APLIC requires an M-level root APLIC",
+            });
+        }
+        // The Smaia/Ssaia instruction path needs an IMSIC to serve mireg/mtopei/stopei;
+        // reject boards that would turn every IMSIC selector access into an illegal trap.
+        if (has_smaia || has_ssaia)
+            && !self
+                .devices
+                .iter()
+                .any(|d| matches!(d, DeviceSpec::Imsic { .. }))
+        {
+            return Err(BoardError::AiaRequiresImsic);
         }
         Ok(())
     }
@@ -586,6 +866,8 @@ mod tests {
             BoardSpec::qemu_virt(),
             BoardSpec::qemu_virt_1g(),
             BoardSpec::qemu_virt_full(),
+            BoardSpec::qemu_virt_aia(),
+            BoardSpec::qemu_virt_aia_1g(),
             BoardSpec::bare(),
         ] {
             board.validate().unwrap();
@@ -606,7 +888,7 @@ mod tests {
         assert_eq!(BoardSpec::bare().test_exit(), None);
         assert_eq!(BoardSpec::by_name("qemu-virt-1g").unwrap(), g);
         assert!(BoardSpec::by_name("nope").is_none());
-        assert_eq!(BoardSpec::names().len(), 4);
+        assert_eq!(BoardSpec::names().len(), 6);
         let full = BoardSpec::qemu_virt_full();
         assert_eq!(full.devices.len(), 14);
         assert_eq!(full.device_paths.len(), 14);
@@ -617,6 +899,173 @@ mod tests {
             Some((0x1000_1000, 0x1000))
         );
         assert_eq!(BoardSpec::by_name("qemu-virt-full").unwrap(), full);
+        assert_eq!(
+            BoardSpec::by_name("qemu-virt-aia").unwrap(),
+            BoardSpec::qemu_virt_aia()
+        );
+        assert_eq!(
+            BoardSpec::by_name("qemu-virt-aia-1g").unwrap(),
+            BoardSpec::qemu_virt_aia_1g()
+        );
+    }
+
+    #[test]
+    fn aia_presets_validate_and_enforce_topology() {
+        let aia = BoardSpec::qemu_virt_aia();
+        assert_eq!(aia.devices.len(), 8);
+        assert_eq!(aia.device_paths.len(), 8);
+        assert_eq!(aia.irq_wires.len(), 2);
+        assert_eq!(aia.default_profile, qemu_virt_aia_profile());
+        assert!(aia.default_profile.contains(Extension::Smaia));
+        assert!(aia.default_profile.contains(Extension::Ssaia));
+        assert!(
+            !aia.devices
+                .iter()
+                .any(|d| matches!(d, DeviceSpec::Plic { .. }))
+        );
+        assert_eq!(
+            aia.device_range("imsic"),
+            Some((QEMU_VIRT_IMSIC_M_BASE, QEMU_VIRT_IMSIC_HART_SIZE))
+        );
+        let two = aia.clone().with_harts(2);
+        two.validate().unwrap();
+        let imsic_sizes: Vec<u64> = two
+            .devices
+            .iter()
+            .filter_map(|d| match *d {
+                DeviceSpec::Imsic { size, .. } => Some(size),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(imsic_sizes, vec![0x2000, 0x2000]);
+
+        // AIA devices require Smaia+Ssaia; PLIC is forbidden with them; mixing fails.
+        let mut bad_profile = aia.clone();
+        bad_profile.default_profile = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        assert_eq!(bad_profile.validate(), Err(BoardError::AiaRequiresProfile));
+        let mut plic_aia_profile = BoardSpec::qemu_virt();
+        plic_aia_profile.default_profile = qemu_virt_aia_profile();
+        assert_eq!(
+            plic_aia_profile.validate(),
+            Err(BoardError::PlicForbiddenWithAia)
+        );
+        let mut mixed = aia.clone();
+        mixed
+            .devices
+            .retain(|d| !matches!(d, DeviceSpec::Aplic { mmode: true, .. }));
+        mixed.devices.push(DeviceSpec::Plic {
+            base: QEMU_VIRT_APLIC_M_BASE,
+            size: QEMU_VIRT_APLIC_SIZE,
+            ndev: QEMU_VIRT_PLIC_NDEV,
+        });
+        assert_eq!(mixed.validate(), Err(BoardError::MixedIrqControllers));
+
+        // Duplicate privilege levels and inconsistent AIA geometry fail closed.
+        let mut dup = aia.clone();
+        dup.devices.push(DeviceSpec::Imsic {
+            base: 0x3000_0000,
+            size: QEMU_VIRT_IMSIC_HART_SIZE,
+            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: true,
+        });
+        dup.device_paths
+            .push("/soc/interrupt-controller@30000000".to_string());
+        assert_eq!(
+            dup.validate(),
+            Err(BoardError::DuplicateDevice { kind: "imsic" })
+        );
+        let mut bad_size = aia.clone();
+        bad_size.devices[4] = DeviceSpec::Imsic {
+            base: QEMU_VIRT_IMSIC_M_BASE,
+            size: 0x2000,
+            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: true,
+        };
+        assert!(matches!(
+            bad_size.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 4, .. })
+        ));
+        let mut bad_ids = aia.clone();
+        bad_ids.devices[4] = DeviceSpec::Imsic {
+            base: QEMU_VIRT_IMSIC_M_BASE,
+            size: QEMU_VIRT_IMSIC_HART_SIZE,
+            num_ids: 0x80,
+            mmode: true,
+        };
+        assert!(matches!(
+            bad_ids.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 4, .. })
+        ));
+        let mut bad_sources = aia.clone();
+        bad_sources.devices[6] = DeviceSpec::Aplic {
+            base: QEMU_VIRT_APLIC_M_BASE,
+            size: QEMU_VIRT_APLIC_SIZE,
+            num_sources: 0,
+            iprio_bits: QEMU_VIRT_APLIC_PRIO_BITS,
+            msimode: true,
+            mmode: true,
+            children: true,
+        };
+        assert!(matches!(
+            bad_sources.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 6, .. })
+        ));
+        let mut small_window = aia.clone();
+        small_window.devices[6] = DeviceSpec::Aplic {
+            base: QEMU_VIRT_APLIC_M_BASE,
+            size: 0x1000,
+            num_sources: QEMU_VIRT_APLIC_NUM_SOURCES,
+            iprio_bits: QEMU_VIRT_APLIC_PRIO_BITS,
+            msimode: true,
+            mmode: true,
+            children: true,
+        };
+        assert!(matches!(
+            small_window.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 6, .. })
+        ));
+        let mut no_child = aia.clone();
+        no_child
+            .devices
+            .retain(|d| !matches!(d, DeviceSpec::Aplic { mmode: false, .. }));
+        no_child.device_paths.pop();
+        assert!(matches!(
+            no_child.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 6, .. })
+        ));
+        let mut orphan_child = aia.clone();
+        orphan_child
+            .devices
+            .retain(|d| !matches!(d, DeviceSpec::Aplic { mmode: true, .. }));
+        orphan_child.device_paths.pop();
+        orphan_child.irq_wires.clear();
+        assert!(matches!(
+            orphan_child.validate(),
+            Err(BoardError::InvalidDeviceGeometry { .. })
+        ));
+        let mut no_imsic = aia.clone();
+        no_imsic
+            .devices
+            .retain(|d| !matches!(d, DeviceSpec::Imsic { .. }));
+        no_imsic.device_paths.pop();
+        no_imsic.device_paths.pop();
+        assert_eq!(no_imsic.validate(), Err(BoardError::AiaRequiresImsic));
+
+        // Without an M-level APLIC there is no source domain for the UART/RTC wires.
+        let mut no_root = aia.clone();
+        no_root
+            .devices
+            .retain(|d| !matches!(d, DeviceSpec::Aplic { mmode: true, .. }));
+        no_root.device_paths.pop();
+        assert_eq!(no_root.validate(), Err(BoardError::MissingIrqController));
+        let mut bad_wire = aia.clone();
+        bad_wire.irq_wires[0].source = QEMU_VIRT_APLIC_NUM_SOURCES + 1;
+        assert_eq!(
+            bad_wire.validate(),
+            Err(BoardError::InvalidIrqSource(
+                QEMU_VIRT_APLIC_NUM_SOURCES + 1
+            ))
+        );
     }
 
     #[test]

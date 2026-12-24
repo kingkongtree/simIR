@@ -602,6 +602,28 @@ pub(crate) fn encode_board(board: &BoardSpec) -> Vec<u8> {
         out.extend_from_slice(&base.to_le_bytes());
         out.extend_from_slice(&size.to_le_bytes());
         out.extend_from_slice(&ndev.to_le_bytes());
+        // AIA devices append their geometry; non-AIA boards keep the original bytes.
+        match spec {
+            devices::DeviceSpec::Imsic { num_ids, mmode, .. } => {
+                out.extend_from_slice(&num_ids.to_le_bytes());
+                out.push(u8::from(*mmode));
+            }
+            devices::DeviceSpec::Aplic {
+                num_sources,
+                iprio_bits,
+                msimode,
+                mmode,
+                children,
+                ..
+            } => {
+                out.extend_from_slice(&num_sources.to_le_bytes());
+                out.extend_from_slice(&iprio_bits.to_le_bytes());
+                out.push(u8::from(*msimode));
+                out.push(u8::from(*mmode));
+                out.push(u8::from(*children));
+            }
+            _ => {}
+        }
     }
     out.extend_from_slice(&(board.device_paths.len() as u32).to_le_bytes());
     for path in &board.device_paths {
@@ -820,6 +842,32 @@ mod tests {
         out.extend_from_slice(&sha256(&payload));
         out.extend_from_slice(&payload);
         out
+    }
+
+    #[test]
+    fn aia_board_identity_binds_controller_geometry() {
+        let plic = encode_board(&BoardSpec::qemu_virt());
+        let aia = encode_board(&BoardSpec::qemu_virt_aia());
+        assert_ne!(plic, aia);
+        let mut resized = BoardSpec::qemu_virt_aia();
+        resized.devices[4] = devices::DeviceSpec::Imsic {
+            base: crate::board::QEMU_VIRT_IMSIC_M_BASE,
+            size: 0x2000,
+            num_ids: crate::board::QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: true,
+        };
+        assert_ne!(aia, encode_board(&resized));
+        let mut other_sources = BoardSpec::qemu_virt_aia();
+        other_sources.devices[6] = devices::DeviceSpec::Aplic {
+            base: crate::board::QEMU_VIRT_APLIC_M_BASE,
+            size: crate::board::QEMU_VIRT_APLIC_SIZE,
+            num_sources: 64,
+            iprio_bits: crate::board::QEMU_VIRT_APLIC_PRIO_BITS,
+            msimode: true,
+            mmode: true,
+            children: true,
+        };
+        assert_ne!(aia, encode_board(&other_sources));
     }
 
     #[test]

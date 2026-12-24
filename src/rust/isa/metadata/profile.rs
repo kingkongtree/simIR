@@ -24,10 +24,13 @@ pub enum Extension {
     Sstc,
     Zihpm,
     Svadu,
+    Smaia,
+    Ssaia,
+    H,
 }
 
 impl Extension {
-    pub const ALL: [Extension; 15] = [
+    pub const ALL: [Extension; 18] = [
         Extension::I,
         Extension::M,
         Extension::A,
@@ -45,6 +48,11 @@ impl Extension {
         Extension::Zihpm,
         // Appended for X2 (ADR 0017); every earlier profile bitmask stays unchanged.
         Extension::Svadu,
+        // Appended for X-AIA (ADR 0019); every earlier profile bitmask stays unchanged.
+        Extension::Smaia,
+        Extension::Ssaia,
+        // Appended for H-STAGE2 (ADR 0020); every earlier profile bitmask stays unchanged.
+        Extension::H,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -64,6 +72,9 @@ impl Extension {
             Extension::Sstc => "sstc",
             Extension::Zihpm => "zihpm",
             Extension::Svadu => "svadu",
+            Extension::Smaia => "smaia",
+            Extension::Ssaia => "ssaia",
+            Extension::H => "h",
         }
     }
 
@@ -212,6 +223,62 @@ impl Profile {
         }
     }
 
+    /// X-AIA oracle profile: X2 plus Smaia/Ssaia (ADR 0019).
+    ///
+    /// Appending Smaia (bit 15) and Ssaia (bit 16) keeps every earlier profile bitmask,
+    /// DTB output for existing boards and checkpoint identities unchanged.
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia() -> Self
+    {
+        Self {
+            extensions: ExtensionSet::empty()
+                .with(Extension::I)
+                .with(Extension::M)
+                .with(Extension::A)
+                .with(Extension::F)
+                .with(Extension::D)
+                .with(Extension::C)
+                .with(Extension::Zicsr)
+                .with(Extension::Zifencei)
+                .with(Extension::Zicntr)
+                .with(Extension::Zba)
+                .with(Extension::Zbb)
+                .with(Extension::Zbs)
+                .with(Extension::Sstc)
+                .with(Extension::Zihpm)
+                .with(Extension::Svadu)
+                .with(Extension::Smaia)
+                .with(Extension::Ssaia),
+        }
+    }
+
+    /// H oracle profile: X2 plus the hypervisor extension H (ADR 0020).
+    ///
+    /// Appending H (bit 17) keeps every earlier profile bitmask, DTB output for existing
+    /// boards and checkpoint identities unchanged. The profile is the non-AIA QEMU 11.1.3
+    /// `virt` oracle (`rv64,h=true` with the frozen off/on extension lists); the AIA+H
+    /// combination is a later profile (`h-virt`).
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h() -> Self {
+        Self {
+            extensions: ExtensionSet::empty()
+                .with(Extension::I)
+                .with(Extension::M)
+                .with(Extension::A)
+                .with(Extension::F)
+                .with(Extension::D)
+                .with(Extension::C)
+                .with(Extension::Zicsr)
+                .with(Extension::Zifencei)
+                .with(Extension::Zicntr)
+                .with(Extension::Zba)
+                .with(Extension::Zbb)
+                .with(Extension::Zbs)
+                .with(Extension::Sstc)
+                .with(Extension::Zihpm)
+                .with(Extension::Svadu)
+                .with(Extension::H),
+        }
+    }
+
     pub const fn extensions(self) -> ExtensionSet {
         self.extensions
     }
@@ -255,6 +322,8 @@ impl Profile {
             Op::FenceI => Extension::Zifencei,
             // S-mode and trap-return system ops are part of the base privileged model.
             Op::Sret | Op::SfenceVma | Op::Mret | Op::Ecall | Op::Ebreak | Op::Wfi => Extension::I,
+            // Hypervisor fence instructions belong to the H extension.
+            Op::HfenceVvma | Op::HfenceGvma => Extension::H,
             // A (atomics)
             Op::LrW
             | Op::LrD
@@ -438,6 +507,8 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h(),
         ] {
             assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
         }
@@ -445,9 +516,10 @@ mod tests {
         assert!(Profile::from_bits(all).is_some());
         assert!(Profile::from_bits(all | (1 << 31)).is_none());
         assert!(ExtensionSet::from_bits(1 << 20).is_none());
-        // New extension bits are adjacent to the old range; bit 15 is the first unknown.
-        assert_eq!(all, 0x7fff);
-        assert!(!Profile::from_bits(1 << 15).is_some());
+        // New extension bits are adjacent to the old range; bit 18 is the first unknown.
+        assert_eq!(all, 0x3ffff);
+        assert!(!Profile::from_bits(1 << 18).is_some());
+        assert!(Profile::from_bits(1 << 17).is_some());
     }
 
     #[test]
@@ -465,9 +537,50 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu().bits(),
             0x7fff
         );
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia()
+                .bits(),
+            0x1ffff
+        );
         assert_eq!(Extension::Sstc as u32, 12);
         assert_eq!(Extension::Zihpm as u32, 13);
         assert_eq!(Extension::Svadu as u32, 14);
+        assert_eq!(Extension::Smaia as u32, 15);
+        assert_eq!(Extension::Ssaia as u32, 16);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h().bits(),
+            0x27fff
+        );
+        assert_eq!(Extension::H as u32, 17);
+    }
+
+    #[test]
+    fn h_profile_is_explicit() {
+        let p = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
+        assert!(p.contains(Extension::H));
+        assert!(p.contains(Extension::Svadu));
+        assert!(p.contains(Extension::Sstc));
+        assert!(!p.contains(Extension::Smaia));
+        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        assert!(!x2.contains(Extension::H));
+        assert_eq!(Profile::required_extension(Op::HfenceVvma), Extension::H);
+        assert_eq!(Profile::required_extension(Op::HfenceGvma), Extension::H);
+    }
+
+    #[test]
+    fn aia_profile_is_explicit() {
+        let p =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
+        assert!(p.contains(Extension::Smaia));
+        assert!(p.contains(Extension::Ssaia));
+        assert!(p.contains(Extension::Svadu));
+        assert!(p.contains(Extension::Sstc));
+        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let frozen = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        assert!(!x2.contains(Extension::Smaia));
+        assert!(!x2.contains(Extension::Ssaia));
+        assert!(!frozen.contains(Extension::Smaia));
+        assert!(!frozen.contains(Extension::Ssaia));
     }
 
     #[test]

@@ -11,16 +11,53 @@ use std::fmt;
 
 use isa::CsrAddr;
 use isa::Extension;
+use isa::Reg;
 use isa::csr::{self, Privilege};
 
 use crate::bus::IrqLines;
 use crate::state::State;
+use crate::trap::TrapCause;
 
 /// True for pmpcfg0-15 (0x3a0-0x3af) and pmpaddr0-63 (0x3b0-0x3ef): the CSRs whose writes
 /// change PMP rules. A cached translation was produced by implicit PTE reads that PMP gated
 /// and a cache hit skips those reads, so a rule change must drop the whole cache.
 pub(crate) fn is_pmp_csr(addr: CsrAddr) -> bool {
     (csr::PMPCFG0.bits()..=0x3ef).contains(&addr.bits())
+}
+
+/// True for the AIA indirect/priority CSRs that need the raw `(new_val, wr_mask)` RMW
+/// semantics and may delegate to the hart's IMSIC.
+pub(crate) fn is_aia_csr(addr: CsrAddr) -> bool {
+    matches!(
+        addr,
+        csr::MISELECT
+            | csr::MIREG
+            | csr::MTOPEI
+            | csr::MTOPI
+            | csr::SISELECT
+            | csr::SIREG
+            | csr::STOPEI
+            | csr::STOPI
+    )
+}
+
+/// True for the address-translation CSRs (`satp`, `vsatp`, `hgatp`). While the TLB tag
+/// already carries the full register value, a legalized xatp write also drops the cache
+/// like QEMU's flush on a translation-root change.
+pub(crate) fn is_xatp_csr(addr: CsrAddr) -> bool {
+    matches!(addr, csr::SATP | csr::VSATP | csr::HGATP)
+}
+
+/// Result of an AIA CSR RMW: either completed locally or deferred to the hart's IMSIC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AiaOutcome {
+    Done(u64),
+    Imsic {
+        privilege: Privilege,
+        isel: u16,
+        new_val: u64,
+        wr_mask: u64,
+    },
 }
 
 pub(crate) const MSTATUS_SIE: u64 = 1 << 1;
@@ -36,9 +73,13 @@ pub(crate) const MSTATUS_FS_MASK: u64 = 0b11 << 13;
 pub(crate) const MSTATUS_MPRV: u64 = 1 << 17;
 pub(crate) const MSTATUS_SUM: u64 = 1 << 18;
 pub(crate) const MSTATUS_MXR: u64 = 1 << 19;
+const MSTATUS_SDT: u64 = 1 << 24;
+const MSTATUS_VS: u64 = 0x600;
 pub(crate) const MSTATUS_TVM: u64 = 1 << 20;
 pub(crate) const MSTATUS_TW: u64 = 1 << 21;
 pub(crate) const MSTATUS_TSR: u64 = 1 << 22;
+pub(crate) const MSTATUS_GVA: u64 = 1 << 38;
+pub(crate) const MSTATUS_MPV: u64 = 1 << 39;
 pub(crate) const MSTATUS_UXL_SHIFT: u32 = 32;
 pub(crate) const MSTATUS_SXL_SHIFT: u32 = 34;
 pub(crate) const MSTATUS_UXL_MASK: u64 = 0b11 << MSTATUS_UXL_SHIFT;
@@ -94,6 +135,156 @@ const MENVCFG_MASK: u64 = 0xf1;
 pub(crate) const MENVCFG_ADUE: u64 = 1 << 61;
 const MENVCFG_STCE: u64 = 1 << 63;
 const MIP_STIP: u64 = 1 << 5;
+const MIP_VSSIP: u64 = 1 << 2;
+const MIP_VSTIP: u64 = 1 << 6;
+
+// Hypervisor-extension CSR bits and masks (QEMU 11.1.3 cpu_bits.h / tcg/csr.c).
+const HSTATUS_VSBE: u64 = 1 << 5;
+const HSTATUS_GVA: u64 = 1 << 6;
+const HSTATUS_SPV: u64 = 1 << 7;
+const HSTATUS_SPVP: u64 = 1 << 8;
+pub(crate) const HSTATUS_VTVM: u64 = 1 << 20;
+pub(crate) const HSTATUS_VTW: u64 = 1 << 21;
+pub(crate) const HSTATUS_VTSR: u64 = 1 << 22;
+const HSTATUS_HUKTE: u64 = 1 << 24;
+const HSTATUS_VSXL_MASK: u64 = 0b11 << 32;
+const HSTATUS_HUPMM: u64 = 0b11 << 48;
+const HENVCFG_DTE: u64 = 1 << 59;
+pub(crate) const HENVCFG_ADUE: u64 = 1 << 61;
+const HENVCFG_PBMTE: u64 = 1 << 62;
+const HENVCFG_STCE: u64 = 1 << 63;
+const HENVCFG_CONNECTED: u64 = HENVCFG_PBMTE | HENVCFG_STCE | HENVCFG_ADUE | HENVCFG_DTE;
+const HENVCFG_MASK: u64 = 0xf1;
+const S_MODE_INTERRUPTS: u64 = 0x222;
+const VS_MODE_INTERRUPTS: u64 = 0x444;
+const HS_MODE_INTERRUPTS: u64 = 0x1444;
+const LOCAL_INTERRUPTS: u64 = !0xFFFFu64;
+const DELEGABLE_INTS: u64 = 0x666;
+const ALL_INTS: u64 = 0xffff_ffff_ffff_1eee;
+const VS_DELEGABLE_INTS: u64 = (VS_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & !(1 << 13);
+const HEDELEG_MASK: u64 = 0x4b1ff;
+const MVIP_WRITABLE_MASK: u64 = S_MODE_INTERRUPTS | LOCAL_INTERRUPTS;
+const SIP_WRITABLE_MASK: u64 = (1 << 1) | LOCAL_INTERRUPTS;
+const HIP_WRITABLE_MASK: u64 = MIP_VSSIP;
+const HVIP_WRITABLE_MASK: u64 = VS_MODE_INTERRUPTS | LOCAL_INTERRUPTS;
+const VSIP_WRITABLE_MASK: u64 = MIP_VSSIP | LOCAL_INTERRUPTS;
+
+/// True for the interrupt/delegation CSRs that follow QEMU's raw `(new_val, wr_mask)`
+/// read-modify-write handlers under the H extension.
+pub(crate) fn is_h_raw_csr(addr: CsrAddr) -> bool {
+    matches!(
+        addr,
+        csr::MIDELEG
+            | csr::HIDELEG
+            | csr::MIE
+            | csr::MIP
+            | csr::SIE
+            | csr::SIP
+            | csr::HVIP
+            | csr::HIP
+            | csr::HIE
+            | csr::VSIE
+            | csr::VSIP
+    )
+}
+
+/// AIA priority/select constants matching QEMU 11.1.3 `cpu_bits.h` (RV64, no H).
+const IPRIO_MMAX: u8 = 255;
+const IPRIO_DEFAULT_M: u8 = 16;
+const IPRIO_DEFAULT_S: u8 = 19;
+const IRQ_M_EXT: usize = 11;
+const IRQ_S_EXT: usize = 9;
+/// Bits QEMU excludes from `mirq_pending` (MIP_SGEIP, VSSIP, VSTIP, VSEIP).
+const MIP_H_EXCLUDE: u64 = (1 << 12) | (1 << 2) | (1 << 6) | (1 << 10);
+const ISELECT_MASK_AIA: u16 = 0x1ff;
+const ISELECT_IMSIC_TOPEI: u16 = 0x200;
+const ISELECT_IPRIO_FIRST: u16 = 0x30;
+const ISELECT_IPRIO_LAST: u16 = 0x3f;
+const ISELECT_IMSIC_FIRST: u16 = 0x70;
+const ISELECT_IMSIC_LAST: u16 = 0xff;
+
+/// Raw QEMU 11.1.3 `default_iprio[64]` table (0 entries mean "unimplemented").
+const fn build_default_iprio() -> [u8; 64] {
+    let mut t = [0u8; 64];
+    let mut i = 48;
+    while i < 64 {
+        t[i] = IPRIO_MMAX;
+        i += 1;
+    }
+    let mut i = 24;
+    while i < 32 {
+        t[i] = IPRIO_MMAX;
+        i += 1;
+    }
+    t[47] = 4;
+    t[23] = 5;
+    t[46] = 6;
+    t[45] = 7;
+    t[22] = 8;
+    t[44] = 9;
+    t[43] = 10;
+    t[21] = 11;
+    t[42] = 12;
+    t[41] = 13;
+    t[20] = 14;
+    t[40] = 15;
+    t[11] = 16;
+    t[3] = 17;
+    t[7] = 18;
+    t[9] = 19;
+    t[1] = 20;
+    t[5] = 21;
+    t[12] = 22;
+    t[10] = 23;
+    t[2] = 24;
+    t[6] = 25;
+    t[39] = 26;
+    t[19] = 27;
+    t[38] = 28;
+    t[37] = 29;
+    t[18] = 30;
+    t[36] = 31;
+    t[35] = 32;
+    t[17] = 33;
+    t[34] = 34;
+    t[33] = 35;
+    t[16] = 36;
+    t[32] = 37;
+    t
+}
+
+const DEFAULT_IPRIO: [u8; 64] = build_default_iprio();
+
+/// QEMU `riscv_cpu_default_priority`: table value, or 255 for unimplemented/out of range.
+pub(crate) fn default_priority(irq: u64) -> u8 {
+    if irq > 63 {
+        return IPRIO_MMAX;
+    }
+    let p = DEFAULT_IPRIO[irq as usize];
+    if p == 0 { IPRIO_MMAX } else { p }
+}
+
+const fn build_reset_iprio(ext_irq: usize) -> [u8; 64] {
+    let raw = build_default_iprio();
+    let mut out = [0u8; 64];
+    let mut i = 0;
+    while i < 64 {
+        out[i] = if raw[i] == 0 { IPRIO_MMAX } else { raw[i] };
+        i += 1;
+    }
+    out[ext_irq] = 0;
+    out
+}
+
+/// QEMU TCG reset `miprio[64]` (external interrupt slot stays 0 / read-only).
+pub(crate) const fn default_iprio_m() -> [u8; 64] {
+    build_reset_iprio(IRQ_M_EXT)
+}
+
+/// QEMU TCG reset `siprio[64]` (external interrupt slot stays 0 / read-only).
+pub(crate) const fn default_iprio_s() -> [u8; 64] {
+    build_reset_iprio(IRQ_S_EXT)
+}
 
 const SATP_MASK: u64 = u64::MAX;
 pub(crate) const SATP_MODE_BARE: u64 = 0;
@@ -110,6 +301,8 @@ pub enum CsrError {
     FpDisabled(CsrAddr),
     /// CSR access made illegal by TVM/TSR/TW-style privilege controls (e.g. satp with TVM).
     Illegal(CsrAddr),
+    /// Access from VS/VU mode to an HS/VS CSR raises a virtual instruction exception.
+    VirtualInstruction(CsrAddr),
 }
 
 impl fmt::Display for CsrError {
@@ -124,6 +317,9 @@ impl fmt::Display for CsrError {
                 write!(f, "FP CSR 0x{:03x} accessed with mstatus.FS=0", c.bits())
             }
             CsrError::Illegal(c) => write!(f, "illegal access to CSR 0x{:03x}", c.bits()),
+            CsrError::VirtualInstruction(c) => {
+                write!(f, "virtual instruction fault for CSR 0x{:03x}", c.bits())
+            }
         }
     }
 }
@@ -136,6 +332,23 @@ fn with_sd(mstatus: u64) -> u64 {
     } else {
         mstatus & !MSTATUS_SD
     }
+}
+
+/// Move VS-level interrupt bits (2/6/10) up by one to their S-level positions (1/5/9).
+fn shift_vs_up(x: u64) -> u64 {
+    let v = x & (VS_MODE_INTERRUPTS >> 1);
+    (x & !(VS_MODE_INTERRUPTS >> 1)) | (v << 1)
+}
+
+/// QEMU `legalize_xatp` (RV64): accept a Bare/Sv39/Sv48/Sv57 root when it changes the
+/// value; an unsupported mode or an unchanged write keeps the old CSR contents.
+fn legalize_xatp(old: u64, val: u64) -> u64 {
+    let mode = (val >> 60) & 0xf;
+    let valid = matches!(
+        mode,
+        SATP_MODE_BARE | SATP_MODE_SV39 | SATP_MODE_SV48 | SATP_MODE_SV57
+    );
+    if valid && val != old { val } else { old }
 }
 
 impl State {
@@ -171,6 +384,14 @@ impl State {
 
     /// Read a CSR with privilege/read-only/TVM legality from isa metadata.
     pub fn csr_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
+        if self.profile.contains(Extension::H) {
+            self.h_csr_check(addr, false)?;
+            return if is_h_raw_csr(addr) {
+                self.h_raw_read(addr)
+            } else {
+                self.h_read_csr_value(addr)
+            };
+        }
         let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
         if self.mode < spec.min_priv {
             return Err(CsrError::Privilege(addr));
@@ -195,6 +416,13 @@ impl State {
     /// unknown CSRs and honors read masks and derived SD. Never mutates state.
     pub fn debug_csr_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
         csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
+        if self.profile.contains(Extension::H) {
+            return if is_h_raw_csr(addr) {
+                self.h_raw_read(addr)
+            } else {
+                self.h_read_csr_value(addr)
+            };
+        }
         self.read_csr_value(addr)
     }
 
@@ -255,6 +483,12 @@ impl State {
             csr::FFLAGS => u64::from(self.fcsr & 0x1f),
             csr::FRM => u64::from((self.fcsr >> 5) & 0x7),
             csr::FCSR => u64::from(self.fcsr & 0xff),
+            csr::MISELECT => u64::from(self.miselect),
+            csr::SISELECT => u64::from(self.siselect),
+            csr::MTOPI => self.mtopi_value(),
+            csr::STOPI => self.stopi_value(),
+            csr::MIREG | csr::SIREG => self.aia_reg_read(addr)?,
+            csr::MTOPEI | csr::STOPEI => return Err(CsrError::Illegal(addr)),
             _ => return Err(CsrError::Unknown(addr)),
         };
         Ok(value)
@@ -262,6 +496,10 @@ impl State {
 
     /// Write a CSR with privilege/read-only/WARL rules.
     pub fn csr_write(&mut self, addr: CsrAddr, value: u64) -> Result<(), CsrError> {
+        if self.profile.contains(Extension::H) {
+            self.h_csr_op(addr, value, u64::MAX, true)?;
+            return Ok(());
+        }
         let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
         if self.mode < spec.min_priv {
             return Err(CsrError::Privilege(addr));
@@ -291,6 +529,14 @@ impl State {
         let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
         if spec.read_only {
             return Err(CsrError::ReadOnly(addr));
+        }
+        if self.profile.contains(Extension::H) {
+            if is_h_raw_csr(addr) {
+                self.h_raw_op(addr, value, u64::MAX)?;
+            } else {
+                self.h_write_csr_value(addr, value)?;
+            }
+            return Ok(());
         }
         self.write_csr_value(addr, value)
     }
@@ -430,6 +676,12 @@ impl State {
                 self.fcsr = (value as u32) & 0xff;
                 self.mstatus |= MSTATUS_FS_MASK;
             }
+            csr::MISELECT => self.miselect = (value as u16) & ISELECT_MASK_AIA,
+            csr::SISELECT => self.siselect = (value as u16) & ISELECT_MASK_AIA,
+            // MTOPI/STOPI have no write handler in QEMU: writes are silently ignored.
+            csr::MTOPI | csr::STOPI => {}
+            csr::MIREG | csr::SIREG => self.aia_reg_write(addr, value)?,
+            csr::MTOPEI | csr::STOPEI => return Err(CsrError::Illegal(addr)),
             _ => return Err(CsrError::Unknown(addr)),
         }
         Ok(())
@@ -491,6 +743,888 @@ impl State {
         self.mip_sw = (self.mip_sw & !MIP_SW_MASK) | (value & mask);
     }
 
+    // ---- Hypervisor extension (H) CSRs, interrupts and traps (ADR 0020) ----
+
+    /// True when the virtual timer line is asserted: Sstc enabled at both M and HS levels
+    /// and `vstimecmp <= time + htimedelta` (wrapping compare like QEMU's timer).
+    fn vstip_active(&self) -> bool {
+        self.profile.contains(Extension::Sstc)
+            && self.menvcfg & MENVCFG_STCE != 0
+            && self.henvcfg & HENVCFG_STCE != 0
+            && self.vstimecmp <= self.time.wrapping_add(self.htimedelta)
+    }
+
+    /// H-visible mip value: software/platform lines plus derived STIP and VSTIP.
+    pub(crate) fn mip_value_h(&self) -> u64 {
+        let mut v = self.mip_value();
+        if self.vstip_active() {
+            v |= MIP_VSTIP;
+        }
+        v
+    }
+
+    /// QEMU `riscv_csrrw_check` under H: existence, read-only, predicates (FP/TVM/VTVM/
+    /// sstc/counters) and the H-aware effective privilege check. Failed predicate or
+    /// privilege checks raise a virtual instruction fault when V=1 targets an HS/VS CSR.
+    fn h_csr_check(&self, addr: CsrAddr, write: bool) -> Result<(), CsrError> {
+        let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
+        if write && spec.read_only {
+            return Err(CsrError::ReadOnly(addr));
+        }
+        match addr {
+            csr::FFLAGS | csr::FRM | csr::FCSR => {
+                if !self.fp_enabled() {
+                    return Err(CsrError::Illegal(addr));
+                }
+            }
+            csr::SATP => {
+                if self.mode == Privilege::Supervisor
+                    && !self.virtual_enabled
+                    && self.mstatus & MSTATUS_TVM != 0
+                {
+                    return Err(CsrError::Illegal(addr));
+                }
+                if self.mode == Privilege::Supervisor
+                    && self.virtual_enabled
+                    && self.hstatus & HSTATUS_VTVM != 0
+                {
+                    return Err(CsrError::VirtualInstruction(addr));
+                }
+            }
+            csr::HGATP
+                if self.mode == Privilege::Supervisor
+                    && !self.virtual_enabled
+                    && self.mstatus & MSTATUS_TVM != 0 =>
+            {
+                return Err(CsrError::Illegal(addr));
+            }
+            csr::STIMECMP | csr::VSTIMECMP if self.mode != Privilege::Machine => {
+                let tm = (self.mcounteren >> 1) & 1 != 0;
+                let stce = self.menvcfg & MENVCFG_STCE != 0;
+                if !(tm && stce) {
+                    return Err(CsrError::Illegal(addr));
+                }
+                if self.virtual_enabled {
+                    let htm = (self.hcounteren >> 1) & 1 != 0;
+                    let hstce = self.henvcfg & HENVCFG_STCE != 0;
+                    if !(htm && hstce) {
+                        return Err(CsrError::VirtualInstruction(addr));
+                    }
+                }
+            }
+            _ => {}
+        }
+        let bits = addr.bits();
+        if (csr::CYCLE.bits()..=0xc12).contains(&bits) {
+            let index = u32::from(bits - csr::CYCLE.bits());
+            let ct = 1u64 << index;
+            if self.mode < Privilege::Machine && self.mcounteren & ct == 0 {
+                return Err(CsrError::Illegal(addr));
+            }
+            if self.virtual_enabled
+                && (self.hcounteren & ct == 0
+                    || (self.mode == Privilege::User && self.scounteren & ct == 0))
+            {
+                return Err(CsrError::VirtualInstruction(addr));
+            }
+            if self.mode == Privilege::User && self.scounteren & ct == 0 {
+                return Err(CsrError::Illegal(addr));
+            }
+        }
+        // HS mode acts at effective privilege 2; a CSR's privilege is encoded in bits 9:8.
+        let mut effective = self.mode.bits();
+        if self.mode == Privilege::Supervisor && !self.virtual_enabled {
+            effective = 2;
+        }
+        let csr_priv = ((bits >> 8) & 0b11) as u8;
+        if effective < csr_priv {
+            return if csr_priv <= 2 && self.virtual_enabled {
+                Err(CsrError::VirtualInstruction(addr))
+            } else {
+                Err(CsrError::Illegal(addr))
+            };
+        }
+        Ok(())
+    }
+
+    /// Read side of the CSRs whose H implementation is QEMU's raw `(new_val, wr_mask)` RMW
+    /// handler evaluated with a zero write mask.
+    fn h_raw_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
+        let value = match addr {
+            csr::MIDELEG => self.mideleg,
+            csr::HIDELEG => self.hideleg & VS_DELEGABLE_INTS,
+            csr::MIE => self.mie,
+            csr::MIP => self.mip_value_h(),
+            csr::SIE => {
+                let alias = (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & self.mideleg;
+                if self.virtual_enabled {
+                    self.h_vsie_read() & alias
+                } else {
+                    self.mie & alias
+                }
+            }
+            csr::SIP => {
+                let outer = self.mideleg & (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS);
+                if self.virtual_enabled {
+                    self.h_vsip_read() & outer
+                } else {
+                    let mut alias = (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & self.mideleg;
+                    if self.profile.contains(Extension::Sstc)
+                        && self.mode == Privilege::Machine
+                        && self.menvcfg & MENVCFG_STCE != 0
+                    {
+                        alias &= !MIP_STIP;
+                    }
+                    self.mip_value_h() & alias & outer
+                }
+            }
+            csr::HVIP => self.mip_value(),
+            csr::HIP => self.mip_value_h() & HS_MODE_INTERRUPTS,
+            csr::HIE => self.mie & HS_MODE_INTERRUPTS,
+            csr::VSIE => self.h_vsie_read(),
+            csr::VSIP => self.h_vsip_read(),
+            _ => return Err(CsrError::Unknown(addr)),
+        };
+        Ok(value)
+    }
+
+    /// VS-level `sie` view: delegated local interrupts plus VS-mode bits shifted down.
+    fn h_vsie_read(&self) -> u64 {
+        let alias = (LOCAL_INTERRUPTS | VS_MODE_INTERRUPTS) & self.hideleg;
+        let r = self.mie & alias;
+        (r & !VS_MODE_INTERRUPTS) | ((r & VS_MODE_INTERRUPTS) >> 1)
+    }
+
+    /// VS-level `sip` view: VS-mode pending bits shifted down.
+    fn h_vsip_read(&self) -> u64 {
+        (self.mip_value_h() & self.hideleg & VS_MODE_INTERRUPTS) >> 1
+    }
+
+    /// Execute one raw `(new_val, wr_mask)` H/delegation CSR operation.
+    pub(crate) fn h_raw_op(
+        &mut self,
+        addr: CsrAddr,
+        new_val: u64,
+        wr_mask: u64,
+    ) -> Result<u64, CsrError> {
+        let old = match addr {
+            csr::MIDELEG => self.h_rmw_mideleg64(new_val, wr_mask),
+            csr::HIDELEG => self.h_rmw_hideleg64(new_val, wr_mask),
+            csr::MIE => self.h_rmw_mie64(new_val, wr_mask),
+            csr::MIP => self.h_rmw_mip64(true, new_val, wr_mask),
+            csr::SIE => self.h_rmw_sie64(new_val, wr_mask),
+            csr::SIP => self.h_rmw_sip64(new_val, wr_mask),
+            csr::HVIP => self.h_rmw_hvip64(false, new_val, wr_mask),
+            csr::HIP => self.h_rmw_hip64(new_val, wr_mask),
+            csr::HIE => self.h_rmw_hie64(new_val, wr_mask),
+            csr::VSIE => self.h_rmw_vsie64(new_val, wr_mask),
+            csr::VSIP => self.h_rmw_vsip64(new_val, wr_mask),
+            _ => return Err(CsrError::Unknown(addr)),
+        };
+        Ok(old)
+    }
+
+    /// Execute a H-aware CSR read-modify-write: legality check, raw handler or merged
+    /// read-modify-write. Returns the architectural old value for `rd`.
+    pub(crate) fn h_csr_op(
+        &mut self,
+        addr: CsrAddr,
+        new_val: u64,
+        wr_mask: u64,
+        do_write: bool,
+    ) -> Result<u64, CsrError> {
+        self.h_csr_check(addr, do_write)?;
+        if is_h_raw_csr(addr) {
+            return self.h_raw_op(addr, new_val, if do_write { wr_mask } else { 0 });
+        }
+        let old = self.h_read_csr_value(addr)?;
+        if do_write && wr_mask != 0 {
+            let merged = (old & !wr_mask) | (new_val & wr_mask);
+            self.h_write_csr_value(addr, merged)?;
+        }
+        Ok(old)
+    }
+
+    fn h_rmw_mideleg64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let mask = wr_mask & DELEGABLE_INTS;
+        let old = self.mideleg;
+        self.mideleg = (old & !mask) | (new_val & mask);
+        self.mideleg |= HS_MODE_INTERRUPTS;
+        old
+    }
+
+    fn h_rmw_hideleg64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let mask = wr_mask & VS_DELEGABLE_INTS;
+        let old = self.hideleg & VS_DELEGABLE_INTS;
+        self.hideleg = (self.hideleg & !mask) | (new_val & mask);
+        old
+    }
+
+    fn h_rmw_mie64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let mask = wr_mask & ALL_INTS;
+        let old = self.mie;
+        self.mie = (old & !mask) | (new_val & mask);
+        old
+    }
+
+    /// QEMU `rmw_mip64` with mvien=0 and hgeip=0: update writable software pending bits,
+    /// forbid STIP/VSTIP writes under Sstc+STCE, and report the pre-update level.
+    fn h_rmw_mip64(&mut self, include_derived: bool, new_val: u64, wr_mask: u64) -> u64 {
+        let mut mask = wr_mask & DELEGABLE_INTS;
+        if self.profile.contains(Extension::Sstc)
+            && self.mode == Privilege::Machine
+            && self.menvcfg & MENVCFG_STCE != 0
+        {
+            mask &= !MIP_STIP;
+            if self.henvcfg & HENVCFG_STCE != 0 {
+                mask &= !MIP_VSTIP;
+            }
+        }
+        let old = if include_derived {
+            self.mip_value_h()
+        } else {
+            self.mip_value()
+        };
+        // QEMU riscv_cpu_update_mip skips a VSTIP-only write while the virtual timer line
+        // is asserted; VSTIP is derived from the timer, not from software storage.
+        if mask != 0 && !(mask == MIP_VSTIP && self.vstip_active()) {
+            self.mip_sw = (self.mip_sw & !mask) | (new_val & mask);
+        }
+        old
+    }
+
+    fn h_rmw_mvip64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let mut alias = self.mideleg & (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS);
+        if self.profile.contains(Extension::Sstc)
+            && self.mode == Privilege::Machine
+            && self.menvcfg & MENVCFG_STCE != 0
+        {
+            alias &= !MIP_STIP;
+        }
+        let wm = wr_mask & alias & MVIP_WRITABLE_MASK;
+        let r = self.h_rmw_mip64(true, new_val, wm);
+        r & alias
+    }
+
+    /// QEMU `rmw_hvip64` with hvien=0: HVIP itself (is_vsip=false) and the VSIP alias
+    /// path (is_vsip=true).
+    fn h_rmw_hvip64(&mut self, is_vsip: bool, new_val: u64, wr_mask: u64) -> u64 {
+        let mut alias = u64::MAX;
+        if is_vsip {
+            alias &= self.hideleg | !VS_MODE_INTERRUPTS;
+        }
+        let wm = wr_mask & alias & HVIP_WRITABLE_MASK;
+        let old = self.h_rmw_mip64(is_vsip, new_val, wm);
+        old & alias
+    }
+
+    fn h_rmw_hip64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let r = self.h_rmw_mip64(true, new_val, wr_mask & HIP_WRITABLE_MASK);
+        r & HS_MODE_INTERRUPTS
+    }
+
+    fn h_rmw_hie64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        self.h_rmw_mie64(new_val, wr_mask & HS_MODE_INTERRUPTS) & HS_MODE_INTERRUPTS
+    }
+
+    fn h_rmw_vsie64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let alias = (LOCAL_INTERRUPTS | VS_MODE_INTERRUPTS) & self.hideleg;
+        let nv = shift_vs_up(new_val);
+        let wm = shift_vs_up(wr_mask);
+        let r = self.h_rmw_mie64(nv, wm & alias);
+        let m = r & alias;
+        (m & !VS_MODE_INTERRUPTS) | ((m & VS_MODE_INTERRUPTS) >> 1)
+    }
+
+    fn h_rmw_sie64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let alias = (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & self.mideleg;
+        if self.virtual_enabled {
+            return self.h_rmw_vsie64(new_val, wr_mask) & alias;
+        }
+        let r = self.h_rmw_mie64(new_val, wr_mask & alias);
+        r & alias
+    }
+
+    fn h_rmw_vsip64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let mask = self.hideleg & VS_MODE_INTERRUPTS;
+        let nv = shift_vs_up(new_val);
+        let wm = shift_vs_up(wr_mask);
+        let r = self.h_rmw_hvip64(true, nv, wm & mask & VSIP_WRITABLE_MASK);
+        let m = r & mask;
+        (m & !VS_MODE_INTERRUPTS) | ((m & VS_MODE_INTERRUPTS) >> 1)
+    }
+
+    fn h_rmw_sip64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let outer = self.mideleg & (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS);
+        if self.virtual_enabled {
+            return self.h_rmw_vsip64(new_val, wr_mask) & outer;
+        }
+        let mask = self.mideleg & SIP_WRITABLE_MASK;
+        let r = self.h_rmw_mvip64(new_val, wr_mask & mask);
+        r & outer
+    }
+
+    /// Read a CSR value under H: H/VS registers, H-relative time/stimecmp and the
+    /// virtualized active S-mode bank, falling back to the shared implementation.
+    fn h_read_csr_value(&self, addr: CsrAddr) -> Result<u64, CsrError> {
+        let value = match addr {
+            csr::TIME => {
+                if self.virtual_enabled {
+                    self.time.wrapping_add(self.htimedelta)
+                } else {
+                    self.time
+                }
+            }
+            csr::STIMECMP => {
+                if self.virtual_enabled {
+                    self.vstimecmp
+                } else {
+                    self.stimecmp
+                }
+            }
+            csr::VSSTATUS => self.vsstatus,
+            csr::VSTVEC => self.vstvec,
+            csr::VSSCRATCH => self.vsscratch,
+            csr::VSEPC => self.vsepc,
+            csr::VSCAUSE => self.vscause,
+            csr::VSTVAL => self.vstval,
+            csr::VSTIMECMP => self.vstimecmp,
+            csr::VSATP => self.vsatp,
+            csr::HSTATUS => (self.hstatus & !(HSTATUS_VSXL_MASK | HSTATUS_VSBE)) | (2u64 << 32),
+            csr::HEDELEG => self.hedeleg,
+            csr::HTIMEDELTA => self.htimedelta,
+            csr::HCOUNTEREN => self.hcounteren,
+            csr::HGEIE => self.hgeie,
+            csr::HENVCFG => self.henvcfg & (!HENVCFG_CONNECTED | self.menvcfg),
+            csr::HTVAL => self.htval,
+            csr::HTINST => self.htinst,
+            csr::HGATP => self.hgatp,
+            csr::MTVAL2 => self.mtval2,
+            csr::MTINST => self.mtinst,
+            csr::HGEIP => 0,
+            _ => self.read_csr_value(addr)?,
+        };
+        Ok(value)
+    }
+
+    /// Write a CSR value under H (WARL rules; raw RMW CSRs are dispatched before this).
+    fn h_write_csr_value(&mut self, addr: CsrAddr, value: u64) -> Result<(), CsrError> {
+        match addr {
+            csr::MSTATUS => self.h_write_mstatus_value(value),
+            csr::SSTATUS => {
+                let old = self.mstatus;
+                let mut mask = SSTATUS_READ_MASK;
+                if value & MSTATUS_UXL_MASK == 0 {
+                    mask &= !MSTATUS_UXL_MASK;
+                }
+                let new = (old & !mask) | (value & mask);
+                self.h_write_mstatus_value(new);
+            }
+            csr::MENVCFG => self.h_write_menvcfg_value(value),
+            csr::SATP => self.satp = legalize_xatp(self.satp, value),
+            csr::STIMECMP => {
+                if self.virtual_enabled {
+                    self.vstimecmp = value;
+                } else {
+                    self.stimecmp = value;
+                }
+            }
+            csr::VSSTATUS => self.write_vsstatus_value(value),
+            csr::VSTVEC => {
+                if (value & 0b11) < 2 {
+                    self.vstvec = value;
+                }
+            }
+            csr::VSSCRATCH => self.vsscratch = value,
+            csr::VSEPC => self.vsepc = value,
+            csr::VSCAUSE => self.vscause = value,
+            csr::VSTVAL => self.vstval = value,
+            csr::VSTIMECMP => self.vstimecmp = value,
+            csr::VSATP => self.vsatp = legalize_xatp(self.vsatp, value),
+            csr::HSTATUS => self.write_hstatus_value(value),
+            csr::HEDELEG => self.hedeleg = value & HEDELEG_MASK,
+            csr::HTIMEDELTA => self.htimedelta = value,
+            csr::HCOUNTEREN => {
+                let mask = if self.profile.contains(Extension::Zihpm) {
+                    MCOUNTEREN_MASK_X1
+                } else {
+                    MCOUNTEREN_MASK
+                };
+                self.hcounteren = value & mask;
+            }
+            csr::HGEIE => {
+                // GEILEN=0 in this profile: no guest external interrupt lines exist.
+                self.hgeie = 0;
+            }
+            csr::HENVCFG => self.h_write_henvcfg_value(value),
+            csr::HTVAL => self.htval = value,
+            csr::HTINST => { /* QEMU write_ignore: keep the trap-written value */ }
+            csr::HGATP => self.hgatp = legalize_xatp(self.hgatp, value),
+            csr::MTVAL2 => self.mtval2 = value,
+            csr::MTINST => self.mtinst = value,
+            _ => self.write_csr_value(addr, value)?,
+        }
+        Ok(())
+    }
+
+    /// QEMU `write_mstatus` under H: MPP WARL, UXL/SXL legalize only reserved 3 to 2.
+    fn h_write_mstatus_value(&mut self, value: u64) {
+        let old = self.mstatus;
+        let mut val = value;
+        let mpp = (val >> 11) & 0b11;
+        if mpp == 2 {
+            val = (val & !MSTATUS_MPP_MASK) | (old & MSTATUS_MPP_MASK);
+        }
+        let mut mask = MSTATUS_WRITE_MASK;
+        if val & MSTATUS_UXL_MASK != 0 {
+            mask |= MSTATUS_UXL_MASK;
+            if (val & MSTATUS_UXL_MASK) == MSTATUS_UXL_MASK {
+                val = (val & !MSTATUS_UXL_MASK) | (2u64 << MSTATUS_UXL_SHIFT);
+            }
+        }
+        if val & MSTATUS_SXL_MASK != 0 {
+            mask |= MSTATUS_SXL_MASK;
+            if (val & MSTATUS_SXL_MASK) == MSTATUS_SXL_MASK {
+                val = (val & !MSTATUS_SXL_MASK) | (2u64 << MSTATUS_SXL_SHIFT);
+            }
+        }
+        let mut new = (old & !mask) | (val & mask);
+        new &= !MSTATUS_SD;
+        self.mstatus = new;
+    }
+
+    fn write_vsstatus_value(&mut self, value: u64) {
+        let mut mask = u64::MAX;
+        let mut val = value;
+        if val & MSTATUS_UXL_MASK == 0 {
+            mask &= !MSTATUS_UXL_MASK;
+        } else if (val & MSTATUS_UXL_MASK) == MSTATUS_UXL_MASK {
+            val = (val & !MSTATUS_UXL_MASK) | (2u64 << MSTATUS_UXL_SHIFT);
+        }
+        if self.henvcfg & HENVCFG_DTE != 0 {
+            if val & MSTATUS_SDT != 0 {
+                val &= !MSTATUS_SIE;
+            }
+        } else {
+            val &= !MSTATUS_SDT;
+        }
+        self.vsstatus = (self.vsstatus & !mask) | (val & mask);
+    }
+
+    fn write_hstatus_value(&mut self, value: u64) {
+        // No Svukte/Ssnpm in this profile: HUKTE and HUPMM are read-only zero.
+        let mask = !(HSTATUS_HUKTE | HSTATUS_HUPMM);
+        self.hstatus = (self.hstatus & !mask) | (value & mask);
+    }
+
+    fn h_write_henvcfg_value(&mut self, value: u64) {
+        let mask = HENVCFG_MASK | (self.menvcfg & HENVCFG_CONNECTED);
+        self.henvcfg = value & mask;
+        if self.henvcfg & HENVCFG_DTE == 0 {
+            self.vsstatus &= !MSTATUS_SDT;
+        }
+    }
+
+    /// QEMU `write_menvcfg` with the RV64 connected-field chain to `henvcfg`.
+    fn h_write_menvcfg_value(&mut self, value: u64) {
+        let mut mask = HENVCFG_MASK;
+        if self.profile.contains(Extension::Sstc) {
+            mask |= MENVCFG_STCE;
+        }
+        if self.profile.contains(Extension::Svadu) {
+            mask |= MENVCFG_ADUE;
+        }
+        if value & HENVCFG_DTE == 0 {
+            self.mstatus &= !MSTATUS_SDT;
+        }
+        let old_stce = self.menvcfg & MENVCFG_STCE != 0;
+        let new = value & mask;
+        if self.profile.contains(Extension::Sstc) && old_stce != (new & MENVCFG_STCE != 0) {
+            self.mip_sw &= !MIP_STIP;
+        }
+        self.menvcfg = new;
+        let cur = self.henvcfg;
+        self.h_write_henvcfg_value(cur);
+    }
+
+    /// Transform a faulting instruction for htinst/mtinst (QEMU `riscv_transformed_insn`):
+    /// expand a compressed load/store into its 32-bit form (clearing bit 1 to mark the 16-bit
+    /// origin), zero the base offset field, then place `taddr - (base + imm)` masked to the
+    /// access size into the rs1 field. Non-memory instructions and fetches yield 0.
+    fn h_transformed_insn(&self, insn: u64, taddr: u64) -> u64 {
+        let mut xinsn = 0u64;
+        let mut access_rs1 = 0u32;
+        let mut access_imm = 0u64;
+        let mut access_size = 0u64;
+        if insn & 0x3 != 0x3 {
+            let c = insn & 0xffff;
+            let op = c & 0x3;
+            let func = (c >> 13) & 0x7;
+            let rs1s = 8 + ((c >> 7) & 0x7);
+            let rs2s = 8 + ((c >> 2) & 0x7);
+            let rd = (c >> 7) & 0x1f;
+            let rs2 = (c >> 2) & 0x1f;
+            let ld_imm = (((c >> 10) & 0x7) << 3) | (((c >> 5) & 0x3) << 6);
+            let lw_imm = (((c >> 6) & 1) << 2) | (((c >> 10) & 0x7) << 3) | (((c >> 5) & 1) << 6);
+            let lwsp_imm =
+                (((c >> 4) & 0x7) << 2) | (((c >> 12) & 1) << 5) | (((c >> 2) & 0x3) << 6);
+            let ldsp_imm =
+                (((c >> 5) & 0x3) << 3) | (((c >> 12) & 1) << 5) | (((c >> 2) & 0x7) << 6);
+            let swsp_imm = (((c >> 9) & 0xf) << 2) | (((c >> 7) & 0x3) << 6);
+            let sdsp_imm = (((c >> 10) & 0x7) << 3) | (((c >> 7) & 0x7) << 6);
+            match (op, func) {
+                (0, 1) => {
+                    // C.FLD
+                    xinsn = 0x3007 | (rs2s << 7);
+                    access_rs1 = rs1s as u32;
+                    access_imm = ld_imm;
+                    access_size = 8;
+                }
+                (0, 2) => {
+                    // C.LW
+                    xinsn = 0x2003 | (rs2s << 7);
+                    access_rs1 = rs1s as u32;
+                    access_imm = lw_imm;
+                    access_size = 4;
+                }
+                (0, 3) => {
+                    // C.LD (RV64)
+                    xinsn = 0x3003 | (rs2s << 7);
+                    access_rs1 = rs1s as u32;
+                    access_imm = ld_imm;
+                    access_size = 8;
+                }
+                (0, 5) => {
+                    // C.FSD
+                    xinsn = 0x3027 | (rs2s << 20);
+                    access_rs1 = rs1s as u32;
+                    access_imm = ld_imm;
+                    access_size = 8;
+                }
+                (0, 6) => {
+                    // C.SW
+                    xinsn = 0x2023 | (rs2s << 20);
+                    access_rs1 = rs1s as u32;
+                    access_imm = lw_imm;
+                    access_size = 4;
+                }
+                (0, 7) => {
+                    // C.SD (RV64)
+                    xinsn = 0x3023 | (rs2s << 20);
+                    access_rs1 = rs1s as u32;
+                    access_imm = ld_imm;
+                    access_size = 8;
+                }
+                (2, 1) => {
+                    // C.FLDSP
+                    xinsn = 0x3007 | (rd << 7);
+                    access_rs1 = 2;
+                    access_imm = ldsp_imm;
+                    access_size = 8;
+                }
+                (2, 2) => {
+                    // C.LWSP
+                    xinsn = 0x2003 | (rd << 7);
+                    access_rs1 = 2;
+                    access_imm = lwsp_imm;
+                    access_size = 4;
+                }
+                (2, 3) => {
+                    // C.LDSP (RV64)
+                    xinsn = 0x3003 | (rd << 7);
+                    access_rs1 = 2;
+                    access_imm = ldsp_imm;
+                    access_size = 8;
+                }
+                (2, 5) => {
+                    // C.FSDSP
+                    xinsn = 0x3027 | (rs2 << 20);
+                    access_rs1 = 2;
+                    access_imm = sdsp_imm;
+                    access_size = 8;
+                }
+                (2, 6) => {
+                    // C.SWSP
+                    xinsn = 0x2023 | (rs2 << 20);
+                    access_rs1 = 2;
+                    access_imm = swsp_imm;
+                    access_size = 4;
+                }
+                (2, 7) => {
+                    // C.SDSP (RV64)
+                    xinsn = 0x3023 | (rs2 << 20);
+                    access_rs1 = 2;
+                    access_imm = sdsp_imm;
+                    access_size = 8;
+                }
+                _ => {}
+            }
+            // Bit 1 clear marks the transformed instruction as originally 16-bit.
+            xinsn &= !0x2;
+        } else {
+            let insn32 = insn as u32;
+            match insn32 & 0x7f {
+                0x2f => {
+                    // ATOMIC (LR/SC/AMO)
+                    xinsn = u64::from(insn32);
+                    access_rs1 = (insn32 >> 15) & 0x1f;
+                    access_size = 1u64 << ((insn32 >> 12) & 0x7);
+                }
+                0x03 | 0x07 => {
+                    // LOAD / FP_LOAD: clear the I-immediate field.
+                    xinsn = u64::from(insn32 & !(0xfff << 20));
+                    access_rs1 = (insn32 >> 15) & 0x1f;
+                    access_imm = sign_extend(u64::from(insn32 >> 20), 12) as u64;
+                    access_size = 1u64 << ((insn32 >> 12) & 0x7);
+                }
+                0x23 | 0x27 => {
+                    // STORE / FP_STORE: clear the S-immediate fields.
+                    xinsn = u64::from(insn32 & !((0x1f << 7) | (0x7f << 25)));
+                    access_rs1 = (insn32 >> 15) & 0x1f;
+                    let lo = u64::from((insn32 >> 7) & 0x1f);
+                    let hi = (sign_extend(u64::from(insn32 >> 25), 7) as u64) << 5;
+                    access_imm = lo | hi;
+                    access_size = 1u64 << ((insn32 >> 12) & 0x7);
+                }
+                0x73 => {
+                    // SYSTEM: HLV/HSV family (QEMU OPC_RISC_HLVHSV = 0x4073).
+                    if insn32 & (0x7f | (0x7 << 12)) == 0x4073 {
+                        xinsn = u64::from(insn32);
+                        access_rs1 = (insn32 >> 15) & 0x1f;
+                        let w = ((insn32 >> 25) >> 1) & 0x3;
+                        access_size = 1u64 << (1u64 << w);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if access_size != 0 {
+            let base = self
+                .read_x(Reg::X(access_rs1 as u8))
+                .wrapping_add(access_imm);
+            let offset = taddr.wrapping_sub(base) & (access_size - 1);
+            xinsn = (xinsn & !(0x1f << 15)) | ((offset & 0x1f) << 15);
+        }
+        xinsn
+    }
+
+    /// QEMU `riscv_cpu_swap_hypervisor_regs`: move the active S-mode CSR bank between the
+    /// HS and VS banks based on `virtual_enabled` (the flag itself is not changed).
+    fn swap_hypervisor_regs(&mut self) {
+        let mask = MSTATUS_MXR
+            | MSTATUS_SUM
+            | MSTATUS_SPP
+            | MSTATUS_SPIE
+            | MSTATUS_SIE
+            | MSTATUS_UXL_MASK
+            | MSTATUS_VS
+            | MSTATUS_FS_MASK;
+        if self.virtual_enabled {
+            self.vsstatus = self.mstatus & mask;
+            self.mstatus = (self.mstatus & !mask) | self.mstatus_hs;
+            self.vstvec = self.stvec;
+            self.stvec = self.stvec_hs;
+            self.vsscratch = self.sscratch;
+            self.sscratch = self.sscratch_hs;
+            self.vsepc = self.sepc;
+            self.sepc = self.sepc_hs;
+            self.vscause = self.scause;
+            self.scause = self.scause_hs;
+            self.vstval = self.stval;
+            self.stval = self.stval_hs;
+            self.vsatp = self.satp;
+            self.satp = self.satp_hs;
+        } else {
+            self.mstatus_hs = self.mstatus & mask;
+            self.mstatus = (self.mstatus & !mask) | self.vsstatus;
+            self.stvec_hs = self.stvec;
+            self.stvec = self.vstvec;
+            self.sscratch_hs = self.sscratch;
+            self.sscratch = self.vsscratch;
+            self.sepc_hs = self.sepc;
+            self.sepc = self.vsepc;
+            self.scause_hs = self.scause;
+            self.scause = self.vscause;
+            self.stval_hs = self.stval;
+            self.stval = self.vstval;
+            self.satp_hs = self.satp;
+            self.satp = self.vsatp;
+        }
+    }
+
+    /// QEMU `do_interrupt` under H: choose the target privilege/virtualization, swap the
+    /// HS/VS CSR banks, fill the trap CSRs (htval/htinst/mtval2/mtinst/GVA/MPV/SPV/SPVP)
+    /// and clear transient translation latches.
+    fn h_enter_trap(&mut self, async_: bool, cause: u64, tval: u64, epc: u64) -> Privilege {
+        let prev_virt = self.virtual_enabled;
+        let prev_priv = self.mode;
+        let deleg = if async_ { self.mideleg } else { self.medeleg };
+        let hdeleg = if async_ { self.hideleg } else { self.hedeleg };
+        let to_s = prev_priv <= Privilege::Supervisor && cause < 64 && ((deleg >> cause) & 1) != 0;
+        let vsmode_exc = prev_virt && cause < 64 && ((hdeleg >> cause) & 1) != 0;
+        let mut write_gva = false;
+        let mut tinst = 0u64;
+        if !async_ {
+            let addr_class = matches!(cause, 4 | 5 | 6 | 7 | 13 | 15 | 21 | 23);
+            let inst_class = matches!(cause, 0 | 1 | 12 | 20);
+            if addr_class {
+                write_gva = self.two_stage_lookup;
+                if self.two_stage_indirect_lookup {
+                    tinst = 0x3000 | if cause == 23 { 0x20 } else { 0 };
+                } else {
+                    tinst = self.h_transformed_insn(self.bins, tval);
+                }
+            } else if inst_class {
+                write_gva = self.two_stage_lookup;
+                if self.two_stage_indirect_lookup {
+                    tinst = 0x3000;
+                }
+            }
+        }
+        if to_s {
+            let mut cause = cause;
+            let mut htval = 0u64;
+            let mut virt_out = prev_virt;
+            if vsmode_exc {
+                if async_ && matches!(cause, 2 | 6 | 10) {
+                    cause -= 1;
+                }
+                write_gva = false;
+            } else if prev_virt {
+                self.swap_hypervisor_regs();
+                self.hstatus = (self.hstatus & !(HSTATUS_SPVP | HSTATUS_SPV))
+                    | if prev_priv == Privilege::Supervisor {
+                        HSTATUS_SPVP
+                    } else {
+                        0
+                    }
+                    | HSTATUS_SPV;
+                htval = self.guest_phys_fault_addr;
+                virt_out = false;
+            } else {
+                self.hstatus &= !HSTATUS_SPV;
+                htval = self.guest_phys_fault_addr;
+                virt_out = false;
+            }
+            if write_gva {
+                self.hstatus |= HSTATUS_GVA;
+            } else {
+                self.hstatus &= !HSTATUS_GVA;
+            }
+            let old = self.mstatus;
+            let old_sie = old & MSTATUS_SIE != 0;
+            let mut new = old & !(MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP);
+            if old_sie {
+                new |= MSTATUS_SPIE;
+            }
+            if prev_priv == Privilege::Supervisor {
+                new |= MSTATUS_SPP;
+            }
+            self.mstatus = new;
+            self.scause = cause | if async_ { 1u64 << 63 } else { 0 };
+            self.sepc = epc & self.epc_mask;
+            self.stval = tval;
+            self.htval = htval;
+            self.htinst = tinst;
+            self.mode = Privilege::Supervisor;
+            self.virtual_enabled = virt_out;
+            self.pc = trap_vector(self.stvec, cause, async_);
+            self.reservation = None;
+            self.two_stage_lookup = false;
+            self.two_stage_indirect_lookup = false;
+            return Privilege::Supervisor;
+        }
+        if prev_virt {
+            self.swap_hypervisor_regs();
+        }
+        let mut ms = self.mstatus;
+        if prev_virt {
+            ms |= MSTATUS_MPV;
+            if tval != 0 {
+                ms |= MSTATUS_GVA;
+            }
+        } else {
+            ms &= !MSTATUS_MPV;
+        }
+        self.mtval2 = self.guest_phys_fault_addr;
+        let old_mie = ms & MSTATUS_MIE != 0;
+        let mut new = ms & !(MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP_MASK);
+        if old_mie {
+            new |= MSTATUS_MPIE;
+        }
+        new |= match prev_priv {
+            Privilege::User => MSTATUS_MPP_U,
+            Privilege::Supervisor => MSTATUS_MPP_S,
+            Privilege::Machine => MSTATUS_MPP_MACHINE,
+        };
+        self.mstatus = new;
+        self.mcause = cause | if async_ { 1u64 << 63 } else { 0 };
+        self.mepc = epc & self.epc_mask;
+        self.mtval = tval;
+        self.mtinst = tinst;
+        self.mode = Privilege::Machine;
+        self.virtual_enabled = false;
+        self.pc = trap_vector(self.mtvec, cause, async_);
+        self.reservation = None;
+        self.two_stage_lookup = false;
+        self.two_stage_indirect_lookup = false;
+        Privilege::Machine
+    }
+
+    /// H-aware interrupt selection (QEMU `riscv_cpu_local_irq_pending`): M-level group,
+    /// then HS-level group, then VS-level group with delegated VS bits shifted down and
+    /// mapped back to supervisor cause numbers on delivery.
+    fn h_pending_interrupt(&self) -> Option<u64> {
+        let pending = self.mip_value_h() & self.mie;
+        let (mie_en, hsie_en, vsie_en) = if self.virtual_enabled {
+            (
+                true,
+                true,
+                self.mode < Privilege::Supervisor
+                    || (self.mode == Privilege::Supervisor && self.mstatus & MSTATUS_SIE != 0),
+            )
+        } else {
+            (
+                self.mode < Privilege::Machine
+                    || (self.mode == Privilege::Machine && self.mstatus & MSTATUS_MIE != 0),
+                self.mode < Privilege::Supervisor
+                    || (self.mode == Privilege::Supervisor && self.mstatus & MSTATUS_SIE != 0),
+                false,
+            )
+        };
+        if mie_en {
+            let m = pending & !self.mideleg;
+            if m != 0 {
+                let irq = pending_to_irq(m, &self.miprio, IRQ_M_EXT, IPRIO_DEFAULT_M, false);
+                return if irq != 0 { Some(irq) } else { None };
+            }
+        }
+        if hsie_en {
+            let h = pending & self.mideleg & !self.hideleg;
+            if h != 0 {
+                let irq = pending_to_irq(h, &self.siprio, IRQ_S_EXT, IPRIO_DEFAULT_S, false);
+                return if irq != 0 { Some(irq) } else { None };
+            }
+        }
+        if vsie_en {
+            let mut d = pending & self.mideleg & self.hideleg;
+            let vsbits = d & VS_MODE_INTERRUPTS;
+            d = (d & !VS_MODE_INTERRUPTS) | (vsbits >> 1);
+            if d != 0 {
+                let virq = pending_to_irq(d, &self.siprio, IRQ_S_EXT, IPRIO_DEFAULT_S, false);
+                if virq == 0 {
+                    return None;
+                }
+                return Some(if virq > 12 && virq <= 63 {
+                    virq
+                } else {
+                    virq + 1
+                });
+            }
+        }
+        None
+    }
+
     /// Pick the enabled pending interrupt for the current mode, or None.
     ///
     /// QEMU 11.1.3 with the frozen profile (H off, AIA off) chooses interrupts in two
@@ -506,6 +1640,9 @@ impl State {
     /// undelegated bit (including S-capable bits 1/5/9 when mideleg is clear) is an M-level
     /// interrupt: enabled below M or in M with mstatus.MIE=1, including while in S/U.
     pub(crate) fn pending_interrupt(&self) -> Option<u64> {
+        if self.profile.contains(Extension::H) {
+            return self.h_pending_interrupt();
+        }
         let pending = self.mip_value() & self.mie;
         let m_enabled = self.mode < Privilege::Machine
             || (self.mode == Privilege::Machine && self.mstatus & MSTATUS_MIE != 0);
@@ -513,27 +1650,229 @@ impl State {
             || (self.mode == Privilege::Supervisor && self.mstatus & MSTATUS_SIE != 0);
         if m_enabled {
             let m = pending & !self.mideleg;
-            for code in [1u64, 3, 5, 7, 9, 11] {
-                if m & (1 << code) != 0 {
-                    return Some(code);
+            if self.profile.contains(Extension::Smaia) {
+                if m != 0 {
+                    let irq = pending_to_irq(m, &self.miprio, IRQ_M_EXT, IPRIO_DEFAULT_M, true);
+                    return if irq != 0 { Some(irq) } else { None };
+                }
+            } else {
+                for code in [1u64, 3, 5, 7, 9, 11] {
+                    if m & (1 << code) != 0 {
+                        return Some(code);
+                    }
                 }
             }
         }
         if s_enabled {
-            let s = pending & self.mideleg & S_INTERRUPT_MASK;
-            for code in [1u64, 5, 9] {
-                if s & (1 << code) != 0 {
-                    return Some(code);
+            if self.profile.contains(Extension::Ssaia) {
+                let s = pending & self.mideleg;
+                if s != 0 {
+                    let irq = pending_to_irq(s, &self.siprio, IRQ_S_EXT, IPRIO_DEFAULT_S, true);
+                    return if irq != 0 { Some(irq) } else { None };
+                }
+            } else {
+                let s = pending & self.mideleg & S_INTERRUPT_MASK;
+                for code in [1u64, 5, 9] {
+                    if s & (1 << code) != 0 {
+                        return Some(code);
+                    }
                 }
             }
         }
         None
     }
 
+    /// Read a local AIA indirect register (`mireg`/`sireg` iprio range) with no side effects.
+    fn aia_reg_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
+        let m_side = addr == csr::MIREG;
+        let isel = if m_side { self.miselect } else { self.siselect };
+        match self.aia_iprio_old(m_side, isel) {
+            Some((_, old)) => Ok(old),
+            None => Err(CsrError::Illegal(addr)),
+        }
+    }
+
+    fn aia_reg_write(&mut self, addr: CsrAddr, value: u64) -> Result<(), CsrError> {
+        match self.aia_local_rmw(addr, value, u64::MAX)? {
+            AiaOutcome::Done(_) => Ok(()),
+            AiaOutcome::Imsic { .. } => Err(CsrError::Illegal(addr)),
+        }
+    }
+
+    /// Decode an `iprio` register (RV64: even isel, eight 8-bit priorities) and return its
+    /// window index plus current value; `None` for an odd/reserved isel.
+    fn aia_iprio_old(&self, m_side: bool, isel: u16) -> Option<(usize, u64)> {
+        if !(ISELECT_IPRIO_FIRST..=ISELECT_IPRIO_LAST).contains(&isel) || isel & 1 != 0 {
+            return None;
+        }
+        let firq = ((isel as usize - ISELECT_IPRIO_FIRST as usize) / 2) * 8;
+        let iprio = if m_side { &self.miprio } else { &self.siprio };
+        let mut old = 0u64;
+        for i in 0..8 {
+            old |= u64::from(iprio[firq + i]) << (8 * i);
+        }
+        Some((firq, old))
+    }
+
+    /// Execute an AIA CSR read-modify-write for one CSR instruction.
+    ///
+    /// Mirrors QEMU's `rmw_xiselect`/`rmw_xireg_aia`/`rmw_xtopei`/`read_mtopi` raw
+    /// `(new_val, wr_mask)` interface: local registers (select, iprio, topi) complete here,
+    /// while IMSIC-backed registers are returned as [`AiaOutcome::Imsic`] for the bus to
+    /// dispatch to the hart's IMSIC.
+    pub(crate) fn aia_rmw(
+        &mut self,
+        addr: CsrAddr,
+        new_val: u64,
+        wr_mask: u64,
+    ) -> Result<AiaOutcome, CsrError> {
+        let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
+        if self.mode < spec.min_priv {
+            return Err(CsrError::Privilege(addr));
+        }
+        if spec.read_only {
+            return Err(CsrError::ReadOnly(addr));
+        }
+        self.aia_local_rmw(addr, new_val, wr_mask)
+    }
+
+    fn aia_local_rmw(
+        &mut self,
+        addr: CsrAddr,
+        new_val: u64,
+        wr_mask: u64,
+    ) -> Result<AiaOutcome, CsrError> {
+        match addr {
+            csr::MISELECT => {
+                let old = u64::from(self.miselect);
+                if wr_mask != 0 {
+                    let m = (wr_mask as u16) & ISELECT_MASK_AIA;
+                    self.miselect = (self.miselect & !m) | ((new_val as u16) & m);
+                }
+                Ok(AiaOutcome::Done(old))
+            }
+            csr::SISELECT => {
+                let old = u64::from(self.siselect);
+                if wr_mask != 0 {
+                    let m = (wr_mask as u16) & ISELECT_MASK_AIA;
+                    self.siselect = (self.siselect & !m) | ((new_val as u16) & m);
+                }
+                Ok(AiaOutcome::Done(old))
+            }
+            csr::MIREG | csr::SIREG => {
+                let m_side = addr == csr::MIREG;
+                let isel = if m_side { self.miselect } else { self.siselect };
+                if (ISELECT_IPRIO_FIRST..=ISELECT_IPRIO_LAST).contains(&isel) {
+                    let Some((firq, old)) = self.aia_iprio_old(m_side, isel) else {
+                        return Err(CsrError::Illegal(addr));
+                    };
+                    if wr_mask != 0 {
+                        let merged = (old & !wr_mask) | (new_val & wr_mask);
+                        let ext = if m_side { IRQ_M_EXT } else { IRQ_S_EXT };
+                        let iprio = if m_side {
+                            &mut self.miprio
+                        } else {
+                            &mut self.siprio
+                        };
+                        for i in 0..8 {
+                            // M/S external IRQ priority is read-only zero in QEMU.
+                            if firq + i == ext {
+                                continue;
+                            }
+                            iprio[firq + i] = ((merged >> (8 * i)) & 0xff) as u8;
+                        }
+                    }
+                    Ok(AiaOutcome::Done(old))
+                } else if (ISELECT_IMSIC_FIRST..=ISELECT_IMSIC_LAST).contains(&isel) {
+                    Ok(AiaOutcome::Imsic {
+                        privilege: if m_side {
+                            Privilege::Machine
+                        } else {
+                            Privilege::Supervisor
+                        },
+                        isel,
+                        new_val,
+                        wr_mask,
+                    })
+                } else {
+                    Err(CsrError::Illegal(addr))
+                }
+            }
+            csr::MTOPEI => Ok(AiaOutcome::Imsic {
+                privilege: Privilege::Machine,
+                isel: ISELECT_IMSIC_TOPEI,
+                new_val,
+                wr_mask,
+            }),
+            csr::STOPEI => Ok(AiaOutcome::Imsic {
+                privilege: Privilege::Supervisor,
+                isel: ISELECT_IMSIC_TOPEI,
+                new_val,
+                wr_mask,
+            }),
+            csr::MTOPI => Ok(AiaOutcome::Done(self.mtopi_value())),
+            csr::STOPI => Ok(AiaOutcome::Done(self.stopi_value())),
+            _ => Err(CsrError::Unknown(addr)),
+        }
+    }
+
+    fn mtopi_value(&self) -> u64 {
+        let irq = self.mirq_pending();
+        if irq == 0 || irq > 63 {
+            return 0;
+        }
+        let mut iprio = self.miprio[irq as usize];
+        if iprio == 0 && default_priority(irq) > IPRIO_DEFAULT_M {
+            iprio = IPRIO_MMAX;
+        }
+        ((irq & 0xfff) << 16) | u64::from(iprio)
+    }
+
+    fn stopi_value(&self) -> u64 {
+        let irq = self.sirq_pending();
+        if irq == 0 || irq > 63 {
+            return 0;
+        }
+        let mut iprio = self.siprio[irq as usize];
+        if iprio == 0 && default_priority(irq) > IPRIO_DEFAULT_S {
+            iprio = IPRIO_MMAX;
+        }
+        ((irq & 0xfff) << 16) | u64::from(iprio)
+    }
+
+    /// QEMU `riscv_cpu_mirq_pending`: non-delegated pending interrupts with H bits excluded.
+    fn mirq_pending(&self) -> u64 {
+        let pending = self.mip_value() & self.mie;
+        let m = pending & !self.mideleg & !MIP_H_EXCLUDE;
+        pending_to_irq(
+            m,
+            &self.miprio,
+            IRQ_M_EXT,
+            IPRIO_DEFAULT_M,
+            self.profile.contains(Extension::Smaia),
+        )
+    }
+
+    /// QEMU `riscv_cpu_sirq_pending` (no H: delegated pending interrupts only).
+    fn sirq_pending(&self) -> u64 {
+        let pending = self.mip_value() & self.mie;
+        let s = pending & self.mideleg;
+        pending_to_irq(
+            s,
+            &self.siprio,
+            IRQ_S_EXT,
+            IPRIO_DEFAULT_S,
+            self.profile.contains(Extension::Ssaia),
+        )
+    }
+
     /// Enter an asynchronous trap for interrupt cause code (without the interrupt bit).
     /// S-level delegated interrupts target S; M-level interrupts target M. The target PC
     /// honours direct/vectored mode (vectored interrupt target = BASE + 4*code).
     pub(crate) fn enter_interrupt(&mut self, code: u64) -> Privilege {
+        if self.profile.contains(Extension::H) {
+            return self.h_enter_trap(true, code, 0, self.pc);
+        }
         let cause = (1u64 << 63) | code;
         let to_s = code < 64 && (self.mideleg >> code) & 1 != 0;
         if to_s {
@@ -578,6 +1917,9 @@ impl State {
     /// Enter a synchronous trap; delegate to S when mode <= S and medeleg[cause] is set.
     /// Returns the target privilege (Supervisor or Machine).
     pub(crate) fn enter_trap(&mut self, cause: u64, tval: u64, epc: u64) -> Privilege {
+        if self.profile.contains(Extension::H) {
+            return self.h_enter_trap(false, cause, tval, epc);
+        }
         let delegated =
             self.mode <= Privilege::Supervisor && cause < 64 && ((self.medeleg >> cause) & 1) != 0;
         if delegated {
@@ -631,6 +1973,30 @@ impl State {
     /// Return from an M-mode trap (mret): legal only in M; restore MIE/MPIE/MPP, clear MPRV
     /// when returning to a less-privileged mode, set MPP=U (least-privileged supported).
     pub(crate) fn leave_m_trap(&mut self) -> u64 {
+        if self.profile.contains(Extension::H) {
+            let retpc = self.mepc & self.epc_mask;
+            let old = self.mstatus;
+            let target = Privilege::from_bits(((old & MSTATUS_MPP_MASK) >> 11) as u8)
+                .unwrap_or(Privilege::Machine);
+            let prev_virt = old & MSTATUS_MPV != 0 && target != Privilege::Machine;
+            let mpie = old & MSTATUS_MPIE != 0;
+            let mut new = old & !(MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_MPP_MASK | MSTATUS_MPV);
+            if mpie {
+                new |= MSTATUS_MIE;
+            }
+            new |= MSTATUS_MPIE | MSTATUS_MPP_U;
+            if target != Privilege::Machine {
+                new &= !MSTATUS_MPRV;
+            }
+            self.mstatus = new;
+            if prev_virt {
+                self.swap_hypervisor_regs();
+            }
+            self.mode = target;
+            self.virtual_enabled = prev_virt;
+            self.reservation = None;
+            return retpc;
+        }
         let mepc = self.mepc;
         let old = self.mstatus;
         let target = (old & MSTATUS_MPP_MASK) >> 11;
@@ -653,6 +2019,34 @@ impl State {
     /// Return from an S-mode trap (sret): legal in S (and M as QEMU allows); TSR is checked
     /// in execute. Restores SIE/SPIE/SPP, clears MPRV, sets SPP=U.
     pub(crate) fn leave_s_trap(&mut self) -> u64 {
+        if self.profile.contains(Extension::H) {
+            let retpc = self.sepc & self.epc_mask;
+            let old = self.mstatus;
+            let target = if old & MSTATUS_SPP != 0 {
+                Privilege::Supervisor
+            } else {
+                Privilege::User
+            };
+            let spie = old & MSTATUS_SPIE != 0;
+            let mut new = old & !(MSTATUS_SIE | MSTATUS_SPIE | MSTATUS_SPP | MSTATUS_MPRV);
+            if spie {
+                new |= MSTATUS_SIE;
+            }
+            new |= MSTATUS_SPIE;
+            self.mstatus = new;
+            let mut prev_virt = self.virtual_enabled;
+            if !self.virtual_enabled {
+                prev_virt = self.hstatus & HSTATUS_SPV != 0;
+                self.hstatus &= !HSTATUS_SPV;
+                if prev_virt {
+                    self.swap_hypervisor_regs();
+                }
+            }
+            self.mode = target;
+            self.virtual_enabled = prev_virt;
+            self.reservation = None;
+            return retpc;
+        }
         let sepc = self.sepc;
         let old = self.mstatus;
         let target = if old & MSTATUS_SPP != 0 {
@@ -670,6 +2064,47 @@ impl State {
         self.mode = target;
         sepc
     }
+}
+
+/// QEMU `riscv_cpu_pending_to_irq`: lowest pending cause without AIA, otherwise the
+/// priority-ordered highest-priority cause (ties go to the higher interrupt number).
+/// Returns 0 when nothing is pending (or only bit 0, which is never a valid cause).
+fn pending_to_irq(
+    pending: u64,
+    iprio: &[u8; 64],
+    extirq: usize,
+    extirq_def_prio: u8,
+    aia_enabled: bool,
+) -> u64 {
+    if pending == 0 {
+        return 0;
+    }
+    let mut irq = pending.trailing_zeros() as usize;
+    if !aia_enabled {
+        return irq as u64;
+    }
+    let mut pending = pending >> irq;
+    let mut best_irq = 0u64;
+    let mut best_prio = u32::MAX;
+    while pending != 0 {
+        let mut prio = u32::from(iprio[irq]);
+        if prio == 0 {
+            if irq == extirq {
+                prio = u32::from(extirq_def_prio);
+            } else if default_priority(irq as u64) < extirq_def_prio {
+                prio = 1;
+            } else {
+                prio = u32::from(IPRIO_MMAX);
+            }
+        }
+        if pending & 1 != 0 && prio <= best_prio {
+            best_irq = irq as u64;
+            best_prio = prio;
+        }
+        irq += 1;
+        pending >>= 1;
+    }
+    best_irq
 }
 
 /// Direct/vectored trap target: exceptions always use BASE; interrupts use BASE + 4*code
@@ -690,6 +2125,32 @@ pub(crate) fn wfi_legal(mode: Privilege, mstatus: u64) -> bool {
         // QEMU with RVS: U-mode WFI is illegal regardless of TW.
         Privilege::User => false,
     }
+}
+
+/// WFI legality under H (QEMU `helper_wfi` with RVS present): the illegal-instruction
+/// check runs before the virtual-instruction check, so VS-mode WFI with mstatus.TW set is
+/// illegal while VU-mode WFI and VS-mode WFI with hstatus.VTW raise a virtual-instruction
+/// trap. `None` means legal (modeled as a NOP).
+pub(crate) fn wfi_trap_h(
+    mode: Privilege,
+    mstatus: u64,
+    hstatus: u64,
+    virt: bool,
+) -> Option<TrapCause> {
+    let tw = mstatus & MSTATUS_TW != 0;
+    if (mode == Privilege::Supervisor && tw) || (mode == Privilege::User && !virt) {
+        Some(TrapCause::IllegalInstruction)
+    } else if virt && (mode == Privilege::User || hstatus & HSTATUS_VTW != 0) {
+        Some(TrapCause::VirtualInstruction)
+    } else {
+        None
+    }
+}
+
+/// Sign-extend the low `bits` bits of `value` to a signed 64-bit value.
+fn sign_extend(value: u64, bits: u32) -> i64 {
+    let shift = 64 - bits;
+    ((value << shift) as i64) >> shift
 }
 
 #[cfg(test)]
@@ -1502,5 +2963,1152 @@ mod tests {
         );
         s.time = 0x1000;
         assert_eq!(s.csr_read(csr::MIP).unwrap() & MIP_STIP, MIP_STIP);
+    }
+
+    fn aia_state() -> State {
+        State::new(
+            0x8000_0000,
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia(),
+        )
+    }
+
+    #[test]
+    fn aia_default_priority_table_and_reset_iprio() {
+        assert_eq!(default_priority(11), 16);
+        assert_eq!(default_priority(3), 17);
+        assert_eq!(default_priority(7), 18);
+        assert_eq!(default_priority(9), 19);
+        assert_eq!(default_priority(1), 20);
+        assert_eq!(default_priority(5), 21);
+        assert_eq!(default_priority(47), 4);
+        assert_eq!(default_priority(32), 37);
+        assert_eq!(default_priority(0), 255);
+        assert_eq!(default_priority(64), 255);
+        let m = default_iprio_m();
+        let s = default_iprio_s();
+        assert_eq!(m[11], 0);
+        assert_eq!(m[3], 17);
+        assert_eq!(m[0], 255);
+        assert_eq!(m[63], 255);
+        assert_eq!(s[9], 0);
+        assert_eq!(s[11], 16);
+        let aia = aia_state();
+        assert_eq!(aia.miprio, m);
+        assert_eq!(aia.siprio, s);
+        // Frozen profiles keep zero priority storage (never consulted without AIA).
+        let x2 = x2_state();
+        assert_eq!(x2.miprio, [0; 64]);
+        assert_eq!(x2.siprio, [0; 64]);
+    }
+
+    #[test]
+    fn aia_select_and_iprio_raw_rmw_match_qemu() {
+        let mut s = aia_state();
+        // miselect mask is 9 bits; CSRRW gets old value and writes all bits.
+        assert_eq!(
+            s.aia_rmw(csr::MISELECT, !0, u64::MAX).unwrap(),
+            AiaOutcome::Done(0)
+        );
+        assert_eq!(s.miselect, 0x1ff);
+        // A write mask with no low 9 bits leaves select unchanged.
+        assert_eq!(
+            s.aia_rmw(csr::MISELECT, 0, 0xffff_ffff_ffff_fe00).unwrap(),
+            AiaOutcome::Done(0x1ff)
+        );
+        assert_eq!(s.miselect, 0x1ff);
+        // Pure read (wr_mask=0) never mutates.
+        assert_eq!(
+            s.aia_rmw(csr::MISELECT, 0, 0).unwrap(),
+            AiaOutcome::Done(0x1ff)
+        );
+        assert_eq!(s.miselect, 0x1ff);
+        s.miselect = 0x32; // firq 8..15 -> irqs 8..15
+        let old = s.aia_rmw(csr::MIREG, 0, 0).unwrap();
+        let expect = 0xffu64
+            | (19 << 8)
+            | (23 << 16)
+            | (22 << 32)
+            | (0xff << 40)
+            | (0xff << 48)
+            | (0xff << 56);
+        assert_eq!(old, AiaOutcome::Done(expect));
+        // CSRRW-style write: every byte except external IRQ 11 (byte 3) is replaced.
+        let new_val = 0x0102_0304_0506_0708u64;
+        assert_eq!(
+            s.aia_rmw(csr::MIREG, new_val, u64::MAX).unwrap(),
+            AiaOutcome::Done(expect)
+        );
+        assert_eq!(s.miprio[8], 0x08);
+        assert_eq!(s.miprio[9], 0x07);
+        assert_eq!(s.miprio[10], 0x06);
+        assert_eq!(s.miprio[11], 0);
+        assert_eq!(s.miprio[12], 0x04);
+        assert_eq!(s.miprio[15], 0x01);
+        // CSRRS-style (new=ones, mask=byte0): only byte 0 gets 0xff.
+        assert!(matches!(
+            s.aia_rmw(csr::MIREG, u64::MAX, 0xff).unwrap(),
+            AiaOutcome::Done(_)
+        ));
+        assert_eq!(s.miprio[8], 0xff);
+        assert_eq!(s.miprio[9], 0x07);
+        // CSRRC-style (new=0, mask=byte0): clears byte 0 only.
+        s.aia_rmw(csr::MIREG, 0, 0xff).unwrap();
+        assert_eq!(s.miprio[8], 0);
+        assert_eq!(s.miprio[9], 0x07);
+        // Odd isel (RV64) and non-AIA isel are illegal.
+        s.miselect = 0x31;
+        assert_eq!(
+            s.aia_rmw(csr::MIREG, 0, 0),
+            Err(CsrError::Illegal(csr::MIREG))
+        );
+        s.miselect = 0x40;
+        assert_eq!(
+            s.aia_rmw(csr::MIREG, 0, 0),
+            Err(CsrError::Illegal(csr::MIREG))
+        );
+        // Direct csr_read path exposes local iprio and ignores MTOPI writes.
+        s.miselect = 0x30;
+        let reset = default_iprio_m();
+        let mut exp0 = 0u64;
+        for (i, b) in reset.iter().take(8).enumerate() {
+            exp0 |= u64::from(*b) << (8 * i);
+        }
+        assert_eq!(s.csr_read(csr::MIREG).unwrap(), exp0);
+        assert_eq!(s.csr_write(csr::MTOPI, !0), Ok(()));
+        assert_eq!(
+            s.csr_write(csr::MIREG, 0),
+            Ok(()),
+            "full write via csr_write uses wr_mask=all ones"
+        );
+    }
+
+    #[test]
+    fn aia_imsic_indirect_and_topei_delegate_to_bus() {
+        let mut s = aia_state();
+        s.miselect = 0x70;
+        assert_eq!(
+            s.aia_rmw(csr::MIREG, 1, u64::MAX).unwrap(),
+            AiaOutcome::Imsic {
+                privilege: Privilege::Machine,
+                isel: 0x70,
+                new_val: 1,
+                wr_mask: u64::MAX,
+            }
+        );
+        s.siselect = 0xc0;
+        assert_eq!(
+            s.aia_rmw(csr::SIREG, 1, u64::MAX).unwrap(),
+            AiaOutcome::Imsic {
+                privilege: Privilege::Supervisor,
+                isel: 0xc0,
+                new_val: 1,
+                wr_mask: u64::MAX,
+            }
+        );
+        assert_eq!(
+            s.aia_rmw(csr::MTOPEI, 0, u64::MAX).unwrap(),
+            AiaOutcome::Imsic {
+                privilege: Privilege::Machine,
+                isel: 0x200,
+                new_val: 0,
+                wr_mask: u64::MAX,
+            }
+        );
+        assert_eq!(
+            s.aia_rmw(csr::STOPEI, 0, 0).unwrap(),
+            AiaOutcome::Imsic {
+                privilege: Privilege::Supervisor,
+                isel: 0x200,
+                new_val: 0,
+                wr_mask: 0,
+            }
+        );
+        // Direct csr_read/csr_write cannot reach the IMSIC and fail closed.
+        assert_eq!(s.csr_read(csr::MTOPEI), Err(CsrError::Illegal(csr::MTOPEI)));
+        assert_eq!(
+            s.csr_write(csr::STOPEI, 1),
+            Err(CsrError::Illegal(csr::STOPEI))
+        );
+        // Privilege gating and profile gating.
+        s.mode = Privilege::Supervisor;
+        assert_eq!(
+            s.aia_rmw(csr::MIREG, 0, 0),
+            Err(CsrError::Privilege(csr::MIREG))
+        );
+        s.mode = Privilege::User;
+        assert_eq!(
+            s.aia_rmw(csr::SISELECT, 0, 0),
+            Err(CsrError::Privilege(csr::SISELECT))
+        );
+        let mut x2 = x2_state();
+        assert_eq!(
+            x2.aia_rmw(csr::MISELECT, 0, 0),
+            Err(CsrError::Unknown(csr::MISELECT))
+        );
+        assert_eq!(
+            x2.csr_read(csr::MISELECT),
+            Err(CsrError::Unknown(csr::MISELECT))
+        );
+    }
+
+    #[test]
+    fn aia_pending_interrupt_and_mtopi_follow_priority_order() {
+        let mut s = aia_state();
+        s.mstatus |= MSTATUS_MIE;
+        // External M line (11, prio 16) + timer M line (7, prio 18): external wins.
+        s.mie = (1 << 11) | (1 << 7);
+        s.mip_hw = (1 << 11) | (1 << 7);
+        assert_eq!(s.pending_interrupt(), Some(11));
+        // mtopi: irq 11<<16, iprio[11] stays 0 and default 16 is not > 16 -> 0.
+        assert_eq!(s.csr_read(csr::MTOPI).unwrap(), 11u64 << 16);
+        // Raise machine software interrupt 3 (MSIP line, default prio 17): external wins.
+        s.mip_hw |= 1 << 3;
+        s.mie |= 1 << 3;
+        assert_eq!(s.pending_interrupt(), Some(11));
+        // Guest boosts MSI priority (byte 3 of mireg window 0x30) to 1 -> MSI wins.
+        s.miselect = 0x30;
+        s.aia_rmw(csr::MIREG, 1u64 << (8 * 3), 0xffu64 << (8 * 3))
+            .unwrap();
+        assert_eq!(s.miprio[3], 1);
+        assert_eq!(s.pending_interrupt(), Some(3));
+        assert_eq!(s.csr_read(csr::MTOPI).unwrap(), (3u64 << 16) | 1);
+        // Clearing priority to 0 falls back to 255 (default 17 not < 16).
+        s.aia_rmw(csr::MIREG, 0, 0xffu64 << (8 * 3)).unwrap();
+        assert_eq!(s.miprio[3], 0);
+        assert_eq!(s.pending_interrupt(), Some(11));
+        // mtopi fallback: irq 3 with priority 0 -> default 17 > 16 -> 255.
+        s.mie = 1 << 3;
+        s.mip_hw = 1 << 3;
+        assert_eq!(s.csr_read(csr::MTOPI).unwrap(), (3u64 << 16) | 255);
+        // S-level delegated external line (9, default 19) with siprio 0.
+        let mut t = aia_state();
+        t.mideleg = 1 << 9;
+        t.mie = 1 << 9;
+        t.mip_hw = 1 << 9;
+        t.mode = Privilege::Supervisor;
+        t.mstatus |= MSTATUS_SIE;
+        assert_eq!(t.pending_interrupt(), Some(9));
+        assert_eq!(t.csr_read(csr::STOPI).unwrap(), 9u64 << 16);
+        // S external IRQ priority (irq 9) is read-only zero in QEMU.
+        t.siselect = 0x32;
+        t.aia_rmw(csr::SIREG, 5u64 << 8, 0xffu64 << 8).unwrap();
+        assert_eq!(t.siprio[9], 0);
+        // A delegated software interrupt's priority is writable and can outrank SEIP.
+        t.mideleg |= 1 << 1;
+        t.mie |= 1 << 1;
+        t.mip_hw |= 1 << 1;
+        t.siselect = 0x30;
+        t.aia_rmw(csr::SIREG, 5u64 << 8, 0xffu64 << 8).unwrap();
+        assert_eq!(t.siprio[1], 5);
+        assert_eq!(t.pending_interrupt(), Some(1));
+    }
+
+    #[test]
+    fn aia_csr_ops_use_raw_masks_and_bus_dispatch() {
+        // Exercise the CSR instruction path with a recording bus.
+        use crate::bus::{Bus, BusError, IrqLines};
+        use crate::exec::Exec;
+        use crate::hart::Hart;
+        use crate::observe::Observation;
+        use isa::{Instruction, Op, RawInsn, Reg};
+
+        struct RecBus {
+            calls: Vec<(u32, Privilege, u16, u64, u64)>,
+            fail: bool,
+        }
+        impl Bus for RecBus {
+            fn fetch_half(&self, _pc: u64) -> Result<u16, BusError> {
+                Ok(0)
+            }
+            fn read(&mut self, _addr: u64, _width: u32) -> Result<u64, BusError> {
+                Ok(0)
+            }
+            fn write(&mut self, _addr: u64, _width: u32, _value: u64) -> Result<(), BusError> {
+                Ok(())
+            }
+            fn memory_attrs(&self, _addr: u64) -> ir::event::MemoryAttrs {
+                ir::event::MemoryAttrs::ram()
+            }
+            fn irq_lines(&self, _hart: u32) -> IrqLines {
+                IrqLines::default()
+            }
+            fn imsic_rmw(
+                &mut self,
+                hart: u32,
+                privilege: Privilege,
+                isel: u16,
+                new_val: u64,
+                wr_mask: u64,
+            ) -> Result<u64, BusError> {
+                self.calls.push((hart, privilege, isel, new_val, wr_mask));
+                if self.fail {
+                    Err(BusError::BadAccess {
+                        addr: 0,
+                        width: 8,
+                        write: true,
+                    })
+                } else {
+                    Ok(0x1234)
+                }
+            }
+        }
+
+        let t0 = Reg::x(5).unwrap();
+        let mut hart = Hart::new(0x8000_0000, aia_state().profile);
+        let mut bus = RecBus {
+            calls: Vec::new(),
+            fail: false,
+        };
+        // csrrw zero, stopei, zero: write-all to stopei -> isel 0x200, wr_mask all ones.
+        let ins = Instruction {
+            raw: RawInsn { bits: 0, len: 4 },
+            op: Op::Csrrw,
+            rd: Some(Reg::ZERO),
+            rs1: Some(Reg::ZERO),
+            rs2: None,
+            rs3: None,
+            imm: None,
+            csr: Some(csr::STOPEI),
+        };
+        let mut obs = Observation::inactive();
+        let out = hart.execute(&ins, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(out, Exec::Next(_)));
+        assert_eq!(
+            bus.calls,
+            vec![(0, Privilege::Supervisor, 0x200, 0, u64::MAX)]
+        );
+        // Bus rejection maps to an illegal-instruction trap and does not write rd.
+        bus.fail = true;
+        let ins = Instruction {
+            raw: RawInsn {
+                bits: 0x151,
+                len: 4,
+            },
+            op: Op::Csrrs,
+            rd: Some(t0),
+            rs1: Some(t0),
+            rs2: None,
+            rs3: None,
+            imm: None,
+            csr: Some(csr::STOPEI),
+        };
+        let out = hart.execute(&ins, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(out, Exec::Trap(_)));
+        assert_eq!(hart.state().read_x(t0), 0);
+    }
+
+    fn h_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h()
+    }
+
+    fn h_state() -> State {
+        State::new(0x8000_0000, h_profile())
+    }
+
+    #[test]
+    fn h_reset_and_csr_warl_match_qemu_oracle() {
+        let mut s = h_state();
+        assert_ne!(s.csr_read(csr::MISA).unwrap() & (1 << 7), 0, "misa.H");
+        assert_eq!(s.csr_read(csr::MIDELEG).unwrap(), 0x1444);
+        s.csr_write(csr::MIDELEG, !0).unwrap();
+        assert_eq!(s.csr_read(csr::MIDELEG).unwrap(), 0x1666);
+        s.csr_write(csr::MIDELEG, 0).unwrap();
+        assert_eq!(s.csr_read(csr::MIDELEG).unwrap(), 0x1444);
+        s.csr_write(csr::HIDELEG, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HIDELEG).unwrap(), VS_DELEGABLE_INTS);
+        s.csr_write(csr::HIDELEG, 0).unwrap();
+        assert_eq!(s.csr_read(csr::HIDELEG).unwrap(), 0);
+        s.csr_write(csr::HEDELEG, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HEDELEG).unwrap(), HEDELEG_MASK);
+        s.csr_write(csr::HCOUNTEREN, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HCOUNTEREN).unwrap(), MCOUNTEREN_MASK_X1);
+        // hstatus: VSXL reads 2, VSBE reads 0, HUKTE/HUPMM read-only zero.
+        assert_eq!(s.csr_read(csr::HSTATUS).unwrap(), 2u64 << 32);
+        s.csr_write(csr::HSTATUS, !0).unwrap();
+        assert_eq!(
+            s.csr_read(csr::HSTATUS).unwrap(),
+            !(HSTATUS_HUKTE | HSTATUS_HUPMM | HSTATUS_VSXL_MASK | HSTATUS_VSBE) | (2u64 << 32)
+        );
+        s.csr_write(csr::HSTATUS, 0).unwrap();
+        assert_eq!(s.csr_read(csr::HSTATUS).unwrap(), 2u64 << 32);
+        // henvcfg connected fields (ADUE/STCE/PBMTE/DTE) follow menvcfg.
+        assert_eq!(s.csr_read(csr::HENVCFG).unwrap(), 0);
+        s.csr_write(csr::HENVCFG, !0).unwrap();
+        assert_eq!(
+            s.csr_read(csr::HENVCFG).unwrap(),
+            HENVCFG_MASK | MENVCFG_ADUE
+        );
+        s.csr_write(csr::MENVCFG, 0).unwrap();
+        assert_eq!(s.csr_read(csr::HENVCFG).unwrap(), HENVCFG_MASK);
+        s.csr_write(csr::HENVCFG, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HENVCFG).unwrap(), HENVCFG_MASK);
+        // legalize_xatp accepts Bare/Sv39/Sv48/Sv57 and keeps old on reserved mode.
+        for addr in [csr::SATP, csr::VSATP, csr::HGATP] {
+            s.csr_write(addr, (8u64 << 60) | 0x1234).unwrap();
+            assert_eq!(s.csr_read(addr).unwrap(), (8u64 << 60) | 0x1234);
+            s.csr_write(addr, (15u64 << 60) | 0x9999).unwrap();
+            assert_eq!(s.csr_read(addr).unwrap(), (8u64 << 60) | 0x1234);
+        }
+        s.csr_write(csr::HTIMEDELTA, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HTIMEDELTA).unwrap(), !0);
+        s.csr_write(csr::HTVAL, 0x1234_5678).unwrap();
+        assert_eq!(s.csr_read(csr::HTVAL).unwrap(), 0x1234_5678);
+        s.csr_write(csr::MTVAL2, 0xabcd).unwrap();
+        s.csr_write(csr::MTINST, 0x1234).unwrap();
+        assert_eq!(s.csr_read(csr::MTVAL2).unwrap(), 0xabcd);
+        assert_eq!(s.csr_read(csr::MTINST).unwrap(), 0x1234);
+        s.htinst = 0xbeef;
+        s.csr_write(csr::HTINST, 0x55).unwrap();
+        assert_eq!(s.csr_read(csr::HTINST).unwrap(), 0xbeef);
+        // GEILEN=0: hgeie is read-only zero and hgeip always reads zero.
+        s.csr_write(csr::HGEIE, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HGEIE).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::HGEIP).unwrap(), 0);
+        // vsstatus resets to the RV64 XVL=2 status value.
+        assert_eq!(s.csr_read(csr::VSSTATUS).unwrap(), MSTATUS_RESET);
+    }
+
+    #[test]
+    fn h_csr_privilege_virtual_instruction_and_predicates() {
+        let mut s = h_state();
+        // HS (V=0, S) accesses HS CSRs at effective privilege 2.
+        s.mode = Privilege::Supervisor;
+        assert!(s.csr_read(csr::HSTATUS).is_ok());
+        assert_eq!(s.csr_write(csr::HSTATUS, 0), Ok(()));
+        s.mstatus |= MSTATUS_TVM;
+        for addr in [csr::HGATP, csr::SATP] {
+            assert_eq!(s.csr_read(addr), Err(CsrError::Illegal(addr)), "{addr:?}");
+            assert_eq!(
+                s.csr_write(addr, 0),
+                Err(CsrError::Illegal(addr)),
+                "{addr:?}"
+            );
+        }
+        assert!(s.csr_read(csr::VSATP).is_ok());
+        s.mstatus &= !MSTATUS_TVM;
+        // VS: HS/VS CSRs raise virtual instruction, M CSRs are illegal, S CSRs work.
+        s.virtual_enabled = true;
+        for addr in [csr::HSTATUS, csr::VSATP, csr::VSSTATUS, csr::HEDELEG] {
+            assert_eq!(
+                s.csr_read(addr),
+                Err(CsrError::VirtualInstruction(addr)),
+                "{addr:?}"
+            );
+            assert_eq!(
+                s.csr_write(addr, 0),
+                Err(CsrError::VirtualInstruction(addr)),
+                "{addr:?}"
+            );
+        }
+        assert_eq!(
+            s.csr_read(csr::MSTATUS),
+            Err(CsrError::Illegal(csr::MSTATUS))
+        );
+        assert!(s.csr_read(csr::SSTATUS).is_ok());
+        s.hstatus = HSTATUS_VTVM;
+        assert_eq!(
+            s.csr_read(csr::SATP),
+            Err(CsrError::VirtualInstruction(csr::SATP))
+        );
+        assert_eq!(
+            s.csr_write(csr::SATP, 0),
+            Err(CsrError::VirtualInstruction(csr::SATP))
+        );
+        s.hstatus = 0;
+        assert!(s.csr_read(csr::SATP).is_ok());
+        // VU: S CSRs raise virtual instruction; M CSRs stay illegal.
+        s.mode = Privilege::User;
+        assert_eq!(
+            s.csr_read(csr::SSTATUS),
+            Err(CsrError::VirtualInstruction(csr::SSTATUS))
+        );
+        assert_eq!(
+            s.csr_read(csr::MSTATUS),
+            Err(CsrError::Illegal(csr::MSTATUS))
+        );
+        // U (V=0): S CSRs are illegal (not virtual).
+        s.virtual_enabled = false;
+        assert_eq!(
+            s.csr_read(csr::SSTATUS),
+            Err(CsrError::Illegal(csr::SSTATUS))
+        );
+
+        // Sstc predicate for stimecmp/vstimecmp under H.
+        let mut s = h_state();
+        s.mode = Privilege::Supervisor;
+        s.mcounteren = 1 << 1;
+        assert_eq!(
+            s.csr_read(csr::STIMECMP),
+            Err(CsrError::Illegal(csr::STIMECMP))
+        );
+        s.menvcfg |= MENVCFG_STCE;
+        assert!(s.csr_read(csr::STIMECMP).is_ok());
+        assert!(s.csr_write(csr::STIMECMP, 1234).is_ok());
+        s.virtual_enabled = true;
+        assert_eq!(
+            s.csr_read(csr::STIMECMP),
+            Err(CsrError::VirtualInstruction(csr::STIMECMP))
+        );
+        s.hcounteren = 1 << 1;
+        assert_eq!(
+            s.csr_read(csr::STIMECMP),
+            Err(CsrError::VirtualInstruction(csr::STIMECMP))
+        );
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::HENVCFG, HENVCFG_STCE).unwrap();
+        s.mode = Privilege::Supervisor;
+        s.virtual_enabled = false;
+        assert_eq!(s.csr_read(csr::VSTIMECMP).unwrap(), 0);
+        assert!(s.csr_write(csr::VSTIMECMP, 0x55).is_ok());
+        s.virtual_enabled = true;
+        assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 0x55);
+        assert!(s.csr_write(csr::STIMECMP, 0x66).is_ok());
+        s.virtual_enabled = false;
+        assert_eq!(s.csr_read(csr::VSTIMECMP).unwrap(), 0x66);
+        s.mode = Privilege::Machine;
+        assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 1234);
+
+        // Counter predicates: mcounteren -> hcounteren/scounteren (VI vs Illegal).
+        let mut c = h_state();
+        c.mode = Privilege::Supervisor;
+        assert_eq!(c.csr_read(csr::TIME), Err(CsrError::Illegal(csr::TIME)));
+        c.mcounteren = 1 << 1;
+        assert!(c.csr_read(csr::TIME).is_ok());
+        c.virtual_enabled = true;
+        assert_eq!(
+            c.csr_read(csr::TIME),
+            Err(CsrError::VirtualInstruction(csr::TIME))
+        );
+        c.hcounteren = 1 << 1;
+        assert!(c.csr_read(csr::TIME).is_ok());
+        c.mode = Privilege::User;
+        assert_eq!(
+            c.csr_read(csr::TIME),
+            Err(CsrError::VirtualInstruction(csr::TIME))
+        );
+        c.scounteren = 1 << 1;
+        assert!(c.csr_read(csr::TIME).is_ok());
+        c.virtual_enabled = false;
+        c.mode = Privilege::Supervisor;
+        assert!(c.csr_read(csr::TIME).is_ok());
+    }
+
+    #[test]
+    fn h_raw_interrupt_csrs_follow_qemu_rmw_semantics() {
+        let mut s = h_state();
+        s.csr_write(csr::HIDELEG, 0x444).unwrap();
+        assert_eq!(s.csr_read(csr::HIDELEG).unwrap(), 0x444);
+        // hie exposes mie's HS bits only.
+        s.csr_write(csr::HIE, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HIE).unwrap(), HS_MODE_INTERRUPTS);
+        assert_eq!(s.csr_read(csr::MIE).unwrap(), HS_MODE_INTERRUPTS);
+        s.csr_write(csr::HIE, 0).unwrap();
+        assert_eq!(s.csr_read(csr::MIE).unwrap(), 0);
+        s.csr_write(csr::MIE, !0).unwrap();
+        assert_eq!(s.csr_read(csr::MIE).unwrap(), ALL_INTS);
+        s.csr_write(csr::MIE, 0).unwrap();
+        // hvip software pending bits; hip shows VS bits and only VSSIP is writable.
+        s.csr_write(csr::HVIP, 0x444).unwrap();
+        assert_eq!(s.csr_read(csr::HVIP).unwrap(), 0x444);
+        assert_eq!(s.csr_read(csr::HIP).unwrap(), 0x444);
+        s.csr_write(csr::HVIP, 0).unwrap();
+        assert_eq!(s.csr_read(csr::HIP).unwrap(), 0);
+        s.csr_write(csr::HIP, MIP_VSSIP).unwrap();
+        assert_eq!(s.csr_read(csr::HIP).unwrap(), MIP_VSSIP);
+        s.csr_write(csr::HIP, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HIP).unwrap(), MIP_VSSIP);
+        s.csr_write(csr::HIP, 0).unwrap();
+        assert_eq!(s.csr_read(csr::HIP).unwrap(), 0);
+        // vsie/vsip shift VS bit 1 to mie/mip bit 2 under hideleg.
+        s.csr_write(csr::VSIE, 1 << 1).unwrap();
+        assert_eq!(s.csr_read(csr::VSIE).unwrap(), 1 << 1);
+        assert_eq!(s.csr_read(csr::MIE).unwrap(), MIP_VSSIP);
+        s.csr_write(csr::VSIP, 1 << 1).unwrap();
+        assert_eq!(s.csr_read(csr::VSIP).unwrap(), 1 << 1);
+        assert_eq!(s.csr_read(csr::MIP).unwrap(), MIP_VSSIP);
+        // With hideleg clear, vsie/vsip writes are ignored.
+        let mut t = h_state();
+        t.csr_write(csr::VSIE, 1 << 1).unwrap();
+        t.csr_write(csr::VSIP, 1 << 1).unwrap();
+        assert_eq!(t.csr_read(csr::VSIE).unwrap(), 0);
+        assert_eq!(t.csr_read(csr::VSIP).unwrap(), 0);
+        assert_eq!(t.csr_read(csr::MIE).unwrap(), 0);
+        assert_eq!(t.csr_read(csr::MIP).unwrap(), 0);
+    }
+
+    #[test]
+    fn h_traps_from_vs_swap_banks_and_report_htval_htinst() {
+        let mut s = h_state();
+        // While V=1 the active S CSRs are the VS bank and the *_hs fields hold HS.
+        s.mstatus_hs = MSTATUS_RESET | MSTATUS_SIE;
+        s.stvec_hs = 0x8000_2000;
+        s.sscratch_hs = 0xaaaa;
+        s.sepc_hs = 0x1111;
+        s.scause_hs = 0x33;
+        s.stval_hs = 0x44;
+        s.satp_hs = (8u64 << 60) | 0x11;
+        s.mstatus = (2u64 << 32) | MSTATUS_SIE;
+        s.stvec = 0x8000_3000;
+        s.sscratch = 0xbbbb;
+        s.sepc = 0x2222;
+        s.scause = 0x55;
+        s.stval = 0x66;
+        s.satp = (8u64 << 60) | 0x22;
+        s.vsstatus = s.mstatus;
+        s.vstvec = s.stvec;
+        s.vsscratch = s.sscratch;
+        s.vsepc = s.sepc;
+        s.vscause = s.scause;
+        s.vstval = s.stval;
+        s.vsatp = s.satp;
+        s.mode = Privilege::Supervisor;
+        s.virtual_enabled = true;
+        s.medeleg = MEDELEG_MASK;
+        s.hedeleg = 0;
+        s.hideleg = 0;
+        s.hstatus = 0;
+        s.two_stage_lookup = true;
+        s.two_stage_indirect_lookup = false;
+        s.guest_phys_fault_addr = 0x1234_5000;
+        s.bins = 0x2b303; // ld t1, 0(t0)
+        s.x[5] = 0x2000_0000; // t0 = faulting base, offset 0
+        let target = s.enter_trap(TrapCause::LoadPageFault.code(), 0x2000_0000, 0x8000_9000);
+        assert_eq!(target, Privilege::Supervisor);
+        assert_eq!(s.mode, Privilege::Supervisor);
+        assert!(!s.virtual_enabled);
+        assert_eq!(s.pc, 0x8000_2000);
+        assert_eq!(s.csr_read(csr::SCAUSE).unwrap(), 13);
+        assert_eq!(s.csr_read(csr::STVAL).unwrap(), 0x2000_0000);
+        assert_eq!(s.csr_read(csr::SEPC).unwrap(), 0x8000_9000);
+        assert_eq!(s.csr_read(csr::HTVAL).unwrap(), 0x1234_5000);
+        // ld t1, 0(t0) with offset 0: imm cleared and rs1 replaced by the offset.
+        assert_eq!(s.csr_read(csr::HTINST).unwrap(), 0x3303);
+        let hs = s.csr_read(csr::HSTATUS).unwrap();
+        assert_ne!(hs & HSTATUS_SPV, 0);
+        assert_ne!(hs & HSTATUS_SPVP, 0);
+        assert_ne!(hs & HSTATUS_GVA, 0);
+        // Swap moved HS into active CSRs and saved the VS bank.
+        assert_eq!(s.csr_read(csr::VSATP).unwrap(), (8u64 << 60) | 0x22);
+        assert_eq!(s.csr_read(csr::VSTVEC).unwrap(), 0x8000_3000);
+        assert_eq!(s.csr_read(csr::VSSCRATCH).unwrap(), 0xbbbb);
+        assert_eq!(s.csr_read(csr::VSEPC).unwrap(), 0x2222);
+        assert_eq!(s.csr_read(csr::VSCAUSE).unwrap(), 0x55);
+        assert_eq!(s.csr_read(csr::VSTVAL).unwrap(), 0x66);
+        assert_eq!(
+            s.csr_read(csr::VSSTATUS).unwrap(),
+            (2u64 << 32) | MSTATUS_SIE
+        );
+        assert_eq!(s.satp, (8u64 << 60) | 0x11);
+        assert_eq!(s.sscratch, 0xaaaa);
+        assert_eq!(s.mstatus, MSTATUS_RESET | MSTATUS_SPIE | MSTATUS_SPP);
+        assert!(!s.two_stage_lookup && !s.two_stage_indirect_lookup);
+        // sret returns to VS and swaps the banks back.
+        let ret = s.leave_s_trap();
+        assert_eq!(ret, 0x8000_9000);
+        assert_eq!(s.mode, Privilege::Supervisor);
+        assert!(s.virtual_enabled);
+        assert_eq!(s.hstatus & HSTATUS_SPV, 0);
+        assert_eq!(s.stvec, 0x8000_3000);
+        assert_eq!(s.sscratch, 0xbbbb);
+        assert_eq!(s.satp, (8u64 << 60) | 0x22);
+        assert_eq!(s.sepc, 0x2222);
+        assert_eq!(s.scause, 0x55);
+        assert_eq!(s.stval, 0x66);
+        assert_eq!(s.mstatus, (2u64 << 34) | (2u64 << 32) | MSTATUS_SIE);
+        assert_eq!(s.stvec_hs, 0x8000_2000);
+        assert_eq!(s.sepc_hs, 0x8000_9000);
+        assert_eq!(s.satp_hs, (8u64 << 60) | 0x11);
+
+        // Ecall from VS: GVA cleared, no htinst, transient latch cleared.
+        s.guest_phys_fault_addr = 0;
+        s.two_stage_lookup = true;
+        s.two_stage_indirect_lookup = false;
+        let epc = 0x8000_a000;
+        let target = s.enter_trap(TrapCause::EcallFromVS.code(), 0, epc);
+        assert_eq!(target, Privilege::Supervisor);
+        assert_eq!(s.mode, Privilege::Supervisor);
+        assert!(!s.virtual_enabled);
+        assert_eq!(
+            s.csr_read(csr::SCAUSE).unwrap(),
+            TrapCause::EcallFromVS.code()
+        );
+        assert_eq!(s.csr_read(csr::HTINST).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::HTVAL).unwrap(), 0);
+        let hs = s.csr_read(csr::HSTATUS).unwrap();
+        assert_eq!(hs & HSTATUS_GVA, 0);
+        assert_ne!(hs & HSTATUS_SPV, 0);
+        assert_ne!(hs & HSTATUS_SPVP, 0);
+        assert_eq!(s.csr_read(csr::SEPC).unwrap(), epc & s.epc_mask);
+        assert!(!s.two_stage_lookup);
+
+        // Indirect G-stage faults: htinst records the implicit access.
+        for (cause, expected_tinst) in [
+            (TrapCause::StoreGuestPageFault, 0x3020u64),
+            (TrapCause::InstructionGuestPageFault, 0x3000),
+        ] {
+            let mut s = h_state();
+            s.mode = Privilege::Supervisor;
+            s.virtual_enabled = true;
+            s.stvec = 0x8000_2000;
+            s.stvec_hs = 0x8000_1000;
+            s.medeleg = MEDELEG_MASK;
+            s.hedeleg = 0;
+            s.hideleg = 0;
+            s.hstatus = 0;
+            s.two_stage_lookup = true;
+            s.two_stage_indirect_lookup = true;
+            s.guest_phys_fault_addr = 0x80;
+            let target = s.enter_trap(cause.code(), 0x2000_1000, 0x8000_0000);
+            assert_eq!(target, Privilege::Supervisor);
+            assert_eq!(s.csr_read(csr::HTINST).unwrap(), expected_tinst);
+            assert_eq!(s.csr_read(csr::HTVAL).unwrap(), 0x80);
+            assert_ne!(s.csr_read(csr::HSTATUS).unwrap() & HSTATUS_GVA, 0);
+            assert_eq!(s.csr_read(csr::SCAUSE).unwrap(), cause.code());
+        }
+
+        // Undelegated guest fault from VU traps to M with MPV/GVA/mtval2/mtinst.
+        let mut s = h_state();
+        s.mode = Privilege::User;
+        s.virtual_enabled = true;
+        s.medeleg = 0;
+        s.hedeleg = 0;
+        s.mtvec = 0x8000_4000;
+        s.stvec = 0x8000_5000;
+        s.vstvec = 0x8000_5000;
+        s.stvec_hs = 0x8000_6000;
+        s.hstatus = 0;
+        s.two_stage_lookup = true;
+        s.two_stage_indirect_lookup = true;
+        s.guest_phys_fault_addr = 0x88;
+        s.mstatus = (2u64 << 32) | MSTATUS_MIE;
+        s.mstatus_hs = (2u64 << 32) | (2u64 << 34);
+        let target = s.enter_trap(
+            TrapCause::StoreGuestPageFault.code(),
+            0x2000_2000,
+            0x8000_7000,
+        );
+        assert_eq!(target, Privilege::Machine);
+        assert_eq!(s.mode, Privilege::Machine);
+        assert!(!s.virtual_enabled);
+        assert_eq!(s.pc, 0x8000_4000);
+        assert_eq!(s.mcause, TrapCause::StoreGuestPageFault.code());
+        assert_eq!(s.mepc, 0x8000_7000);
+        assert_eq!(s.mtval, 0x2000_2000);
+        assert_eq!(s.mtval2, 0x88);
+        assert_eq!(s.mtinst, 0x3020);
+        assert_ne!(s.mstatus & MSTATUS_MPV, 0);
+        assert_ne!(s.mstatus & MSTATUS_GVA, 0);
+        assert_eq!(s.mstatus & MSTATUS_MPP_MASK, MSTATUS_MPP_U);
+        assert_ne!(s.mstatus & MSTATUS_MPIE, 0);
+        assert_eq!(s.mstatus & MSTATUS_MIE, 0);
+        // Swap happened: HS bank is active and the VS bank is saved.
+        assert_eq!(s.stvec, 0x8000_6000);
+        assert_eq!(s.csr_read(csr::VSTVEC).unwrap(), 0x8000_5000);
+        assert_eq!(s.vsstatus, 2u64 << 32);
+    }
+
+    #[test]
+    fn h_vsmode_delegated_exception_stays_in_vs() {
+        let mut s = h_state();
+        s.medeleg = MEDELEG_MASK;
+        s.hedeleg = 1 << TrapCause::InstructionPageFault.code();
+        s.mode = Privilege::Supervisor;
+        s.virtual_enabled = true;
+        s.mstatus = (2u64 << 32) | MSTATUS_SIE;
+        s.stvec = 0x8000_4000;
+        s.vstvec = 0x8000_4000;
+        s.sepc = 0x100;
+        s.hstatus = HSTATUS_SPV | HSTATUS_SPVP;
+        s.two_stage_lookup = true;
+        s.guest_phys_fault_addr = 0x1234;
+        s.htval = 0x9999;
+        let target = s.enter_trap(TrapCause::InstructionPageFault.code(), 0xdead, 0x8000_8000);
+        assert_eq!(target, Privilege::Supervisor);
+        assert_eq!(s.mode, Privilege::Supervisor);
+        assert!(s.virtual_enabled);
+        assert_eq!(s.pc, 0x8000_4000);
+        assert_eq!(s.scause, TrapCause::InstructionPageFault.code());
+        assert_eq!(s.sepc, 0x8000_8000);
+        assert_eq!(s.stval, 0xdead);
+        // No swap: htval/htinst use this trap's local values and GVA is cleared.
+        assert_eq!(s.htval, 0);
+        assert_eq!(s.htinst, 0);
+        assert_eq!(s.hstatus & HSTATUS_GVA, 0);
+        assert_ne!(s.hstatus & HSTATUS_SPV, 0, "SPV preserved (no HS entry)");
+        assert_eq!(s.mstatus, (2u64 << 32) | MSTATUS_SPIE | MSTATUS_SPP);
+        assert!(!s.two_stage_lookup);
+        assert!(!s.two_stage_indirect_lookup);
+        assert_eq!(s.stvec, 0x8000_4000);
+        assert_eq!(s.stvec_hs, 0);
+    }
+
+    #[test]
+    fn h_pending_interrupt_groups_and_virtual_delivery() {
+        let mut s = h_state();
+        s.mode = Privilege::Supervisor;
+        s.virtual_enabled = true;
+        s.mstatus = 2u64 << 32;
+        s.mideleg = 0x1444;
+        s.hideleg = 0x444;
+        s.stvec = 0x8000_5000;
+        s.mie = MIP_VSSIP;
+        s.mip_sw = MIP_VSSIP;
+        // VS interrupt not enabled while VS sstatus.SIE=0.
+        assert_eq!(s.pending_interrupt(), None);
+        s.mstatus |= MSTATUS_SIE;
+        // VS bit 2 shifts down to pending cause 1 and delivers as supervisor cause 2.
+        assert_eq!(s.pending_interrupt(), Some(2));
+        s.pc = 0x8000_1234;
+        let target = s.enter_interrupt(2);
+        assert_eq!(target, Privilege::Supervisor);
+        assert_eq!(s.mode, Privilege::Supervisor);
+        assert!(s.virtual_enabled);
+        assert_eq!(s.pc, 0x8000_5000);
+        assert_eq!(s.scause, (1u64 << 63) | 1);
+        assert_eq!(s.sepc, 0x8000_1234);
+        assert_eq!(s.mstatus, (2u64 << 32) | MSTATUS_SPIE | MSTATUS_SPP);
+        assert_eq!(s.hstatus & (HSTATUS_SPV | HSTATUS_SPVP), 0);
+        // HIDELEG clear: the pending bit stays an HS-level interrupt (cause 6).
+        let mut h = h_state();
+        h.mode = Privilege::Supervisor;
+        h.virtual_enabled = true;
+        h.mstatus = (2u64 << 32) | MSTATUS_SIE;
+        h.mie = MIP_VSTIP;
+        h.mip_sw = MIP_VSTIP;
+        h.hideleg = 0;
+        assert_eq!(h.pending_interrupt(), Some(6));
+        // Machine-level pending bits preempt below M regardless of mideleg.
+        let mut m = h_state();
+        m.mode = Privilege::Supervisor;
+        m.mstatus = MSTATUS_SIE;
+        m.mie = 1 << 11;
+        m.mip_hw = 1 << 11;
+        assert_eq!(m.pending_interrupt(), Some(11));
+    }
+
+    #[test]
+    fn h_instruction_legality_wfi_sret_and_fences() {
+        use crate::bus::{Bus, BusError, IrqLines};
+        use crate::exec::Exec;
+        use crate::hart::Hart;
+        use crate::mmu::Leaf;
+        use crate::observe::Observation;
+        use crate::tlb::TlbStage;
+        use isa::{Instruction, Op, RawInsn};
+
+        struct NullBus;
+        impl Bus for NullBus {
+            fn fetch_half(&self, _pc: u64) -> Result<u16, BusError> {
+                Ok(0)
+            }
+            fn read(&mut self, _addr: u64, _width: u32) -> Result<u64, BusError> {
+                Ok(0)
+            }
+            fn write(&mut self, _addr: u64, _width: u32, _value: u64) -> Result<(), BusError> {
+                Ok(())
+            }
+            fn memory_attrs(&self, _addr: u64) -> ir::event::MemoryAttrs {
+                ir::event::MemoryAttrs::ram()
+            }
+            fn irq_lines(&self, _hart: u32) -> IrqLines {
+                IrqLines::default()
+            }
+        }
+        fn run(hart: &mut Hart, bus: &mut NullBus, op: Op) -> Exec {
+            let ins = Instruction {
+                raw: RawInsn {
+                    bits: 0x0000_0073,
+                    len: 4,
+                },
+                op,
+                rd: None,
+                rs1: None,
+                rs2: None,
+                rs3: None,
+                imm: None,
+                csr: None,
+            };
+            let mut obs = Observation::inactive();
+            hart.execute(&ins, 0x1000, bus, &mut obs)
+        }
+
+        let mut hart = Hart::new(0x8000_0000, h_profile());
+        let mut bus = NullBus;
+        // WFI: TW check (Illegal) runs before the VTW check (VirtualInstruction).
+        let wfi_cases: &[(Privilege, bool, u64, u64, Option<TrapCause>)] = &[
+            (Privilege::Machine, false, 0, 0, None),
+            (Privilege::Supervisor, false, 0, 0, None),
+            (
+                Privilege::Supervisor,
+                false,
+                MSTATUS_TW,
+                0,
+                Some(TrapCause::IllegalInstruction),
+            ),
+            (
+                Privilege::User,
+                false,
+                0,
+                0,
+                Some(TrapCause::IllegalInstruction),
+            ),
+            (
+                Privilege::User,
+                false,
+                0,
+                HSTATUS_VTW,
+                Some(TrapCause::IllegalInstruction),
+            ),
+            (Privilege::Supervisor, true, 0, 0, None),
+            (
+                Privilege::Supervisor,
+                true,
+                0,
+                HSTATUS_VTW,
+                Some(TrapCause::VirtualInstruction),
+            ),
+            (
+                Privilege::Supervisor,
+                true,
+                MSTATUS_TW,
+                HSTATUS_VTW,
+                Some(TrapCause::IllegalInstruction),
+            ),
+            (
+                Privilege::Supervisor,
+                true,
+                MSTATUS_TW,
+                0,
+                Some(TrapCause::IllegalInstruction),
+            ),
+            (
+                Privilege::User,
+                true,
+                0,
+                0,
+                Some(TrapCause::VirtualInstruction),
+            ),
+            (
+                Privilege::User,
+                true,
+                0,
+                HSTATUS_VTW,
+                Some(TrapCause::VirtualInstruction),
+            ),
+        ];
+        for &(mode, virt, mstatus, hstatus, expect) in wfi_cases {
+            hart.state.mode = mode;
+            hart.state.virtual_enabled = virt;
+            hart.state.mstatus = mstatus;
+            hart.state.hstatus = hstatus;
+            let out = run(&mut hart, &mut bus, Op::Wfi);
+            match expect {
+                None => assert!(matches!(out, Exec::Next(_)), "wfi {mode:?} V={virt}"),
+                Some(c) => assert!(
+                    matches!(out, Exec::Trap(t) if t.cause == c),
+                    "wfi {mode:?} V={virt}: {expect:?}"
+                ),
+            }
+        }
+        // SRET: V=1 VU/VTSR virtual first, then ordinary mode/TSR legality.
+        let sret_cases: &[(Privilege, bool, u64, u64, Option<TrapCause>)] = &[
+            (Privilege::Machine, false, 0, 0, None),
+            (Privilege::Machine, false, MSTATUS_TSR, 0, None),
+            (Privilege::Supervisor, false, 0, 0, None),
+            (
+                Privilege::Supervisor,
+                false,
+                MSTATUS_TSR,
+                0,
+                Some(TrapCause::IllegalInstruction),
+            ),
+            (
+                Privilege::User,
+                false,
+                0,
+                0,
+                Some(TrapCause::IllegalInstruction),
+            ),
+            (Privilege::Supervisor, true, 0, 0, None),
+            (
+                Privilege::Supervisor,
+                true,
+                0,
+                HSTATUS_VTSR,
+                Some(TrapCause::VirtualInstruction),
+            ),
+            (
+                Privilege::User,
+                true,
+                0,
+                0,
+                Some(TrapCause::VirtualInstruction),
+            ),
+            (
+                Privilege::User,
+                true,
+                0,
+                HSTATUS_VTSR,
+                Some(TrapCause::VirtualInstruction),
+            ),
+        ];
+        for &(mode, virt, mstatus, hstatus, expect) in sret_cases {
+            hart.state.mode = mode;
+            hart.state.virtual_enabled = virt;
+            hart.state.mstatus = mstatus;
+            hart.state.hstatus = hstatus;
+            let out = run(&mut hart, &mut bus, Op::Sret);
+            match expect {
+                None => assert!(matches!(out, Exec::Next(_)), "sret {mode:?} V={virt}"),
+                Some(c) => assert!(
+                    matches!(out, Exec::Trap(t) if t.cause == c),
+                    "sret {mode:?} V={virt}: {expect:?}"
+                ),
+            }
+        }
+        // SFENCE.VMA: V=1 ignores TVM but VTVM/VU are virtual; V=0 is TVM-gated.
+        let sfence_cases: &[(Privilege, bool, u64, u64, Option<TrapCause>)] = &[
+            (Privilege::Machine, false, 0, 0, None),
+            (Privilege::Supervisor, false, 0, 0, None),
+            (
+                Privilege::Supervisor,
+                false,
+                MSTATUS_TVM,
+                0,
+                Some(TrapCause::IllegalInstruction),
+            ),
+            (
+                Privilege::User,
+                false,
+                0,
+                0,
+                Some(TrapCause::IllegalInstruction),
+            ),
+            (Privilege::Supervisor, true, 0, 0, None),
+            (Privilege::Supervisor, true, MSTATUS_TVM, 0, None),
+            (
+                Privilege::Supervisor,
+                true,
+                0,
+                HSTATUS_VTVM,
+                Some(TrapCause::VirtualInstruction),
+            ),
+            (
+                Privilege::Supervisor,
+                true,
+                MSTATUS_TVM,
+                HSTATUS_VTVM,
+                Some(TrapCause::VirtualInstruction),
+            ),
+            (
+                Privilege::User,
+                true,
+                0,
+                0,
+                Some(TrapCause::VirtualInstruction),
+            ),
+        ];
+        for &(mode, virt, mstatus, hstatus, expect) in sfence_cases {
+            hart.state.mode = mode;
+            hart.state.virtual_enabled = virt;
+            hart.state.mstatus = mstatus;
+            hart.state.hstatus = hstatus;
+            let out = run(&mut hart, &mut bus, Op::SfenceVma);
+            match expect {
+                None => assert!(matches!(out, Exec::Next(_)), "sfence {mode:?} V={virt}"),
+                Some(c) => assert!(
+                    matches!(out, Exec::Trap(t) if t.cause == c),
+                    "sfence {mode:?} V={virt}: {expect:?}"
+                ),
+            }
+        }
+        // HFENCE.VVMA/GVMA: V=1 always virtual; HS gvma is TVM-gated, vvma is not.
+        for op in [Op::HfenceVvma, Op::HfenceGvma] {
+            let is_gvma = matches!(op, Op::HfenceGvma);
+            for mode in [Privilege::Supervisor, Privilege::User] {
+                hart.state.mode = mode;
+                hart.state.virtual_enabled = true;
+                hart.state.mstatus = 0;
+                hart.state.hstatus = 0;
+                let out = run(&mut hart, &mut bus, op);
+                assert!(
+                    matches!(out, Exec::Trap(t) if t.cause == TrapCause::VirtualInstruction),
+                    "hfence {mode:?} V=1"
+                );
+            }
+            hart.state.virtual_enabled = false;
+            hart.state.mode = Privilege::Machine;
+            hart.state.mstatus = MSTATUS_TVM;
+            assert!(matches!(run(&mut hart, &mut bus, op), Exec::Next(_)));
+            hart.state.mode = Privilege::User;
+            hart.state.mstatus = 0;
+            let out = run(&mut hart, &mut bus, op);
+            assert!(matches!(
+                out,
+                Exec::Trap(t) if t.cause == TrapCause::IllegalInstruction
+            ));
+            hart.state.mode = Privilege::Supervisor;
+            hart.state.mstatus = MSTATUS_TVM;
+            let out = run(&mut hart, &mut bus, op);
+            if is_gvma {
+                assert!(matches!(
+                    out,
+                    Exec::Trap(t) if t.cause == TrapCause::IllegalInstruction
+                ));
+            } else {
+                assert!(matches!(out, Exec::Next(_)));
+            }
+            hart.state.mstatus = 0;
+            assert!(matches!(run(&mut hart, &mut bus, op), Exec::Next(_)));
+        }
+
+        // V=1 SFENCE.VMA drops only VS-stage entries of the current hgatp.VMID.
+        let mut hart = Hart::new(0x8000_0000, h_profile());
+        let leaf = || Leaf {
+            pte: 0xef,
+            pte_addr: 0x8000_3000,
+            pte_gpa: 0x8000_3000,
+            shift: 0,
+        };
+        let hgatp_v = (8u64 << 60) | (3u64 << 44) | 0x1000;
+        let vsatp_v = (8u64 << 60) | (0x25u64 << 44) | 0x2000;
+        let host_satp = (8u64 << 60) | (0x11u64 << 44) | 0x3000;
+        hart.tlb
+            .insert_stage(TlbStage::Guest, vsatp_v, 3, 0x1234, 0, leaf());
+        hart.tlb
+            .insert_stage(TlbStage::Guest, vsatp_v, 4, 0x1234, 0, leaf());
+        hart.tlb
+            .insert_stage(TlbStage::GStage, hgatp_v, 0, 0x40000, 0, leaf());
+        hart.tlb
+            .insert_stage(TlbStage::Host, host_satp, 0, 0x1234, 0, leaf());
+        hart.state.mode = Privilege::Supervisor;
+        hart.state.virtual_enabled = true;
+        hart.state.hstatus = 0;
+        hart.state.hgatp = hgatp_v;
+        assert!(matches!(
+            run(&mut hart, &mut bus, Op::SfenceVma),
+            Exec::Next(_)
+        ));
+        assert_eq!(hart.tlb_stats().fence_drops, 1);
+        hart.state.virtual_enabled = false;
+        hart.state.mode = Privilege::Supervisor;
+        hart.state.mstatus = 0;
+        assert!(matches!(
+            run(&mut hart, &mut bus, Op::HfenceGvma),
+            Exec::Next(_)
+        ));
+        assert_eq!(hart.tlb_stats().fence_drops, 2);
+        // VMID 3's VS entries are gone; VMID 4's remain until its own fence.
+        assert!(matches!(
+            run(&mut hart, &mut bus, Op::HfenceVvma),
+            Exec::Next(_)
+        ));
+        assert_eq!(hart.tlb_stats().fence_drops, 2);
+        hart.state.hgatp = hgatp_v + (1u64 << 44);
+        assert!(matches!(
+            run(&mut hart, &mut bus, Op::HfenceVvma),
+            Exec::Next(_)
+        ));
+        assert_eq!(hart.tlb_stats().fence_drops, 3);
     }
 }

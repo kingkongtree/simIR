@@ -105,6 +105,40 @@ const fn test_phandle(harts: u32) -> u32 {
     2 + 2 * harts
 }
 
+/// Phandle for the M-level IMSIC node on an AIA board.
+const fn imsic_m_phandle(harts: u32) -> u32 {
+    1 + 2 * harts
+}
+
+/// Phandle for the S-level IMSIC node on an AIA board.
+const fn imsic_s_phandle(harts: u32) -> u32 {
+    2 + 2 * harts
+}
+
+/// Phandle for the M-level APLIC node on an AIA board.
+const fn aplic_m_phandle(harts: u32) -> u32 {
+    3 + 2 * harts
+}
+
+/// Phandle for the S-level APLIC node on an AIA board.
+const fn aplic_s_phandle(harts: u32) -> u32 {
+    4 + 2 * harts
+}
+
+/// Phandle for /soc/test@100000 on an AIA board, after the IMSIC/APLIC nodes.
+const fn test_phandle_aia(harts: u32) -> u32 {
+    5 + 2 * harts
+}
+
+/// Phandle of /soc/test@100000 (and the poweroff/reboot regmap) for this config.
+fn test_phandle_for(cfg: &DtbConfig) -> u32 {
+    if cfg.aia.is_some() {
+        test_phandle_aia(cpu_count(cfg))
+    } else {
+        test_phandle(cpu_count(cfg))
+    }
+}
+
 /// Effective hart count encoded into the tree; clamped to 1..=MAX_HARTS so the phandle
 /// sequence stays dense and deterministic for direct build_dtb callers.
 fn cpu_count(cfg: &DtbConfig) -> u32 {
@@ -218,6 +252,44 @@ impl Default for PlicConfig {
             ndev: 95,
             m_external_irq: 11,
             s_external_irq: 9,
+        }
+    }
+}
+
+/// QEMU `virt` AIA interrupt-controller geometry: M/S IMSIC interrupt files and M/S APLIC
+/// domains (MSI delivery). Present only when [DtbConfig::aia] is set, so the default tree
+/// remains byte-identical to the PLIC layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiaConfig {
+    /// Base of the M-level IMSIC (QEMU virt: 0x2400_0000).
+    pub imsic_m_base: u64,
+    /// Base of the S-level IMSIC (QEMU virt: 0x2800_0000).
+    pub imsic_s_base: u64,
+    /// Per-hart IMSIC window size (QEMU virt: 0x1000).
+    pub imsic_hart_size: u64,
+    /// `riscv,num-ids` (QEMU virt: 0xff).
+    pub imsic_num_ids: u32,
+    /// Base of the M-level APLIC (QEMU virt: 0x0c00_0000).
+    pub aplic_m_base: u64,
+    /// Base of the S-level APLIC (QEMU virt: 0x0d00_0000).
+    pub aplic_s_base: u64,
+    /// APLIC window size (QEMU virt: 0x8000).
+    pub aplic_size: u64,
+    /// `riscv,num-sources` (QEMU virt: 0x60).
+    pub aplic_num_sources: u32,
+}
+
+impl Default for AiaConfig {
+    fn default() -> Self {
+        Self {
+            imsic_m_base: 0x2400_0000,
+            imsic_s_base: 0x2800_0000,
+            imsic_hart_size: 0x1000,
+            imsic_num_ids: 0xff,
+            aplic_m_base: 0x0c00_0000,
+            aplic_s_base: 0x0d00_0000,
+            aplic_size: 0x8000,
+            aplic_num_sources: 0x60,
         }
     }
 }
@@ -341,6 +413,8 @@ pub struct DtbConfig {
     pub fw_cfg: Option<FwCfgConfig>,
     /// virtio-mmio transport slots under /soc; empty in the default tree.
     pub virtio_mmio: Vec<VirtioMmioConfig>,
+    /// Optional AIA interrupt-controller layout; `None` keeps the PLIC tree.
+    pub aia: Option<AiaConfig>,
 }
 
 impl Default for DtbConfig {
@@ -367,6 +441,7 @@ impl Default for DtbConfig {
             syscon: SysconConfig::default(),
             fw_cfg: None,
             virtio_mmio: Vec::new(),
+            aia: None,
         }
     }
 }
@@ -421,6 +496,19 @@ impl DtbConfig {
                 size: 0x1000,
                 irq: 1 + slot as u32,
             });
+        }
+        cfg
+    }
+
+    /// QEMU `virt` with `-machine virt,aia=aplic-imsic` (128 MiB, M/S IMSIC + M/S APLIC).
+    pub fn qemu_virt_aia() -> Self {
+        let mut cfg = Self {
+            ram_size: 0x0800_0000,
+            aia: Some(AiaConfig::default()),
+            ..Self::default()
+        };
+        for ext in ["sstc", "zicntr", "zihpm", "svadu", "smaia", "ssaia"] {
+            cfg.isa_extensions.push(ext.to_string());
         }
         cfg
     }
@@ -558,7 +646,7 @@ fn encode_poweroff(w: &mut FdtWriter, cfg: &DtbConfig) {
     w.begin_node("poweroff");
     w.prop_u32("value", cfg.syscon.poweroff_value);
     w.prop_u32("offset", cfg.syscon.offset);
-    w.prop_u32("regmap", test_phandle(cpu_count(cfg)));
+    w.prop_u32("regmap", test_phandle_for(cfg));
     w.prop_str("compatible", "syscon-poweroff");
     w.end_node();
 }
@@ -568,7 +656,7 @@ fn encode_reboot(w: &mut FdtWriter, cfg: &DtbConfig) {
     w.begin_node("reboot");
     w.prop_u32("value", cfg.syscon.reboot_value);
     w.prop_u32("offset", cfg.syscon.offset);
-    w.prop_u32("regmap", test_phandle(cpu_count(cfg)));
+    w.prop_u32("regmap", test_phandle_for(cfg));
     w.prop_str("compatible", "syscon-reboot");
     w.end_node();
 }
@@ -659,6 +747,10 @@ fn encode_fw_cfg(w: &mut FdtWriter, cfg: &DtbConfig) {
 /// address order, QEMU parity), PLIC, CLINT.
 fn encode_soc(w: &mut FdtWriter, cfg: &DtbConfig) {
     let harts = cpu_count(cfg);
+    if let Some(aia) = cfg.aia {
+        encode_soc_aia(w, cfg, harts, aia);
+        return;
+    }
     let plic = plic_phandle(harts);
     w.begin_node("soc");
     w.prop_u32("#address-cells", 2);
@@ -727,6 +819,135 @@ fn encode_soc(w: &mut FdtWriter, cfg: &DtbConfig) {
 
     // CLINT: per hart, M-mode software (3) and timer (7) interrupts target that hart's
     // interrupt controller.
+    w.begin_node(&format!("clint@{:x}", cfg.clint.base));
+    let mut clint_cells = Vec::with_capacity(harts as usize * 4);
+    for hart in 0..harts {
+        clint_cells.extend_from_slice(&[
+            intc_phandle(hart),
+            cfg.clint.m_software_irq,
+            intc_phandle(hart),
+            cfg.clint.m_timer_irq,
+        ]);
+    }
+    w.prop_cells("interrupts-extended", &clint_cells);
+    w.prop_reg("reg", cfg.clint.base, cfg.clint.size);
+    w.prop_string_list("compatible", &["sifive,clint0", "riscv,clint0"]);
+    w.end_node();
+
+    w.end_node();
+}
+
+/// Per-hart IMSIC `interrupts-extended` pairs `[cpu-intc phandle, line]` in hart order.
+fn imsic_cells(harts: u32, line: u32) -> Vec<u32> {
+    let mut cells = Vec::with_capacity(harts as usize * 2);
+    for hart in 0..harts {
+        cells.extend_from_slice(&[intc_phandle(hart), line]);
+    }
+    cells
+}
+
+/// AIA /soc layout: same fixed node order as the PLIC tree, with M/S IMSIC and M/S APLIC
+/// domains (MSI delivery, M domain delegating sources to its S child) replacing the PLIC.
+/// Device interrupts use two-cell specifiers on APLIC_S (`<source 4>` level-high).
+fn encode_soc_aia(w: &mut FdtWriter, cfg: &DtbConfig, harts: u32, aia: AiaConfig) {
+    let imsic_m = imsic_m_phandle(harts);
+    let imsic_s = imsic_s_phandle(harts);
+    let aplic_m = aplic_m_phandle(harts);
+    let aplic_s = aplic_s_phandle(harts);
+    let imsic_window = aia.imsic_hart_size * u64::from(harts);
+    w.begin_node("soc");
+    w.prop_u32("#address-cells", 2);
+    w.prop_u32("#size-cells", 2);
+    w.prop_str("compatible", "simple-bus");
+    w.prop_empty("ranges");
+
+    // NS16550A UART on APLIC_S source serial.irq.
+    w.begin_node(&format!("serial@{:x}", cfg.serial.base));
+    w.prop_cells("interrupts", &[cfg.serial.irq, 4]);
+    w.prop_u32("interrupt-parent", aplic_s);
+    w.prop_u32("clock-frequency", cfg.serial.clock_hz);
+    w.prop_reg("reg", cfg.serial.base, cfg.serial.size);
+    w.prop_str("compatible", "ns16550a");
+    w.end_node();
+
+    // sifive_test finisher, also a syscon and the regmap for poweroff/reboot.
+    w.begin_node(&format!("test@{:x}", cfg.test.base));
+    w.prop_u32("phandle", test_phandle_aia(harts));
+    w.prop_reg("reg", cfg.test.base, cfg.test.size);
+    w.prop_string_list("compatible", &["sifive,test1", "sifive,test0", "syscon"]);
+    w.end_node();
+
+    // Goldfish RTC on APLIC_S source rtc.irq.
+    w.begin_node(&format!("rtc@{:x}", cfg.rtc.base));
+    w.prop_cells("interrupts", &[cfg.rtc.irq, 4]);
+    w.prop_u32("interrupt-parent", aplic_s);
+    w.prop_reg("reg", cfg.rtc.base, cfg.rtc.size);
+    w.prop_str("compatible", "google,goldfish-rtc");
+    w.end_node();
+
+    // virtio-mmio transports in descending address order on APLIC_S sources.
+    let mut virtio: Vec<&VirtioMmioConfig> = cfg.virtio_mmio.iter().collect();
+    virtio.sort_by_key(|slot| std::cmp::Reverse(slot.base));
+    for slot in virtio {
+        w.begin_node(&format!("virtio_mmio@{:x}", slot.base));
+        w.prop_cells("interrupts", &[slot.irq, 4]);
+        w.prop_u32("interrupt-parent", aplic_s);
+        w.prop_reg("reg", slot.base, slot.size);
+        w.prop_str("compatible", "virtio,mmio");
+        w.end_node();
+    }
+
+    // S-level APLIC: MSI delivery into the S-level IMSIC.
+    w.begin_node(&format!("interrupt-controller@{:x}", aia.aplic_s_base));
+    w.prop_u32("phandle", aplic_s);
+    w.prop_u32("riscv,num-sources", aia.aplic_num_sources);
+    w.prop_reg("reg", aia.aplic_s_base, aia.aplic_size);
+    w.prop_u32("msi-parent", imsic_s);
+    w.prop_empty("interrupt-controller");
+    w.prop_u32("#interrupt-cells", 2);
+    w.prop_u32("#address-cells", 0);
+    w.prop_string_list("compatible", &["qemu,aplic", "riscv,aplic"]);
+    w.end_node();
+
+    // M-level APLIC: MSI delivery into the M-level IMSIC and delegation to the S child.
+    w.begin_node(&format!("interrupt-controller@{:x}", aia.aplic_m_base));
+    w.prop_u32("phandle", aplic_m);
+    w.prop_cells("riscv,delegation", &[aplic_s, 1, aia.aplic_num_sources]);
+    w.prop_u32("riscv,children", aplic_s);
+    w.prop_u32("riscv,num-sources", aia.aplic_num_sources);
+    w.prop_reg("reg", aia.aplic_m_base, aia.aplic_size);
+    w.prop_u32("msi-parent", imsic_m);
+    w.prop_empty("interrupt-controller");
+    w.prop_u32("#interrupt-cells", 2);
+    w.prop_u32("#address-cells", 0);
+    w.prop_string_list("compatible", &["qemu,aplic", "riscv,aplic"]);
+    w.end_node();
+
+    // S-level IMSIC: per-hart interrupt file pages, S-mode external line (9).
+    w.begin_node(&format!("interrupt-controller@{:x}", aia.imsic_s_base));
+    w.prop_u32("phandle", imsic_s);
+    w.prop_u32("riscv,num-ids", aia.imsic_num_ids);
+    w.prop_reg("reg", aia.imsic_s_base, imsic_window);
+    w.prop_cells("interrupts-extended", &imsic_cells(harts, 9));
+    w.prop_empty("msi-controller");
+    w.prop_empty("interrupt-controller");
+    w.prop_u32("#interrupt-cells", 0);
+    w.prop_string_list("compatible", &["qemu,imsics", "riscv,imsics"]);
+    w.end_node();
+
+    // M-level IMSIC: per-hart interrupt file pages, M-mode external line (11).
+    w.begin_node(&format!("interrupt-controller@{:x}", aia.imsic_m_base));
+    w.prop_u32("phandle", imsic_m);
+    w.prop_u32("riscv,num-ids", aia.imsic_num_ids);
+    w.prop_reg("reg", aia.imsic_m_base, imsic_window);
+    w.prop_cells("interrupts-extended", &imsic_cells(harts, 11));
+    w.prop_empty("msi-controller");
+    w.prop_empty("interrupt-controller");
+    w.prop_u32("#interrupt-cells", 0);
+    w.prop_string_list("compatible", &["qemu,imsics", "riscv,imsics"]);
+    w.end_node();
+
+    // CLINT: per hart, M-mode software (3) and timer (7) interrupts.
     w.begin_node(&format!("clint@{:x}", cfg.clint.base));
     let mut clint_cells = Vec::with_capacity(harts as usize * 4);
     for hart in 0..harts {
@@ -1711,6 +1932,7 @@ mod tests {
             },
             fw_cfg: None,
             virtio_mmio: Vec::new(),
+            aia: None,
         };
         let fdt = Fdt::parse(build_dtb(&cfg));
         let root = &fdt.root;

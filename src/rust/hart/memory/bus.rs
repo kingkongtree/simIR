@@ -112,4 +112,18 @@ pub trait Bus {
     fn write_pte(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
         self.write(addr, width, value)
     }
+    /// AIA IMSIC indirect register read-modify-write (`mireg`/`sireg` in the IMSIC file
+    /// range and `mtopei`/`stopei`) for `hart` at privilege `privilege`. Returns the previous
+    /// value or `Err` when the IMSIC rejects the access (illegal instruction).
+    fn imsic_rmw(
+        &mut self,
+        hart: u32,
+        privilege: isa::Privilege,
+        isel: u16,
+        new_val: u64,
+        wr_mask: u64,
+    ) -> Result<u64, BusError> {
+        let _ = (hart, privilege, isel, new_val, wr_mask);
+        Err(BusError::Unmapped(0))
+    }
 }

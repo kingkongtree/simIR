@@ -5,7 +5,10 @@
 
 use isa::{Extension, Privilege, Profile, Reg};
 
-use crate::csr::{MENVCFG_ADUE, MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_RESET};
+use crate::csr::{
+    MENVCFG_ADUE, MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_MPV, MSTATUS_RESET,
+    default_iprio_m, default_iprio_s,
+};
 use crate::hooks::TranslationContext;
 use crate::mmu;
 use crate::pmp::{Pmp, PmpDecodeError};
@@ -33,6 +36,11 @@ pub enum StateError {
     InvalidPmp(PmpDecodeError),
     InvalidReservationTag(u8),
     InvalidReservationWidth(u32),
+    InvalidAiaSelect(u16),
+    InvalidAiaPriority(&'static str),
+    InvalidVirtualEnabled(u8),
+    InvalidXatp(&'static str),
+    VirtualInMachineMode,
     HartIdMismatch { expected: u32, found: u32 },
     ProfileMismatch,
 }
@@ -49,6 +57,15 @@ impl std::fmt::Display for StateError {
             Self::InvalidReservationWidth(width) => {
                 write!(f, "invalid reservation width {width}")
             }
+            Self::InvalidAiaSelect(select) => write!(f, "invalid AIA select 0x{select:x}"),
+            Self::InvalidAiaPriority(field) => write!(f, "invalid AIA priority {field}"),
+            Self::InvalidVirtualEnabled(tag) => {
+                write!(f, "invalid virtual_enabled tag {tag}")
+            }
+            Self::InvalidXatp(name) => write!(f, "invalid {name} mode"),
+            Self::VirtualInMachineMode => {
+                write!(f, "virtual_enabled set while in Machine mode")
+            }
             Self::HartIdMismatch { expected, found } => {
                 write!(f, "hart id mismatch: expected {expected}, found {found}")
             }
@@ -64,6 +81,10 @@ fn put_u64(out: &mut Vec<u8>, value: u64) {
 }
 
 fn put_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_u16(out: &mut Vec<u8>, value: u16) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
@@ -88,6 +109,11 @@ impl<'a> Cursor<'a> {
         Ok(self.take(1)?[0])
     }
 
+    fn u16(&mut self) -> Result<u16, StateError> {
+        let bytes: [u8; 2] = self.take(2)?.try_into().expect("2 bytes");
+        Ok(u16::from_le_bytes(bytes))
+    }
+
     fn u32(&mut self) -> Result<u32, StateError> {
         let bytes: [u8; 4] = self.take(4)?.try_into().expect("4 bytes");
         Ok(u32::from_le_bytes(bytes))
@@ -99,7 +125,7 @@ impl<'a> Cursor<'a> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct State {
     pub(crate) pc: u64,
     pub(crate) x: [u64; 32],
@@ -150,10 +176,135 @@ pub struct State {
     pub(crate) mhpmcounter: [u64; 16],
     /// Zihpm event storage for mhpmevent3..31 (WARL mask applied on write).
     pub(crate) mhpmevent: [u64; 29],
+    /// AIA indirect-select CSRs (Smaia/Ssaia); reset 0.
+    pub(crate) miselect: u16,
+    pub(crate) siselect: u16,
+    /// AIA per-interrupt priority storage (`miprio`/`siprio`, 64 bytes each).
+    pub(crate) miprio: [u8; 64],
+    pub(crate) siprio: [u8; 64],
     /// LR/SC reservation: (virtual address, physical address, width, value observed).
     /// Cleared by SC or by a write to an overlapping range from any hart.
     pub(crate) reservation: Option<(u64, u64, u32, u64)>,
+    // Hypervisor extension (ADR 0020). `virtual_enabled` is the architectural V bit (QEMU
+    // env->virt_enabled): true while executing in VS/VU mode. While it is set, the active
+    // CSRs (mstatus/stvec/sscratch/sepc/scause/stval/satp) hold the VS values swapped in at
+    // VS entry; the `_hs` fields hold the HS-level copies swapped out.
+    pub(crate) virtual_enabled: bool,
+    pub(crate) mstatus_hs: u64,
+    pub(crate) stvec_hs: u64,
+    pub(crate) sscratch_hs: u64,
+    pub(crate) sepc_hs: u64,
+    pub(crate) scause_hs: u64,
+    pub(crate) stval_hs: u64,
+    pub(crate) satp_hs: u64,
+    pub(crate) vsstatus: u64,
+    pub(crate) vstvec: u64,
+    pub(crate) vsscratch: u64,
+    pub(crate) vsepc: u64,
+    pub(crate) vscause: u64,
+    pub(crate) vstval: u64,
+    pub(crate) vsatp: u64,
+    pub(crate) hstatus: u64,
+    pub(crate) hedeleg: u64,
+    pub(crate) hideleg: u64,
+    pub(crate) htimedelta: u64,
+    pub(crate) hcounteren: u64,
+    pub(crate) henvcfg: u64,
+    pub(crate) hgatp: u64,
+    pub(crate) hgeie: u64,
+    pub(crate) htval: u64,
+    pub(crate) htinst: u64,
+    pub(crate) vstimecmp: u64,
+    pub(crate) mtval2: u64,
+    pub(crate) mtinst: u64,
+    /// Transient trap-reporting latches (QEMU two_stage_lookup / guest_phys_fault_addr /
+    /// bins / two_stage_indirect_lookup); never serialized.
+    pub(crate) two_stage_lookup: bool,
+    pub(crate) two_stage_indirect_lookup: bool,
+    pub(crate) guest_phys_fault_addr: u64,
+    pub(crate) bins: u64,
 }
+
+// Transient trap-reporting latches (`two_stage_lookup`, `two_stage_indirect_lookup`,
+// `guest_phys_fault_addr`, `bins`) hold QEMU env scratch between fetch/translate/trap and
+// are neither serialized nor part of architectural state identity, so equality ignores
+// them (a restored state starts with them cleared).
+impl PartialEq for State {
+    fn eq(&self, other: &Self) -> bool {
+        self.pc == other.pc
+            && self.x == other.x
+            && self.f == other.f
+            && self.fcsr == other.fcsr
+            && self.mode == other.mode
+            && self.misa == other.misa
+            && self.mstatus == other.mstatus
+            && self.mtvec == other.mtvec
+            && self.mepc == other.mepc
+            && self.mcause == other.mcause
+            && self.mtval == other.mtval
+            && self.mscratch == other.mscratch
+            && self.medeleg == other.medeleg
+            && self.mideleg == other.mideleg
+            && self.mie == other.mie
+            && self.mip_sw == other.mip_sw
+            && self.mip_hw == other.mip_hw
+            && self.menvcfg == other.menvcfg
+            && self.mcounteren == other.mcounteren
+            && self.mcountinhibit == other.mcountinhibit
+            && self.stvec == other.stvec
+            && self.scounteren == other.scounteren
+            && self.sscratch == other.sscratch
+            && self.sepc == other.sepc
+            && self.scause == other.scause
+            && self.stval == other.stval
+            && self.satp == other.satp
+            && self.cycle == other.cycle
+            && self.instret == other.instret
+            && self.pmp == other.pmp
+            && self.epc_mask == other.epc_mask
+            && self.hartid == other.hartid
+            && self.profile == other.profile
+            && self.stimecmp == other.stimecmp
+            && self.time == other.time
+            && self.mhpmcounter == other.mhpmcounter
+            && self.mhpmevent == other.mhpmevent
+            && self.miselect == other.miselect
+            && self.siselect == other.siselect
+            && self.miprio == other.miprio
+            && self.siprio == other.siprio
+            && self.reservation == other.reservation
+            && self.virtual_enabled == other.virtual_enabled
+            && self.mstatus_hs == other.mstatus_hs
+            && self.stvec_hs == other.stvec_hs
+            && self.sscratch_hs == other.sscratch_hs
+            && self.sepc_hs == other.sepc_hs
+            && self.scause_hs == other.scause_hs
+            && self.stval_hs == other.stval_hs
+            && self.satp_hs == other.satp_hs
+            && self.vsstatus == other.vsstatus
+            && self.vstvec == other.vstvec
+            && self.vsscratch == other.vsscratch
+            && self.vsepc == other.vsepc
+            && self.vscause == other.vscause
+            && self.vstval == other.vstval
+            && self.vsatp == other.vsatp
+            && self.hstatus == other.hstatus
+            && self.hedeleg == other.hedeleg
+            && self.hideleg == other.hideleg
+            && self.htimedelta == other.htimedelta
+            && self.hcounteren == other.hcounteren
+            && self.henvcfg == other.henvcfg
+            && self.hgatp == other.hgatp
+            && self.hgeie == other.hgeie
+            && self.htval == other.htval
+            && self.htinst == other.htinst
+            && self.vstimecmp == other.vstimecmp
+            && self.mtval2 == other.mtval2
+            && self.mtinst == other.mtinst
+    }
+}
+
+impl Eq for State {}
 
 impl State {
     pub fn new(pc: u64, profile: Profile) -> Self {
@@ -186,6 +337,9 @@ impl State {
         if profile.contains(Extension::F) {
             misa |= 1 << 5;
         }
+        if profile.contains(Extension::H) {
+            misa |= 1 << 7;
+        }
         let epc_mask = if profile.contains(Extension::C) {
             !1u64
         } else {
@@ -207,7 +361,12 @@ impl State {
             mtval: 0,
             mscratch: 0,
             medeleg: 0,
-            mideleg: 0,
+            // QEMU H reset: mideleg bits 10, 6, 2 and 12 are read-only 1 (HS interrupts).
+            mideleg: if profile.contains(Extension::H) {
+                0x1444
+            } else {
+                0
+            },
             mie: 0,
             mip_sw: 0,
             mip_hw: 0,
@@ -235,7 +394,60 @@ impl State {
             time: 0,
             mhpmcounter: [0; 16],
             mhpmevent: [0; 29],
+            miselect: 0,
+            siselect: 0,
+            // QEMU TCG reset initializes priorities from `default_iprio` (ext slot 0).
+            miprio: if profile.contains(Extension::Smaia) {
+                default_iprio_m()
+            } else {
+                [0; 64]
+            },
+            siprio: if profile.contains(Extension::Ssaia) {
+                default_iprio_s()
+            } else {
+                [0; 64]
+            },
             reservation: None,
+            virtual_enabled: false,
+            mstatus_hs: if profile.contains(Extension::H) {
+                MSTATUS_RESET
+            } else {
+                0
+            },
+            stvec_hs: 0,
+            sscratch_hs: 0,
+            sepc_hs: 0,
+            scause_hs: 0,
+            stval_hs: 0,
+            satp_hs: 0,
+            vsstatus: if profile.contains(Extension::H) {
+                MSTATUS_RESET
+            } else {
+                0
+            },
+            vstvec: 0,
+            vsscratch: 0,
+            vsepc: 0,
+            vscause: 0,
+            vstval: 0,
+            vsatp: 0,
+            hstatus: 0,
+            hedeleg: 0,
+            hideleg: 0,
+            htimedelta: 0,
+            hcounteren: 0,
+            henvcfg: 0,
+            hgatp: 0,
+            hgeie: 0,
+            htval: 0,
+            htinst: 0,
+            vstimecmp: 0,
+            mtval2: 0,
+            mtinst: 0,
+            two_stage_lookup: false,
+            two_stage_indirect_lookup: false,
+            guest_phys_fault_addr: 0,
+            bins: 0,
         }
     }
 
@@ -298,35 +510,66 @@ impl State {
         }
     }
 
+    /// Mark mstatus.FS dirty (QEMU mark_fs_dirty): the active mstatus always, and the
+    /// saved HS copy too while running in VS mode (V=1).
+    pub(crate) fn mark_fs_dirty(&mut self) {
+        self.mstatus |= MSTATUS_FS_MASK;
+        if self.virtual_enabled {
+            self.mstatus_hs |= MSTATUS_FS_MASK;
+        }
+    }
+
     /// Write a floating-point register and mark mstatus.FS dirty (QEMU mark_fs_dirty).
     pub fn write_f(&mut self, reg: Reg, value: u64) {
         if let Reg::F(i) = reg {
             self.f[i as usize] = value;
-            self.mstatus |= MSTATUS_FS_MASK;
+            self.mark_fs_dirty();
         }
     }
 
     /// True when mstatus.FS is Initial/Clean/Dirty (FP instructions and FP CSRs legal).
+    /// While V=1 the saved HS mstatus.FS must also be enabled (QEMU fp_enabled).
     pub fn fp_enabled(&self) -> bool {
         self.mstatus & MSTATUS_FS_MASK != 0
+            && (!self.virtual_enabled || self.mstatus_hs & MSTATUS_FS_MASK != 0)
     }
 
-    /// Effective privilege for data loads/stores: MPRV redirects to MPP (used by M-mode
-    /// firmware to access S/U memory); instruction fetch and commits use the real mode.
-    pub(crate) fn effective_data_priv(&self) -> Privilege {
-        // MPRV redirects data accesses only while executing in M-mode (privileged spec).
+    /// Effective data privilege and virtualization: MPRV redirects to MPP (and MPV redirects
+    /// to two-stage translation when MPP != M); instruction fetch and commits use the real
+    /// mode and V bit.
+    pub(crate) fn effective_data_priv(&self) -> (Privilege, bool) {
         if self.mode == Privilege::Machine && self.mstatus & MSTATUS_MPRV != 0 {
             let mpp = ((self.mstatus & MSTATUS_MPP_MASK) >> 11) as u8;
-            Privilege::from_bits(mpp).unwrap_or(self.mode)
+            let mode = Privilege::from_bits(mpp).unwrap_or(self.mode);
+            let virt = self.mstatus & MSTATUS_MPV != 0 && mode != Privilege::Machine;
+            (mode, virt)
         } else {
-            self.mode
+            (self.mode, self.virtual_enabled)
         }
     }
 
-    /// First-stage translation context for the given effective privilege; ASID comes from
-    /// satp. Two-stage/H contexts are H-track only.
-    pub(crate) fn translation_context(&self, privilege: Privilege) -> TranslationContext {
-        TranslationContext::first_stage(privilege, mmu::satp_asid(self.satp))
+    /// Translation context for the given effective privilege and virtualization. The ASID
+    /// comes from the active satp while V=1 (VS-stage root swapped in) and from vsatp for a
+    /// background two-stage access (MPRV+MPV, V=0).
+    pub(crate) fn translation_context(
+        &self,
+        privilege: Privilege,
+        virt: bool,
+    ) -> TranslationContext {
+        if virt {
+            let root_satp = if self.virtual_enabled {
+                self.satp
+            } else {
+                self.vsatp
+            };
+            TranslationContext::two_stage(
+                privilege,
+                mmu::satp_asid(root_satp),
+                mmu::hgatp_vmid(self.hgatp),
+            )
+        } else {
+            TranslationContext::first_stage(privilege, mmu::satp_asid(self.satp))
+        }
     }
 
     /// Debugger virtual-to-physical translation: same walk/PMP/permission checks as a guest
@@ -339,8 +582,8 @@ impl State {
         access: ir::event::AccessKind,
         bus: &mut impl crate::bus::Bus,
     ) -> Result<u64, mmu::MmuError> {
-        let eff = self.effective_data_priv();
-        let ctx = self.translation_context(eff);
+        let (eff, virt) = self.effective_data_priv();
+        let ctx = self.translation_context(eff, virt);
         mmu::translate_read_only(self, va, size, access, ctx, bus)
     }
 
@@ -415,6 +658,50 @@ impl State {
         for value in self.mhpmevent {
             put_u64(out, value);
         }
+        // X-AIA appended sections: existing profiles keep the exact 1226-byte payload.
+        if self.profile.contains(Extension::Smaia) {
+            put_u16(out, self.miselect);
+            out.extend_from_slice(&self.miprio);
+        }
+        if self.profile.contains(Extension::Ssaia) {
+            put_u16(out, self.siselect);
+            out.extend_from_slice(&self.siprio);
+        }
+        // Hypervisor section (ADR 0020): V bit plus the 27 swapped/H/VS words (217 bytes).
+        if self.profile.contains(Extension::H) {
+            out.push(u8::from(self.virtual_enabled));
+            for value in [
+                self.mstatus_hs,
+                self.stvec_hs,
+                self.sscratch_hs,
+                self.sepc_hs,
+                self.scause_hs,
+                self.stval_hs,
+                self.satp_hs,
+                self.vsstatus,
+                self.vstvec,
+                self.vsscratch,
+                self.vsepc,
+                self.vscause,
+                self.vstval,
+                self.vsatp,
+                self.hstatus,
+                self.hedeleg,
+                self.hideleg,
+                self.htimedelta,
+                self.hcounteren,
+                self.henvcfg,
+                self.hgatp,
+                self.hgeie,
+                self.htval,
+                self.htinst,
+                self.vstimecmp,
+                self.mtval2,
+                self.mtinst,
+            ] {
+                put_u64(out, value);
+            }
+        }
     }
 
     /// Decode a payload produced by [`State::encode_checkpoint`] for `profile` and
@@ -482,6 +769,55 @@ impl State {
         for slot in &mut mhpmevent {
             *slot = cur.u64()?;
         }
+        let mut miselect = 0u16;
+        let mut miprio = [0u8; 64];
+        if profile.contains(Extension::Smaia) {
+            miselect = cur.u16()?;
+            if miselect > 0x1ff {
+                return Err(StateError::InvalidAiaSelect(miselect));
+            }
+            miprio.copy_from_slice(cur.take(64)?);
+            if miprio[11] != 0 {
+                return Err(StateError::InvalidAiaPriority("miprio external line"));
+            }
+        }
+        let mut siselect = 0u16;
+        let mut siprio = [0u8; 64];
+        if profile.contains(Extension::Ssaia) {
+            siselect = cur.u16()?;
+            if siselect > 0x1ff {
+                return Err(StateError::InvalidAiaSelect(siselect));
+            }
+            siprio.copy_from_slice(cur.take(64)?);
+            if siprio[9] != 0 {
+                return Err(StateError::InvalidAiaPriority("siprio external line"));
+            }
+        }
+        let mut virtual_enabled = false;
+        let mut hwords = [0u64; 27];
+        if profile.contains(Extension::H) {
+            virtual_enabled = match cur.u8()? {
+                0 => false,
+                1 => true,
+                tag => return Err(StateError::InvalidVirtualEnabled(tag)),
+            };
+            for word in &mut hwords {
+                *word = cur.u64()?;
+            }
+            if virtual_enabled && mode == Privilege::Machine {
+                return Err(StateError::VirtualInMachineMode);
+            }
+            let valid_xatp = |value: u64| matches!(value >> 60, 0 | 8 | 9 | 10);
+            if !valid_xatp(hwords[20]) {
+                return Err(StateError::InvalidXatp("hgatp"));
+            }
+            if !valid_xatp(hwords[6]) {
+                return Err(StateError::InvalidXatp("satp_hs"));
+            }
+            if !valid_xatp(hwords[13]) {
+                return Err(StateError::InvalidXatp("vsatp"));
+            }
+        }
         if cur.pos != bytes.len() {
             return Err(StateError::TrailingBytes);
         }
@@ -521,7 +857,43 @@ impl State {
         state.pmp = pmp;
         state.mhpmcounter = mhpmcounter;
         state.mhpmevent = mhpmevent;
+        state.miselect = miselect;
+        state.siselect = siselect;
+        state.miprio = miprio;
+        state.siprio = siprio;
         state.reservation = reservation;
+        if profile.contains(Extension::H) {
+            state.virtual_enabled = virtual_enabled;
+            [
+                state.mstatus_hs,
+                state.stvec_hs,
+                state.sscratch_hs,
+                state.sepc_hs,
+                state.scause_hs,
+                state.stval_hs,
+                state.satp_hs,
+                state.vsstatus,
+                state.vstvec,
+                state.vsscratch,
+                state.vsepc,
+                state.vscause,
+                state.vstval,
+                state.vsatp,
+                state.hstatus,
+                state.hedeleg,
+                state.hideleg,
+                state.htimedelta,
+                state.hcounteren,
+                state.henvcfg,
+                state.hgatp,
+                state.hgeie,
+                state.htval,
+                state.htinst,
+                state.vstimecmp,
+                state.mtval2,
+                state.mtinst,
+            ] = hwords;
+        }
         Ok(state)
     }
 
@@ -669,5 +1041,130 @@ mod tests {
         s.encode_checkpoint(&mut bytes);
         let decoded = State::decode_checkpoint(&bytes, frozen, 0).unwrap();
         assert_eq!(decoded, s);
+    }
+
+    #[test]
+    fn aia_checkpoint_appends_selects_and_priorities_fail_closed() {
+        let aia =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
+        let mut s = State::with_hartid(0x8000_0000, aia, 2);
+        s.miselect = 0x30;
+        s.siselect = 0x80;
+        s.miprio[0..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        s.siprio[0..8].copy_from_slice(&[8, 7, 6, 5, 4, 3, 2, 1]);
+        let mut bytes = Vec::new();
+        s.encode_checkpoint(&mut bytes);
+        // 1226 + (2 + 64) for Smaia + (2 + 64) for Ssaia.
+        assert_eq!(bytes.len(), 1226 + 132);
+        let decoded = State::decode_checkpoint(&bytes, aia, 2).unwrap();
+        assert_eq!(decoded, s);
+        // Truncation and trailing bytes fail closed at the AIA tail.
+        assert_eq!(
+            State::decode_checkpoint(&bytes[..bytes.len() - 1], aia, 2),
+            Err(StateError::Truncated)
+        );
+        let mut extra = bytes.clone();
+        extra.push(0);
+        assert_eq!(
+            State::decode_checkpoint(&extra, aia, 2),
+            Err(StateError::TrailingBytes)
+        );
+        // Selecting a larger file (0x1ff is the max) is rejected as is a non-zero external
+        // priority slot.
+        let mut bad_select = bytes.clone();
+        let miselect_at = 1226;
+        bad_select[miselect_at..miselect_at + 2].copy_from_slice(&0x200u16.to_le_bytes());
+        assert_eq!(
+            State::decode_checkpoint(&bad_select, aia, 2),
+            Err(StateError::InvalidAiaSelect(0x200))
+        );
+        let mut bad_prio = bytes.clone();
+        bad_prio[miselect_at + 2 + 11] = 1;
+        assert_eq!(
+            State::decode_checkpoint(&bad_prio, aia, 2),
+            Err(StateError::InvalidAiaPriority("miprio external line"))
+        );
+        // An older profile rejects the AIA-extended payload (trailing bytes fail closed).
+        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        assert_eq!(
+            State::decode_checkpoint(&bytes, x2, 2),
+            Err(StateError::TrailingBytes)
+        );
+    }
+
+    #[test]
+    fn h_checkpoint_appends_vbit_and_hypervisor_words_fail_closed() {
+        let h = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
+        let mut s = State::with_hartid(0x8000_0000, h, 1);
+        assert_eq!(s.mideleg, 0x1444);
+        assert_eq!(s.mstatus_hs, MSTATUS_RESET);
+        assert_eq!(s.vsstatus, MSTATUS_RESET);
+        s.virtual_enabled = true;
+        s.mode = Privilege::Supervisor;
+        s.mstatus_hs = 0x0000_0000_0006_0000;
+        s.vsstatus = 0x0000_000a_0000_6020;
+        s.vstvec = 0x8000_1000;
+        s.hstatus = 0x0000_0002_0000_0200;
+        s.hedeleg = 0x4b1ff;
+        s.hideleg = 0x444;
+        s.htimedelta = 0xffff_ffff_ffff_fff0;
+        s.hcounteren = 0x7ffff;
+        s.henvcfg = 0xe000_0000_0000_00f1;
+        s.hgatp = 0xa000_0000_0012_3456;
+        s.vsatp = 0x8000_0000_0012_3456;
+        s.vstimecmp = 0x1234;
+        s.htval = 0x5678;
+        s.htinst = 0x9abc;
+        s.mtval2 = 0xdef0;
+        s.mtinst = 0x1111;
+        let mut bytes = Vec::new();
+        s.encode_checkpoint(&mut bytes);
+        // 1226 + (1 + 27 * 8) for the hypervisor section.
+        assert_eq!(bytes.len(), 1226 + 217);
+        let decoded = State::decode_checkpoint(&bytes, h, 1).unwrap();
+        assert_eq!(decoded, s);
+        // Truncation and trailing bytes fail closed at the H tail.
+        assert_eq!(
+            State::decode_checkpoint(&bytes[..bytes.len() - 1], h, 1),
+            Err(StateError::Truncated)
+        );
+        let mut extra = bytes.clone();
+        extra.push(0);
+        assert_eq!(
+            State::decode_checkpoint(&extra, h, 1),
+            Err(StateError::TrailingBytes)
+        );
+        // Invalid V tag and V=1 in Machine mode fail closed.
+        let mut bad_tag = bytes.clone();
+        bad_tag[1226] = 2;
+        assert_eq!(
+            State::decode_checkpoint(&bad_tag, h, 1),
+            Err(StateError::InvalidVirtualEnabled(2))
+        );
+        let mut bad_mode = bytes.clone();
+        bad_mode[8 + 31 * 8 + 32 * 8 + 4] = Privilege::Machine.bits();
+        assert_eq!(
+            State::decode_checkpoint(&bad_mode, h, 1),
+            Err(StateError::VirtualInMachineMode)
+        );
+        // Reserved hgatp/satp_hs/vsatp modes fail closed.
+        for (offset, name) in [
+            (1226 + 1 + 20 * 8, "hgatp"),
+            (1226 + 1 + 6 * 8, "satp_hs"),
+            (1226 + 1 + 13 * 8, "vsatp"),
+        ] {
+            let mut bad = bytes.clone();
+            bad[offset + 7] = 0x50;
+            assert_eq!(
+                State::decode_checkpoint(&bad, h, 1),
+                Err(StateError::InvalidXatp(name))
+            );
+        }
+        // An older profile rejects the H-extended payload (trailing bytes fail closed).
+        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        assert_eq!(
+            State::decode_checkpoint(&bytes, x2, 1),
+            Err(StateError::TrailingBytes)
+        );
     }
 }

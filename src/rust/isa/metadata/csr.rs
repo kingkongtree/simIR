@@ -76,7 +76,20 @@ pub const SEPC: CsrAddr = CsrAddr(0x141);
 pub const SCAUSE: CsrAddr = CsrAddr(0x142);
 pub const STVAL: CsrAddr = CsrAddr(0x143);
 pub const SIP: CsrAddr = CsrAddr(0x144);
+pub const SISELECT: CsrAddr = CsrAddr(0x150);
+pub const SIREG: CsrAddr = CsrAddr(0x151);
+pub const STOPEI: CsrAddr = CsrAddr(0x15c);
 pub const SATP: CsrAddr = CsrAddr(0x180);
+pub const VSSTATUS: CsrAddr = CsrAddr(0x200);
+pub const VSIE: CsrAddr = CsrAddr(0x204);
+pub const VSTVEC: CsrAddr = CsrAddr(0x205);
+pub const VSSCRATCH: CsrAddr = CsrAddr(0x240);
+pub const VSEPC: CsrAddr = CsrAddr(0x241);
+pub const VSCAUSE: CsrAddr = CsrAddr(0x242);
+pub const VSTVAL: CsrAddr = CsrAddr(0x243);
+pub const VSIP: CsrAddr = CsrAddr(0x244);
+pub const VSTIMECMP: CsrAddr = CsrAddr(0x24d);
+pub const VSATP: CsrAddr = CsrAddr(0x280);
 pub const MSTATUS: CsrAddr = CsrAddr(0x300);
 pub const MISA: CsrAddr = CsrAddr(0x301);
 pub const MEDELEG: CsrAddr = CsrAddr(0x302);
@@ -91,6 +104,24 @@ pub const MEPC: CsrAddr = CsrAddr(0x341);
 pub const MCAUSE: CsrAddr = CsrAddr(0x342);
 pub const MTVAL: CsrAddr = CsrAddr(0x343);
 pub const MIP: CsrAddr = CsrAddr(0x344);
+pub const MTINST: CsrAddr = CsrAddr(0x34a);
+pub const MTVAL2: CsrAddr = CsrAddr(0x34b);
+pub const MISELECT: CsrAddr = CsrAddr(0x350);
+pub const MIREG: CsrAddr = CsrAddr(0x351);
+pub const MTOPEI: CsrAddr = CsrAddr(0x35c);
+pub const HSTATUS: CsrAddr = CsrAddr(0x600);
+pub const HEDELEG: CsrAddr = CsrAddr(0x602);
+pub const HIDELEG: CsrAddr = CsrAddr(0x603);
+pub const HIE: CsrAddr = CsrAddr(0x604);
+pub const HTIMEDELTA: CsrAddr = CsrAddr(0x605);
+pub const HCOUNTEREN: CsrAddr = CsrAddr(0x606);
+pub const HGEIE: CsrAddr = CsrAddr(0x607);
+pub const HENVCFG: CsrAddr = CsrAddr(0x60a);
+pub const HTVAL: CsrAddr = CsrAddr(0x643);
+pub const HIP: CsrAddr = CsrAddr(0x644);
+pub const HVIP: CsrAddr = CsrAddr(0x645);
+pub const HTINST: CsrAddr = CsrAddr(0x64a);
+pub const HGATP: CsrAddr = CsrAddr(0x680);
 pub const PMPCFG0: CsrAddr = CsrAddr(0x3a0);
 pub const PMPCFG2: CsrAddr = CsrAddr(0x3a2);
 pub const PMPADDR0: CsrAddr = CsrAddr(0x3b0);
@@ -102,6 +133,9 @@ pub const CYCLE: CsrAddr = CsrAddr(0xc00);
 pub const TIME: CsrAddr = CsrAddr(0xc01);
 pub const INSTRET: CsrAddr = CsrAddr(0xc02);
 pub const HPMCOUNTER3: CsrAddr = CsrAddr(0xc03);
+pub const HGEIP: CsrAddr = CsrAddr(0xe12);
+pub const STOPI: CsrAddr = CsrAddr(0xdb0);
+pub const MTOPI: CsrAddr = CsrAddr(0xfb0);
 pub const MHARTID: CsrAddr = CsrAddr(0xf14);
 pub const MVENDORID: CsrAddr = CsrAddr(0xf11);
 pub const MARCHID: CsrAddr = CsrAddr(0xf12);
@@ -565,6 +599,220 @@ static STIMECMP_SPEC: CsrSpec = CsrSpec {
     read_only: false,
 };
 
+static SISELECT_SPEC: CsrSpec = CsrSpec {
+    addr: 0x150,
+    name: "siselect",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static SIREG_SPEC: CsrSpec = CsrSpec {
+    addr: 0x151,
+    name: "sireg",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static STOPEI_SPEC: CsrSpec = CsrSpec {
+    addr: 0x15c,
+    name: "stopei",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static MISELECT_SPEC: CsrSpec = CsrSpec {
+    addr: 0x350,
+    name: "miselect",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static MIREG_SPEC: CsrSpec = CsrSpec {
+    addr: 0x351,
+    name: "mireg",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static MTOPEI_SPEC: CsrSpec = CsrSpec {
+    addr: 0x35c,
+    name: "mtopei",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+// MTOPI (0xfb0) and STOPI (0xdb0) encode bits[11:10]=2, which QEMU does not treat as
+// read-only; their csr_ops entries only implement read, so writes are silently dropped.
+static STOPI_SPEC: CsrSpec = CsrSpec {
+    addr: 0xdb0,
+    name: "stopi",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static MTOPI_SPEC: CsrSpec = CsrSpec {
+    addr: 0xfb0,
+    name: "mtopi",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+
+/// Hypervisor-extension CSRs (ADR 0020). VS/HS CSRs are Supervisor-level; the M-mode
+/// trap-information CSRs (mtval2/mtinst) are Machine-level. The effective-privilege check
+/// (H mode raises S to HS) lives in the core.
+static H_SPECS: &[CsrSpec] = &[
+    CsrSpec {
+        addr: 0x200,
+        name: "vsstatus",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x204,
+        name: "vsie",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x205,
+        name: "vstvec",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x240,
+        name: "vsscratch",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x241,
+        name: "vsepc",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x242,
+        name: "vscause",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x243,
+        name: "vstval",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x244,
+        name: "vsip",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x24d,
+        name: "vstimecmp",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x280,
+        name: "vsatp",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x600,
+        name: "hstatus",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x602,
+        name: "hedeleg",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x603,
+        name: "hideleg",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x604,
+        name: "hie",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x605,
+        name: "htimedelta",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x606,
+        name: "hcounteren",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x607,
+        name: "hgeie",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x60a,
+        name: "henvcfg",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x643,
+        name: "htval",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x644,
+        name: "hip",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x645,
+        name: "hvip",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x64a,
+        name: "htinst",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x680,
+        name: "hgatp",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0xe12,
+        name: "hgeip",
+        min_priv: Privilege::Supervisor,
+        read_only: true,
+    },
+    // M-mode hypervisor trap-information CSRs (QEMU dbltrp_hmode/hmode: H only).
+    CsrSpec {
+        addr: 0x34a,
+        name: "mtinst",
+        min_priv: Privilege::Machine,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x34b,
+        name: "mtval2",
+        min_priv: Privilege::Machine,
+        read_only: false,
+    },
+];
+
 /// Profile-aware CSR lookup (ADR 0015). The frozen table (`lookup`) stays the C3 view;
 /// extensions add their CSRs only when enabled by `profile`:
 ///
@@ -574,6 +822,8 @@ static STIMECMP_SPEC: CsrSpec = CsrSpec {
 ///   (`pmu_avail_ctrs` covers counters 3..18), matching the QEMU 11.1.3 `ctr`/`mctr`
 ///   predicates; `mhpmevent19..31` remain plain storage CSRs as probed from QEMU.
 /// - `Sstc`: `stimecmp` (0x14d).
+/// - `Smaia`: `miselect`/`mireg`/`mtopei` (0x350/0x351/0x35c) and `mtopi` (0xfb0).
+/// - `Ssaia`: `siselect`/`sireg`/`stopei` (0x150/0x151/0x15c) and `stopi` (0xdb0).
 pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpec> {
     if let Some(spec) = lookup(addr) {
         return Some(spec);
@@ -595,6 +845,34 @@ pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpe
     }
     if profile.contains(Extension::Sstc) && bits == STIMECMP.bits() {
         return Some(&STIMECMP_SPEC);
+    }
+    if profile.contains(Extension::Smaia) {
+        match bits {
+            0x350 => return Some(&MISELECT_SPEC),
+            0x351 => return Some(&MIREG_SPEC),
+            0x35c => return Some(&MTOPEI_SPEC),
+            0xfb0 => return Some(&MTOPI_SPEC),
+            _ => {}
+        }
+    }
+    if profile.contains(Extension::Ssaia) {
+        match bits {
+            0x150 => return Some(&SISELECT_SPEC),
+            0x151 => return Some(&SIREG_SPEC),
+            0x15c => return Some(&STOPEI_SPEC),
+            0xdb0 => return Some(&STOPI_SPEC),
+            _ => {}
+        }
+    }
+    if profile.contains(Extension::H) {
+        if bits == VSTIMECMP.bits() {
+            // vstimecmp exists only with the Sstc predicate (it is an Sstc CSR).
+            return profile
+                .contains(Extension::Sstc)
+                .then(|| H_SPECS.iter().find(|s| s.addr == bits))
+                .flatten();
+        }
+        return H_SPECS.iter().find(|s| s.addr == bits);
     }
     None
 }
@@ -690,5 +968,95 @@ mod tests {
         );
         assert!(lookup_profile(CsrAddr(0x340), x1).map(|s| s.name) == Some("mscratch"));
         assert_eq!(lookup(MSCRATCH).map(|s| s.name), Some("mscratch"));
+    }
+
+    #[test]
+    fn aia_csrs_exist_only_with_smaia_ssaia() {
+        let aia =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
+        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        for addr in [
+            MISELECT, MIREG, MTOPEI, MTOPI, SISELECT, SIREG, STOPEI, STOPI,
+        ] {
+            assert!(
+                lookup(addr).is_none(),
+                "frozen lookup must stay closed: {addr:?}"
+            );
+            assert!(
+                lookup_profile(addr, x2).is_none(),
+                "x2 must not gain: {addr:?}"
+            );
+            assert!(
+                lookup_profile(addr, aia).is_some(),
+                "aia must expose: {addr:?}"
+            );
+        }
+        assert_eq!(lookup_profile(MISELECT, aia).unwrap().name, "miselect");
+        assert_eq!(lookup_profile(MIREG, aia).unwrap().name, "mireg");
+        assert_eq!(lookup_profile(MTOPEI, aia).unwrap().name, "mtopei");
+        assert_eq!(lookup_profile(MTOPI, aia).unwrap().name, "mtopi");
+        assert_eq!(lookup_profile(SISELECT, aia).unwrap().name, "siselect");
+        assert_eq!(lookup_profile(SIREG, aia).unwrap().name, "sireg");
+        assert_eq!(lookup_profile(STOPEI, aia).unwrap().name, "stopei");
+        assert_eq!(lookup_profile(STOPI, aia).unwrap().name, "stopi");
+        assert_eq!(
+            lookup_profile(MISELECT, aia).unwrap().min_priv,
+            Privilege::Machine
+        );
+        assert_eq!(
+            lookup_profile(SISELECT, aia).unwrap().min_priv,
+            Privilege::Supervisor
+        );
+        // Bits[11:10]=2 is not the read-only encoding; QEMU drops writes instead of trapping.
+        assert!(!lookup_profile(MTOPI, aia).unwrap().read_only);
+        assert!(!lookup_profile(STOPI, aia).unwrap().read_only);
+        assert!(!lookup_profile(MTOPEI, aia).unwrap().read_only);
+        assert!(!lookup_profile(STOPEI, aia).unwrap().read_only);
+    }
+
+    #[test]
+    fn h_csrs_exist_only_with_h() {
+        let h = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
+        let aia =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
+        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let h_addrs = [
+            VSSTATUS, VSIE, VSTVEC, VSSCRATCH, VSEPC, VSCAUSE, VSTVAL, VSIP, VSTIMECMP, VSATP,
+            HSTATUS, HEDELEG, HIDELEG, HIE, HTIMEDELTA, HCOUNTEREN, HGEIE, HENVCFG, HTVAL, HIP,
+            HVIP, HTINST, HGATP, HGEIP, MTVAL2, MTINST,
+        ];
+        for addr in h_addrs {
+            assert!(
+                lookup(addr).is_none(),
+                "frozen lookup must stay closed: {addr:?}"
+            );
+            assert!(
+                lookup_profile(addr, x2).is_none(),
+                "x2 must not gain: {addr:?}"
+            );
+            assert!(
+                lookup_profile(addr, aia).is_none(),
+                "aia must not gain: {addr:?}"
+            );
+            assert!(lookup_profile(addr, h).is_some(), "h must expose: {addr:?}");
+        }
+        assert_eq!(lookup_profile(HSTATUS, h).unwrap().name, "hstatus");
+        assert_eq!(lookup_profile(HGATP, h).unwrap().name, "hgatp");
+        assert_eq!(lookup_profile(VSSTATUS, h).unwrap().name, "vsstatus");
+        assert_eq!(lookup_profile(VSTIMECMP, h).unwrap().name, "vstimecmp");
+        assert_eq!(lookup_profile(HGEIP, h).unwrap().name, "hgeip");
+        assert!(lookup_profile(HGEIP, h).unwrap().read_only);
+        assert_eq!(
+            lookup_profile(HGATP, h).unwrap().min_priv,
+            Privilege::Supervisor
+        );
+        assert_eq!(
+            lookup_profile(VSSTATUS, h).unwrap().min_priv,
+            Privilege::Supervisor
+        );
+        assert_eq!(lookup_profile(HTVAL, h).unwrap().name, "htval");
+        assert_eq!(lookup_profile(HTINST, h).unwrap().name, "htinst");
+        assert_eq!(lookup_profile(MTVAL2, h).unwrap().name, "mtval2");
+        assert_eq!(lookup_profile(MTINST, h).unwrap().name, "mtinst");
     }
 }

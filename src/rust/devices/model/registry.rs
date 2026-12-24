@@ -3,8 +3,8 @@ use std::fmt;
 use fabric::{BackendPlan, BackendSpec, BytePort, RouteError, RouteSelector};
 
 use crate::{
-    Aclint, DeviceKind, DeviceSpec, FwCfg, GoldfishRtc, NativeDevice, Plic, TestExit, Uart8250,
-    VirtioBlk, VirtioMmio,
+    Aclint, Aplic, DeviceKind, DeviceSpec, FwCfg, GoldfishRtc, Imsic, NativeDevice, Plic, TestExit,
+    Uart8250, VirtioBlk, VirtioMmio,
 };
 
 /// Cold construction inputs shared by generated boards and external devicetrees.
@@ -23,6 +23,16 @@ pub struct NodeBinding<'a> {
     pub size: u64,
     pub irq: Option<u32>,
     pub ndev: Option<u32>,
+    /// IMSIC / APLIC privilege level: `Some(true)` = M-level, `Some(false)` = S-level.
+    pub mmode: Option<bool>,
+    /// APLIC delivery mode: `true` when the node has `msi-parent` (MSI delivery).
+    pub msimode: bool,
+    /// APLIC `riscv,num-sources`.
+    pub num_sources: Option<u32>,
+    /// IMSIC `riscv,num-ids`.
+    pub num_ids: Option<u32>,
+    /// APLIC has a child domain (`riscv,children`).
+    pub children: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +107,21 @@ fn simple(kind: DeviceKind, node: &NodeBinding<'_>) -> Result<DeviceSpec, Fronte
         DeviceKind::GoldfishRtc => DeviceSpec::GoldfishRtc { base, size },
         DeviceKind::FwCfg => DeviceSpec::FwCfg { base, size },
         DeviceKind::VirtioMmio => DeviceSpec::VirtioMmio { base, size },
+        DeviceKind::Imsic => DeviceSpec::Imsic {
+            base,
+            size,
+            num_ids: node.num_ids.unwrap_or(0),
+            mmode: node.mmode.unwrap_or(false),
+        },
+        DeviceKind::Aplic => DeviceSpec::Aplic {
+            base,
+            size,
+            num_sources: node.num_sources.unwrap_or(0),
+            iprio_bits: crate::qemu_virt::APLIC_PRIO_BITS,
+            msimode: node.msimode,
+            mmode: node.mmode.unwrap_or(false),
+            children: node.children,
+        },
     })
 }
 
@@ -147,6 +172,50 @@ fn fw_cfg(node: &NodeBinding<'_>) -> Result<DeviceSpec, FrontendError> {
     simple(DeviceKind::FwCfg, node)
 }
 
+fn imsic(node: &NodeBinding<'_>) -> Result<DeviceSpec, FrontendError> {
+    let num_ids = node.num_ids.ok_or_else(|| FrontendError::MissingProperty {
+        path: node.path.to_string(),
+        property: "riscv,num-ids",
+    })?;
+    if !(crate::imsic::MIN_NUM_IDS..=crate::imsic::MAX_NUM_IDS).contains(&num_ids)
+        || (num_ids & crate::imsic::MIN_NUM_IDS) != crate::imsic::MIN_NUM_IDS
+    {
+        return Err(FrontendError::InvalidProperty {
+            path: node.path.to_string(),
+            property: "riscv,num-ids",
+        });
+    }
+    if node.mmode.is_none() {
+        return Err(FrontendError::MissingProperty {
+            path: node.path.to_string(),
+            property: "interrupts-extended",
+        });
+    }
+    simple(DeviceKind::Imsic, node)
+}
+
+fn aplic(node: &NodeBinding<'_>) -> Result<DeviceSpec, FrontendError> {
+    let num_sources = node
+        .num_sources
+        .ok_or_else(|| FrontendError::MissingProperty {
+            path: node.path.to_string(),
+            property: "riscv,num-sources",
+        })?;
+    if !(1..=crate::aplic::MAX_SOURCES).contains(&num_sources) {
+        return Err(FrontendError::InvalidProperty {
+            path: node.path.to_string(),
+            property: "riscv,num-sources",
+        });
+    }
+    if node.mmode.is_none() {
+        return Err(FrontendError::MissingProperty {
+            path: node.path.to_string(),
+            property: "interrupts-extended",
+        });
+    }
+    simple(DeviceKind::Aplic, node)
+}
+
 const FRONTENDS: &[FrontendDef] = &[
     FrontendDef {
         kind: DeviceKind::TestExit,
@@ -189,6 +258,18 @@ const FRONTENDS: &[FrontendDef] = &[
         compatibles: &["virtio,mmio"],
         singleton: false,
         discover: virtio_mmio,
+    },
+    FrontendDef {
+        kind: DeviceKind::Imsic,
+        compatibles: &["qemu,imsics", "riscv,imsics"],
+        singleton: false,
+        discover: imsic,
+    },
+    FrontendDef {
+        kind: DeviceKind::Aplic,
+        compatibles: &["qemu,aplic", "riscv,aplic"],
+        singleton: false,
+        discover: aplic,
     },
 ];
 
@@ -285,6 +366,29 @@ fn build_with_byte(spec: &DeviceSpec, ctx: BuildCtx, byte: BytePort) -> NativeDe
         }
         DeviceSpec::FwCfg { .. } => NativeDevice::FwCfg(FwCfg::new(base, size, ctx.harts)),
         DeviceSpec::VirtioMmio { .. } => NativeDevice::VirtioMmio(VirtioMmio::new(base, size)),
+        DeviceSpec::Imsic { num_ids, mmode, .. } => {
+            NativeDevice::Imsic(Imsic::with_geometry(base, size, ctx.harts, num_ids, mmode))
+        }
+        DeviceSpec::Aplic {
+            num_sources,
+            iprio_bits,
+            msimode,
+            mmode,
+            children,
+            ..
+        } => {
+            let harts = if msimode { 0 } else { ctx.harts };
+            NativeDevice::Aplic(Aplic::with_geometry(
+                base,
+                size,
+                harts,
+                num_sources,
+                iprio_bits,
+                msimode,
+                mmode,
+                usize::from(children),
+            ))
+        }
     }
 }
 
@@ -303,6 +407,11 @@ mod tests {
             size: 0x1000,
             irq: None,
             ndev: None,
+            mmode: None,
+            msimode: false,
+            num_sources: None,
+            num_ids: None,
+            children: false,
         };
         let spec = discover(&node, &compatibles).unwrap();
         assert_eq!(spec.device_kind(), DeviceKind::TestExit);
@@ -315,8 +424,12 @@ mod tests {
         );
         assert_eq!(device.base(), 0x100000);
         for frontend in frontends() {
-            // Only the multi-instance virtio-mmio transport opts out of the singleton rule.
-            assert_eq!(frontend.singleton, frontend.kind != DeviceKind::VirtioMmio);
+            // Multi-instance transports/controllers opt out of the singleton rule.
+            let multi = matches!(
+                frontend.kind,
+                DeviceKind::VirtioMmio | DeviceKind::Imsic | DeviceKind::Aplic
+            );
+            assert_eq!(frontend.singleton, !multi);
         }
     }
 
@@ -329,6 +442,11 @@ mod tests {
             size: 0x1000,
             irq: None,
             ndev: None,
+            mmode: None,
+            msimode: false,
+            num_sources: None,
+            num_ids: None,
+            children: false,
         };
         assert!(discover(&node, &["vendor,unknown".to_string()]).is_err());
         let plic = NodeBinding {
@@ -357,6 +475,11 @@ mod tests {
             size: 0x18,
             irq: None,
             ndev: None,
+            mmode: None,
+            msimode: false,
+            num_sources: None,
+            num_ids: None,
+            children: false,
         };
         let spec = discover(&fw, &["qemu,fw-cfg-mmio".to_string()]).unwrap();
         assert_eq!(spec.device_kind(), DeviceKind::FwCfg);
@@ -374,6 +497,11 @@ mod tests {
             size: 0x1000,
             irq: Some(1),
             ndev: None,
+            mmode: None,
+            msimode: false,
+            num_sources: None,
+            num_ids: None,
+            children: false,
         };
         assert!(matches!(
             discover(

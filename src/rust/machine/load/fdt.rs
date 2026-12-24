@@ -6,7 +6,7 @@
 //! Unknown MMIO compatibles, malformed properties and incomplete interrupt topology are errors;
 //! a partially recognized machine is never returned.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use devices::{DeviceKind, DeviceSpec, FrontendError, NodeBinding, discover, frontends};
@@ -527,6 +527,55 @@ fn cell_count(node: &Node, name: &'static str, inherited: usize) -> Result<usize
     Ok(count)
 }
 
+fn interrupts_extended_mmode(node: &Node) -> Result<Option<bool>, FdtError> {
+    let Some(bytes) = node.property("interrupts-extended") else {
+        return Ok(None);
+    };
+    let values = cells(bytes, &node.path, "interrupts-extended")?;
+    if values.is_empty() || !values.len().is_multiple_of(2) {
+        return Err(invalid(&node.path, "interrupts-extended"));
+    }
+    let mut mmode = None;
+    for pair in values.as_chunks::<2>().0 {
+        let level = match pair[1] {
+            11 => true,
+            9 => false,
+            _ => return Err(invalid(&node.path, "interrupts-extended")),
+        };
+        if mmode.is_some_and(|previous| previous != level) {
+            return Err(invalid(&node.path, "interrupts-extended"));
+        }
+        mmode = Some(level);
+    }
+    Ok(mmode)
+}
+
+fn aplic_mmode(
+    node: &Node,
+    aplic_children: &BTreeSet<u32>,
+    phandles: &BTreeMap<u32, &Node>,
+) -> Result<Option<bool>, FdtError> {
+    if node.property("riscv,children").is_some() {
+        return Ok(Some(true));
+    }
+    if let Some(phandle) = node.phandle()?
+        && aplic_children.contains(&phandle)
+    {
+        return Ok(Some(false));
+    }
+    if let Some(phandle) = node.u32_property("msi-parent")? {
+        let target = phandles
+            .get(&phandle)
+            .copied()
+            .ok_or(FdtError::UnknownPhandle {
+                path: node.path.clone(),
+                phandle,
+            })?;
+        return interrupts_extended_mmode(target);
+    }
+    interrupts_extended_mmode(node)
+}
+
 fn registers(
     node: &Node,
     address_cells: usize,
@@ -607,7 +656,7 @@ fn collect_phandles<'a>(node: &'a Node, map: &mut BTreeMap<u32, &'a Node>) -> Re
 }
 
 fn validate_references(node: &Node, phandles: &BTreeMap<u32, &Node>) -> Result<(), FdtError> {
-    for property in ["interrupt-parent", "regmap", "cpu"] {
+    for property in ["interrupt-parent", "regmap", "cpu", "msi-parent"] {
         if let Some(phandle) = node.u32_property(property)?
             && !phandles.contains_key(&phandle)
         {
@@ -617,8 +666,61 @@ fn validate_references(node: &Node, phandles: &BTreeMap<u32, &Node>) -> Result<(
             });
         }
     }
+    if let Some(bytes) = node.property("riscv,children") {
+        for phandle in cells(bytes, &node.path, "riscv,children")? {
+            if !phandles.contains_key(&phandle) {
+                return Err(FdtError::UnknownPhandle {
+                    path: node.path.clone(),
+                    phandle,
+                });
+            }
+        }
+    }
+    if let Some(bytes) = node.property("riscv,delegation") {
+        let values = cells(bytes, &node.path, "riscv,delegation")?;
+        if values.len() != 3 {
+            return Err(invalid(&node.path, "riscv,delegation"));
+        }
+        if !phandles.contains_key(&values[0]) {
+            return Err(FdtError::UnknownPhandle {
+                path: node.path.clone(),
+                phandle: values[0],
+            });
+        }
+    }
+    if let Some(bytes) = node.property("interrupts-extended") {
+        let values = cells(bytes, &node.path, "interrupts-extended")?;
+        if !values.len().is_multiple_of(2) {
+            return Err(invalid(&node.path, "interrupts-extended"));
+        }
+        for phandle in values.iter().step_by(2) {
+            if !phandles.contains_key(phandle) {
+                return Err(FdtError::UnknownPhandle {
+                    path: node.path.clone(),
+                    phandle: *phandle,
+                });
+            }
+        }
+    }
     for child in &node.children {
         validate_references(child, phandles)?;
+    }
+    Ok(())
+}
+
+fn collect_aplic_children(node: &Node, children: &mut BTreeSet<u32>) -> Result<(), FdtError> {
+    if let Some(bytes) = node.property("riscv,children") {
+        for phandle in cells(bytes, &node.path, "riscv,children")? {
+            if !children.insert(phandle) {
+                return Err(FdtError::UnsupportedTopology {
+                    path: node.path.clone(),
+                    detail: format!("APLIC child phandle {phandle} referenced twice"),
+                });
+            }
+        }
+    }
+    for child in &node.children {
+        collect_aplic_children(child, children)?;
     }
     Ok(())
 }
@@ -630,6 +732,7 @@ struct Discovery {
     irq_wires: Vec<IrqWire>,
     harts: Vec<u32>,
     interrupt_controllers: BTreeMap<u32, u32>,
+    aplic_children: BTreeSet<u32>,
     timebase_hz: Option<u64>,
 }
 
@@ -661,7 +764,7 @@ fn external_irq(
     };
     if let Some(bytes) = node.property("interrupts-extended") {
         let values = cells(bytes, &node.path, "interrupts-extended")?;
-        if values.len() != 2 {
+        if values.len() < 2 {
             return Err(FdtError::UnsupportedTopology {
                 path: node.path.clone(),
                 detail: "only one external IRQ is supported".to_string(),
@@ -674,33 +777,74 @@ fn external_irq(
                 path: node.path.clone(),
                 phandle: values[0],
             })?;
-        return plic_irq(node, target, values[1]).map(Some);
+        let cells_len = target.u32_property("#interrupt-cells")?.unwrap_or(0) as usize;
+        if cells_len == 0 || values.len() != 1 + cells_len {
+            return Err(FdtError::UnsupportedTopology {
+                path: node.path.clone(),
+                detail: "only one external IRQ is supported".to_string(),
+            });
+        }
+        return controller_irq(node, target, &values[1..]).map(Some);
     }
     let Some(bytes) = node.property("interrupts") else {
         return Ok(None);
     };
     let values = cells(bytes, &node.path, "interrupts")?;
-    if values.len() != 1 {
+    let parent = parent.ok_or_else(|| missing(&node.path, "interrupt-parent"))?;
+    let cells_len = parent.u32_property("#interrupt-cells")?.unwrap_or(0) as usize;
+    if cells_len == 0 || values.len() != cells_len {
         return Err(FdtError::UnsupportedTopology {
             path: node.path.clone(),
             detail: "only one external IRQ is supported".to_string(),
         });
     }
-    let parent = parent.ok_or_else(|| missing(&node.path, "interrupt-parent"))?;
-    plic_irq(node, parent, values[0]).map(Some)
+    controller_irq(node, parent, &values).map(Some)
 }
 
-fn plic_irq(node: &Node, parent: &Node, source: u32) -> Result<u32, FdtError> {
+fn controller_irq(node: &Node, parent: &Node, specifier: &[u32]) -> Result<u32, FdtError> {
     let compatibles = parent.compatible()?.unwrap_or_default();
-    if frontend_kind(&compatibles) != Some(DeviceKind::Plic)
-        || parent.u32_property("#interrupt-cells")? != Some(1)
-    {
-        return Err(FdtError::UnsupportedTopology {
+    match frontend_kind(&compatibles) {
+        Some(DeviceKind::Plic) => {
+            if parent.u32_property("#interrupt-cells")? != Some(1) {
+                return Err(FdtError::UnsupportedTopology {
+                    path: node.path.clone(),
+                    detail: "external IRQ parent is not a one-cell PLIC".to_string(),
+                });
+            }
+            if specifier.len() != 1 {
+                return Err(FdtError::UnsupportedTopology {
+                    path: node.path.clone(),
+                    detail: "PLIC interrupt specifier must be one cell".to_string(),
+                });
+            }
+            Ok(specifier[0])
+        }
+        Some(DeviceKind::Aplic) => {
+            if parent.u32_property("#interrupt-cells")? != Some(2) {
+                return Err(FdtError::UnsupportedTopology {
+                    path: node.path.clone(),
+                    detail: "external IRQ parent is not a two-cell APLIC".to_string(),
+                });
+            }
+            if specifier.len() != 2 {
+                return Err(FdtError::UnsupportedTopology {
+                    path: node.path.clone(),
+                    detail: "APLIC interrupt specifier must be two cells".to_string(),
+                });
+            }
+            if !matches!(specifier[1], 1 | 2 | 4 | 8) {
+                return Err(FdtError::UnsupportedTopology {
+                    path: node.path.clone(),
+                    detail: "APLIC trigger type is not a level/edge encoding".to_string(),
+                });
+            }
+            Ok(specifier[0])
+        }
+        _ => Err(FdtError::UnsupportedTopology {
             path: node.path.clone(),
             detail: "external IRQ parent is not a one-cell PLIC".to_string(),
-        });
+        }),
     }
-    Ok(source)
 }
 
 fn discover_cpu(
@@ -827,6 +971,55 @@ fn discover_node(
             } else {
                 None
             };
+            let (mmode, msimode, num_sources, num_ids, children) = match kind {
+                DeviceKind::Imsic => {
+                    if node.u32_property("#interrupt-cells")? != Some(0)
+                        || node.property("msi-controller").is_none()
+                    {
+                        return Err(FdtError::UnsupportedTopology {
+                            path: node.path.clone(),
+                            detail: "IMSIC requires #interrupt-cells = 0 and msi-controller"
+                                .to_string(),
+                        });
+                    }
+                    (
+                        interrupts_extended_mmode(node)?,
+                        false,
+                        None,
+                        node.u32_property("riscv,num-ids")?,
+                        false,
+                    )
+                }
+                DeviceKind::Aplic => {
+                    if node.u32_property("#interrupt-cells")? != Some(2)
+                        || node.u32_property("#address-cells")? != Some(0)
+                    {
+                        return Err(FdtError::UnsupportedTopology {
+                            path: node.path.clone(),
+                            detail: "APLIC requires #interrupt-cells = 2 and #address-cells = 0"
+                                .to_string(),
+                        });
+                    }
+                    let has_msi_parent = node.property("msi-parent").is_some();
+                    let has_extended = node.property("interrupts-extended").is_some();
+                    if has_msi_parent == has_extended {
+                        return Err(FdtError::UnsupportedTopology {
+                            path: node.path.clone(),
+                            detail:
+                                "APLIC must declare exactly one of msi-parent or interrupts-extended"
+                                    .to_string(),
+                        });
+                    }
+                    (
+                        aplic_mmode(node, &discovery.aplic_children, phandles)?,
+                        has_msi_parent,
+                        node.u32_property("riscv,num-sources")?,
+                        None,
+                        node.property("riscv,children").is_some(),
+                    )
+                }
+                _ => (None, false, None, None, false),
+            };
             let binding = NodeBinding {
                 path: &node.path,
                 compatible: compatibles.first().map_or("", String::as_str),
@@ -834,6 +1027,11 @@ fn discover_node(
                 size: range.size,
                 irq,
                 ndev: node.u32_property("riscv,ndev")?,
+                mmode,
+                msimode,
+                num_sources,
+                num_ids,
+                children,
             };
             let spec = discover(&binding, compatibles)?;
             if let Some(source) = irq {
@@ -859,48 +1057,181 @@ fn discover_node(
     Ok(())
 }
 
+fn hart_intc_phandles(
+    harts: &[u32],
+    intcs: &BTreeMap<u32, u32>,
+    path: &str,
+) -> Result<Vec<u32>, FdtError> {
+    harts
+        .iter()
+        .map(|hart| {
+            intcs
+                .iter()
+                .find_map(|(phandle, mapped)| (*mapped == *hart).then_some(*phandle))
+                .ok_or_else(|| FdtError::UnsupportedTopology {
+                    path: path.to_string(),
+                    detail: format!("hart {hart} lacks an interrupt-controller phandle"),
+                })
+        })
+        .collect()
+}
+
 fn validate_controller_interrupts(
     node: &Node,
     harts: &[u32],
     intcs: &BTreeMap<u32, u32>,
+    phandles: &BTreeMap<u32, &Node>,
+    aplic_children: &BTreeSet<u32>,
 ) -> Result<(), FdtError> {
     if !node.enabled()? {
         return Ok(());
     }
-    if let Some(kind) = frontend_kind(&node.compatible()?.unwrap_or_default())
-        && matches!(kind, DeviceKind::Plic | DeviceKind::Aclint)
-    {
-        let expected_lines = if kind == DeviceKind::Plic {
-            [11, 9]
-        } else {
-            [3, 7]
-        };
-        let values = cells(
-            node.property("interrupts-extended")
-                .ok_or_else(|| missing(&node.path, "interrupts-extended"))?,
-            &node.path,
-            "interrupts-extended",
-        )?;
-        let mut expected = Vec::with_capacity(harts.len() * 4);
-        for hart in harts {
-            let phandle = intcs
-                .iter()
-                .find_map(|(phandle, mapped)| (*mapped == *hart).then_some(*phandle))
-                .ok_or_else(|| FdtError::UnsupportedTopology {
-                    path: node.path.clone(),
-                    detail: format!("hart {hart} lacks an interrupt-controller phandle"),
-                })?;
-            expected.extend_from_slice(&[phandle, expected_lines[0], phandle, expected_lines[1]]);
-        }
-        if values != expected {
-            return Err(FdtError::UnsupportedTopology {
-                path: node.path.clone(),
-                detail: "interrupts-extended does not match fixed M/S hart routing".to_string(),
-            });
+    if let Some(kind) = frontend_kind(&node.compatible()?.unwrap_or_default()) {
+        match kind {
+            DeviceKind::Plic | DeviceKind::Aclint => {
+                let expected_lines = if kind == DeviceKind::Plic {
+                    [11, 9]
+                } else {
+                    [3, 7]
+                };
+                let values = cells(
+                    node.property("interrupts-extended")
+                        .ok_or_else(|| missing(&node.path, "interrupts-extended"))?,
+                    &node.path,
+                    "interrupts-extended",
+                )?;
+                let mut expected = Vec::with_capacity(harts.len() * 4);
+                for phandle in hart_intc_phandles(harts, intcs, &node.path)? {
+                    expected.extend_from_slice(&[
+                        phandle,
+                        expected_lines[0],
+                        phandle,
+                        expected_lines[1],
+                    ]);
+                }
+                if values != expected {
+                    return Err(FdtError::UnsupportedTopology {
+                        path: node.path.clone(),
+                        detail: "interrupts-extended does not match fixed M/S hart routing"
+                            .to_string(),
+                    });
+                }
+            }
+            DeviceKind::Imsic => {
+                let values = cells(
+                    node.property("interrupts-extended")
+                        .ok_or_else(|| missing(&node.path, "interrupts-extended"))?,
+                    &node.path,
+                    "interrupts-extended",
+                )?;
+                let line = if interrupts_extended_mmode(node)? == Some(true) {
+                    11
+                } else {
+                    9
+                };
+                let mut expected = Vec::with_capacity(harts.len() * 2);
+                for phandle in hart_intc_phandles(harts, intcs, &node.path)? {
+                    expected.extend_from_slice(&[phandle, line]);
+                }
+                if values != expected {
+                    return Err(FdtError::UnsupportedTopology {
+                        path: node.path.clone(),
+                        detail: "IMSIC interrupts-extended does not match harts in order"
+                            .to_string(),
+                    });
+                }
+            }
+            DeviceKind::Aplic => {
+                let has_children = node.property("riscv,children").is_some();
+                let mmode = aplic_mmode(node, aplic_children, phandles)?;
+                if let Some(msi_parent) = node.u32_property("msi-parent")? {
+                    let target = phandles.get(&msi_parent).copied().ok_or_else(|| {
+                        FdtError::UnknownPhandle {
+                            path: node.path.clone(),
+                            phandle: msi_parent,
+                        }
+                    })?;
+                    if frontend_kind(&target.compatible()?.unwrap_or_default())
+                        != Some(DeviceKind::Imsic)
+                    {
+                        return Err(FdtError::UnsupportedTopology {
+                            path: node.path.clone(),
+                            detail: "APLIC msi-parent must reference an IMSIC".to_string(),
+                        });
+                    }
+                    if interrupts_extended_mmode(target)? != mmode {
+                        return Err(FdtError::UnsupportedTopology {
+                            path: node.path.clone(),
+                            detail: "APLIC msi-parent privilege level mismatch".to_string(),
+                        });
+                    }
+                } else {
+                    let values = cells(
+                        node.property("interrupts-extended")
+                            .ok_or_else(|| missing(&node.path, "interrupts-extended"))?,
+                        &node.path,
+                        "interrupts-extended",
+                    )?;
+                    let line = if mmode == Some(true) { 11 } else { 9 };
+                    let mut expected = Vec::with_capacity(harts.len() * 2);
+                    for phandle in hart_intc_phandles(harts, intcs, &node.path)? {
+                        expected.extend_from_slice(&[phandle, line]);
+                    }
+                    if values != expected {
+                        return Err(FdtError::UnsupportedTopology {
+                            path: node.path.clone(),
+                            detail: "APLIC interrupts-extended does not match harts in order"
+                                .to_string(),
+                        });
+                    }
+                }
+                if has_children {
+                    let child_values = cells(
+                        node.property("riscv,children").unwrap(),
+                        &node.path,
+                        "riscv,children",
+                    )?;
+                    if child_values.len() != 1 {
+                        return Err(invalid(&node.path, "riscv,children"));
+                    }
+                    let child_phandle = child_values[0];
+                    let child = phandles.get(&child_phandle).copied().ok_or_else(|| {
+                        FdtError::UnknownPhandle {
+                            path: node.path.clone(),
+                            phandle: child_phandle,
+                        }
+                    })?;
+                    if frontend_kind(&child.compatible()?.unwrap_or_default())
+                        != Some(DeviceKind::Aplic)
+                        || !child
+                            .phandle()?
+                            .is_some_and(|phandle| aplic_children.contains(&phandle))
+                        || child.property("riscv,children").is_some()
+                    {
+                        return Err(FdtError::UnsupportedTopology {
+                            path: node.path.clone(),
+                            detail: "APLIC riscv,children must name a leaf APLIC child".to_string(),
+                        });
+                    }
+                    if let Some(bytes) = node.property("riscv,delegation") {
+                        let values = cells(bytes, &node.path, "riscv,delegation")?;
+                        let num_sources = node.u32_property("riscv,num-sources")?.unwrap_or(0);
+                        if values != [child_phandle, 1, num_sources] {
+                            return Err(invalid(&node.path, "riscv,delegation"));
+                        }
+                    }
+                } else if node.property("riscv,delegation").is_some() {
+                    return Err(FdtError::UnsupportedTopology {
+                        path: node.path.clone(),
+                        detail: "APLIC riscv,delegation requires riscv,children".to_string(),
+                    });
+                }
+            }
+            _ => {}
         }
     }
     for child in &node.children {
-        validate_controller_interrupts(child, harts, intcs)?;
+        validate_controller_interrupts(child, harts, intcs, phandles, aplic_children)?;
     }
     Ok(())
 }
@@ -912,6 +1243,7 @@ pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
     collect_phandles(&root, &mut phandles)?;
     validate_references(&root, &phandles)?;
     let mut discovery = Discovery::default();
+    collect_aplic_children(&root, &mut discovery.aplic_children)?;
     discover_node(&root, 2, 1, None, &phandles, &mut discovery)?;
     discovery.harts.sort_unstable();
     let expected_harts: Vec<u32> = (0..discovery.harts.len() as u32).collect();
@@ -921,7 +1253,17 @@ pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
             detail: "enabled hart IDs must be contiguous from zero".to_string(),
         });
     }
-    validate_controller_interrupts(&root, &discovery.harts, &discovery.interrupt_controllers)?;
+    validate_controller_interrupts(
+        &root,
+        &discovery.harts,
+        &discovery.interrupt_controllers,
+        &phandles,
+        &discovery.aplic_children,
+    )?;
+    let has_aia = discovery
+        .devices
+        .iter()
+        .any(|(spec, _)| matches!(spec.device_kind(), DeviceKind::Imsic | DeviceKind::Aplic));
     discovery.devices.sort_by_key(|device| {
         (
             frontends()
@@ -949,7 +1291,11 @@ pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
             .timebase_hz
             .ok_or_else(|| missing("/cpus", "timebase-frequency"))?,
         irq_wires: discovery.irq_wires,
-        default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        default_profile: if has_aia {
+            crate::board::qemu_virt_aia_profile()
+        } else {
+            isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
+        },
     };
     board.validate()?;
     Ok(board)

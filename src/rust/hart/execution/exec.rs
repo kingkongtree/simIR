@@ -6,14 +6,17 @@
 //! ecall/ebreak/mret are the only privileged operations in C1; S/U and delegation are C4.
 
 use ir::event::AccessKind;
-use isa::{Imm, Instruction, Op, Privilege, Reg, fp};
+use isa::{Extension, Imm, Instruction, Op, Privilege, Reg, fp};
 
 use crate::bus::Bus;
-use crate::csr::{MSTATUS_FS_MASK, MSTATUS_TSR, MSTATUS_TVM, is_pmp_csr, wfi_legal};
+use crate::csr::{
+    AiaOutcome, CsrError, HSTATUS_VTSR, HSTATUS_VTVM, MSTATUS_TSR, MSTATUS_TVM, is_aia_csr,
+    is_pmp_csr, is_xatp_csr, wfi_legal, wfi_trap_h,
+};
 use crate::hart::Hart;
-use crate::mmu::{self, MmuError};
+use crate::mmu;
 use crate::observe::Observation;
-use crate::trap::{Trap, TrapCause};
+use crate::trap::{Trap, TrapCause, mmu_fault_cause};
 
 pub(crate) enum Exec {
     Next(u64),
@@ -334,7 +337,19 @@ impl Hart {
             | Op::FcvtDS => self.exec_fp(ins, pc, next, bus, obs),
             Op::Fence | Op::FenceI => Exec::Next(next),
             Op::Wfi => {
-                if wfi_legal(self.state.mode, self.state.mstatus) {
+                if self.profile().contains(Extension::H) {
+                    // QEMU helper_wfi with H: VS/VU legality depends on hstatus.VTW and the
+                    // HS/VS banks; the trap cause distinguishes illegal from virtual.
+                    match wfi_trap_h(
+                        self.state.mode,
+                        self.state.mstatus,
+                        self.state.hstatus,
+                        self.state.virtual_enabled,
+                    ) {
+                        None => Exec::Next(next),
+                        Some(cause) => Exec::Trap(Trap::new(cause, u64::from(ins.raw.bits), pc)),
+                    }
+                } else if wfi_legal(self.state.mode, self.state.mstatus) {
                     // WFI is modeled as a NOP; there is no halt/interrupt delivery until
                     // C5-BOOT. Legality (U illegal; S+TW illegal) matches QEMU.
                     Exec::Next(next)
@@ -347,29 +362,78 @@ impl Hart {
                 // preceding page-table writes before the following accesses and drops the
                 // matching cached translations (rs1 = address, rs2 = ASID, x0 = all). A satp
                 // change needs no fence here because satp is part of every TLB tag.
-                let legal = match self.state.mode {
-                    Privilege::Machine => true,
-                    Privilege::Supervisor => self.state.mstatus & MSTATUS_TVM == 0,
-                    Privilege::User => false,
-                };
-                if legal {
-                    let addr = match ins.rs1 {
-                        Some(reg) if reg != Reg::ZERO => Some(self.state.read_x(reg)),
-                        _ => None,
-                    };
-                    let asid = match ins.rs2 {
-                        Some(reg) if reg != Reg::ZERO => {
-                            Some((self.state.read_x(reg) & 0xffff) as u16)
-                        }
-                        _ => None,
-                    };
-                    self.sfence_vma(addr, asid);
-                    Exec::Next(next)
+                let is_h = self.profile().contains(Extension::H);
+                if is_h && self.state.virtual_enabled {
+                    // QEMU helper_tlb_flush: with V=1 the HS TVM bit does not apply; a VU
+                    // access or hstatus.VTVM raises a virtual-instruction trap, otherwise
+                    // the fence is guest-scoped (current VMID, VS-stage entries).
+                    if self.state.mode == Privilege::User || self.state.hstatus & HSTATUS_VTVM != 0
+                    {
+                        Exec::Trap(Trap::new(
+                            TrapCause::VirtualInstruction,
+                            u64::from(ins.raw.bits),
+                            pc,
+                        ))
+                    } else {
+                        let addr = self.operand_or_all(ins.rs1);
+                        let asid = self.operand_or_all(ins.rs2).map(|v| (v & 0xffff) as u16);
+                        let vmid = mmu::hgatp_vmid(self.state.hgatp);
+                        self.sfence_guest(vmid, addr, asid);
+                        Exec::Next(next)
+                    }
                 } else {
-                    illegal(pc, ins.raw.bits)
+                    let legal = match self.state.mode {
+                        Privilege::Machine => true,
+                        Privilege::Supervisor => self.state.mstatus & MSTATUS_TVM == 0,
+                        Privilege::User => false,
+                    };
+                    if legal {
+                        let addr = self.operand_or_all(ins.rs1);
+                        let asid = self.operand_or_all(ins.rs2).map(|v| (v & 0xffff) as u16);
+                        self.sfence_vma(addr, asid);
+                        Exec::Next(next)
+                    } else {
+                        illegal(pc, ins.raw.bits)
+                    }
                 }
             }
-            Op::Ecall => Exec::Trap(Trap::new(TrapCause::ecall(self.state.mode), 0, pc)),
+            Op::HfenceVvma | Op::HfenceGvma => {
+                let raw = u64::from(ins.raw.bits);
+                let is_gvma = ins.op == Op::HfenceGvma;
+                if self.state.virtual_enabled {
+                    Exec::Trap(Trap::new(TrapCause::VirtualInstruction, raw, pc))
+                } else {
+                    let legal = match self.state.mode {
+                        Privilege::Machine => true,
+                        Privilege::Supervisor => !is_gvma || self.state.mstatus & MSTATUS_TVM == 0,
+                        Privilege::User => false,
+                    };
+                    if legal {
+                        if is_gvma {
+                            // HFENCE.GVMA rs1 holds GPA >> 2 and rs2 the 14-bit VMID; x0 means
+                            // all GPAs / all VMIDs.
+                            let gpa = self.operand_or_all(ins.rs1).map(|v| v.wrapping_shl(2));
+                            let vmid = self.operand_or_all(ins.rs2).map(|v| (v & 0x3fff) as u16);
+                            self.hfence_gvma(gpa, vmid);
+                        } else {
+                            // HFENCE.VVMA rs1 is a guest virtual address and rs2 an ASID for
+                            // the current hgatp.VMID.
+                            let gva = self.operand_or_all(ins.rs1);
+                            let asid = self.operand_or_all(ins.rs2).map(|v| (v & 0xffff) as u16);
+                            let vmid = mmu::hgatp_vmid(self.state.hgatp);
+                            self.hfence_vvma(vmid, gva, asid);
+                        }
+                        Exec::Next(next)
+                    } else {
+                        illegal(pc, ins.raw.bits)
+                    }
+                }
+            }
+            Op::Ecall => Exec::Trap(Trap::new(
+                TrapCause::ecall_in(self.state.mode, self.state.virtual_enabled),
+                0,
+                pc,
+            )),
             Op::Ebreak => Exec::Trap(Trap::new(TrapCause::Breakpoint, pc, pc)),
             Op::Mret => {
                 if self.state.mode == Privilege::Machine {
@@ -380,21 +444,34 @@ impl Hart {
                 }
             }
             Op::Sret => {
-                // QEMU helper_sret: legal in M and S; U illegal; S with TSR illegal. M-mode
-                // SRET is allowed by QEMU/spec (TSR only applies to S-mode).
-                let legal = match self.state.mode {
-                    Privilege::Machine => true,
-                    Privilege::Supervisor => self.state.mstatus & MSTATUS_TSR == 0,
-                    Privilege::User => false,
-                };
-                if legal {
-                    Exec::Next(self.state.leave_s_trap())
+                // QEMU helper_sret: with V=1, SRET in VU or with hstatus.VTSR raises a
+                // virtual-instruction trap before the ordinary legality checks. Otherwise
+                // legal in M and S; U illegal; S with TSR illegal (M-mode SRET ignores TSR).
+                if self.profile().contains(Extension::H)
+                    && self.state.virtual_enabled
+                    && (self.state.mode < Privilege::Supervisor
+                        || self.state.hstatus & HSTATUS_VTSR != 0)
+                {
+                    Exec::Trap(Trap::new(
+                        TrapCause::VirtualInstruction,
+                        u64::from(ins.raw.bits),
+                        pc,
+                    ))
                 } else {
-                    illegal(pc, ins.raw.bits)
+                    let legal = match self.state.mode {
+                        Privilege::Machine => true,
+                        Privilege::Supervisor => self.state.mstatus & MSTATUS_TSR == 0,
+                        Privilege::User => false,
+                    };
+                    if legal {
+                        Exec::Next(self.state.leave_s_trap())
+                    } else {
+                        illegal(pc, ins.raw.bits)
+                    }
                 }
             }
             Op::Csrrw | Op::Csrrs | Op::Csrrc | Op::Csrrwi | Op::Csrrsi | Op::Csrrci => {
-                self.exec_csr(ins, pc, next)
+                self.exec_csr(ins, pc, next, bus)
             }
             Op::Mul => {
                 self.state.write_x(rd, a.wrapping_mul(b));
@@ -475,6 +552,15 @@ impl Hart {
         }
     }
 
+    /// Fence/address operand as `Option`: x0 means "all" (`None`), otherwise the register
+    /// value.
+    fn operand_or_all(&self, reg: Option<Reg>) -> Option<u64> {
+        match reg {
+            Some(reg) if reg != Reg::ZERO => Some(self.state.read_x(reg)),
+            _ => None,
+        }
+    }
+
     fn translate_data(
         &mut self,
         va: u64,
@@ -483,28 +569,22 @@ impl Hart {
         pc: u64,
         bus: &mut impl Bus,
     ) -> Result<u64, Trap> {
-        let mode = self.state.effective_data_priv();
-        let ctx = self.state.translation_context(mode);
-        match mmu::translate_cached(&self.state, &mut self.tlb, va, size, access, ctx, bus) {
+        let (mode, virt) = self.state.effective_data_priv();
+        let ctx = self.state.translation_context(mode, virt);
+        // QEMU tlb_fill clears guest_phys_fault_addr on entry; a successful translation
+        // followed by a bus failure reports two_stage from the mmu index and no indirect
+        // guest-physical address.
+        self.state.guest_phys_fault_addr = 0;
+        self.state.two_stage_lookup = virt;
+        self.state.two_stage_indirect_lookup = false;
+        match mmu::translate_cached_fault(&self.state, &mut self.tlb, va, size, access, ctx, bus) {
             Ok(pa) => Ok(pa),
-            Err(MmuError::PageFault) => Err(Trap::new(
-                match access {
-                    AccessKind::Fetch => TrapCause::InstructionPageFault,
-                    AccessKind::Load => TrapCause::LoadPageFault,
-                    AccessKind::Store => TrapCause::StorePageFault,
-                },
-                va,
-                pc,
-            )),
-            Err(MmuError::AccessFault) => Err(Trap::new(
-                match access {
-                    AccessKind::Fetch => TrapCause::InstructionAccess,
-                    AccessKind::Load => TrapCause::LoadAccess,
-                    AccessKind::Store => TrapCause::StoreAccess,
-                },
-                va,
-                pc,
-            )),
+            Err(fault) => {
+                self.state.two_stage_lookup = fault.two_stage;
+                self.state.two_stage_indirect_lookup = fault.indirect;
+                self.state.guest_phys_fault_addr = fault.guest_phys;
+                Err(Trap::new(mmu_fault_cause(access, fault.kind), va, pc))
+            }
         }
     }
 
@@ -521,8 +601,8 @@ impl Hart {
         bus: &mut impl Bus,
         obs: &mut Observation<'_>,
     ) -> Result<u64, Trap> {
-        let mode = self.state.effective_data_priv();
-        let paging = mode != Privilege::Machine && mmu::satp_mode(self.state.satp) != 0;
+        let (mode, virt) = self.state.effective_data_priv();
+        let paging = mode != Privilege::Machine && mmu::paging_active(&self.state, virt);
         let crosses_page = (va & 0xfff) + u64::from(width) > 0x1000;
         if paging && crosses_page {
             // Split at the page boundary into at most two segments and translate/PMP-check
@@ -578,8 +658,8 @@ impl Hart {
         bus: &mut impl Bus,
         obs: &mut Observation<'_>,
     ) -> Result<(), Trap> {
-        let mode = self.state.effective_data_priv();
-        let paging = mode != Privilege::Machine && mmu::satp_mode(self.state.satp) != 0;
+        let (mode, virt) = self.state.effective_data_priv();
+        let paging = mode != Privilege::Machine && mmu::paging_active(&self.state, virt);
         let crosses_page = (va & 0xfff) + u64::from(width) > 0x1000;
         if paging && crosses_page {
             // Mirror read_data: translate/PMP-check the two page segments as whole units,
@@ -696,9 +776,13 @@ impl Hart {
         let width = if is_d { 8 } else { 4 };
         let va = a;
         let rd = ins.rd.unwrap_or(Reg::ZERO);
-        let mode = self.state.effective_data_priv();
+        let (mode, virt) = self.state.effective_data_priv();
         if matches!(ins.op, Op::LrW | Op::LrD) {
             if !va.is_multiple_of(u64::from(width)) {
+                // QEMU do_unaligned_access: report a GVA when the access uses a two-stage
+                // context and never an indirect guest-physical address.
+                self.state.two_stage_lookup = virt;
+                self.state.two_stage_indirect_lookup = false;
                 return Exec::Trap(Trap::new(TrapCause::LoadMisaligned, va, pc));
             }
             let pa = match self.translate_data(va, u64::from(width), AccessKind::Load, pc, bus) {
@@ -720,6 +804,8 @@ impl Hart {
             return Exec::Next(next);
         }
         if !va.is_multiple_of(u64::from(width)) {
+            self.state.two_stage_lookup = virt;
+            self.state.two_stage_indirect_lookup = false;
             return Exec::Trap(Trap::new(TrapCause::StoreMisaligned, va, pc));
         }
         // SC and AMO translate as stores (QEMU access type STORE), including A/D updates.
@@ -1199,18 +1285,15 @@ impl Hart {
         }
         let old = self.state.fcsr & 0x1f;
         self.state.fcsr = (self.state.fcsr & !0x1f) | (old | f);
-        self.state.mstatus |= MSTATUS_FS_MASK;
+        self.state.mark_fs_dirty();
     }
 
-    fn exec_csr(&mut self, ins: &Instruction, pc: u64, next: u64) -> Exec {
+    fn exec_csr(&mut self, ins: &Instruction, pc: u64, next: u64, bus: &mut impl Bus) -> Exec {
         let raw = u64::from(ins.raw.bits);
         let Some(csr) = ins.csr else {
             return Exec::Trap(Trap::new(TrapCause::IllegalInstruction, raw, pc));
         };
-        let old = match self.state.csr_read(csr) {
-            Ok(v) => v,
-            Err(_) => return Exec::Trap(Trap::new(TrapCause::IllegalInstruction, raw, pc)),
-        };
+        let illegal_trap = || Exec::Trap(Trap::new(TrapCause::IllegalInstruction, raw, pc));
         let is_imm = matches!(ins.op, Op::Csrrwi | Op::Csrrsi | Op::Csrrci);
         let src = if is_imm {
             u64::from(ins.imm.and_then(Imm::zimm).unwrap_or(0))
@@ -1225,6 +1308,73 @@ impl Hart {
             Op::Csrrsi | Op::Csrrci => !zimm_is_zero,
             _ => false,
         };
+        if self.profile().contains(Extension::H) {
+            // QEMU riscv_csrrw_check + csr handler under H: raw `(new_val, wr_mask)` RMW for
+            // the interrupt/delegation CSRs and merged read-modify-write otherwise. A
+            // predicate or privilege failure targeting a VS/H-relative CSR raises a
+            // virtual-instruction trap; all other failures are illegal instructions.
+            let (new_val, wr_mask) = if do_write {
+                match ins.op {
+                    Op::Csrrw | Op::Csrrwi => (src, u64::MAX),
+                    Op::Csrrs | Op::Csrrsi => (u64::MAX, src),
+                    Op::Csrrc | Op::Csrrci => (0, src),
+                    _ => unreachable!(),
+                }
+            } else {
+                (u64::MAX, 0)
+            };
+            return match self.state.h_csr_op(csr, new_val, wr_mask, do_write) {
+                Ok(old) => {
+                    if do_write && (is_pmp_csr(csr) || is_xatp_csr(csr)) {
+                        self.flush_tlb();
+                    }
+                    if let Some(rd) = ins.rd {
+                        self.state.write_x(rd, old);
+                    }
+                    Exec::Next(next)
+                }
+                Err(CsrError::VirtualInstruction(_)) => {
+                    Exec::Trap(Trap::new(TrapCause::VirtualInstruction, raw, pc))
+                }
+                Err(_) => illegal_trap(),
+            };
+        }
+        if is_aia_csr(csr) {
+            // QEMU CSR instructions pass raw `(new_val, wr_mask)` to AIA RMW handlers:
+            // CSRRW writes all bits; CSRRS sets the rs1/zimm bits; CSRRC clears them.
+            let (new_val, wr_mask) = if do_write {
+                match ins.op {
+                    Op::Csrrw | Op::Csrrwi => (src, u64::MAX),
+                    Op::Csrrs | Op::Csrrsi => (u64::MAX, src),
+                    Op::Csrrc | Op::Csrrci => (0, src),
+                    _ => unreachable!(),
+                }
+            } else {
+                (u64::MAX, 0)
+            };
+            let outcome = self.state.aia_rmw(csr, new_val, wr_mask);
+            let old = match outcome {
+                Ok(AiaOutcome::Done(old)) => old,
+                Ok(AiaOutcome::Imsic {
+                    privilege,
+                    isel,
+                    new_val,
+                    wr_mask,
+                }) => match bus.imsic_rmw(self.state.hartid(), privilege, isel, new_val, wr_mask) {
+                    Ok(old) => old,
+                    Err(_) => return illegal_trap(),
+                },
+                Err(_) => return illegal_trap(),
+            };
+            if let Some(rd) = ins.rd {
+                self.state.write_x(rd, old);
+            }
+            return Exec::Next(next);
+        }
+        let old = match self.state.csr_read(csr) {
+            Ok(v) => v,
+            Err(_) => return illegal_trap(),
+        };
         let new = match ins.op {
             Op::Csrrw | Op::Csrrwi => src,
             Op::Csrrs | Op::Csrrsi => old | src,
@@ -1233,7 +1383,7 @@ impl Hart {
         };
         if do_write {
             if self.state.csr_write(csr, new).is_err() {
-                return Exec::Trap(Trap::new(TrapCause::IllegalInstruction, raw, pc));
+                return illegal_trap();
             }
             if is_pmp_csr(csr) {
                 self.flush_tlb();

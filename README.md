@@ -1,7 +1,7 @@
 # simIR — learning-first RISC-V simulator (reset 2026-12-17)
 
 Correctness first, typed design, guest-binary evidence, few docs, no release pressure.
-**Current state: C5-PLATFORM checkpoint + GDB RSP leaf pushed 2026-12-22 as `14ccb8e4` (ADR 0011/0012); C6-PLATFORM `28df3df4` (C5-SMP `fdbfa4bc`; C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed). X1 (real per-hart TLB ADR 0013, X1 profile Sstc/Zicntr/Zihpm **X-TIME** ADR 0015, GDB ELF symbols ADR 0016, four-track phasing ADR 0014) is committed `0ce95c4a`; X2 Svadu (**X-SVADU**, ADR 0017) is committed `46c26ade`: opt-in `--profile x2` adds `Extension::Svadu` (bit 14, bits `0x7fff`; frozen c5 `0x0eff` and X1 `0x3fff` unchanged), `menvcfg.ADUE` (bit 61, reset ADUE when Svadu, mask `0xa000_0000_0000_00f1`), `resolve_leaf` gating hardware A/D on ADUE (ADUE=0 + missing A or store missing D -> page fault without write-back, even on the debug read-only walk), DTB `svadu` for X2 only, STATE_ABI stays 2, 2 new X2 guests vs QEMU `ORACLE_X2_CPU` + checkpoint split/resume gate; frozen oracle/testkit/linux_boot unchanged. Working tree on top is docs-only ADR 0018: community-follow strategy (mainline = latest active Linux LTS 7.3; reference = latest QEMU 11.2.0/11.1.4/master + dev/forked; frozen oracle QEMU 11.1.3 unchanged; recorded in learn/REFERENCES.md + learn/papers/reference.md) and top-down H/X/A/T re-phasing (**X-AIA** next, then **H-STAGE2 / H-VIRT-IRQ / H-KVM-BOOT**, **X-CMO** conditional; A-track **A-CORAL-SPIKE / A-CORAL-IMPL / A-GPU**; T-track **T-VLITE / T-UART-PARITY / T-RVFI-TRACE / T-TIMING-TEXT / T-MC-XCHECK / T-CONFIG-DOCTOR / T-RTL-LOCKSTEP / T-FORMAL / T-COSIM-BRIDGE / T-DEVICES-EXT / T-FFI**). Tier 1 remaining: I-062 UART parity (**T-UART-PARITY**); config file/global flags/`check doctor` (**T-CONFIG-DOCTOR**) remain planned. C2 cosim bridge/adapters are Tier 4 demand-gated.**
+**Current state: C5-PLATFORM checkpoint + GDB RSP leaf pushed 2026-12-22 as `14ccb8e4` (ADR 0011/0012); C6-PLATFORM `28df3df4` (C5-SMP `fdbfa4bc`; C5-BOOT 6b9c89fb, C4 194b1e1a, C3 812d1fe3, C5-BOARD pushed). X1 (real per-hart TLB ADR 0013, X1 profile Sstc/Zicntr/Zihpm **X-TIME** ADR 0015, GDB ELF symbols ADR 0016, four-track phasing ADR 0014) is committed `0ce95c4a`; X2 Svadu (**X-SVADU**, ADR 0017) is committed `46c26ade`: opt-in `--profile x2` adds `Extension::Svadu` (bit 14, bits `0x7fff`; frozen c5 `0x0eff` and X1 `0x3fff` unchanged), `menvcfg.ADUE` (bit 61, reset ADUE when Svadu, mask `0xa000_0000_0000_00f1`), `resolve_leaf` gating hardware A/D on ADUE (ADUE=0 + missing A or store missing D -> page fault without write-back, even on the debug read-only walk), DTB `svadu` for X2 only, STATE_ABI stays 2, 2 new X2 guests vs QEMU `ORACLE_X2_CPU` + checkpoint split/resume gate; frozen oracle/testkit/linux_boot unchanged. Working tree on top of `e2967e94` implements **X-AIA** (ADR 0019) and fixes I-062 (**T-UART-PARITY**): opt-in `--profile aia` appends `Extension::Smaia` (bit 15) / `Extension::Ssaia` (bit 16) (bits `0x1ffff`; c5 `0x0eff`/X1 `0x3fff`/X2 `0x7fff` unchanged), AIA indirect CSRs (`miselect/mireg/mtopei/mtopi`, `siselect/sireg/stopei/stopi`) with QEMU raw RMW + `miprio`/`siprio`, IMSIC (M/S interrupt files) and APLIC (M/S domains, MSI to IMSIC) devices, `qemu-virt-aia`/`qemu-virt-aia-1g` boards + AIA DTB (`riscv,imsics`/`riscv,aplic`, no PLIC), profile-bound checkpoints (AIA payload 1358 B, STATE_ABI 2), AIA guests + split/resume checkpoint differential vs QEMU 11.1.3 `-M virt,aia=aplic-imsic` with `ORACLE_AIA_CPU`, UART8250 QEMU multi-byte/lane parity (I-062 fixed), and a new ignored/cached Linux 7.3 LTS + OpenSBI v1.9 AIA gate (QEMU + simIR, generated AIA DTB, no PLIC markers); frozen `ORACLE_CPU`/testkit/tests/guest/linux_boot/default `qemu-virt` untouched (ADR 0018 stays committed `e2967e94`: community-follow strategy — mainline = latest active Linux LTS 7.3, reference = latest QEMU 11.2.0/11.1.4/master + dev/forked, frozen oracle QEMU 11.1.3; recorded in learn/REFERENCES.md + learn/papers/reference.md). The same working tree also implements **H-STAGE2** (ADR 0020): opt-in `--profile h` appends `Extension::H` (bit 17, bits `0x27fff`; c5/x1/x2/aia unchanged, no Smaia/Ssaia), 26 H/VS CSRs with QEMU's raw RMW and `VirtualInstruction` rules, `h_enter_trap`/`swap_hypervisor_regs` HS/VS bank switching, two-stage VS+G-stage translation (Sv39x4/48x4/57x4) with `henvcfg.ADUE`-gated VS A/D and `menvcfg.ADUE`-gated G-stage A/D, stage/VMID/space-tagged TLB + `HFENCE.VVMA/GVMA`, profile-bound H checkpoints (H payload 1443 B, STATE_ABI 2), DTB `h` extension only for H profiles, `tests/guest-h/` 4 self-checking guests + `h_guest.rs` differential vs QEMU 11.1.3 `ORACLE_H_CPU` (including checkpoint split/resume); frozen c5/x1/x2/aia/DTBs/oracles/gates unchanged. Tier 1 is complete; H-STAGE2 is in the working tree; next is **H-VIRT-IRQ / H-KVM-BOOT**; **X-CMO** conditional; A-track **A-CORAL-SPIKE / A-CORAL-IMPL / A-GPU**; T-track **T-RVFI-TRACE / T-TIMING-TEXT / T-MC-XCHECK / T-CONFIG-DOCTOR / T-RTL-LOCKSTEP / T-FORMAL / T-COSIM-BRIDGE / T-DEVICES-EXT / T-FFI**. C2 cosim bridge/adapters are Tier 4 demand-gated. Working tree also carries the NEMU A-track reference/plan assessment (OpenXiangShan/NEMU master `cfa950f2`: AME/XSAI matrix + rvt tensor + RVV/x86_64 host-SIMD mapping; patterns only, no code/dependency; A-track names/tiers unchanged; host SIMD fast paths stay HOST-ACCEL Tier 5; I-071).**
 Real TLB (ADR 0013): every hart owns a private 64-set x 4-way translation cache that stores only
 walk results (leaf PTE, its physical address, its shift) and never a permission/PMP/A-D verdict,
 so SUM/MXR/MPRV, privilege, the required access, the final PMP check and the A/D write-back
@@ -28,10 +28,11 @@ minimal DWARF 4/5 `.debug_line`, `--symbols FILE` layering, monitor `sym|syms|br
 `qThreadExtraInfo` `sym=`/`loc=` annotations; still no `.debug_info` variables/types/
 expression evaluation. V-lite (`simctl/tests/vlite.rs`) runs env-located upstream
 riscv-tests rv64ui/rv64um/rv64ua (86 passed) and a 16-program controlled random differential
-vs QEMU, with env-gated Spike/Sail HTIF tool probe (SKIP when absent). 422 passed Rust UTs
-(+1 ignored machine helper) + 44 passed default integration tests + 18 ignored tests;
-37-guest differential unchanged (plus 4 new `tests/guest-x1/` guests on `--profile x1` and
-2 `tests/guest-x2/` guests on `--profile x2`). KB eval 70/70 (ADR 0018 docs cycle).
+vs QEMU, with env-gated Spike/Sail HTIF tool probe (SKIP when absent). 470 passed Rust UTs
+(+1 ignored machine helper) + 51 passed default integration tests + 19 ignored tests;
+37-guest differential unchanged (plus 4 new `tests/guest-x1/` guests on `--profile x1`,
+2 `tests/guest-x2/` guests on `--profile x2`, 2 `tests/guest-aia/` guests on `--profile aia`
+and `tests/guest-uart-parity/`), plus 4 new `tests/guest-h/` guests on `--profile h`. KB eval updated for X-AIA ADR 0019 + T-UART-PARITY + H-STAGE2 ADR 0020.
 See [ADR 0011](docs/adr/0011-checkpoint-container.md),
 [ADR 0012](docs/adr/0012-gdb-rsp-leaf.md) and
 [ADR 0016](docs/adr/0016-gdb-elf-symbols.md).
@@ -55,8 +56,9 @@ write-back if A is clear (or a store's D is clear), including the debug read-onl
 ADUE=1 keeps the frozen behaviour; DTB advertises `svadu` for X2 only; STATE_ABI stays 2
 (X2 profile is bound in the profile section, mixed restore fails closed). Pulled ahead of
 AIA/H-STAGE2 by owner decision (ADR 0014 addendum; re-phased to X-AIA/H-STAGE2 by ADR 0018);
-the H remainder (`henvcfg.ADUE`, two-stage/G-stage A/D) stays in H-STAGE2. See
-[ADR 0017](docs/adr/0017-x2-svadu-profile.md).
+the H remainder (`henvcfg.ADUE`, two-stage/G-stage A/D) is delivered in H-STAGE2 (ADR 0020). See
+[ADR 0017](docs/adr/0017-x2-svadu-profile.md) and
+[ADR 0020](docs/adr/0020-h-stage2-profile-hs-vs-two-stage-hfence-gstage-ad.md).
 C6-PLATFORM (ADR 0007) delivers ARCH, DEVICE-CORE, DEVICE-IR and DEVICE-EXT (pushed):
 concrete device models live in `devices` (fabric keeps contracts/RamStore/route plans),
 Memory lowers windows/IRQ routes at construction, an opt-in verified/lowered DeviceIr
@@ -98,12 +100,14 @@ presets (qemu-virt, qemu-virt-1g, bare), board RAM/test-exit injection, zero-fil
 direct memory, JIT, fast fetch/memory, ...) remain **host acceleration** in
 [track/HOST-ACCEL.md](track/HOST-ACCEL.md) and are deferred; the C4/C5 QEMU oracle is frozen
 to testkit::ORACLE_CPU (H and QEMU-default extras off; PMP 16/2-bit/54, priv v1.12; guest +
-Linux markers enforce it). Rust tests in the current tree (committed `46c26ade`: X2 on top of X1 `0ce95c4a`):
-422 passed UTs (+1 ignored machine helper) + 44 passed default integration tests + 18
-ignored tests (6 Linux gates + 1 X1 Linux gate + 6 perf measurements +
+Linux markers enforce it). Rust tests in the current tree (working tree on `e2967e94`: X-AIA,
+T-UART-PARITY and H-STAGE2 on top of X2 `46c26ade` and X1 `0ce95c4a`):
+470 passed UTs (+1 ignored machine helper) + 51 passed default integration tests + 19
+ignored tests (6 Linux gates + 1 X1 Linux gate + 1 AIA Linux gate + 6 perf measurements +
 2 tlb_stats + 1 qsd e2e + 1 chardev probe); guest differential:
 37 binaries (36 pass + 1 expected negative) vs QEMU 11.1.3 plus 4 X1 guests vs
-`ORACLE_X1_CPU` and 2 X2 guests vs `ORACLE_X2_CPU`; KB eval 70/70; fmt/clippy/tests/KB run by
+`ORACLE_X1_CPU`, 2 X2 guests vs `ORACLE_X2_CPU`, 2 AIA guests vs `ORACLE_AIA_CPU`, the
+UART parity guest, and 4 H guests vs `ORACLE_H_CPU`; KB eval min 1.0; fmt/clippy/tests/KB run by
 scripts/check.sh. Learn
 the code in [learn/code/](learn/code/README.md); timing data and simulator cost KPIs (RTF,
 MIPS, step factor, SMP hart-count and phased full-Linux-boot scaling) in
@@ -113,7 +117,7 @@ board/boot/Linux/SMP design in
 Not a beta, no release/tag, no performance/security claims.
 Start here:
 1. [PLAN.md](PLAN.md) — one-page plan, reviewed decisions, cycles, working rules.
-2. [STATUS.md](STATUS.md) — current cycle (docs-only ADR 0018 community-follow strategy + H/X/A/T re-phasing on top of committed X-SVADU `46c26ade` / X-TIME `0ce95c4a` and pushed C5-PLATFORM `14ccb8e4` / C6-PLATFORM `28df3df4`; direction verdict: continue; Tier 1 remaining = I-062 T-UART-PARITY; next = X-AIA on Linux 7.3 LTS), open risks.
+2. [STATUS.md](STATUS.md) — current cycle (working tree X-AIA ADR 0019 + T-UART-PARITY I-062 fixed + H-STAGE2 ADR 0020 on top of committed ADR 0018 `e2967e94`, X-SVADU `46c26ade` / X-TIME `0ce95c4a`, pushed C5-PLATFORM `14ccb8e4` / C6-PLATFORM `28df3df4`; direction verdict: continue; Tier 1 complete; next = H-VIRT-IRQ), open risks.
 3. [learn/code/README.md](learn/code/README.md) — guided code reading + exercises (code is
    learning material; source and guest tests are indexed in the KB/RAG).
 4. [track/](track/) — feature, ISA, issue, coverage, perf and host-acceleration trackers.

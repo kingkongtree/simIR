@@ -18,13 +18,24 @@
 //! | 6 | MSR | ignored | MSR | ignored |
 //! | 7 | SCR | SCR | SCR | SCR |
 //!
-//! Only 8-bit accesses to offsets 0..=7 are accepted; there is no register shift or 16/32-bit
-//! register mode. TX is instantaneous (LSR.THRE and LSR.TEMT are always set) and bytes written
-//! to THR are appended to an in-memory output buffer ([`Uart8250::output`] /
-//! [`Uart8250::take_output`]) instead of going to a host terminal. RX is an optional test
-//! queue ([`Uart8250::push_rx`]); RBR pops one byte and LSR.DR reflects a non-empty queue.
-//! Both buffers are bounded ([`MAX_TX_CAPTURE`], [`MAX_RX_QUEUE`]): once full, further bytes
-//! are dropped while earlier bytes stay, so a guest cannot grow host memory without bound.
+//! # Multi-byte access parity (I-062, QEMU 11.1.3 `serial-mm`)
+//!
+//! QEMU's `serial_mm_ops` accepts 1/2/4/8-byte accesses over the 8-byte register region
+//! and ignores the access size: `serial_mm_read` returns the single register at the access
+//! offset (zero-extended) and `serial_mm_write` stores `value & 0xff` into that register.
+//! QEMU's MMIO helper splits a misaligned access into naturally aligned pieces (largest
+//! power-of-two fitting both the remaining size and the current offset, capped at 8) and
+//! calls the register read/write once per piece at the piece's first offset; bytes after
+//! the first inside a piece read as zero and are dropped on writes. Any piece starting at
+//! or past offset 8 is outside the region and faults. `read`/`peek`/`write` reproduce
+//! that piece walk, including partial side effects before a later piece faults (for
+//! example `sh` at offset 7 writes SCR and then faults). TX is instantaneous (LSR.THRE
+//! and LSR.TEMT are always set) and bytes written to THR are appended to an in-memory
+//! output buffer ([`Uart8250::output`] / [`Uart8250::take_output`]) instead of going to a
+//! host terminal. RX is an optional test queue ([`Uart8250::push_rx`]); RBR pops one byte
+//! and LSR.DR reflects a non-empty queue. Both buffers are bounded ([`MAX_TX_CAPTURE`],
+//! [`MAX_RX_QUEUE`]): once full, further bytes are dropped while earlier bytes stay, so a
+//! guest cannot grow host memory without bound.
 //!
 //! # Interrupts
 //!
@@ -140,6 +151,16 @@ const IER_MASK: u8 = 0x0f;
 const RESET_DLL: u8 = 0x0c;
 /// Reset MCR: OUT2 asserted (QEMU reset value).
 const RESET_MCR: u8 = 0x08;
+
+/// QEMU 11.1.3 `int_ld_mmio_beN`/`int_st_mmio_leN` piece size: the largest power of two
+/// up to 8 that divides both the remaining size and the current address (`ctz(size |
+/// addr | 8)`). Pieces are naturally aligned, so a piece starting below the 8-byte register
+/// region always ends at or before offset 8.
+fn piece_size(offset: u64, remaining: u32) -> u32 {
+    let low = (offset as u32) & 0x7;
+    let bits = (remaining | low | 8).trailing_zeros().min(3);
+    1u32 << bits
+}
 
 /// NS16550A UART with captured TX output and a test-oriented RX queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,17 +417,87 @@ impl Uart8250 {
         }
     }
 
-    /// Side-effect-free peek with the same register map and errors as [`Uart8250::read`].
+    /// Side-effect-free peek with the same register map, piece walk and errors as
+    /// [`Uart8250::read`].
     ///
     /// RBR (offset 0, DLAB=0) does **not** pop the RX queue: the backend has no non-destructive
-    /// head accessor and a debugger probe must not consume guest input, so this returns 0 and
-    /// only validates the window/width. All other registers are pure field/line reads.
+    /// head accessor and a debugger probe must not consume guest input, so this returns 0.
+    /// All other registers are pure field/line reads.
     pub fn peek(&self, offset: u64, width: u32) -> Result<u64, FabricError> {
         self.window.check(offset, width)?;
-        if width != 1 {
+        if !matches!(width, 1 | 2 | 4 | 8) {
             return Err(self.window.bad(offset, width, false));
         }
-        let value = match offset {
+        let mut cur = offset;
+        let mut remaining = width;
+        let mut value = 0u64;
+        while remaining > 0 {
+            let Some(byte) = self.peek_register(cur) else {
+                return Err(self.window.bad(offset, width, false));
+            };
+            value |= u64::from(byte) << (8 * (cur - offset));
+            let size = piece_size(cur, remaining);
+            cur += u64::from(size);
+            remaining -= size;
+        }
+        Ok(value)
+    }
+
+    /// Read at `offset` relative to the base with QEMU `serial-mm` width/lane parity.
+    ///
+    /// Reading RBR (offset 0, DLAB=0) pops one RX byte or returns 0 when the queue is empty.
+    /// Reading IIR (offset 2) returns the current interrupt identification with the FIFO
+    /// enable bits in 7:6; it has no side effects (THRI is level-based). A wide access
+    /// returns only the register byte at each split piece's first offset; out-of-range
+    /// pieces fail with [`FabricError::BadAccess`] after earlier pieces took effect.
+    pub fn read(&mut self, offset: u64, width: u32) -> Result<u64, FabricError> {
+        self.window.check(offset, width)?;
+        if !matches!(width, 1 | 2 | 4 | 8) {
+            return Err(self.window.bad(offset, width, false));
+        }
+        let mut cur = offset;
+        let mut remaining = width;
+        let mut value = 0u64;
+        while remaining > 0 {
+            let Some(byte) = self.read_register(cur) else {
+                return Err(self.window.bad(offset, width, false));
+            };
+            value |= u64::from(byte) << (8 * (cur - offset));
+            let size = piece_size(cur, remaining);
+            cur += u64::from(size);
+            remaining -= size;
+        }
+        Ok(value)
+    }
+
+    /// Write at `offset` relative to the base with QEMU `serial-mm` width/lane parity.
+    ///
+    /// With DLAB=0, a THR write appends the byte to [`Uart8250::output`] (or to the RX queue
+    /// in loopback mode). Writes to LSR/MSR are ignored like the read-only registers they
+    /// are. A wide write stores only the byte of `value` at each split piece's first offset
+    /// into that register (other bytes of the piece are dropped); an out-of-range piece
+    /// returns [`FabricError::BadAccess`] after earlier pieces took effect.
+    pub fn write(&mut self, offset: u64, width: u32, value: u64) -> Result<(), FabricError> {
+        self.window.check(offset, width)?;
+        if !matches!(width, 1 | 2 | 4 | 8) {
+            return Err(self.window.bad(offset, width, true));
+        }
+        let mut cur = offset;
+        let mut remaining = width;
+        while remaining > 0 {
+            let lane = ((value >> (8 * (cur - offset))) & 0xff) as u8;
+            if !self.write_register(cur, lane) {
+                return Err(self.window.bad(offset, width, true));
+            }
+            let size = piece_size(cur, remaining);
+            cur += u64::from(size);
+            remaining -= size;
+        }
+        Ok(())
+    }
+
+    fn peek_register(&self, offset: u64) -> Option<u8> {
+        Some(match offset {
             RBR => {
                 if self.dlab() {
                     self.dll
@@ -427,22 +518,12 @@ impl Uart8250 {
             LSR => self.lsr_value(),
             MSR => self.msr_value(),
             SCR => self.scr,
-            _ => return Err(self.window.bad(offset, width, false)),
-        };
-        Ok(u64::from(value))
+            _ => return None,
+        })
     }
 
-    /// Read one 8-bit register at `offset` relative to the base.
-    ///
-    /// Reading RBR (offset 0, DLAB=0) pops one RX byte or returns 0 when the queue is empty.
-    /// Reading IIR (offset 2) returns the current interrupt identification with the FIFO
-    /// enable bits in 7:6; it has no side effects (THRI is level-based).
-    pub fn read(&mut self, offset: u64, width: u32) -> Result<u64, FabricError> {
-        self.window.check(offset, width)?;
-        if width != 1 {
-            return Err(self.window.bad(offset, width, false));
-        }
-        let value = match offset {
+    fn read_register(&mut self, offset: u64) -> Option<u8> {
+        Some(match offset {
             RBR => {
                 if self.dlab() {
                     self.dll
@@ -463,22 +544,11 @@ impl Uart8250 {
             LSR => self.lsr_value(),
             MSR => self.msr_value(),
             SCR => self.scr,
-            _ => return Err(self.window.bad(offset, width, false)),
-        };
-        Ok(u64::from(value))
+            _ => return None,
+        })
     }
 
-    /// Write one 8-bit register at `offset` relative to the base.
-    ///
-    /// With DLAB=0, a THR write appends the byte to [`Uart8250::output`] (or to the RX queue
-    /// in loopback mode). Writes to LSR/MSR are ignored like the read-only registers they
-    /// are. Unsupported offsets return [`FabricError::BadAccess`].
-    pub fn write(&mut self, offset: u64, width: u32, value: u64) -> Result<(), FabricError> {
-        self.window.check(offset, width)?;
-        if width != 1 {
-            return Err(self.window.bad(offset, width, true));
-        }
-        let value = value as u8;
+    fn write_register(&mut self, offset: u64, value: u8) -> bool {
         match offset {
             THR => {
                 if self.dlab() {
@@ -512,9 +582,9 @@ impl Uart8250 {
             // LSR and MSR are read-only; hardware ignores writes.
             LSR | MSR => {}
             SCR => self.scr = value,
-            _ => return Err(self.window.bad(offset, width, true)),
+            _ => return false,
         }
-        Ok(())
+        true
     }
 }
 
@@ -957,17 +1027,25 @@ mod tests {
     #[test]
     fn unsupported_widths_offsets_and_windows_are_rejected() {
         let mut d = dev();
-        // Registers are 8 bits wide only.
-        for width in [2u32, 4, 8] {
+        // QEMU serial-mm accepts 1/2/4/8-byte accesses only; other widths are BadAccess.
+        for width in [0u32, 3, 5, 6, 7, 16] {
             assert_eq!(d.read(LSR, width), Err(bad(LSR, width, false)));
             assert_eq!(d.write(THR, width, 1), Err(bad(THR, width, true)));
-            assert_eq!(d.read(FCR, width), Err(bad(FCR, width, false)));
         }
-        // Offsets beyond the 8 registers inside the 256-byte page are unimplemented.
+        // Offsets beyond the 8 registers inside the 256-byte page are unimplemented, and a
+        // wide access whose piece walk reaches offset 8 faults (QEMU's 8-byte region end).
         assert_eq!(d.read(8, 1), Err(bad(8, 1, false)));
         assert_eq!(d.write(8, 1, 0), Err(bad(8, 1, true)));
         assert_eq!(d.read(0x20, 1), Err(bad(0x20, 1, false)));
         assert_eq!(d.read(0xff, 1), Err(bad(0xff, 1, false)));
+        for (offset, width) in [(4u64, 8u32), (5, 4), (7, 2), (6, 4), (7, 8)] {
+            assert_eq!(
+                d.read(offset, width),
+                Err(bad(offset, width, false)),
+                "{offset}/{width}"
+            );
+        }
+        assert_eq!(d.read(0, 8), Ok(0), "8 bytes at offset 0 fit the region");
         // Outside the window is unmapped; a range that crosses the window end is unmapped
         // even when its first byte is inside the page.
         assert_eq!(
@@ -1100,6 +1178,103 @@ mod tests {
         assert_eq!(rd(&mut d, RBR), b'b');
         assert_eq!(d.peek(IER, 1), Ok(0));
         assert_eq!(d.peek(SCR, 1), Ok(0));
-        assert_eq!(d.peek(RBR, 2), Err(bad(RBR, 2, false)));
+        // Wide peeks follow the same piece walk: offset 0 returns only the RBR byte (0 in
+        // peek), and the LSR byte at offset 5 is visible through a 4-byte-aligned read.
+        assert_eq!(d.peek(RBR, 2), Ok(0));
+        wr(&mut d, LCR, 0x03);
+        wr(&mut d, SCR, 0x5a);
+        wr(&mut d, MCR, 0x0b);
+        assert_eq!(d.peek(4, 4), Ok(0x0b));
+        assert_eq!(d.peek(1, 4), Ok(0x0b030100));
+        assert_eq!(d.peek(2, 4), Ok(0x000b0001));
+        assert_eq!(d.peek(7, 2), Err(bad(7, 2, false)));
+    }
+
+    /// T-UART-PARITY (I-062): QEMU 11.1.3 serial-mm multi-byte access semantics, pinned by
+    /// the M-mode probe in `evidence/log/a-track/uart-probe/`.
+    #[test]
+    fn wide_accesses_match_qemu_serial_mm_parity() {
+        let mut d = dev();
+        wr(&mut d, LCR, 0x03);
+        wr(&mut d, SCR, 0x5a);
+        wr(&mut d, MCR, 0x0b);
+        wr(&mut d, IER, 0);
+        wr(&mut d, FCR, 0);
+
+        // Aligned wide reads return only the register byte at the access offset, zero
+        // extended; upper bytes are not concatenated from following registers.
+        assert_eq!(d.read(4, 4), Ok(0x0b), "lwu@4 -> MCR only");
+        assert_eq!(d.read(6, 2), Ok(0xb0), "lhu@6 -> MSR only");
+        assert_eq!(d.read(0, 8), Ok(0), "ld@0 -> RBR only, fits 8-byte region");
+        assert_eq!(d.read(8, 4), Err(bad(8, 4, false)));
+        assert_eq!(d.read(0x40, 4), Err(bad(0x40, 4, false)));
+
+        // Misaligned accesses inside the 8-byte region follow QEMU's aligned-piece split.
+        assert_eq!(d.read(1, 2), Ok(0x0100), "lhu@1 pieces 1+1: IER=0, IIR=1");
+        assert_eq!(
+            d.read(1, 4),
+            Ok(0x0b030100),
+            "lwu@1 pieces 1+1+1+1: IER, IIR, LCR, MCR"
+        );
+        assert_eq!(
+            d.read(2, 4),
+            Ok(0x000b0001),
+            "lwu@2 pieces 2+2: IIR byte at 2, MCR byte at 4"
+        );
+        assert_eq!(
+            d.read(5, 4),
+            Err(bad(5, 4, false)),
+            "lwu@5 crosses offset 8"
+        );
+        assert_eq!(
+            d.read(7, 2),
+            Err(bad(7, 2, false)),
+            "lhu@7 crosses offset 8"
+        );
+        assert_eq!(d.read(4, 8), Err(bad(4, 8, false)), "ld@4 crosses offset 8");
+
+        // Wide writes store `value & 0xff` into the register at the piece start; other
+        // registers and bytes of the value have no side effects.
+        d.write(4, 4, 0xdead_be01).unwrap();
+        assert_eq!(d.read(4, 1), Ok(0x01), "sw@4 wrote only MCR");
+        assert_eq!(d.read(7, 1), Ok(0x5a), "sw@4 did not touch SCR");
+        wr(&mut d, MCR, 0x0b);
+        d.write(0, 2, 0x0a42).unwrap();
+        assert_eq!(d.output(), b"B", "sh@0 -> THR low byte only");
+        assert_eq!(d.read(1, 1), Ok(0), "sh@0 did not touch IER");
+        d.write(0, 4, 0x8305_0144).unwrap();
+        assert_eq!(d.output(), b"BD", "sw@0 -> THR low byte only");
+        assert_eq!(d.read(1, 1), Ok(0));
+        assert_eq!(d.read(3, 1), Ok(0x03));
+        assert_eq!(d.read(2, 1), Ok(u64::from(IIR_NO_INT)));
+        d.write(0, 8, 0x45).unwrap();
+        assert_eq!(d.output(), b"BDE", "sd@0 -> THR low byte only");
+        assert_eq!(d.read(1, 1), Ok(0));
+
+        // Misaligned write: lwu@2 uses value bytes 0 and 2 at offsets 2 and 4.
+        d.write(2, 4, 0x1122_3345).unwrap();
+        assert_eq!(d.read(4, 1), Ok(0x02), "MCR received value byte 2 masked");
+        assert_eq!(
+            d.read(2, 1),
+            Ok(u64::from(IIR_FIFO_ENABLED | IIR_NO_INT)),
+            "FCR.FE set"
+        );
+
+        // Partial side effect before a later piece faults, matching QEMU's piece walk.
+        d.write(7, 2, 0x4142).unwrap_err();
+        assert_eq!(
+            d.read(7, 1),
+            Ok(0x42),
+            "sh@7 wrote SCR before faulting at 8"
+        );
+        assert_eq!(d.write(0x40, 4, 0x41), Err(bad(0x40, 4, true)));
+
+        // Loopback: a wide THR write pushes one byte to RX, and lwu@0 pops exactly one.
+        wr(&mut d, FCR, 0);
+        wr(&mut d, MCR, MCR_LOOP);
+        d.take_output();
+        d.write(0, 4, 0x1122_335a).unwrap();
+        assert_eq!(d.read(0, 4), Ok(0x5a), "lwu@0 pops one RBR byte");
+        assert_eq!(d.read(0, 4), Ok(0));
     }
 }

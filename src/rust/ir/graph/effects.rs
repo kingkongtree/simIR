@@ -251,6 +251,8 @@ fn writes_rd(op: Op) -> bool {
             | Op::Mret
             | Op::Sret
             | Op::SfenceVma
+            | Op::HfenceVvma
+            | Op::HfenceGvma
             | Op::Wfi
     )
 }

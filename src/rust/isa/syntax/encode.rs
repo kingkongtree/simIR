@@ -197,13 +197,18 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
         Op::Ebreak => Ok(0x0010_0073),
         Op::Mret => Ok(0x3020_0073),
         Op::Sret => Ok(0x1020_0073),
-        Op::SfenceVma => {
+        Op::SfenceVma | Op::HfenceVvma | Op::HfenceGvma => {
             if ins.rd.is_some() || ins.imm.is_some() || ins.csr.is_some() {
-                return Err(EncodeError::BadOperand("sfence.vma operands"));
+                return Err(EncodeError::BadOperand("fence operands"));
             }
             let r1 = ins.rs1.map(|r| r.bits()).unwrap_or(0);
             let r2 = ins.rs2.map(|r| r.bits()).unwrap_or(0);
-            Ok((0x09u32 << 25) | (r2 << 20) | (r1 << 15) | 0x73)
+            let funct7: u32 = match ins.op {
+                Op::SfenceVma => 0x09,
+                Op::HfenceVvma => 0x11,
+                _ => 0x31,
+            };
+            Ok((funct7 << 25) | (r2 << 20) | (r1 << 15) | 0x73)
         }
         Op::Wfi => Ok(0x1050_0073),
         Op::Csrrw | Op::Csrrs | Op::Csrrc | Op::Csrrwi | Op::Csrrsi | Op::Csrrci => encode_csr(ins),

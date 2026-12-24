@@ -12,10 +12,11 @@ use std::fmt;
 use hart::Hart;
 use isa::{Extension, Profile};
 
-use crate::board::{BoardSpec, MemRegion, PAGE_SIZE, QEMU_VIRT_RAM_BASE};
+use crate::board::{BoardSpec, DeviceSpec, MemRegion, PAGE_SIZE, QEMU_VIRT_RAM_BASE};
 use crate::checkpoint::CheckpointError;
 use crate::dtb::{
-    ClintConfig, DtbConfig, InitrdRange, PlicConfig, RtcConfig, SerialConfig, TestConfig, build_dtb,
+    AiaConfig, ClintConfig, DtbConfig, InitrdRange, PlicConfig, RtcConfig, SerialConfig,
+    TestConfig, build_dtb,
 };
 use crate::machine::{Machine, MachineError, SmpMachine, StepOutcome};
 use crate::memory::Memory;
@@ -274,8 +275,11 @@ pub fn dtb_for_layout(
     let (uart_base, uart_size) = dev("uart8250")?;
     let (test_base, test_size) = dev("test-exit")?;
     let (rtc_base, rtc_size) = dev("goldfish-rtc")?;
-    let (plic_base, plic_size) = dev("plic")?;
     let (aclint_base, aclint_size) = dev("aclint")?;
+    let has_aia = board
+        .devices
+        .iter()
+        .any(|d| matches!(d, DeviceSpec::Imsic { .. } | DeviceSpec::Aplic { .. }));
     let mut cfg = DtbConfig {
         ram_base: layout.ram.base,
         ram_size: layout.ram.size,
@@ -299,11 +303,6 @@ pub fn dtb_for_layout(
             size: rtc_size,
             ..RtcConfig::default()
         },
-        plic: PlicConfig {
-            base: plic_base,
-            size: plic_size,
-            ..PlicConfig::default()
-        },
         clint: ClintConfig {
             base: aclint_base,
             size: aclint_size,
@@ -311,19 +310,103 @@ pub fn dtb_for_layout(
         },
         ..DtbConfig::qemu_virt_1g()
     };
-    // X1/X2 profile extensions are advertised in the CPU node; the frozen profile emits
-    // the default list byte-for-byte unchanged (ADR 0015, ADR 0017).
+    if has_aia {
+        cfg.aia = Some(aia_config_from_board(board)?);
+    } else {
+        let (plic_base, plic_size) = dev("plic")?;
+        cfg.plic = PlicConfig {
+            base: plic_base,
+            size: plic_size,
+            ..PlicConfig::default()
+        };
+    }
+    // X1/X2/AIA/H profile extensions are advertised in the CPU node; the frozen profile
+    // emits the default list byte-for-byte unchanged (ADR 0015, ADR 0017, ADR 0019, ADR 0020).
     for ext in [
         (Extension::Sstc, "sstc"),
         (Extension::Zicntr, "zicntr"),
         (Extension::Zihpm, "zihpm"),
         (Extension::Svadu, "svadu"),
+        (Extension::Smaia, "smaia"),
+        (Extension::Ssaia, "ssaia"),
+        (Extension::H, "h"),
     ] {
         if board.default_profile.contains(ext.0) {
             cfg.isa_extensions.push(ext.1.to_string());
         }
     }
     Ok(build_dtb(&cfg))
+}
+
+/// Derive the AIA DTB geometry from an AIA board's IMSIC/APLIC specs; any missing or
+/// inconsistent device fails closed.
+fn aia_config_from_board(board: &BoardSpec) -> Result<AiaConfig, BootError> {
+    let imsic = |mmode: bool| -> Result<(u64, u64, u32), BootError> {
+        board
+            .devices
+            .iter()
+            .find_map(|d| match *d {
+                DeviceSpec::Imsic {
+                    base,
+                    size,
+                    num_ids,
+                    mmode: m,
+                } if m == mmode => Some((base, size, num_ids)),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                BootError::Layout(format!(
+                    "board lacks required {} IMSIC device",
+                    if mmode { "M-level" } else { "S-level" }
+                ))
+            })
+    };
+    let aplic = |mmode: bool| -> Result<(u64, u64, u32), BootError> {
+        board
+            .devices
+            .iter()
+            .find_map(|d| match *d {
+                DeviceSpec::Aplic {
+                    base,
+                    size,
+                    num_sources,
+                    mmode: m,
+                    ..
+                } if m == mmode => Some((base, size, num_sources)),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                BootError::Layout(format!(
+                    "board lacks required {} APLIC device",
+                    if mmode { "M-level" } else { "S-level" }
+                ))
+            })
+    };
+    let (imsic_m_base, imsic_m_size, imsic_m_ids) = imsic(true)?;
+    let (imsic_s_base, imsic_s_size, imsic_s_ids) = imsic(false)?;
+    let (aplic_m_base, aplic_m_size, aplic_m_sources) = aplic(true)?;
+    let (aplic_s_base, aplic_s_size, aplic_s_sources) = aplic(false)?;
+    let harts = u64::from(board.harts.max(1));
+    if imsic_m_size % harts != 0 || imsic_s_size != imsic_m_size || imsic_s_ids != imsic_m_ids {
+        return Err(BootError::Layout(
+            "board IMSIC geometry is inconsistent".into(),
+        ));
+    }
+    if aplic_s_size != aplic_m_size || aplic_s_sources != aplic_m_sources {
+        return Err(BootError::Layout(
+            "board APLIC geometry is inconsistent".into(),
+        ));
+    }
+    Ok(AiaConfig {
+        imsic_m_base,
+        imsic_s_base,
+        imsic_hart_size: imsic_m_size / harts,
+        imsic_num_ids: imsic_m_ids,
+        aplic_m_base,
+        aplic_s_base,
+        aplic_size: aplic_m_size,
+        aplic_num_sources: aplic_m_sources,
+    })
 }
 
 /// Prepare a QEMU-virt boot: resolve the layout (including the DTB region), generate the
@@ -1002,6 +1085,77 @@ mod tests {
             );
         }
         assert!(x2_dtb.len() > x1_dtb.len());
+    }
+
+    #[test]
+    fn dtb_advertises_h_extension_only_for_h_profile() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let mut x2_board = BoardSpec::qemu_virt();
+        x2_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let (_, x2_dtb) = prepare_boot(&x2_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        // The extension string list ends at "svadu" on x2; H appends "h" right after it.
+        assert!(x2_dtb.windows(7).all(|w| w != b"svadu\0h"));
+        assert!(x2_dtb.windows(3).all(|w| w != b"\0h\0"));
+        let mut h_board = BoardSpec::qemu_virt();
+        h_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
+        let (_, h_dtb) = prepare_boot(&h_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let h_isa = b"rv64imafdch_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu\0";
+        assert!(h_dtb.windows(h_isa.len()).any(|w| w == h_isa));
+        for ext in [
+            b"sstc\0".as_slice(),
+            b"zicntr\0".as_slice(),
+            b"zihpm\0".as_slice(),
+            b"svadu\0".as_slice(),
+            b"h\0".as_slice(),
+        ] {
+            assert!(
+                h_dtb.windows(ext.len()).any(|w| w == ext),
+                "h dtb missing {ext:?}"
+            );
+        }
+        assert!(h_dtb.windows(7).any(|w| w == b"svadu\0h"));
+        assert!(h_dtb.windows(7).all(|w| w != b"smaia\0"));
+        assert!(h_dtb.len() > x2_dtb.len());
+    }
+
+    #[test]
+    fn dtb_for_layout_encodes_aia_board_and_round_trips() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let board = BoardSpec::qemu_virt_aia();
+        let (layout, dtb) = prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        assert_eq!(layout.dtb.size, dtb.len() as u64);
+        for marker in [
+            b"riscv,imsics\0".as_slice(),
+            b"riscv,aplic\0".as_slice(),
+            b"riscv,delegation\0".as_slice(),
+            b"smaia\0".as_slice(),
+            b"ssaia\0".as_slice(),
+        ] {
+            assert!(
+                dtb.windows(marker.len()).any(|w| w == marker),
+                "AIA dtb missing {marker:?}"
+            );
+        }
+        let parsed = BoardSpec::from_dtb(&dtb).expect("AIA dtb parses");
+        parsed.validate().unwrap();
+        assert_eq!(parsed.harts, board.harts);
+        assert_eq!(parsed.devices, board.devices);
+        assert_eq!(parsed.device_paths, board.device_paths);
+        assert_eq!(parsed.default_profile, board.default_profile);
+        assert_eq!(parsed.irq_wires, board.irq_wires);
+        // Multi-hart AIA boards grow the IMSIC windows and expose each hart pair.
+        let two = board.clone().with_harts(2);
+        let (_, two_dtb) = prepare_boot(&two, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let parsed_two = BoardSpec::from_dtb(&two_dtb).expect("2-hart AIA dtb parses");
+        assert_eq!(parsed_two.harts, 2);
+        assert_eq!(parsed_two.devices, two.devices);
+        assert_eq!(parsed_two.irq_wires, two.irq_wires);
     }
 
     #[test]

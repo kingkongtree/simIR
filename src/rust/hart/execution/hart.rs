@@ -14,7 +14,7 @@ use crate::mmu::{self, MmuError};
 use crate::observe::Observation;
 use crate::state::State;
 use crate::tlb::{Tlb, TlbStats};
-use crate::trap::{Trap, TrapCause};
+use crate::trap::{Trap, TrapCause, mmu_fault_cause};
 
 /// Result of one step attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +110,23 @@ impl Hart {
         self.tlb.sfence(addr, asid);
     }
 
+    /// `SFENCE.VMA` executed with V=1: the same guest-VMID scope as `HFENCE.VVMA`.
+    pub(crate) fn sfence_guest(&mut self, vmid: u16, addr: Option<u64>, asid: Option<u16>) {
+        self.tlb.sfence_guest(vmid, addr, asid);
+    }
+
+    /// `SFENCE.VMA` executed with V=1, or `HFENCE.VVMA`: drop VS-stage entries of the current
+    /// VMID scoped by guest virtual address and ASID (never a full flush).
+    pub(crate) fn hfence_vvma(&mut self, vmid: u16, addr: Option<u64>, asid: Option<u16>) {
+        self.tlb.hfence_vvma(vmid, addr, asid);
+    }
+
+    /// `HFENCE.GVMA rs1, rs2`: drop G-stage entries scoped by guest physical address and
+    /// VMID.
+    pub(crate) fn hfence_gvma(&mut self, addr: Option<u64>, vmid: Option<u16>) {
+        self.tlb.hfence_gvma(addr, vmid);
+    }
+
     /// A PMP rule changed. Cached leaves were produced by implicit PTE reads that PMP gated,
     /// and a hit skips those reads, so every entry must go (QEMU also flushes on rule updates).
     pub(crate) fn flush_tlb(&mut self) {
@@ -128,7 +145,7 @@ impl Hart {
         value: u64,
     ) -> Result<(), crate::csr::CsrError> {
         let result = self.state.debug_csr_write(addr, value);
-        if result.is_ok() && crate::csr::is_pmp_csr(addr) {
+        if result.is_ok() && (crate::csr::is_pmp_csr(addr) || crate::csr::is_xatp_csr(addr)) {
             self.flush_tlb();
         }
         result
@@ -215,6 +232,9 @@ impl Hart {
             };
             (u32::from(lo) | (u32::from(hi) << 16), 4u8)
         };
+        // QEMU saves the raw instruction bits in env->bins at insn_start for htinst/mtinst
+        // transformation and for illegal/virtual-instruction tval.
+        self.state.bins = u64::from(bits);
         if obs.is_active() {
             // Fetch events use the virtual pc and the physical region's attributes.
             let attrs = bus.memory_attrs(lo_pa);
@@ -281,8 +301,15 @@ impl Hart {
         addr: u64,
         epc: u64,
     ) -> Result<(u16, u64), Trap> {
-        let ctx = self.state.translation_context(self.state.mode);
-        let pa = match mmu::translate_cached(
+        let virt = self.state.virtual_enabled;
+        let ctx = self.state.translation_context(self.state.mode, virt);
+        // QEMU tlb_fill clears guest_phys_fault_addr on entry; a successful translation
+        // followed by a bus fetch failure reports two_stage from the mmu index and no
+        // indirect guest-physical address.
+        self.state.guest_phys_fault_addr = 0;
+        self.state.two_stage_lookup = virt;
+        self.state.two_stage_indirect_lookup = false;
+        let pa = match mmu::translate_cached_fault(
             &self.state,
             &mut self.tlb,
             addr,
@@ -292,11 +319,15 @@ impl Hart {
             bus,
         ) {
             Ok(pa) => pa,
-            Err(MmuError::PageFault) => {
-                return Err(Trap::new(TrapCause::InstructionPageFault, addr, epc));
-            }
-            Err(MmuError::AccessFault) => {
-                return Err(Trap::new(TrapCause::InstructionAccess, addr, epc));
+            Err(fault) => {
+                self.state.two_stage_lookup = fault.two_stage;
+                self.state.two_stage_indirect_lookup = fault.indirect;
+                self.state.guest_phys_fault_addr = fault.guest_phys;
+                return Err(Trap::new(
+                    mmu_fault_cause(AccessKind::Fetch, fault.kind),
+                    addr,
+                    epc,
+                ));
             }
         };
         match bus.fetch_half(pa) {
