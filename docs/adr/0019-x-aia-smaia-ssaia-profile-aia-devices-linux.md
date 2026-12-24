@@ -3,7 +3,7 @@
 Date: 2026-12-23 (first X-track stage of [0014](0014-h-aia-x-t-phasing.md), re-phased by
 [0018](0018-community-follow-strategy-and-rephasing.md); paired in the same iteration with
 T-UART-PARITY / I-062, Commit A).
-Status: accepted and implemented in the working tree on top of `e2967e94` (ADR 0018).
+Status: accepted and implemented in `2a6a57ea` on top of `e2967e94` (ADR 0018).
 Supersedes the "X-AIA next / X-CMO conditional" notes in
 [0015](0015-x1-oracle-profile-sstc-zicntr-zihpm.md)/[0017](0017-x2-svadu-profile.md) for the
 new `aia` profile only: the frozen `c5`/`x1`/`x2` profiles, `testkit::ORACLE_CPU`,

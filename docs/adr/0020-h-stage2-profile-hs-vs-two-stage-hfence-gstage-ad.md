@@ -3,7 +3,7 @@
 Date: 2026-12-24 (H-track stage of [0014](0014-h-aia-x-t-phasing.md), re-phased by
 [0018](0018-community-follow-strategy-and-rephasing.md); Iteration 2 front half + Iteration 3
 back half delivered together in one change).
-Status: accepted and implemented in the working tree on top of `e2967e94` (working tree also
+Status: accepted and implemented in `2a6a57ea` on top of `e2967e94` (the same commit also
 carries X-AIA ADR 0019 + T-UART-PARITY; this ADR covers the H-STAGE2 additions only).
 Frozen `c5`/`x1`/`x2`/`aia` profile bitmasks, `testkit::ORACLE_CPU`, `testkit/lib.rs`,
 `tests/guest`, `simctl/tests/linux_boot.rs`, default `qemu-virt` board/DTB bytes and all
