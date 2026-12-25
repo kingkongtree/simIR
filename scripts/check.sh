@@ -11,6 +11,8 @@ echo "[check] cargo clippy -D warnings"
 cargo clippy --workspace --all-targets -- -D warnings
 echo "[check] docs gate"
 "$ROOT/scripts/check-docs.sh"
+echo "[check] docs gate self-test"
+"$ROOT/scripts/test-check-docs.sh"
 echo "[check] cargo test (Rust UTs + guest/QEMU differential)"
 cargo test --workspace --release
 echo "[check] kb ingest"

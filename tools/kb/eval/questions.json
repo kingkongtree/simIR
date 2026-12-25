@@ -859,6 +859,71 @@
         "docs/track/FEATURES.md"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-docs-check-gate-selftest",
+      "question": "What rules R1-R9 does scripts/check-docs.sh enforce, and how does scripts/test-check-docs.sh build a fixture and assert one failure per rule?",
+      "expect_paths": [
+        "scripts/check-docs.sh",
+        "scripts/test-check-docs.sh",
+        "docs/DOCS.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-h-mmu",
+      "question": "Where are two-stage VS-stage and G-stage address translation, henvcfg ADUE A/D write-back and guest physical fault classification implemented?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "hart"
+      },
+      "expect_paths": [
+        "src/rust/hart/memory/mmu.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-h-tlb-hfence",
+      "question": "How are stage, ASID and VMID tagged TLB entries looked up and invalidated by HFENCE.VVMA and HFENCE.GVMA?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "hart"
+      },
+      "expect_paths": [
+        "src/rust/hart/memory/tlb.rs",
+        "src/rust/hart/ext/hooks.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-aia-imsic",
+      "question": "How do the IMSIC and APLIC device models implement AIA register read-modify-write selectors, MSI delivery, topei claim and MSI forwarding?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "devices"
+      },
+      "expect_paths": [
+        "src/rust/devices/interrupt/imsic.rs",
+        "src/rust/devices/interrupt/aplic.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-checkpoint-state",
+      "question": "How does checkpoint state encode and decode profile-bound hart and device state with fail-closed trailing-byte validation?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "machine"
+      },
+      "expect_paths": [
+        "src/rust/machine/state/checkpoint.rs",
+        "src/rust/hart/arch/state.rs"
+      ],
+      "top_k": 5
     }
   ]
 }
