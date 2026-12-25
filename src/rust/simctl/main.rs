@@ -139,7 +139,8 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             };
             match machine::board_from_dtb(&dtb) {
                 Ok(mut board) => {
-                    // --profile is orthogonal to --dtb; the DTB cannot carry the X1 profile.
+                    // --profile is orthogonal to --dtb; the DTB does not select the ISA
+                    // profile.
                     board.default_profile = run.board.default_profile;
                     board
                 }

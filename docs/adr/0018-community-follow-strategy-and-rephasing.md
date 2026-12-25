@@ -27,8 +27,8 @@ pre-assessment kernel pin. The 2026-12-23 community assessment found:
   tiers and terse names.
 
 ## Decision
-1. **Community-follow strategy** (standing; recorded in `learn/REFERENCES.md` and the
-   borrowing register `learn/papers/reference.md`):
+1. **Community-follow strategy** (standing; recorded in `docs/REFERENCES.md` §1 and the
+   borrowing register `docs/REFERENCES.md` §4):
    - **Trigger:** before any large feature/milestone starts, one short timeboxed community
      assessment for the dependencies that milestone touches (kernel, QEMU, OpenSBI,
      toolchain). Not every cycle, not a research project.
@@ -44,12 +44,12 @@ pre-assessment kernel pin. The 2026-12-23 community assessment found:
      recorded in the milestone ADR; a version change is a new profile/asset decision, never
      a silent drift.
    - **Recording:** each assessment row (date, mainline, reference, project pin/asset,
-     decision) lives in `learn/REFERENCES.md`; borrowed patterns/evidence bars land in
-     `learn/papers/reference.md`. Reference tarballs/logs are gitignored (`.stage/vendor/`,
+     decision) lives in `docs/REFERENCES.md` §1; borrowed patterns/evidence bars land in
+     `docs/REFERENCES.md` §4. Reference tarballs/logs are gitignored (`.stage/vendor/`,
      `evidence/log/`) and missing network never blocks default gates. ADR 0010 tiers still
      apply (env-located Tier 1 skips when absent; core stays zero third-party crates; no
      vendored/linked Tier 3 stacks).
-2. **2026-12-23 assessment** (details in `learn/REFERENCES.md`):
+2. **2026-12-23 assessment** (details in `docs/REFERENCES.md`):
 
    | Dependency | Mainline (LTS/stable) | Reference (latest dev/forked) | Pin/asset | Decision |
    |---|---|---|---|---|
@@ -113,10 +113,10 @@ pre-assessment kernel pin. The 2026-12-23 community assessment found:
   (TCG AIA×H, not host passthrough).
 
 ## Consequences
-- `learn/REFERENCES.md` carries the strategy and assessment table; `learn/papers/reference.md`
-  carries the borrowed-pattern rows; `future-tracks.md` §6/§7/§9.4/§9.5, `PLAN.md`,
-  `STATUS.md`, `track/{FEATURES,ISSUES,COVERAGE}.md` and stage docs use the meaningful
-  names; ADR 0014 gains an addendum pointer only.
+- `docs/REFERENCES.md` §1 carries the strategy and assessment table; §4 carries the
+  borrowed-pattern rows; `future-tracks.md` §6/§7/§9.4/§9.5, `docs/PLAN.md`,
+  `docs/track/{FEATURES,ISSUES,COVERAGE}.md` and stage docs use the meaningful names;
+  ADR 0014 gains an addendum pointer only.
 - No code, test, oracle, profile, CLI or gate change. The next milestone (X-AIA) starts with
   building the Linux 7.3 LTS asset and a milestone ADR; the 6.12.99 asset stays a bring-up
   fallback only.

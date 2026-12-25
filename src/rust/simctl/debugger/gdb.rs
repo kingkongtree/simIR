@@ -1337,7 +1337,7 @@ fn parse_resume_addr(tail: &str) -> Result<Option<u64>, ()> {
 }
 
 /// Parse `C<sig>[;addr]` / `S<sig>[;addr]` tails. The signal number is validated but not
-/// delivered (subset); the optional address is returned.
+/// passed to the target (supported subset); the optional address is returned.
 fn parse_signal_tail(tail: &str) -> Result<Option<u64>, ()> {
     let (sig, rest) = match tail.split_once(';') {
         Some((sig, rest)) => (sig, Some(rest)),

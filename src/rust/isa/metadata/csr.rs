@@ -3,14 +3,15 @@
 //! Numeric addresses are truth. Metadata drives privilege/read-only legality in the core;
 //! unknown CSRs are illegal instructions (never a silent zero read).
 //!
-//! C4 adds S-mode CSRs, `medeleg`, `mcounteren`/`scounteren`, `satp`, and the 16-entry PMP
-//! CSRs (pmpcfg0/pmpcfg2 + pmpaddr0..15 on RV64). `cycle`/`time`/`instret` are deliberately
-//! absent: the frozen C4/C5 QEMU oracle has `zicntr=false`, so unprivileged counter reads
-//! are illegal instructions; M-mode `mcycle`/`minstret` remain (as in QEMU).
+//! The table covers S-mode CSRs, `medeleg`, `mcounteren`/`scounteren`, `satp`, and the
+//! 16-entry PMP CSRs (pmpcfg0/pmpcfg2 + pmpaddr0..15 on RV64). `cycle`/`time`/`instret` are
+//! absent from the base profile: the frozen c5 QEMU oracle has `zicntr=false`, so
+//! unprivileged counter reads are illegal instructions; M-mode `mcycle`/`minstret` remain
+//! (as in QEMU).
 //!
-//! `mideleg`/`mie`/`mip`/`sip` interrupt delivery is C5-BOOT; `sie`/`sip` exist for the
-//! S-mode CSR matrix but read as zero / ignore writes while `mideleg` is absent, matching
-//! QEMU's read-only-zero behavior with `mideleg=0`.
+//! `mideleg`/`mie`/`mip`/`sip` exist for interrupt delivery; `sie`/`sip` read as zero and
+//! ignore writes while `mideleg` is absent, matching QEMU's read-only-zero behavior with
+//! `mideleg=0`.
 
 use crate::Extension;
 use crate::Profile;
@@ -813,8 +814,8 @@ static H_SPECS: &[CsrSpec] = &[
     },
 ];
 
-/// Profile-aware CSR lookup (ADR 0015). The frozen table (`lookup`) stays the C3 view;
-/// extensions add their CSRs only when enabled by `profile`:
+/// Profile-aware CSR lookup (ADR 0015). The frozen table (`lookup`) is the base profile
+/// view; extensions add their CSRs only when enabled by `profile`:
 ///
 /// - `Zicntr`: `cycle`/`time`/`instret` (0xc00..0xc02).
 /// - `Zihpm`: `hpmcounter3..18` (0xc03..0xc12), `mhpmcounter3..18` (0xb03..0xb12) and
@@ -904,7 +905,7 @@ mod tests {
 
     #[test]
     fn zicntr_off_means_unprivileged_counters_are_not_implemented() {
-        // Frozen C4/C5 oracle has zicntr=false; M-mode mcycle/minstret remain.
+        // The frozen c5 oracle has zicntr=false; M-mode mcycle/minstret remain.
         assert!(lookup(CsrAddr(0xc00)).is_none());
         assert!(lookup(CsrAddr(0xc01)).is_none());
         assert!(lookup(CsrAddr(0xc02)).is_none());

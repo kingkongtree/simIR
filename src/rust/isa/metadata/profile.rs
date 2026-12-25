@@ -46,12 +46,15 @@ impl Extension {
         // Appended so every pre-existing profile keeps its bitmask (checkpoint identity).
         Extension::Sstc,
         Extension::Zihpm,
-        // Appended for X2 (ADR 0017); every earlier profile bitmask stays unchanged.
+        // Appended by the `x2` profile (ADR 0017); every earlier profile bitmask stays
+        // unchanged.
         Extension::Svadu,
-        // Appended for X-AIA (ADR 0019); every earlier profile bitmask stays unchanged.
+        // Appended by the `aia` profile (ADR 0019); every earlier profile bitmask stays
+        // unchanged.
         Extension::Smaia,
         Extension::Ssaia,
-        // Appended for H-STAGE2 (ADR 0020); every earlier profile bitmask stays unchanged.
+        // Appended by the `h` profile (ADR 0020); every earlier profile bitmask stays
+        // unchanged.
         Extension::H,
     ];
 
@@ -136,12 +139,11 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// First vertical slice: RV64IM + Zicsr + Zifencei.
+    /// Minimal profile: RV64IM + Zicsr + Zifencei.
     ///
-    /// C1 also implements a partial Zicntr-style counter set (cycle/time/instret, mcycle/
-    /// minstret, mcountinhibit) as an explicit M-mode slice exception; the Zicntr extension
-    /// flag is not enabled in this profile and misa does not advertise Zicntr (misa has no
-    /// Zicntr bit). Full Zicntr/mcounteren gating belongs to the S/U cycle.
+    /// The M-mode counter set (cycle/time/instret, mcycle/minstret, mcountinhibit) exists
+    /// but the Zicntr extension flag is off here, so misa does not advertise it (misa has no
+    /// Zicntr bit). The `x1` profile enables Zicntr and unprivileged counter gating.
     pub const fn rv64im_zicsr_zifencei() -> Self {
         Self {
             extensions: ExtensionSet::empty()
@@ -152,11 +154,11 @@ impl Profile {
         }
     }
 
-    /// C3 ISA-breadth profile: RV64IMAFDC + Zicsr/Zifencei + Zba/Zbb/Zbs.
+    /// Base board profile (`--profile c5`): RV64IMAFDC + Zicsr/Zifencei + Zba/Zbb/Zbs.
     ///
-    /// Zicntr remains an explicit partial slice (counters are M-mode CSRs) and is not
-    /// advertised as a separate extension flag yet. B is represented by its Zba/Zbb/Zbs
-    /// subextensions so gating is exact; misa's B bit is derived only when all three are on.
+    /// Zicntr is not advertised as a separate extension flag (the `x1` profile turns it on).
+    /// B is represented by its Zba/Zbb/Zbs subextensions so gating is exact; misa's B bit is
+    /// derived only when all three are on.
     pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs() -> Self {
         Self {
             extensions: ExtensionSet::empty()
@@ -174,10 +176,10 @@ impl Profile {
         }
     }
 
-    /// X1 oracle profile: C3 breadth plus Zicntr, Sstc and Zihpm (ADR 0015).
+    /// `x1` oracle profile: the base breadth plus Zicntr, Sstc and Zihpm (ADR 0015).
     ///
-    /// Kept as a separate profile so the frozen C3 bitmask, DTB output and Linux gate
-    /// digests are untouched. `Zicntr` (bit 8) was reserved before X1; it is enabled here.
+    /// A separate profile so the base (`c5`) bitmask, DTB output and Linux gate digests stay
+    /// untouched. `Zicntr` (bit 8) is enabled here.
     pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm() -> Self {
         Self {
             extensions: ExtensionSet::empty()
@@ -198,10 +200,10 @@ impl Profile {
         }
     }
 
-    /// X2 oracle profile: X1 plus Svadu (hardware A/D update gated by `menvcfg.ADUE`).
+    /// `x2` oracle profile: `x1` plus Svadu (hardware A/D update gated by `menvcfg.ADUE`).
     ///
-    /// Appending Svadu keeps the frozen C3/C5, C1 and X1 bitmasks, DTB output and
-    /// checkpoint identities unchanged (ADR 0017).
+    /// Appending Svadu keeps every earlier profile bitmask, DTB output and checkpoint
+    /// identity unchanged (ADR 0017).
     pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu() -> Self {
         Self {
             extensions: ExtensionSet::empty()
@@ -223,7 +225,7 @@ impl Profile {
         }
     }
 
-    /// X-AIA oracle profile: X2 plus Smaia/Ssaia (ADR 0019).
+    /// `aia` oracle profile: `x2` plus Smaia/Ssaia (ADR 0019).
     ///
     /// Appending Smaia (bit 15) and Ssaia (bit 16) keeps every earlier profile bitmask,
     /// DTB output for existing boards and checkpoint identities unchanged.
@@ -251,12 +253,12 @@ impl Profile {
         }
     }
 
-    /// H oracle profile: X2 plus the hypervisor extension H (ADR 0020).
+    /// `h` oracle profile: `x2` plus the hypervisor extension H (ADR 0020).
     ///
     /// Appending H (bit 17) keeps every earlier profile bitmask, DTB output for existing
     /// boards and checkpoint identities unchanged. The profile is the non-AIA QEMU 11.1.3
-    /// `virt` oracle (`rv64,h=true` with the frozen off/on extension lists); the AIA+H
-    /// combination is a later profile (`h-virt`).
+    /// `virt` oracle (`rv64,h=true` with the frozen off/on extension lists); AIA and H are
+    /// not combined in any profile.
     pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h() -> Self {
         Self {
             extensions: ExtensionSet::empty()
@@ -299,8 +301,8 @@ impl Profile {
 
     /// Extension required by an operation. System operations (ecall/ebreak/mret/sret/
     /// sfence.vma/wfi) are part of the base privileged model and report I; S/U privilege
-    /// itself is always implemented once C4 lands (the profile gates ISA extensions, not
-    /// privilege modes).
+    /// itself is always implemented (the profile gates ISA extensions, not privilege
+    /// modes).
     pub const fn required_extension(op: Op) -> Extension {
         match op {
             Op::Mul

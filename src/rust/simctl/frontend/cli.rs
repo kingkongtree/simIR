@@ -65,7 +65,7 @@ pub(crate) enum Command {
     Help,
 }
 
-/// C5-BOOT UP Linux boot command: external firmware/kernel/initrd, generated DTB.
+/// Linux boot command: external firmware/kernel/initrd, generated DTB.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BootArgs {
     pub bios: PathBuf,
@@ -684,8 +684,8 @@ fn parse_boot(args: &[String]) -> Result<Command, String> {
     };
     let default_harts = match mode.as_str() {
         "-h" | "--help" => return Ok(Command::Help),
-        // linux keeps the C5-BOOT UP default; smp defaults to two harts. Both accept
-        // an explicit --harts 1..=8 override.
+        // linux defaults to one hart; smp defaults to two. Both accept an explicit
+        // --harts 1..=8 override.
         "linux" => 1,
         "smp" => 2,
         other => {
@@ -887,7 +887,7 @@ Boot options (defaults in parentheses):
   --board NAME (qemu-virt-1g)       board with ACLINT/UART/RTC/syscon + PLIC or AIA
   --max-steps N (200000000)         deterministic step budget (1 step = 100 ns platform time)
   --stop-marker S (Run /init as init process)  serial marker that ends a successful boot
-  --harts N (linux 1, smp 2)        hart count 1..=8 (C5-SMP multi-hart boot)
+  --harts N (linux 1, smp 2)        hart count 1..=8 (multi-hart boot)
   --checkpoint-in FILE              restore a boot checkpoint (binds the boot asset identity)
   --checkpoint-out FILE             save a boot checkpoint when the boot stops
   --checkpoint-at N                 pause once cumulative steps reach N and save (requires

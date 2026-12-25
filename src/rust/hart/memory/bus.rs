@@ -1,7 +1,7 @@
 //! Memory/bus boundary for a hart.
 //!
-//! The hart only sees fetch/read/write; implementation lives in machine (RAM + test-exit in
-//! C1, bus/MMIO/devices later). Errors map to instruction/load/store access faults.
+//! The hart only sees fetch/read/write; implementation lives in machine (RAM, MMIO and
+//! devices). Errors map to instruction/load/store access faults.
 
 use std::fmt;
 
@@ -27,8 +27,9 @@ impl fmt::Display for BusError {
 impl std::error::Error for BusError {}
 
 /// Platform interrupt lines sampled by the hart at each step boundary. Timer/IPI/external
-/// lines come from ACLINT and PLIC in machine/fabric per hart; C5 models the four standard
-/// machine-level sources plus the S-mode external line (PLIC context `2*hart + 1`).
+/// lines come from ACLINT and PLIC in machine/fabric per hart: the three machine-level
+/// lines (MSIP/MTIP/MEIP) plus the S-mode external line (SEIP, PLIC context
+/// `2*hart + 1`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IrqLines {
     pub msip: bool,

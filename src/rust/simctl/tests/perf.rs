@@ -3,11 +3,11 @@
 //! hart count. This is the first cut of the E7 wall-time cost profile (design question Q5).
 //!
 //! These rows measure the cost of the *functional* interpreter on the host. They are not timing
-//! model results, hardware predictions or QEMU cycle comparisons (track/PERF.md, no perf claim).
+//! model results, hardware predictions or QEMU cycle comparisons (docs/track/PERF.md, no perf claim).
 //! The measurement loop is host wall-clock; the simulated-time axis is the deterministic platform
 //! clock (one 10 MHz tick per dispatch by default), never the host clock.
 //!
-//! The ignored tests print compact `PERF_ROW` lines for the tables in track/PERF.md. Reproduce
+//! The ignored tests print compact `PERF_ROW` lines for the tables in docs/track/PERF.md. Reproduce
 //! from `src/rust`: `source ../../scripts/env.sh && cargo test -p simctl --test perf --release
 //! -- --ignored --nocapture`.
 
@@ -213,7 +213,7 @@ fn measure_smp(workload: &'static str, code: &[u32], harts: u32, per_hart: u64) 
 }
 
 /// Derived KPI row from recorded counters of an already-evidenced run (Linux boot gates in
-/// docs/adr/0005 and docs/adr/0006), so the table in track/PERF.md stays reproducible without
+/// docs/adr/0005 and docs/adr/0006), so the table in docs/track/PERF.md stays reproducible without
 /// re-running a minutes-long cold boot.
 fn derived(workload: &'static str, harts: u32, steps: u64, traps: u64, wall_ms: u64) -> Kpi {
     Kpi {
@@ -244,10 +244,10 @@ fn kpi_formulas_match_hand_values() {
 #[test]
 fn linux_gate_rows_are_derived_from_recorded_counters() {
     // UP minimal-init gate (ADR 0005) and SMP minimal-init gate (ADR 0006): 1 tick per dispatch.
-    // Wall times are the TLB arm of the controlled A/B measured 2026-12-22 for ADR 0013: same
+    // Wall times are the cached-walk (TLB) arm of the controlled A/B for ADR 0013: same
     // host, same assets, same release profile and same two-gates-in-parallel shape as the
-    // uncached arm below, minutes apart. Steps/traps and every byte of both serial logs are
-    // identical between the arms, so the wall time is the only thing the TLB changes.
+    // uncached arm below. Steps/traps and every byte of both serial logs are identical
+    // between the arms, so the wall time is the only thing the TLB changes.
     let up = derived("linux_up", 1, 158_463_660, 33_578, 119_149);
     let smp = derived("linux_smp", 2, 440_314_451, 149_817, 318_963);
     for row in [up, smp] {
@@ -256,8 +256,8 @@ fn linux_gate_rows_are_derived_from_recorded_counters() {
         assert!(row.rtf() > 1.0, "{} rtf {}", row.workload, row.rtf());
         println!("{}", row.row());
     }
-    // Uncached-walker arm of the same A/B (HEAD `8d0c8607`, evidence/log/tlb/). Recorded here so
-    // the speedup is a checked fact rather than prose: 3.17x UP, 2.90x SMP.
+    // Uncached-walker arm of the same A/B (evidence under evidence/log/tlb/). Recorded here
+    // so the speedup is a checked fact rather than prose: 3.17x UP, 2.90x SMP.
     let up_uncached = derived("linux_up_uncached", 1, 158_463_660, 33_578, 378_134);
     let smp_uncached = derived("linux_smp_uncached", 2, 440_314_451, 149_817, 923_480);
     for (uncached, cached) in [(up_uncached, up), (smp_uncached, smp)] {
@@ -315,7 +315,7 @@ fn dispatch_and_trap_accounting_is_exact_up_and_smp() {
 
 /// Single-hart cost profile of the functional interpreter (RTF / MIPS / step factor).
 #[test]
-#[ignore = "wall-time measurement; prints PERF_ROW for track/PERF.md"]
+#[ignore = "wall-time measurement; prints PERF_ROW for docs/track/PERF.md"]
 fn simulator_cost_kpis() {
     warm_up();
     for (name, code) in WORKLOADS {
@@ -327,7 +327,7 @@ fn simulator_cost_kpis() {
 
 /// Instruction count, wall time, step count and MIPS against hart count at fixed per-hart work.
 #[test]
-#[ignore = "wall-time measurement; prints PERF_ROW for track/PERF.md"]
+#[ignore = "wall-time measurement; prints PERF_ROW for docs/track/PERF.md"]
 fn smp_hart_count_scaling() {
     warm_up();
     for (name, code) in WORKLOADS {
@@ -574,28 +574,28 @@ fn measure_linux_boot_phased(harts: u32) {
 
 /// Full Linux boot on 1 hart: firmware, kernel, init phase rows (cold; minutes).
 #[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for track/PERF.md"]
+#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/track/PERF.md"]
 fn linux_boot_phased_harts_1() {
     measure_linux_boot_phased(1);
 }
 
 /// Full Linux boot on 2 harts: firmware, smp_up, kernel, init phase rows (cold; minutes).
 #[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for track/PERF.md"]
+#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/track/PERF.md"]
 fn linux_boot_phased_harts_2() {
     measure_linux_boot_phased(2);
 }
 
 /// Full Linux boot on 4 harts: firmware, smp_up, kernel, init phase rows (cold; minutes).
 #[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for track/PERF.md"]
+#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/track/PERF.md"]
 fn linux_boot_phased_harts_4() {
     measure_linux_boot_phased(4);
 }
 
 /// Full Linux boot on 8 harts: firmware, smp_up, kernel, init phase rows (cold; minutes).
 #[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for track/PERF.md"]
+#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/track/PERF.md"]
 fn linux_boot_phased_harts_8() {
     measure_linux_boot_phased(8);
 }

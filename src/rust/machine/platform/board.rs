@@ -337,7 +337,7 @@ pub fn qemu_virt_device_paths() -> Vec<String> {
     .collect()
 }
 
-/// X-AIA oracle profile: X2 plus Smaia/Ssaia.
+/// AIA oracle profile: x2 plus Smaia/Ssaia.
 pub const fn qemu_virt_aia_profile() -> Profile {
     Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia()
 }
@@ -445,7 +445,7 @@ impl BoardSpec {
         }
     }
 
-    /// QEMU `virt` with the C6 platform devices: fw_cfg plus eight virtio-mmio slots
+    /// QEMU `virt` with the full platform devices: fw_cfg plus eight virtio-mmio slots
     /// (PLIC sources 1..=8). Slots start empty; the CLI binds canonical blk images cold.
     pub fn qemu_virt_full() -> Self {
         use devices::qemu_virt::{

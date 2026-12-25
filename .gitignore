@@ -11,8 +11,8 @@ __pycache__/
 *.tmp
 *.swp
 .DS_Store
-/learn/rag/index.sqlite
-/learn/rag/index.sqlite-*
+/tools/kb/index.sqlite
+/tools/kb/index.sqlite-*
 /.stage/
 /.m4-ws2/
 /.m4-ws2-zh-scratch/

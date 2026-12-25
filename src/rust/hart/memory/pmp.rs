@@ -1,12 +1,12 @@
 //! Physical Memory Protection (PMP): 16 entries, 4-byte granularity, 54-bit pmpaddr.
 //!
-//! Matches the frozen C4/C5 QEMU/OpenSBI oracle geometry (16 entries, 2-bit granularity,
+//! Matches the frozen QEMU/OpenSBI oracle geometry (16 entries, 2-bit granularity,
 //! 54 address bits, privilege spec v1.12): `pmpcfg0` covers entries 0..7 and `pmpcfg2`
 //! entries 8..15; entries are checked from low to high; M-mode bypasses unlocked rules and
 //! succeeds when no rule matches, while S/U accesses fail when no rule matches. Locked
-//! entries apply to M-mode and make cfg/addr read-only. The implementation intentionally
-//! omits ePMP/mseccfg (later direction) and has no Smpmpmt MT field; reserved cfg bits 5:6
-//! read as zero and pmpaddr bits 54..63 are WARL zero.
+//! entries apply to M-mode and make cfg/addr read-only. ePMP/mseccfg are not modeled and
+//! there is no Smpmpmt MT field; reserved cfg bits 5:6 read as zero and pmpaddr bits 54..63
+//! are WARL zero.
 
 use isa::Privilege;
 

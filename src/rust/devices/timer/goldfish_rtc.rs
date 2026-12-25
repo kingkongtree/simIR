@@ -34,7 +34,7 @@
 //!   past an armed alarm likewise fires it (QEMU's timer expiry is immediately due).
 //!
 //! [`GoldfishRtc::reset`] clears the counter, alarm, status, pending and enable bits. The
-//! original QEMU RTC powers up at the host wall clock; C5-BOOT deliberately uses 0 for
+//! original QEMU RTC powers up at the host wall clock; simIR deliberately uses 0 for
 //! determinism (Linux reads it and sets the system clock; that value is not a boot gate).
 
 use fabric::{Device, FabricError, Window};

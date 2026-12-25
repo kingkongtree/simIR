@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Quality gate: fmt, clippy -D warnings, Rust UTs + guest/QEMU differential, KB ingest/tests/eval.
+# Quality gate: fmt, clippy -D warnings, docs gate, Rust UTs + guest/QEMU differential,
+# KB ingest/tests/eval.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/env.sh"
@@ -8,6 +9,8 @@ echo "[check] cargo fmt --check"
 cargo fmt --all -- --check
 echo "[check] cargo clippy -D warnings"
 cargo clippy --workspace --all-targets -- -D warnings
+echo "[check] docs gate"
+"$ROOT/scripts/check-docs.sh"
 echo "[check] cargo test (Rust UTs + guest/QEMU differential)"
 cargo test --workspace --release
 echo "[check] kb ingest"

@@ -5,17 +5,17 @@
 //! (0x3333), ignores unknown statuses, and treats 0x7777 as reset. With
 //! -action panic=exit-failure a fail/panic with code 0 exits 1 instead of pausing.
 //!
-//! C1's cross-engine guest contract is deliberately narrow: 0x00005555 (pass, exit 0) and
+//! The cross-engine guest contract is deliberately narrow: 0x00005555 (pass, exit 0) and
 //! 0x00013333 (fail, exit 1). Other words are outside the contract: QEMU may exit with the
 //! high-16 code or ignore an unknown status; simIR records only pass/fail statuses (unknown
 //! statuses are ignored like QEMU), returns the high-16 code in RunResult, and simctl keeps
 //! its stable CLI taxonomy (0 pass, 1 guest fail, 2 usage/ELF/no-exit) while printing code=N.
-//! C2+ may extend the protocol (e.g. reset/timed-out codes); tests must then pin QEMU parity.
+//! Extending the protocol (e.g. reset/timed-out codes) requires pinning QEMU parity first.
 
 const FINISHER_PASS: u32 = 0x5555;
 const FINISHER_FAIL: u32 = 0x3333;
 
-/// True for statuses the C1 platform recognises (0x5555 pass, 0x3333 fail).
+/// True for statuses the platform recognises (0x5555 pass, 0x3333 fail).
 pub const fn is_test_exit(value: u32) -> bool {
     matches!(value & 0xffff, FINISHER_PASS | FINISHER_FAIL)
 }
@@ -54,7 +54,7 @@ mod tests {
         assert_eq!(test_exit_code(0x0001_5555), Some(1));
         // Fail with code 0 exits 1 under -action panic=exit-failure (harness flag).
         assert_eq!(test_exit_code(0x0000_3333), Some(1));
-        // Unknown statuses (and reset 0x7777) are ignored by QEMU and by C1.
+        // Unknown statuses (and reset 0x7777) are ignored by QEMU and by simIR.
         assert_eq!(test_exit_code(0x0000_1234), None);
         assert_eq!(test_exit_code(0x0000_7777), None);
     }

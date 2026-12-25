@@ -13,7 +13,7 @@ pub enum Reg {
 }
 
 impl Reg {
-    /// Integer register constructor (compatibility name for C1/C2 call sites).
+    /// Integer register constructor (alias kept for older call sites).
     pub const fn new(index: u8) -> Option<Self> {
         Self::x(index)
     }
@@ -582,10 +582,10 @@ impl Op {
     }
 }
 
-/// Atomic memory-ordering annotations (aq = acquire, rl = release). C4 preserves these bits
-/// in decode/encode and exposes them to IR effects; the single-hart model executes each
-/// atomic operation in program order (Load then Store for AMOs). Multi-hart ordering and
-/// cache coherence belong to C5-SMP.
+/// Atomic memory-ordering annotations (aq = acquire, rl = release). The bits are preserved
+/// in decode/encode and exposed to IR effects; on one hart each atomic operation executes in
+/// program order (Load then Store for AMOs). Cross-hart ordering follows the deterministic
+/// multi-hart scheduler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct AtomicOrdering {
     pub aq: bool,

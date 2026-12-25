@@ -1,15 +1,16 @@
 //! Deterministic, dependency-free FDT/DTB builder for the QEMU-virt-compatible board.
 //!
-//! C5-BOOT boots real OpenSBI v1.9 + Linux 6.6. Both consume a flattened device tree
+//! The Linux boot path runs real OpenSBI v1.9 + Linux. Both consume a flattened device tree
 //! (FDT/DTB). QEMU's virt machine normally synthesizes one at startup, including random
 //! seeds and host-dependent details; simIR instead generates a fixed tree from typed data so
 //! a boot image is reproducible byte for byte and contains only the devices simIR models.
 //!
-//! This module emits exactly the QEMU-virt subset required by C5-BOOT: root, memory, one CPU
-//! with its interrupt controller and cpu-map, chosen, aliases, and a soc bus holding the
-//! NS16550 UART, the sifive_test/syscon finisher, the Goldfish RTC, the PLIC and the CLINT,
-//! plus the root syscon poweroff/reboot nodes. QEMU's PCIe, virtio-mmio, fw_cfg, flash, PMU
-//! and platform-bus nodes are deliberately not generated.
+//! The default tree is the QEMU-virt subset: root, memory, CPUs with their interrupt
+//! controller and cpu-map, chosen, aliases, and a soc bus holding the NS16550 UART, the
+//! sifive_test/syscon finisher, the Goldfish RTC, the PLIC and the CLINT, plus the root
+//! syscon poweroff/reboot nodes. Optional nodes (fw_cfg, virtio-mmio slots, M/S APLIC and
+//! IMSIC for AIA boards) are enabled through `DtbConfig`; QEMU's PCIe, flash, PMU and
+//! platform-bus nodes are deliberately not generated.
 //!
 //! # Encoding
 //!
@@ -52,13 +53,13 @@ pub const ROOT_COMPATIBLE: &str = "riscv-virtio";
 pub const QEMU_VIRT_MODEL: &str = "riscv-virtio,qemu";
 /// Default /cpus timebase-frequency in Hz (QEMU's 10 MHz ACLINT/CLINT clock).
 pub const QEMU_VIRT_TIMEBASE_HZ: u32 = 10_000_000;
-/// Default /chosen/bootargs for the C5-BOOT Linux console.
+/// Default /chosen/bootargs for the Linux console.
 pub const DEFAULT_BOOTARGS: &str = "console=ttyS0 rdinit=/init";
 /// Default riscv,isa-base value.
 pub const DEFAULT_ISA_BASE: &str = "rv64i";
 /// Default riscv,isa-extensions list; also drives the derived riscv,isa string.
 ///
-/// This is the frozen C4/C5 profile (rv64imafdc_zicsr_zifencei_zba_zbb_zbs), so the tree
+/// This is the frozen c5 profile (rv64imafdc_zicsr_zifencei_zba_zbb_zbs), so the tree
 /// advertises exactly what the hart implements. QEMU's reference tree lists many profiling
 /// and cache-block extensions that are not part of the simIR profile; those are omitted.
 pub const DEFAULT_ISA_EXTENSIONS: &[&str] = &[
@@ -371,7 +372,7 @@ pub struct VirtioMmioConfig {
 /// Typed description of the generated device tree.
 ///
 /// Default (and [DtbConfig::qemu_virt_1g]) matches the QEMU virt board with -m 1024, one hart
-/// and the frozen C4/C5 CPU profile. Every field is data: addresses, IRQs, ISA lists, model,
+/// and the frozen c5 CPU profile. Every field is data: addresses, IRQs, ISA lists, model,
 /// boot arguments, hart count and the optional initrd range can be overridden without
 /// touching the encoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -447,7 +448,7 @@ impl Default for DtbConfig {
 }
 
 impl DtbConfig {
-    /// QEMU virt with 1 GiB RAM and the frozen C4/C5 profile; identical to Default.
+    /// QEMU virt with 1 GiB RAM and the frozen c5 profile; identical to Default.
     pub fn qemu_virt_1g() -> Self {
         Self::default()
     }
@@ -482,8 +483,8 @@ impl DtbConfig {
         self
     }
 
-    /// QEMU `virt` with the C6 platform devices (fw_cfg + eight virtio-mmio slots on
-    /// PLIC sources 1..=8) and 128 MiB RAM, mirroring `BoardSpec::qemu_virt_full`.
+    /// QEMU `virt` with the full platform device set (fw_cfg + eight virtio-mmio slots
+    /// on PLIC sources 1..=8) and 128 MiB RAM, mirroring `BoardSpec::qemu_virt_full`.
     pub fn qemu_virt_full() -> Self {
         let mut cfg = Self {
             ram_size: 0x0800_0000,
@@ -1622,7 +1623,7 @@ mod tests {
             "/soc/serial@10000000"
         );
 
-        // CPUs: one RV64 hart at 10 MHz, frozen C4/C5 ISA profile, Sv57, cpu-map.
+        // CPUs: one RV64 hart at 10 MHz, frozen c5 ISA profile, Sv57, cpu-map.
         let cpus = root.child("cpus");
         assert_eq!(cpus.u32_prop("#address-cells"), 1);
         assert_eq!(cpus.u32_prop("#size-cells"), 0);

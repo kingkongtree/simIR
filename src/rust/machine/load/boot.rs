@@ -1,4 +1,4 @@
-//! C5-BOOT: Linux boot layout, OpenSBI fw_dynamic ABI and boot run loop.
+//! Linux boot layout, OpenSBI fw_dynamic ABI and boot run loop.
 //!
 //! The boot layout follows QEMU virt's placement (hw/riscv/boot.c): firmware at RAM base,
 //! kernel at RAM base + 2 MiB, initrd at kernel_base + min(ram/2, 512 MiB), DTB at
@@ -259,7 +259,7 @@ impl FwDynamicInfo {
     }
 }
 
-/// Build the deterministic C5-BOOT DTB for a validated layout and board. The tree is derived
+/// Build the deterministic boot DTB for a validated layout and board. The tree is derived
 /// from the board device specs (UART/RTC/PLIC/CLINT/test-exit), the layout's RAM/initrd range
 /// and the caller's bootargs; QEMU-only devices (PCIe/virtio/fw_cfg/flash) are omitted.
 pub fn dtb_for_layout(
@@ -320,8 +320,9 @@ pub fn dtb_for_layout(
             ..PlicConfig::default()
         };
     }
-    // X1/X2/AIA/H profile extensions are advertised in the CPU node; the frozen profile
-    // emits the default list byte-for-byte unchanged (ADR 0015, ADR 0017, ADR 0019, ADR 0020).
+    // Profile-selected extensions beyond the base set are advertised in the CPU node; the
+    // frozen c5 profile emits the default list byte-for-byte unchanged
+    // (ADR 0015, ADR 0017, ADR 0019, ADR 0020).
     for ext in [
         (Extension::Sstc, "sstc"),
         (Extension::Zicntr, "zicntr"),
@@ -1047,7 +1048,7 @@ mod tests {
                 "frozen dtb must not advertise {ext:?}"
             );
         }
-        // X1 appends sstc/zicntr/zihpm to both riscv,isa-extensions and riscv,isa.
+        // The x1 profile appends sstc/zicntr/zihpm to both riscv,isa-extensions and riscv,isa.
         let mut x1_board = BoardSpec::qemu_virt();
         x1_board.default_profile =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
@@ -1066,7 +1067,7 @@ mod tests {
         }
         assert!(x1_dtb.windows(6).all(|w| w != b"svadu\0"));
         assert!(x1_dtb.len() > frozen_dtb.len());
-        // X2 = X1 + svadu, appended after x1's extension string (ADR 0017).
+        // The x2 profile adds svadu after the x1 extension string (ADR 0017).
         let mut x2_board = BoardSpec::qemu_virt();
         x2_board.default_profile =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();

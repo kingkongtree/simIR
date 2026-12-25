@@ -374,8 +374,8 @@ fn rm(ins: &Instruction) -> Result<u32, EncodeError> {
 
 fn atomic(ins: &Instruction, funct5: u32, funct3: u32, has_rs2: bool) -> Result<u32, EncodeError> {
     let rs2_bits = if has_rs2 { rs2(ins)? } else { 0 };
-    // C4 preserves aq/rl in the raw word; decode/IR exposes them, the single-hart model
-    // executes atomics in program order. (No CMO or multi-hart reordering yet.)
+    // aq/rl are preserved in the raw word; decode/IR exposes them and the model executes
+    // atomics in program order. (No CMO or cross-hart reordering.)
     let ordering = ins.raw.bits & 0x0600_0000;
     Ok((funct5 << 27)
         | (ordering)
@@ -547,7 +547,7 @@ mod tests {
             x ^= x << 5;
             if let Ok(ins) = decode(x) {
                 // FENCE accepts arbitrary pred/succ/fm bits but encodes canonically; atomic
-                // aq/rl bits are preserved by C4 encode and are part of the roundtrip.
+                // aq/rl bits are preserved by encode and are part of the roundtrip.
                 if ins.op != Op::Fence {
                     let w = encode(&ins).unwrap_or_else(|e| panic!("encode 0x{x:08x}: {e}"));
                     assert_eq!(w, x, "roundtrip sample 0x{x:08x}");

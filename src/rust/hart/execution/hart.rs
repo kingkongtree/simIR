@@ -1,8 +1,8 @@
 //! One-hart fetch/decode/execute/trap machine.
 //!
-//! C1 flow: fetch a 32-bit word through Bus (alignment + access faults), decode to a typed
-//! Instruction (illegal/profile -> illegal-instruction trap with tval = raw bits), execute
-//! (exec.rs), then retire or enter an M-mode trap. Bus errors on load/store become access
+//! Step flow: fetch through the MMU/PMP (alignment, page and access faults), decode to a
+//! typed Instruction (illegal/profile -> illegal-instruction trap with tval = raw bits),
+//! execute (exec.rs), then retire or enter a trap. Bus errors on load/store become access
 //! faults; no memory or test-exit policy lives here (machine owns that).
 
 use ir::event::{AccessKind, EventSink};
@@ -192,10 +192,11 @@ impl Hart {
             }
             None => Observation::inactive(),
         };
-        // C5-BOOT asynchronous interrupts: sample ACLINT/PLIC lines at the step boundary and
-        // take the highest-priority enabled pending interrupt before fetching. Delegated
-        // S-level interrupts target S, M-level interrupts target M; vectored tvec uses
-        // BASE + 4*cause. A taken interrupt records a trap event with no fetch event.
+        // Asynchronous interrupts: sample ACLINT/PLIC lines at the step boundary and take
+        // the highest-priority enabled pending interrupt before fetching. Delegated S-level
+        // interrupts target S, M-level interrupts target M (virtual interrupts follow
+        // hideleg); vectored tvec uses BASE + 4*cause. A taken interrupt records a trap
+        // event with no fetch event.
         // Sstc/Zicntr time source: sample platform time at the step boundary before
         // interrupt lines are evaluated so `time`/`mip.STIP` see the same instant.
         self.state.time = bus.time();
@@ -294,7 +295,7 @@ impl Hart {
     /// MPRV never redirects instruction fetch). Returns the parcel and its physical address
     /// for event attributes. Page faults carry the parcel's virtual address as tval; bus/PMP
     /// failures are access faults. For a 32-bit instruction at pc%4==2, the upper parcel's
-    /// fault has epc=pc and tval=hi_pc, preserving the C3 straddle contract.
+    /// fault has epc=pc and tval=hi_pc, preserving the straddle contract.
     fn fetch_parcel(
         &mut self,
         bus: &mut impl Bus,
@@ -337,8 +338,9 @@ impl Hart {
     }
 
     fn take_trap(&mut self, trap: Trap, obs: &mut Observation<'_>) -> StepOutcome {
-        // Synchronous delegation: S/U traps go to S when medeleg[cause] is set; M never
-        // delegates. C5-BOOT adds asynchronous/mideleg delivery.
+        // Synchronous delegation: a trap from below M goes to S when medeleg[cause] is
+        // set (or stays in VS when hedeleg delegates a guest trap); M never delegates.
+        // Asynchronous delivery goes through `enter_interrupt`, following mideleg/hideleg.
         self.state
             .enter_trap(trap.cause.code(), trap.tval, trap.epc);
         let next_pc = self.state.pc;
@@ -433,7 +435,7 @@ mod tests {
         use isa::csr::{MCAUSE, MEPC, MSTATUS, MTVAL};
         let mut bus = Words(vec![0x3020_0073]); // mret
         let mut h = Hart::new(0x8000_0000, profile());
-        // C4: S/U fetches require a PMP rule (default deny). Allow the code page, then run
+        // S/U fetches require a PMP rule (default deny). Allow the code page, then run
         // MRET in U-mode; MRET below M is illegal and traps to M with MPP=U.
         h.state.pmp.addr_write(0, (0x8000_0000 >> 2) | 0x1ff);
         h.state.pmp.cfg_write(0, 0x1f); // NAPOT 4 KiB, RWX
@@ -598,7 +600,7 @@ mod tests {
         );
     }
 
-    // ---- C3: RVC fetch, page straddle, IALIGN and extension gating --------------------
+    // ---- RVC fetch, page straddle, IALIGN and extension gating ----------------------
 
     use std::collections::BTreeMap;
 
@@ -700,7 +702,7 @@ mod tests {
 
     #[test]
     fn without_c_ialign_is_32_and_16_bit_encodings_are_illegal() {
-        // C1 profile: pc % 4 != 0 is an instruction-address-misaligned trap.
+        // Without C: pc % 4 != 0 is an instruction-address-misaligned trap.
         let mut bus = HalfBus::new(&[(0x8000_0002, 0x0505), (0x8000_0004, 0x0000)]);
         let mut h = Hart::new(0x8000_0002, profile());
         assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
@@ -717,7 +719,8 @@ mod tests {
 
     #[test]
     fn profile_gating_rejects_a_f_b_ops_without_extension() {
-        // C1 profile: AMO, FP and bitmanip words all decode but are rejected by profile.
+        // Profile without A/F/B: AMO, FP and bitmanip words all decode but are rejected
+        // by profile.
         for (word, label) in [
             (0x00b6_36afu32, "amoadd.d"),
             (0x00a5_7553, "fadd.s"),
@@ -794,8 +797,8 @@ mod tests {
     fn c5_misa_matches_oracle_base_without_b_bit() {
         let h = Hart::new(0x8000_0000, c3_profile());
         let misa = h.state.csr_read(isa::csr::MISA).unwrap();
-        // MXL=2 (RV64) and I/M/A/F/D/C; C5-BOOT matches QEMU's rv64imafdc base by leaving
-        // the B bit clear while Zba/Zbb/Zbs remain implemented (OpenSBI Base ISA parity).
+        // MXL=2 (RV64) and I/M/A/F/D/C; the B bit stays clear while Zba/Zbb/Zbs remain
+        // implemented, matching QEMU's rv64imafdc base (OpenSBI Base ISA parity).
         assert_eq!(misa >> 62, 2);
         for bit in [0u32, 2, 3, 5, 8, 12] {
             assert_ne!(misa & (1 << bit), 0, "misa bit {bit}");
@@ -872,7 +875,7 @@ mod tests {
         assert_eq!(h.state.read_x(isa::Reg::RA), 1);
     }
 
-    // ---- X1: time sampling and Sstc S timer interrupt (ADR 0015) ----------------------
+    // ---- x1 profile: time sampling and Sstc S timer interrupt (ADR 0015) ------------
 
     struct TimeBus {
         words: Vec<u32>,

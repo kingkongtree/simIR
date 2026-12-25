@@ -1,8 +1,9 @@
 //! Synchronous trap causes and the Trap record carried to trap entry.
 //!
 //! Numeric codes follow the RISC-V privileged spec; using an enum keeps magic numbers out of
-//! the fetch/execute paths and makes traces/teaching readable. C1 implements M-mode trap
-//! entry only; page-fault variants are reserved for the MMU cycle.
+//! the fetch/execute paths and makes traces/teaching readable. Causes cover M/HS/VS modes
+//! and delegation; `mmu_fault_cause` maps a translation failure onto its page, guest-page
+//! or access fault.
 
 use ir::event::AccessKind;
 use isa::Privilege;

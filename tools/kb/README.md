@@ -2,13 +2,13 @@
 
 Stdlib-only Python (3.11+). No network, no embedding dependency, no daemon.
 - Index: SQLite FTS5 (BM25 + heading/title weights), metadata filters, snippets, citations.
-- Corpus: docs (PLAN.md, STATUS.md, README.md, src/rust/README.md, tests/guest/README.md,
-  tools/kb/README.md, track/, docs/, learn/ Markdown) **plus code** under src/rust/,
-  tests/guest/, scripts/ (Rust, C, asm, headers, linker, shell).
+- Corpus: Markdown under `docs/` (PLAN.md, architecture/, track/, REFERENCES.md, GLOSSARY.md,
+  adr/), plus `README.md`, `src/rust/README.md`, `tests/guest/README.md` and this file
+  **plus code** under src/rust/, tests/guest/, scripts/ (Rust, C, asm, headers, linker, shell).
 - Code chunks are line-addressed: citations are path#Lstart-Lend; docs use path#section.
-- Truth lives in sources; the index is derived and gitignored (learn/rag/index.sqlite).
-- Coding is learning material: source, guest tests and learn/code/ guides are searchable
-  together; code eval questions live in learn/rag/eval/questions.json.
+- Truth lives in sources; the index is derived and gitignored (tools/kb/index.sqlite).
+- Coding is learning material: source, guest tests and docs/architecture/ walkthroughs are
+  searchable together; code eval questions live in tools/kb/eval/questions.json.
 
 ## Commands
 ~~~
@@ -16,7 +16,7 @@ scripts/kb.sh ingest
 scripts/kb.sh query "typed decoder" --track isa --kind architecture --limit 5
 scripts/kb.sh query "decode_system csr funct3" --kind code --lang rust --crate isa
 scripts/kb.sh query "test exit code QEMU" --crate machine
-scripts/kb.sh query "how to add a guest test" --kind code-guide
+scripts/kb.sh query "how to add a guest test" --kind architecture
 scripts/kb.sh query "load-use forwarding pipeline" --kind code --crate timing
 scripts/kb.sh query "effects CFG event schema" --kind code --crate ir
 scripts/kb.sh query "PMP" --json --full
@@ -40,7 +40,7 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
 - Query: sanitized OR-of-quoted-terms MATCH; BM25 body=1, heading=4, title=6; filters
   kind/audience/track/status/tag/path/lang/crate; snippet(); stable output. Code citations
   keep line anchors; --full prints the chunk body.
-- Eval: learn/rag/eval/questions.json; pass if an expected path is in top-k, or if
+- Eval: tools/kb/eval/questions.json; pass if an expected path is in top-k, or if
   expect_empty is set and the query returns nothing (negative/no-hit check). Every hit's
   citation is validated (code: path#Lstart-Lend within file; docs: non-empty anchor); invalid
   hits are reported and ignored. Duplicate citations are collapsed. --min 1.0 is the gate in
@@ -56,9 +56,18 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
   start_line, end_line.
 - chunks_fts: body, heading, title indexed; metadata + anchor + lang + crate + chunk_id
   unindexed.
-Kinds: architecture, code-guide, code, interface, tracker, plan, status, learning, note,
-paper, adr, feature, isa, doc. Code crates: isa, ir, hart, timing, machine, testkit, simctl,
-guest, scripts.
+Kinds: architecture, code, tracker, plan, learning, note, adr, feature, isa,
+doc. Code crates: isa, ir, hart, timing, machine, testkit, simctl, guest, scripts.
+Front matter is optional (inferred from path/title when absent); to state it explicitly:
+~~~
+---
+kind: architecture
+audience: [owner, agent, maintainer]
+tracks: [isa]
+tags: [decoder, rvc, csr]
+updated: 2026-12-25
+---
+~~~
 
 ## Limitations / deliberate scope
 - Lexical retrieval only: synonyms/paraphrase need query terms or front-matter tags; the

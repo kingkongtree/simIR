@@ -4,9 +4,9 @@
 //! the run loop live in the machine crate; this keeps ISA semantics independent of platform
 //! policy and makes the single-hart step easy to test and teach.
 //!
-//! C4: S/U privilege, synchronous medeleg, Sv39/Sv48 MMU, 16-entry PMP, typed H hooks
-//! (types only), and aq/rl observation. Asynchronous interrupts, devices and Sv57 are
-//! C5-BOOT; H behavior is the H-track.
+//! Scope: S/U/HS/VS privilege and delegation, Sv39/Sv48/Sv57 first-stage paging, two-stage
+//! VS+G paging with HFENCE, 16-entry PMP, aq/rl observation, asynchronous and virtual
+//! interrupts, and the extension-gated CSR sets (Zicntr, Sstc, Zihpm, Svadu, AIA, H).
 #![forbid(unsafe_code)]
 
 mod arch;

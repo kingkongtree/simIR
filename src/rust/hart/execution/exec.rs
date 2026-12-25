@@ -1,9 +1,10 @@
-//! Typed instruction execution for the first slice (RV64IM + Zicsr + Zifencei + M-mode system).
+//! Typed instruction execution (RV64IMAFDC, bitmanip, M/S/U/HS/VS system operations).
 //!
 //! execute() never touches memory directly: loads/stores go through Bus and bus errors become
 //! load/store access faults. Every fault path returns Exec::Trap before committing destination
 //! register writes; trap entry (CSR/pc/mode updates) is done by Hart::step via take_trap.
-//! ecall/ebreak/mret are the only privileged operations in C1; S/U and delegation are C4.
+//! ecall/ebreak/mret/sret/sfence/hfence/wfi are the privileged operations; privilege,
+//! delegation and virtualization legality are checked here and in csr.rs.
 
 use ir::event::AccessKind;
 use isa::{Extension, Imm, Instruction, Op, Privilege, Reg, fp};
@@ -205,7 +206,7 @@ impl Hart {
                 self.state.write_x(rd, sext32(u64::from(v)));
                 Exec::Next(next)
             }
-            // A: LR/SC/AMO (ordering hints aq/rl are accepted but not modeled; C4).
+            // A: LR/SC/AMO (ordering hints aq/rl are accepted but not modeled).
             Op::LrW
             | Op::LrD
             | Op::ScW
@@ -350,8 +351,9 @@ impl Hart {
                         Some(cause) => Exec::Trap(Trap::new(cause, u64::from(ins.raw.bits), pc)),
                     }
                 } else if wfi_legal(self.state.mode, self.state.mstatus) {
-                    // WFI is modeled as a NOP; there is no halt/interrupt delivery until
-                    // C5-BOOT. Legality (U illegal; S+TW illegal) matches QEMU.
+                    // WFI is modeled as a NOP; the hart does not halt inside step (interrupts
+                    // are sampled at the next step boundary). Legality (U illegal; S+TW
+                    // illegal) matches QEMU.
                     Exec::Next(next)
                 } else {
                     illegal(pc, ins.raw.bits)

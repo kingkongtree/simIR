@@ -1,14 +1,15 @@
-//! Typed hooks for future RISC-V H (two-stage translation / virtual interrupts).
+//! Typed hooks for RISC-V H (two-stage translation and virtual interrupts).
 //!
-//! C4 implements S/U privilege, Sv39/Sv48 and PMP only. H behavior, H CSRs and two-stage
-//! translation are the H-track (after C4); this module records the interfaces those features
-//! will plug into, so C4's MMU/CSR/trap code does not assume an M-only world. No code in C4
-//! executes a two-stage walk or injects a virtual interrupt.
+//! `TranslationContext`/`TranslationStage` are the MMU's translation input: first-stage
+//! contexts carry an ASID, two-stage contexts add a VMID for the G-stage walk. `HfenceKind`
+//! and `VirtualInterruptKind` name the HFENCE and virtual-interrupt classes; the execution
+//! and CSR paths dispatch HFENCE and virtual interrupts by opcode/CSR address, not through
+//! these enums. Guest interrupt files (VGEIN) are not modeled.
 
 use isa::Privilege;
 
-/// Translation context passed to the MMU. C4 constructs only first-stage contexts; the
-/// H-track will add two-stage contexts and populate `vmid`/`stage`.
+/// Translation context passed to the MMU. First-stage contexts carry `asid`; two-stage
+/// contexts populate `vmid` and select the VS-stage + G-stage walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TranslationContext {
     pub privilege: Privilege,
@@ -17,11 +18,11 @@ pub struct TranslationContext {
     pub stage: TranslationStage,
 }
 
-/// Translation stage hook. C4 implements `FirstStage` only; `TwoStage` is reserved for H.
+/// Translation stage: one-level first-stage paging or VS-stage + G-stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranslationStage {
     FirstStage,
-    /// Reserved for H-track (two-stage translation); C4 never constructs it for execution.
+    /// Two-stage translation (VS-stage, then G-stage) for guest accesses.
     TwoStage,
 }
 
@@ -35,7 +36,7 @@ impl TranslationContext {
         }
     }
 
-    /// H-track hook constructor; not executed by C4.
+    /// Two-stage constructor (`vmid` tags the G-stage walk).
     pub const fn two_stage(privilege: Privilege, asid: u16, vmid: u16) -> Self {
         Self {
             privilege,
@@ -46,8 +47,9 @@ impl TranslationContext {
     }
 }
 
-/// HFENCE kinds reserved for the H-track. C4 decodes `sfence.vma` only; no H instruction is
-/// decoded or executed.
+/// HFENCE/TLB-invalidate tags: `Vma` = local first-stage, `GuestVma` = HFENCE.VVMA,
+/// `Guest` = HFENCE.GVMA (all VMIDs), plus the `VirtualInstruction` trap-class tag. The
+/// execution path decodes `hfence.vvma`/`hfence.gvma` and tags the TLB directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HfenceKind {
     Vma,
@@ -56,8 +58,8 @@ pub enum HfenceKind {
     VirtualInstruction,
 }
 
-/// Virtual interrupt classes reserved for the H/AIA track. C4 has no interrupt delivery
-/// (C5-BOOT owns ACLINT/PLIC and mideleg); these types keep the injection hook shape.
+/// Virtual interrupt classes. Pending virtual interrupts are derived from `mip`/`hideleg`
+/// and delivered to VS mode; guest interrupt files (VGEIN) are not modeled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VirtualInterruptKind {
     SupervisorSoftware,
@@ -73,7 +75,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn c4_builds_only_first_stage_contexts() {
+    fn first_stage_context_keeps_asid_and_zero_vmid() {
         let ctx = TranslationContext::first_stage(Privilege::Supervisor, 7);
         assert_eq!(ctx.privilege, Privilege::Supervisor);
         assert_eq!(ctx.asid, 7);

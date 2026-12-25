@@ -1,7 +1,7 @@
 //! Typed instruction-level CFG lifting.
 //!
-//! `Cfg::from_region` lifts a contiguous decoded instruction region (Increasing PC, 4-byte
-//! C1 instructions) into basic blocks. Blocks end at control-transfer terminators and at
+//! `Cfg::from_region` lifts a contiguous decoded instruction region (increasing PC, any
+//! instruction length) into basic blocks. Blocks end at control-transfer terminators and at
 //! static branch/jump targets; edges carry typed kinds (taken, not-taken, fallthrough,
 //! indirect, return, trap). Static targets outside the lifted region are kept as addresses
 //! with no block here; callers can look them up with `block_id_at`.
@@ -34,7 +34,7 @@ pub enum EdgeKind {
     NotTaken,
     /// Target computed from a register (jalr); no static target.
     Indirect,
-    /// Trap handler target from mret/ecall/ebreak; not statically known in C1.
+    /// Trap handler target from mret/ecall/ebreak; not statically known.
     Trap,
     /// Return from trap (mret/sret) to mepc/sepc; target not statically known.
     Return,

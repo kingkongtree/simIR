@@ -2,10 +2,10 @@
 //!
 //! Metadata (existence, minimum privilege, read-only) comes from isa::csr. Architectural
 //! values live in State. Unknown/privileged/read-only writes are illegal instructions, never
-//! silent no-ops; WARL fields are legalized. C4 implements S/U privilege, synchronous
-//! `medeleg`, S-mode CSRs, `satp`, `mcounteren`/`scounteren`, 16-entry PMP and the frozen
-//! oracle's Zicntr-off policy. Asynchronous interrupts (`mideleg`/`mie`/`mip`/`sip`
-//! delivery), ACLINT/PLIC and Sv57 are C5-BOOT.
+//! silent no-ops; WARL fields are legalized. The model implements S/U privilege with
+//! synchronous `medeleg`, S-mode CSRs, `satp` (Sv39/Sv48/Sv57), `mcounteren`/`scounteren`,
+//! 16-entry PMP and the frozen oracle's Zicntr-off policy, plus asynchronous interrupt CSRs
+//! (`mideleg`/`mie`/`mip`/`sip`) and the AIA/H CSRs enabled by the active profile.
 
 use std::fmt;
 
@@ -121,8 +121,8 @@ pub(crate) const MCOUNTEREN_MASK_X1: u64 = 0x7ffff; // CY | TM | IR | HPM3..18
 pub(crate) const MHPMEVENT_WRITE_MASK: u64 = 0xf3ff_ffff_ffff_ffff;
 
 /// Frozen QEMU 11.1.3 `medeleg` write mask (probe: write ~0 -> 0xf4b7ff). Bits for causes
-/// C4 never generates (H/VS/guest, SW check) are storage-only; C4 generates synchronous
-/// causes 0..9, 12, 13, 15 and delegates only when mode <= S.
+/// the model never generates are storage-only; delegation applies to causes the core
+/// raises and only when the trap comes from a mode below M.
 pub(crate) const MEDELEG_MASK: u64 = 0x0000_0000_00f4_b7ff;
 
 /// Frozen QEMU 11.1.3 interrupt CSR masks (probe: mideleg ~0 -> 0x666, mie ~0 ->
@@ -619,8 +619,8 @@ impl State {
             csr::MSCRATCH => self.mscratch = value,
             csr::SSCRATCH => self.sscratch = value,
             csr::SATP => {
-                // WARL: accept Bare/Sv39/Sv48/Sv57 (C5-BOOT adds Sv57, matching QEMU);
-                // reserved modes keep the old value.
+                // WARL: accept Bare/Sv39/Sv48/Sv57 (matching QEMU); reserved modes keep
+                // the old value.
                 let mode = (value >> 60) & 0xf;
                 if matches!(
                     mode,
@@ -2359,8 +2359,8 @@ mod tests {
     #[test]
     fn satp_warl_accepts_bare_sv39_sv48_sv57() {
         let mut s = state();
-        // C5-BOOT WARL: mode 0 (Bare), 8 (Sv39), 9 (Sv48), 10 (Sv57); reserved modes are
-        // rejected and an ignored write leaves the previous value.
+        // WARL: mode 0 (Bare), 8 (Sv39), 9 (Sv48), 10 (Sv57); reserved modes are rejected
+        // and an ignored write leaves the previous value.
         let old = (8u64 << 60) | 0x4321;
         s.csr_write(csr::SATP, old).unwrap();
         assert_eq!(s.csr_read(csr::SATP).unwrap(), old);
@@ -2695,7 +2695,7 @@ mod tests {
         assert_eq!(s.pending_interrupt(), Some(1));
     }
 
-    // ---- X1: Sstc + Zicntr + Zihpm (ADR 0015) ----------------------------------------
+    // ---- x1 profile: Sstc + Zicntr + Zihpm (ADR 0015) --------------------------------
 
     fn x1_state() -> State {
         State::new(
@@ -2767,7 +2767,7 @@ mod tests {
         assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), 0);
         s.csr_write(csr::MENVCFG, MENVCFG_ADUE).unwrap();
         assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), MENVCFG_ADUE);
-        // ADUE is X2-only: X1 and frozen profiles reject it.
+        // ADUE is x2-only: the x1 and base profiles reject it.
         for mut other in [x1_state(), state()] {
             other.csr_write(csr::MENVCFG, !0).unwrap();
             assert_eq!(other.csr_read(csr::MENVCFG).unwrap() & MENVCFG_ADUE, 0);

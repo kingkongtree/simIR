@@ -1,18 +1,18 @@
 //! Typed observation events: commit, memory access, and trap.
 //!
-//! A hart emits these events to an optional observer (trace, timing, later coverage/GDB).
+//! A hart emits these events to an optional observer (trace, timing, coverage/GDB).
 //! Timing is a read-only consumer: events never feed back into architectural state. Each
 //! event belongs to one hart step identified by `seq`; a step emits Fetch and data access
 //! events followed by exactly one Commit or Trap event. A Commit always has its successful
-//! Fetch access; a failed fetch becomes a Trap without an access event. Memory-domain fields
-//! are pre-embedded for later H/accel work and are not interpreted by C2 timing.
+//! Fetch access; a failed fetch becomes a Trap without an access event. Domain fields are
+//! carried for trace/coverage consumers and are not interpreted by the timing model.
 //!
-//! C4: `AccessEvent.addr` is the effective (virtual) address of the architectural access;
+//! `AccessEvent.addr` is the effective (virtual) address of the architectural access;
 //! `attrs` come from the translated physical region. MPRV data accesses carry the effective
 //! privilege in `domain`, while fetch/commit use the real architectural mode. `TrapEvent`
 //! records the architectural cause/tval/epc and the target handler pc in `next_pc`; delegated
-//! traps to S therefore show `next_pc = stvec`. No new event variant is needed for C4; C5-BOOT
-//! adds interrupt/device events.
+//! traps to S therefore show `next_pc = stvec`. An asynchronous interrupt is a `Trap` event
+//! with the interrupt bit set in `cause` and no fetch event; there is no separate variant.
 
 use isa::{Instruction, Privilege};
 
@@ -71,16 +71,17 @@ impl AccessKind {
     }
 }
 
-/// Execution-domain family. CPU harts emit Hart events in C2; accelerator domains are
-/// pre-embedded for the A-track and use the same typed event envelope later.
+/// Execution-domain family. CPU harts emit Hart events; `Accelerator` is reserved for
+/// future accelerator domains, which would reuse the same typed event envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DomainKind {
     Hart,
     Accelerator,
 }
 
-/// Identity/security context of an event. ASID/VMID/DMA IDs are placeholders until the
-/// MMU, H and IOMMU work land; privilege is the architectural mode at the access/commit.
+/// Identity/security context of an event. `asid`/`vmid`/`dma_id` are reserved and stay
+/// `None` (`DomainTag::hart` fills none of them); privilege is the architectural mode at
+/// the access/commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DomainTag {
     pub kind: DomainKind,
@@ -91,7 +92,7 @@ pub struct DomainTag {
 }
 
 impl DomainTag {
-    /// A plain machine-mode hart domain (C2 has no translation contexts yet).
+    /// A hart domain with the given privilege and no translation/DMA contexts.
     pub const fn hart(privilege: Privilege) -> Self {
         Self {
             kind: DomainKind::Hart,
@@ -103,9 +104,8 @@ impl DomainTag {
     }
 }
 
-/// Execution-domain contract: CPU harts and later accelerator domains identify the source of
-/// their timing/trace events with a typed DomainTag. C2 ships only hart events; accelerator
-/// models (A-track) implement their own timing over this schema.
+/// Execution-domain contract: CPU harts identify the source of their timing/trace events
+/// with a typed DomainTag; future accelerator domains would use the same trait.
 pub trait ExecutionDomain {
     fn domain_tag(&self) -> DomainTag;
 }
@@ -117,7 +117,7 @@ impl ExecutionDomain for DomainTag {
 }
 
 /// One successful fetch/load/store access. Failed accesses become traps and are not emitted
-/// as access events in C2.
+/// as access events.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessEvent {
     pub seq: u64,
@@ -141,7 +141,8 @@ pub struct CommitEvent {
     pub domain: DomainTag,
 }
 
-/// One synchronous trap entry. `cause` is the architectural mcause code.
+/// One trap entry. `cause` is the architectural mcause code (interrupt bit 63 set for an
+/// asynchronous interrupt, which is emitted without a fetch event).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrapEvent {
     pub seq: u64,

@@ -31,8 +31,8 @@ from pathlib import Path
 from codeindex import chunk_code, code_crate, code_lang, iter_code
 
 ROOT_DEFAULT = Path(__file__).resolve().parents[2]
-CORPUS_ROOTS = ["PLAN.md", "STATUS.md", "README.md", "src/rust/README.md", "tests/guest/README.md", "tools/kb/README.md", "track", "docs", "learn"]
-TOP_MD = {"PLAN.md", "STATUS.md", "README.md"}
+CORPUS_ROOTS = ["README.md", "src/rust/README.md", "tests/guest/README.md", "tools/kb/README.md", "docs"]
+TOP_MD = {"docs/PLAN.md", "README.md"}
 EXCLUDE_RE = re.compile(r"(^|/)(\.git|target|temps|toolchain|logs|evidence|assets|vendor|__pycache__)(/|$)")
 SKIP_NAMES = {"index.sqlite", "index.sqlite-journal", "index.sqlite-wal", "index.sqlite-shm"}
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -87,50 +87,30 @@ def parse_front_matter(text: str):
 
 def infer_kind(path: str) -> str:
     p = path.replace("\\", "/")
-    if p.startswith("track/"):
+    if p.startswith("docs/track/"):
         return "tracker"
     if p.startswith("docs/architecture/"):
         return "architecture"
-    if p.startswith("docs/interfaces/"):
-        return "interface"
     if p.startswith("docs/adr/"):
         return "adr"
     if p.startswith("docs/features/"):
         return "feature"
     if p.startswith("docs/isa/"):
         return "isa"
-    if p.startswith("learn/code/"):
-        return "code-guide"
-    if p.startswith("learn/notes/"):
+    if p.startswith("docs/notes/"):
         return "note"
-    if p.startswith("learn/papers/"):
-        return "paper"
-    if p.startswith("learn/rag/"):
+    if p in ("docs/REFERENCES.md", "docs/GLOSSARY.md"):
         return "learning"
-    if p in ("PLAN.md", "STATUS.md"):
-        return p[:-3].lower()
-    if p.startswith("learn/"):
-        return "learning"
+    if p == "docs/PLAN.md":
+        return "plan"
     return "doc"
 
 
 def infer_audience(path: str, kind: str):
     p = path.replace("\\", "/")
-    if p.startswith("docs/interfaces/"):
-        name = Path(p).stem
-        if "owner-human" in name:
-            return ["owner"]
-        if "owner-agent" in name:
-            return ["agent"]
-        if "maintainer" in name:
-            return ["maintainer"]
-        if "beta" in name:
-            return ["user"]
     if p.startswith("docs/architecture/"):
         return ["owner", "agent", "maintainer"]
-    if p.startswith("track/") or p in ("PLAN.md", "STATUS.md"):
-        return ["owner", "agent", "maintainer"]
-    if p.startswith("learn/"):
+    if p.startswith("docs/track/") or p == "docs/PLAN.md":
         return ["owner", "agent", "maintainer"]
     return ["owner", "agent", "maintainer", "user"]
 
@@ -155,7 +135,7 @@ def infer_tags(path: str, kind: str):
     tags = [kind]
     parts = [x for x in Path(path).with_suffix("").parts if x not in (".", "")]
     for part in parts[-2:]:
-        if part.lower() not in ("readme", "docs", "learn"):
+        if part.lower() not in ("readme", "docs"):
             tags.append(part.lower())
     return sorted(set(tags))
 
@@ -178,8 +158,6 @@ def iter_corpus(root: Path):
                 full = Path(dirpath) / fn
                 relp = full.relative_to(root).as_posix()
                 if EXCLUDE_RE.search(relp):
-                    continue
-                if relp.startswith("learn/rag/") and fn != "README.md":
                     continue
                 out.append(relp)
     return sorted(set(out))
@@ -522,7 +500,7 @@ def valid_citation(root: Path, row, line_cache: dict) -> str:
 
 
 def cmd_eval(args, root: Path, db: Path):
-    qfile = root / "learn/rag/eval/questions.json"
+    qfile = root / "tools/kb/eval/questions.json"
     if not qfile.exists():
         die(f"missing {qfile}")
     data = json.loads(qfile.read_text(encoding="utf-8"))
@@ -582,7 +560,7 @@ def cmd_eval(args, root: Path, db: Path):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="simIR knowledge base (FTS5 RAG baseline)")
     ap.add_argument("--root", default=None, help="repo root (default: auto)")
-    ap.add_argument("--db", default=None, help="index path (default: ROOT/learn/rag/index.sqlite)")
+    ap.add_argument("--db", default=None, help="index path (default: ROOT/tools/kb/index.sqlite)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ingest")
     q = sub.add_parser("query")
@@ -599,7 +577,7 @@ def main(argv=None):
     ev.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     root = Path(args.root).resolve() if args.root else ROOT_DEFAULT
-    db = Path(args.db).resolve() if args.db else root / "learn/rag/index.sqlite"
+    db = Path(args.db).resolve() if args.db else root / "tools/kb/index.sqlite"
     if args.cmd == "ingest":
         cmd_ingest(args, root, db)
         return 0

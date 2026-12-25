@@ -1,10 +1,9 @@
 //! Simulator-neutral message envelope: session handshake/capabilities, memory-mapped
 //! transactions, portal/stream beats, IRQ edges, clock/reset and sync messages.
 //!
-//! Sync message kinds are the C1 schema for the three C2 strategies (Lockstep/Barrier,
-//! Quantum/LooselyTimed, Decoupled/Approx); the strategies themselves are deferred until
-//! the real-adapter probe succeeds (ADR 0009). `Portal` is the AXI-Stream projection
-//! (TID/TDATA/TKEEP/TLAST); see [`crate::stream`] for beat split/reassembly.
+//! Sync message kinds name the three strategies (Lockstep/Barrier, Quantum/LooselyTimed,
+//! Decoupled/Approx); no strategy runtime exists yet (ADR 0009). `Portal` is the AXI-Stream
+//! projection (TID/TDATA/TKEEP/TLAST); see [`crate::stream`] for beat split/reassembly.
 
 use dialect::{DialectId, Render, Verify, VerifyError, Version, verify_envelope};
 
@@ -205,7 +204,7 @@ impl Render for PortalMsg {
     }
 }
 
-/// Sync messages (C1 schema; C2 strategies are probe-gated). Barrier carries the agreed
+/// Sync messages (schema only; no strategy runtime implements them). Barrier carries the agreed
 /// quantum; TimeSync an absolute simulation time; Delta a loosely-timed skew allowance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncMsg {

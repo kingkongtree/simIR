@@ -1,11 +1,11 @@
-//! C6-COSIM loopback self-compatibility session (ADR 0009, probe phase).
+//! Loopback self-compatibility session for cosim-proto (ADR 0009).
 //!
 //! Drives a full initiator ↔ slave session over an in-process message channel where
 //! every hop goes through the framed binary codec (encode_frame → decode_frame), so the
 //! schema, codec, negotiation, windowed MMIO, portal streams, IRQ/clock/reset forwarding
-//! and barrier sync are exercised together. Per plan §16 R3 this proves
-//! self-compatibility only — it is NOT evidence that any real simulator can be bridged;
-//! that evidence is the ignored QEMU chardev probe (qemu_chardev_probe.rs).
+//! and barrier sync are exercised together. Per ADR 0009 this proves self-compatibility
+//! only — it is NOT evidence that any real simulator can be bridged; that evidence is
+//! the ignored QEMU chardev probe (qemu_chardev_probe.rs).
 
 use cosim_proto::loopback::LoopbackSlave;
 use cosim_proto::msg::{Capabilities, Features, Message, SyncMsg};

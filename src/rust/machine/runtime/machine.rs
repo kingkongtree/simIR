@@ -147,7 +147,7 @@ impl Machine {
         })
     }
 
-    /// Build a machine from C5-BOOT assets at their validated boot layout: firmware at
+    /// Build a machine from boot assets at their validated boot layout: firmware at
     /// firmware base, kernel/initrd/DTB/fw_dynamic_info loaded into RAM, hart started in
     /// M-mode at the firmware entry with a0=0, a1=DTB base, a2=info base.
     pub(crate) fn from_boot(
@@ -869,7 +869,7 @@ impl SmpMachine {
     }
 }
 
-// C4 board tests: validation and machine-level fail-closed load rules. The bare-metal board
+// Board tests: validation and machine-level fail-closed load rules. The bare-metal board
 // probe guest evidences the same contract against QEMU; these tests cover custom boards.
 #[cfg(test)]
 mod tests {
@@ -980,7 +980,7 @@ mod tests {
 
     #[test]
     fn with_profile_overrides_the_board_default() {
-        // C1 profile on qemu-virt: an addi still works; the board default stays C3.
+        // Minimal rv64im profile on qemu-virt: an addi still works; the board default stays c5.
         let elf = tiny_elf(0x8000_0000, &0x0000_0513u32.to_le_bytes());
         let board = BoardSpec::qemu_virt();
         let mut m = Machine::with_profile(&elf, isa::Profile::rv64im_zicsr_zifencei(), &board)

@@ -1,6 +1,6 @@
-//! C6-DEVICE-EXT CLI evidence: `inspect dtb` verify/discovery and `run` with an external
-//! DTB, cold canonical-blk bindings and serial input. Hermetic: tiny inline ELF guests and
-//! generated DTBs, no toolchain or QEMU required.
+//! CLI evidence for `inspect dtb` verify/discovery and `run` with an external DTB, cold
+//! canonical-blk bindings and serial input. Hermetic: tiny inline ELF guests and generated
+//! DTBs, no toolchain or QEMU required.
 
 use std::fs;
 use std::path::PathBuf;
@@ -157,7 +157,7 @@ fn run_accepts_dtb_backends_and_serial_input() {
     ]);
     assert_eq!(out.status.code(), Some(2));
 
-    // vhost-user-blk needs host support (C6-HOSTACCEL); typed rejection here.
+    // vhost-user-blk needs host support; typed rejection here.
     let out = simctl(&[
         "run",
         elf.to_str().unwrap(),

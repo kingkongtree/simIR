@@ -1,8 +1,8 @@
-//! In-process loopback slave: the self-compatibility half of the C6-COSIM probe phase.
+//! In-process loopback slave: the self-compatibility half of the dialect.
 //!
 //! Pure message handling over one declared RAM window — no I/O, no threads, no clocks.
 //! This proves the schema/codec/session mechanics are self-consistent (initiator and
-//! slave speak the same dialect); per plan §16 R3 it is explicitly NOT capability
+//! slave speak the same dialect); per ADR 0009 it is explicitly NOT capability
 //! evidence. Real-adapter evidence comes from the ignored QEMU chardev probe.
 
 use dialect::{Verify, VerifyError};

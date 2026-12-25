@@ -401,7 +401,7 @@ fn x1_profile_checkpoint_preserves_stimecmp_stip_pmu_and_time() {
     let info = machine::verify_checkpoint(&snapshot).expect("verify x1 checkpoint");
     assert_eq!(info.state_abi, 2);
 
-    // Mutate every X1 field plus the time counter, then restore.
+    // Mutate every x1-profile field plus the time counter, then restore.
     machine
         .hart_mut()
         .debug_csr_write(csr::STIMECMP, 0xffff_ffff_ffff_ffff)
@@ -427,7 +427,7 @@ fn x1_profile_checkpoint_preserves_stimecmp_stip_pmu_and_time() {
     assert_eq!(state.csr_read(csr::MHPMCOUNTER3).unwrap(), 0xabc);
     assert_eq!(state.csr_read(csr::HPMCOUNTER3).unwrap(), 0xabc);
     assert_eq!(state.csr_read(csr::MHPMEVENT3).unwrap(), 0x5);
-    // A frozen-profile hart on the same board must refuse the X1 checkpoint profile.
+    // A frozen-profile hart on the same board must refuse the x1 checkpoint profile.
     let frozen_profile = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
     let mut frozen = Machine::with_profile(&elf, frozen_profile, &board).unwrap();
     assert!(matches!(

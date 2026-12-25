@@ -979,7 +979,7 @@ mod tests {
         assert_ne!(lsr & LSR_TEMT, 0);
         assert_eq!(iir & IIR_NO_INT, 0);
 
-        // set_termios-ish: FIFO on (0x81), 8N1, IER = RLSI|ERBFI (deferred UART startup).
+        // set_termios-ish: FIFO on (0x81), 8N1, IER = RLSI|ERBFI (lazy UART startup).
         wr(&mut d, FCR, 0x81);
         wr(&mut d, LCR, 0x03);
         wr(&mut d, IER, IER_RLSI | IER_ERBFI);

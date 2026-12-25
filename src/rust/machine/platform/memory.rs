@@ -1,7 +1,7 @@
 //! Sparse physical RAM plus fabric devices for the machine.
 //!
 //! RAM regions and device specs come from a validated BoardSpec; the hart/ISA layers never
-//! hardcode QEMU-virt addresses. C5-BOOT/SMP routes MMIO to fabric models (ACLINT, PLIC,
+//! hardcode QEMU-virt addresses. MMIO routes to fabric models (ACLINT, PLIC,
 //! UART8250, Goldfish RTC, sifive_test/syscon), samples per-hart IRQ lines into
 //! hart::IrqLines, advances the deterministic platform clock once per machine step, tracks
 //! per-hart LR reservations for cross-hart invalidation, and keeps whole-range checks precise.
@@ -1900,7 +1900,7 @@ mod tests {
         assert_eq!(m.memory_attrs(RAM), MemoryAttrs::ram());
         assert_eq!(m.memory_attrs(TB), MemoryAttrs::device());
         assert_eq!(m.memory_attrs(TB + PAGE_SIZE - 1), MemoryAttrs::device());
-        // RTC is the next device page (C5-BOOT); 0x102000 is the unmapped hole.
+        // RTC is the next device page; 0x102000 is the unmapped hole.
         assert_eq!(m.memory_attrs(TB + PAGE_SIZE), MemoryAttrs::device());
         assert_eq!(m.memory_attrs(0x0010_2000), MemoryAttrs::ram());
         for addr in [

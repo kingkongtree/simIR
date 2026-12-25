@@ -13,7 +13,7 @@
 //!   cycle and bypass the cache model.
 //! - Fetch: one instruction fetch at a time into IF/ID, with I-cache latency; a fetch miss
 //!   holds the IF stage. No speculation, OOO, branch prediction, store-load forwarding,
-//!   multi-issue, or coherent/shared-cache MP effects are modeled in C2.
+//!   multi-issue, or coherent/shared-cache MP effects are modeled.
 
 use ir::event::{AccessEvent, AccessKind, CommitEvent, Event, EventTrace, TrapEvent};
 use ir::{Control, Effects, RegSet};
@@ -44,7 +44,7 @@ impl PipelineModel {
     }
 }
 
-/// Run the C2 timing model over one event trace with the given configuration.
+/// Run the timing model over one event trace with the given configuration.
 pub fn simulate(trace: &EventTrace, config: &TimingConfig) -> Result<TimingReport, TimingError> {
     config.validate()?;
     simulate_with(config, trace)

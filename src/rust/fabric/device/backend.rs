@@ -3,7 +3,7 @@
 //! Backends are owned by device frontends after board construction. They do not appear in the
 //! kernel router and perform no host I/O. `CaptureHandle` preserves the bounded UART test
 //! backend; `NullBackend` is an explicit discard/no-input choice. Blob and virtio contracts are
-//! typed seams for the C6 block frontends, not host-acceleration claims.
+//! typed seams for the block frontends, not host-acceleration claims.
 
 use std::collections::VecDeque;
 use std::fmt;

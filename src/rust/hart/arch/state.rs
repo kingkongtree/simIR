@@ -141,8 +141,8 @@ pub struct State {
     pub(crate) mtval: u64,
     pub(crate) mscratch: u64,
     pub(crate) medeleg: u64,
-    /// Interrupt delegation/CSR state (C5-BOOT). mip_sw holds writable S/VS software bits;
-    /// mip_hw mirrors ACLINT/PLIC lines sampled at the step boundary.
+    /// Interrupt delegation/CSR state. mip_sw holds writable S/VS software bits; mip_hw
+    /// mirrors ACLINT/PLIC lines sampled at the step boundary.
     pub(crate) mideleg: u64,
     pub(crate) mie: u64,
     pub(crate) mip_sw: u64,
@@ -150,7 +150,7 @@ pub struct State {
     pub(crate) menvcfg: u64,
     pub(crate) mcounteren: u64,
     pub(crate) mcountinhibit: u64,
-    // Supervisor CSRs (C4).
+    // Supervisor CSRs.
     pub(crate) stvec: u64,
     pub(crate) scounteren: u64,
     pub(crate) sscratch: u64,
@@ -313,11 +313,11 @@ impl State {
 
     /// Build state for `hartid` at `pc` (mhartid reads this value).
     pub fn with_hartid(pc: u64, profile: Profile, hartid: u32) -> Self {
-        // MXL=2 (RV64) + implemented extensions. C4 implements S and U privilege modes, so
-        // misa advertises S (bit 18) and U (bit 20), matching the frozen QEMU oracle's
-        // rv64imafdc base; misa remains WARL (writes ignored). C5-BOOT matches the oracle
-        // by not setting the B bit even though Zba/Zbb/Zbs are implemented (OpenSBI derives
-        // its Base ISA banner from misa; QEMU reports rv64imafdc, not rv64imafdcb).
+        // MXL=2 (RV64) + implemented extensions. S (bit 18) and U (bit 20) are always set,
+        // matching the frozen QEMU oracle's rv64imafdc base; misa remains WARL (writes
+        // ignored). The B bit stays clear even though Zba/Zbb/Zbs are implemented so the
+        // reported base matches the oracle (OpenSBI derives its Base ISA banner from misa;
+        // QEMU reports rv64imafdc, not rv64imafdcb).
         let mut misa = (2u64 << 62) | (1 << 18) | (1 << 20);
         if profile.contains(Extension::I) {
             misa |= 1 << 8;
@@ -370,7 +370,7 @@ impl State {
             mie: 0,
             mip_sw: 0,
             mip_hw: 0,
-            // QEMU reset: !svade && svadu sets ADUE (X2); frozen/X1 profiles stay 0.
+            // QEMU reset: !svade && svadu sets ADUE; profiles without Svadu stay 0.
             menvcfg: if profile.contains(Extension::Svadu) {
                 MENVCFG_ADUE
             } else {
@@ -597,7 +597,7 @@ impl State {
     /// Derived fields (`misa`, `epc_mask`) are recomputed from the profile on decode and
     /// never serialized; `x0` is implicit zero. The payload carries the 25 architectural
     /// u64 words (adding `stimecmp`/`time` over ABI 1), then the 16 `mhpmcounter` and 29
-    /// `mhpmevent` storage words (X1 Zihpm, ADR 0015).
+    /// `mhpmevent` storage words (Zihpm, ADR 0015).
     pub fn encode_checkpoint(&self, out: &mut Vec<u8>) {
         put_u64(out, self.pc);
         for value in &self.x[1..] {
@@ -658,7 +658,7 @@ impl State {
         for value in self.mhpmevent {
             put_u64(out, value);
         }
-        // X-AIA appended sections: existing profiles keep the exact 1226-byte payload.
+        // AIA appended sections: profiles without Smaia keep the exact 1226-byte payload.
         if self.profile.contains(Extension::Smaia) {
             put_u16(out, self.miselect);
             out.extend_from_slice(&self.miprio);
@@ -938,8 +938,8 @@ mod tests {
         assert_eq!(v >> 62, 2);
         assert_ne!(v & (1 << 8), 0); // I
         assert_ne!(v & (1 << 12), 0); // M
-        assert_ne!(v & (1 << 18), 0); // S (C4)
-        assert_ne!(v & (1 << 20), 0); // U (C4)
+        assert_ne!(v & (1 << 18), 0); // S
+        assert_ne!(v & (1 << 20), 0); // U
         assert_eq!(v & (1 << 2), 0); // no A in this profile
         assert_eq!(v & (1 << 5), 0); // no F in this profile
         assert_eq!(v & (1 << 1), 0); // no B bit

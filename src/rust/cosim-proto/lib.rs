@@ -1,17 +1,17 @@
-//! cosim-proto: the simulator-neutral transaction dialect (C6-COSIM probe phase, ADR 0009).
+//! cosim-proto: the simulator-neutral transaction dialect (ADR 0009).
 //!
-//! C1 of the cosim track: typed transactions projected directly from upstream protocols —
-//! a TLM-2.0 generic-payload subset ([`tlm`]) and typed AMBA APB4 / AXI4-Lite / AXI-Stream
-//! subsets ([`amba`], [`stream`]) — plus IRQ/clock/reset and sync messages ([`msg`]).
+//! Typed transactions projected directly from upstream protocols — a TLM-2.0 generic-payload
+//! subset ([`tlm`]) and typed AMBA APB4 / AXI4-Lite / AXI-Stream subsets ([`amba`],
+//! [`stream`]) — plus IRQ/clock/reset and sync messages ([`msg`]).
 //! Pure schema + deterministic binary codec + read-only render: no host I/O, no threads,
 //! no simulator SDK types, zero external crates. Adapters only translate contract ↔
 //! simulator; no private transaction protocol is invented.
 //!
-//! Probe-gated scope (plan §16 R3): [`loopback`] proves self-compatibility only and is
-//! explicitly NOT capability evidence. The real-adapter probe is the ignored QEMU
-//! chardev-socket test (`tests/qemu_chardev_probe.rs`); the C2 bridge runtime and the
-//! three sync strategies stay deferred until that probe succeeds. If the probe fails,
-//! cosim leaves C6 with only the ADR.
+//! Scope (ADR 0009): [`loopback`] proves self-compatibility only and is explicitly NOT
+//! capability evidence. The real-adapter probe is the ignored QEMU chardev-socket test
+//! (`tests/qemu_chardev_probe.rs`), which checks lossless stream transport against a live
+//! QEMU. A bridge runtime, MMIO/IRQ transaction forwarding and strategy-level sync are not
+//! implemented; the sync messages are schema only.
 #![forbid(unsafe_code)]
 
 mod model;

@@ -1,16 +1,15 @@
 //! Sv39/Sv48/Sv57 page-table walk with A/D updates and PMP checks.
 //!
-//! C4 implemented Sv39 and Sv48; C5-BOOT adds Sv57 (5 levels, 57-bit canonical VAs). The
-//! frozen C4/C5 QEMU oracle has
-//! `svadu=false` and no `svade` extension, so QEMU's effective `ADUE` is true: C4 models
-//! hardware A/D updates by writing the PTE back (with a PMP S-mode store check), and raises
-//! page faults for invalid/misaligned/forbidden PTEs. PMP/PMA failures during a walk or on
-//! the final physical access become access faults; translation failures become page faults,
-//! matching QEMU's `raise_mmu_exception` mapping. The effective privilege (MPRV) and
-//! SUM/MXR are applied here; paging is active only for S/U effective modes and a non-Bare
-//! `satp` mode. Page-table walks themselves run as S-mode physical accesses. The X2 profile
-//! enables Svadu (ADR 0017): `menvcfg.ADUE` then gates the hardware update and a missing A
-//! (or D on a store) raises a page fault without writing the PTE back.
+//! First-stage paging covers Sv39/Sv48/Sv57 (3/4/5 levels). The frozen c5 QEMU oracle has
+//! `svadu=false` and no `svade` extension, so QEMU's effective `ADUE` is true: hardware A/D
+//! updates write the PTE back (with a PMP S-mode store check), and invalid/misaligned/
+//! forbidden PTEs raise page faults. PMP/PMA failures during a walk or on the final
+//! physical access become access faults; translation failures become page faults, matching
+//! QEMU's `raise_mmu_exception` mapping. The effective privilege (MPRV) and SUM/MXR are
+//! applied here; paging is active only for S/U effective modes and a non-Bare `satp` mode.
+//! Page-table walks themselves run as S-mode physical accesses. The `x2` profile enables
+//! Svadu (ADR 0017): `menvcfg.ADUE` then gates the hardware update and a missing A (or D on
+//! a store) raises a page fault without writing the PTE back.
 //!
 //! H (ADR 0020): a `TranslationStage::TwoStage` context runs VS-stage (Sv39/Sv48/Sv57)
 //! followed by G-stage (Sv39x4/Sv48x4/Sv57x4: 11-bit root index, 41/50/59-bit non-negative
@@ -123,8 +122,8 @@ fn vs_fault(fail: StageFail) -> MmuFault {
     }
 }
 
-/// Active translation mode from satp.MODE. C5-BOOT accepts Bare/Sv39/Sv48/Sv57; other values are
-/// rejected by satp WARL and treated as a page fault defensively.
+/// Active translation mode from satp.MODE. Bare, Sv39, Sv48 and Sv57 are accepted; other
+/// values are rejected by satp WARL and treated as a page fault defensively.
 pub(crate) fn satp_mode(satp: u64) -> u64 {
     (satp >> 60) & 0xf
 }

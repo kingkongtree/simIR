@@ -1,0 +1,864 @@
+{
+  "questions": [
+    {
+      "id": "q-arch-decoder",
+      "question": "Why do we use our own decoder instead of LLVM for execution, and what is LLVM used for?",
+      "expect_paths": [
+        "docs/architecture/isa-ir.md",
+        "docs/architecture/future-tracks.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-timing-plan",
+      "question": "What is the plan for pipeline, timing and cache experiments and how are they validated?",
+      "expect_paths": [
+        "docs/architecture/timing-perf.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-doc-map",
+      "question": "Where is each class of documentation kept (plan, issues, design, rules) and what are the entry points?",
+      "expect_paths": [
+        "docs/README.md",
+        "docs/DOCS.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-guest-tests",
+      "question": "How are guest RISC-V binaries used as ISA tests and how do Rust unit tests differ?",
+      "expect_paths": [
+        "tests/guest/README.md",
+        "docs/architecture/cli-config-testing.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-learning",
+      "question": "What should be read for each area, and where are upstream version pins and the borrowing register recorded?",
+      "expect_paths": [
+        "docs/REFERENCES.md",
+        "docs/architecture/README.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-isa-gaps",
+      "question": "What are the known limitations and evidence status of the current ISA implementation?",
+      "filters": {
+        "track": "isa"
+      },
+      "expect_paths": [
+        "docs/track/ISA.md",
+        "docs/track/COVERAGE.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-b-pmp",
+      "question": "What is the plan for the B extension and PMP enforcement?",
+      "expect_paths": [
+        "docs/track/ISA.md",
+        "docs/track/FEATURES.md",
+        "docs/track/ISSUES.md"
+      ],
+      "top_k": 5,
+      "filters": {
+        "path": "docs/track"
+      }
+    },
+    {
+      "id": "q-cadence",
+      "question": "What is the team structure and weekly learning cadence (12 h/week)?",
+      "expect_paths": [
+        "docs/PLAN.md",
+        "docs/REFERENCES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-decode",
+      "question": "Where is decode_system implemented and how does it reject reserved CSR funct3 values?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "isa"
+      },
+      "expect_paths": [
+        "src/rust/isa/syntax/decode.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-imm",
+      "question": "Where are the S, B and J immediate fields extracted and sign extended in the ISA decoder (imm_s, imm_b, imm_j)?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "isa"
+      },
+      "expect_paths": [
+        "src/rust/isa/syntax/fields.rs",
+        "src/rust/isa/syntax/decode.rs"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-code-hart",
+      "question": "How does Hart::step handle fetch faults, decode errors and trap entry?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "hart"
+      },
+      "expect_paths": [
+        "src/rust/hart/execution/hart.rs",
+        "src/rust/hart/arch/csr.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-csr",
+      "question": "Where are CSR privilege, read-only and mstatus MPP WARL rules enforced?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "hart"
+      },
+      "expect_paths": [
+        "src/rust/hart/arch/csr.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-formatter",
+      "question": "How does format_instruction render typed instructions and why is it not a parser?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "isa"
+      },
+      "expect_paths": [
+        "src/rust/isa/syntax/format.rs",
+        "docs/architecture/isa-ir.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-exit",
+      "question": "How is the QEMU test-exit word mapped to an exit code?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "machine"
+      },
+      "expect_paths": [
+        "src/rust/machine/runtime/exit.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-testkit",
+      "question": "How are guest binaries discovered, built and compared with QEMU?",
+      "filters": {
+        "kind": "code",
+        "crate": "testkit"
+      },
+      "expect_paths": [
+        "src/rust/testkit/lib.rs",
+        "tests/guest/README.md",
+        "docs/architecture/cli-config-testing.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-guide",
+      "question": "What is the guided reading order for the code and what does each architecture file cover?",
+      "expect_paths": [
+        "docs/architecture/README.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-kb",
+      "question": "How do I query Rust source code in the knowledge base and what do line citations mean?",
+      "expect_paths": [
+        "tools/kb/README.md",
+        "tools/kb/README.md",
+        "docs/architecture/README.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-ir-effects",
+      "question": "How are instruction register, CSR, memory and control effects classified in the IR crate?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "ir"
+      },
+      "expect_paths": [
+        "src/rust/ir/graph/effects.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-ir-cfg",
+      "question": "How does Cfg::from_region split basic blocks and build typed CFG edges?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "ir"
+      },
+      "expect_paths": [
+        "src/rust/ir/graph/cfg.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-ir-events",
+      "question": "What are the typed commit, access and trap events and the EventSink observation contract?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "ir"
+      },
+      "expect_paths": [
+        "src/rust/ir/schema/event.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-hart-events",
+      "question": "How does Hart::step_observed emit fetch, data, commit and trap events without changing state?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "hart"
+      },
+      "expect_paths": [
+        "src/rust/hart/execution/hart.rs",
+        "src/rust/hart/execution/observe.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-timing-pipeline",
+      "question": "How does the timing pipeline model load-use stalls and branch redirect penalties?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "timing"
+      },
+      "expect_paths": [
+        "src/rust/timing/model/pipeline.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-timing-cache",
+      "question": "How does the LRU cache hierarchy probe and install lines and compute hit latency?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "timing"
+      },
+      "expect_paths": [
+        "src/rust/timing/model/cache.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-timing-data",
+      "question": "What do the C2 pipeline and cache microbenchmark measurements show and how are they reproduced?",
+      "expect_paths": [
+        "docs/track/PERF.md"
+      ],
+      "top_k": 5,
+      "filters": {
+        "kind": "tracker"
+      }
+    },
+    {
+      "id": "q-code-rvc",
+      "question": "How does decode_compressed expand RV64C parcels and reject reserved encodings?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "isa"
+      },
+      "expect_paths": [
+        "src/rust/isa/extensions/rvc.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-fp",
+      "question": "How are F/D IEEE-754 operations implemented and how are softfloat flags mapped into architectural fflags?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "isa"
+      },
+      "expect_paths": [
+        "src/rust/isa/extensions/fp.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-amo-traps",
+      "question": "How are LR/SC/AMO reservations and misaligned atomic traps implemented in execute?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "hart"
+      },
+      "expect_paths": [
+        "src/rust/hart/execution/exec.rs",
+        "src/rust/hart/arch/state.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-board",
+      "question": "How does BoardSpec inject RAM regions and the test-exit device into machine memory and the run loop?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "machine"
+      },
+      "expect_paths": [
+        "src/rust/machine/platform/board.rs",
+        "src/rust/machine/platform/memory.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-linux-boot",
+      "question": "How does the Linux boot gate build QEMU arguments, cache boot logs and assert firmware/kernel/init markers?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "simctl"
+      },
+      "expect_paths": [
+        "src/rust/simctl/tests/linux_boot.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-arch-board-linux",
+      "question": "What does the board slice inject, and how is simIR Linux boot gated and claimed after C5-BOOT?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/adr/0003-board-machine-linux-boot.md"
+      ],
+      "top_k": 12
+    },
+    {
+      "id": "q-host-accel",
+      "question": "What is tracked as host acceleration and what gates apply before any fast path is implemented?",
+      "filters": {
+        "kind": "tracker"
+      },
+      "expect_paths": [
+        "docs/track/HOST-ACCEL.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c4-c5-split",
+      "question": "What is the C4/C5 milestone split in the owner decisions, which MMU modes (Sv39/Sv48 vs Sv57) and frozen QEMU oracle CPU profile are frozen, and what are the C5-BOARD/C5-BOOT/C5-SMP/C5-PLATFORM sub-milestones plus the C4 exit gate?",
+      "expect_paths": [
+        "docs/PLAN.md"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-c4-privilege-mmu",
+      "question": "How does C4 implement S/U privilege, synchronous medeleg delegation, Sv39/Sv48 translation, hardware A/D updates and MPRV/SUM/MXR, and which oracle quirks are documented?",
+      "expect_paths": [
+        "docs/adr/0004-c4-privilege-mmu-pmp.md",
+        "docs/architecture/core-system-runtime.md"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-c4-pmp",
+      "question": "What PMP geometry and enforcement rules does C4 implement (TOR/NA4/NAPOT, locked rules, partial overlap, M bypass, page-walk checks)?",
+      "expect_paths": [
+        "docs/track/ISA.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/adr/0004-c4-privilege-mmu-pmp.md"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-c4-harness",
+      "question": "How are the C4 privilege/MMU/PMP guest tests built and run, what does the priv harness do, and which oracle/testing caveats apply?",
+      "expect_paths": [
+        "tests/guest/README.md",
+        "docs/architecture/core-system-runtime.md",
+        "tests/guest/common/priv_harness.S"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-c4-trap-matrix",
+      "question": "Which trap causes, delegation cases and trap priority rules do the priv trap-matrix guests cover (ecall, ebreak, misaligned atomics, page faults)?",
+      "expect_paths": [
+        "docs/track/ISA.md",
+        "tests/guest/priv/trap_matrix.c",
+        "docs/architecture/core-system-runtime.md"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-no-match",
+      "question": "zzzquantum zzzblockchain zzztensor",
+      "expect_empty": true,
+      "top_k": 3
+    },
+    {
+      "id": "q-c5-boot-abi",
+      "question": "How does C5-BOOT boot OpenSBI and Linux on simIR: where are firmware, kernel, initrd, DTB and fw_dynamic_info placed, and what ABI does the hart start with?",
+      "expect_paths": [
+        "docs/adr/0005-c5-boot-sv57-irq-devices-linux.md",
+        "docs/architecture/board-machine.md",
+        "docs/architecture/core-system-runtime.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c5-firmware-dtb",
+      "question": "Why does C5-BOOT use real OpenSBI and a generated DTB rather than a built-in SBI or checked-in DTB, and how is the DTB validated?",
+      "expect_paths": [
+        "docs/adr/0005-c5-boot-sv57-irq-devices-linux.md",
+        "docs/architecture/board-machine.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c5-timer-policy",
+      "question": "What boot clock cadence does C5-BOOT use, and why did 100 ticks per step stall Linux in timekeeping?",
+      "expect_paths": [
+        "docs/adr/0005-c5-boot-sv57-irq-devices-linux.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/track/ISSUES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c5-wx-erratum",
+      "question": "Why did C4 reject W|X leaf PTEs, and how did C5-BOOT correct that with QEMU parity evidence?",
+      "expect_paths": [
+        "docs/adr/0005-c5-boot-sv57-irq-devices-linux.md",
+        "docs/adr/0004-c4-privilege-mmu-pmp.md",
+        "docs/architecture/core-system-runtime.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c5-smp-scheduler",
+      "question": "Architecture of the machine runtime: how does SmpMachine schedule harts cooperatively with one platform tick per dispatch, count steps and traps, and how does BootMachine choose Machine or SmpMachine?",
+      "expect_paths": [
+        "docs/adr/0006-c5-smp-multi-hart.md",
+        "docs/architecture/core-system-runtime.md"
+      ],
+      "top_k": 12
+    },
+    {
+      "id": "q-c5-smp-devices",
+      "question": "How does C5-SMP model per-hart ACLINT MSWI and MTIMECMP and PLIC 2*h contexts with a single claim owner per source?",
+      "expect_paths": [
+        "docs/adr/0006-c5-smp-multi-hart.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/architecture/board-machine.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c5-smp-reservation",
+      "question": "How does C5-SMP invalidate cross-hart LR/SC reservations, and what does the smp/reservation guest check against QEMU?",
+      "expect_paths": [
+        "docs/adr/0006-c5-smp-multi-hart.md",
+        "docs/architecture/core-system-runtime.md",
+        "tests/guest/smp/reservation.c",
+        "tests/guest/README.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c5-smp-dtb-linux",
+      "question": "How do C5-SMP multi-CPU DTB, --harts/boot smp CLI and the QEMU/simIR 2-hart minimal-init Linux gates work while keeping the N=1 DTB unchanged?",
+      "expect_paths": [
+        "docs/adr/0006-c5-smp-multi-hart.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/architecture/cli-config-testing.md",
+        "docs/architecture/board-machine.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c6-device-core-fdt",
+      "question": "How does C6-DEVICE-CORE parse and validate an external DTB, discover registered devices and console/IRQ wiring, then lower them into Memory without hot-path string lookup?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/adr/0007-c6-platform-kernel-device-seams.md",
+        "src/rust/machine/load/fdt.rs",
+        "src/rust/machine/platform/memory.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c6-device-core-backends",
+      "question": "What are the fabric/devices responsibilities, Sparse versus Shared RamStore semantics, explicit byte backend bindings and current fail-closed limits in C6-DEVICE-CORE?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/adr/0007-c6-platform-kernel-device-seams.md",
+        "src/rust/fabric/memory/ram.rs",
+        "src/rust/fabric/device/route.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c6-device-ir-lowering",
+      "question": "How does C6-DEVICE-IR verify DeviceIr schemas and lower them once at construction into numeric rules, and why is the IR test-exit frontend opt-in while native stays the default?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/adr/0007-c6-platform-kernel-device-seams.md",
+        "src/rust/devir/lib.rs",
+        "src/rust/platform-ir/model/device.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c6-device-ir-equivalence",
+      "question": "What does the IR/native test-exit equivalence test pin across reads writes fetch and reservations, and what does the lowering microbenchmark evidence say about IR versus native access cost?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/adr/0007-c6-platform-kernel-device-seams.md",
+        "src/rust/machine/tests/device_ir_equiv.rs",
+        "src/rust/devices/model/ir.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c6-device-ext-fw-cfg",
+      "question": "What fw_cfg semantics did the QEMU differential pin for the selector and DMA ports, including the big-endian write-only selector and the DMA control bits ERROR READ SKIP SELECT WRITE from qemu_fw_cfg.h?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/adr/0007-c6-platform-kernel-device-seams.md",
+        "src/rust/devices/boot/fw_cfg.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c6-device-ext-full-board-cli",
+      "question": "What does the qemu-virt-full board add for virtio-mmio v2 and canonical blk, and how do simctl inspect dtb and run --dtb --backend --serial-in bind devices without changing the default DTB goldens?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/architecture/cli-config-testing.md",
+        "src/rust/machine/platform/board.rs"
+      ],
+      "top_k": 12
+    },
+    {
+      "id": "q-c6-hostaccel-vhost-subset",
+      "question": "Which vhost-user message subset does the self-written vhost leaf crate implement, why must the GET_CONFIG request carry the full config window, and where is unsafe confined to the linux module?",
+      "expect_paths": [
+        "docs/adr/0008-c6-hostaccel-vhost-leaf.md",
+        "docs/architecture/board-machine.md",
+        "src/rust/vhost/host/master.rs",
+        "src/rust/vhost/wire/proto.rs",
+        "src/rust/vhost/host/linux.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c6-hostaccel-shared-ram-equivalence",
+      "question": "How does simctl bind a real vhost-user-blk socket with memfd-backed shared RAM through HostPlan, and what equivalence evidence pins the host data plane against the canonical blk backend and sparse RAM?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/track/HOST-ACCEL.md",
+        "src/rust/machine/platform/memory.rs",
+        "src/rust/simctl/main.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c6-cosim-proto-projection",
+      "question": "How does cosim-proto project the TLM-2.0 generic payload and AMBA APB4/AXI4-Lite/AXI-Stream subsets into typed messages, and why is the C6 cosim scope probe-gated with loopback explicitly not capability evidence?",
+      "expect_paths": [
+        "docs/adr/0009-c6-cosim-probe-gated.md",
+        "docs/architecture/extension-seams.md",
+        "src/rust/cosim-proto/model/tlm.rs",
+        "src/rust/cosim-proto/model/amba.rs",
+        "src/rust/cosim-proto/model/msg.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c6-cosim-chardev-probe",
+      "question": "What does the ignored QEMU chardev-socket adapter probe prove end to end with the uart_stream probe guest, what does it deliberately not prove about MMIO/IRQ forwarding, and how does the framed codec keep decode fail-closed?",
+      "expect_paths": [
+        "docs/architecture/extension-seams.md",
+        "docs/adr/0009-c6-cosim-probe-gated.md",
+        "src/rust/cosim-proto/tests/qemu_chardev_probe.rs",
+        "src/rust/cosim-proto/wire/codec.rs",
+        "tests/cosim/uart_stream.c"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-ecosystem-add-peripheral",
+      "question": "How does a third-party developer add a new native peripheral device (fabric Device contract, compatible registry, DTB discovery, backend binding), and what evidence is required before claiming support?",
+      "expect_paths": [
+        "docs/architecture/extension-seams.md",
+        "docs/architecture/board-machine.md",
+        "src/rust/devices/model/registry.rs",
+        "src/rust/fabric/lib.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-ecosystem-cosim-adapter",
+      "question": "What can a third-party co-sim adapter developer integrate today using the cosim-proto dialect, what evidence bar applies to a new adapter milestone, and why is the C2 bridge demand-gated?",
+      "expect_paths": [
+        "docs/architecture/extension-seams.md",
+        "docs/adr/0009-c6-cosim-probe-gated.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-dependency-tiers",
+      "question": "What are the four external dependency tiers and the dialect-first extension template, and where are they recorded?",
+      "expect_paths": [
+        "docs/adr/0010-dependency-tiers-dialect-first.md",
+        "docs/architecture/future-tracks.md",
+        "docs/architecture/extension-seams.md",
+        "docs/architecture/README.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-deferred-tier1",
+      "question": "What are the external dependency tiers 0-3 (ADR 0010), and what are the unlock conditions for the open tracks (zero-dependency seams, one capability line, demand-gated, closed until evidence) plus how does the community-follow assessment work?",
+      "expect_paths": [
+        "docs/architecture/future-tracks.md",
+        "docs/adr/0010-dependency-tiers-dialect-first.md",
+        "docs/track/FEATURES.md",
+        "docs/track/ISSUES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c5platform-checkpoint",
+      "question": "How does the C5-PLATFORM checkpoint container work (140-byte header, eight ordered sections, build artifact and ELF image identity binding, derived state excluded, I-061 reservation cross-check, transactional restore), and what is its CLI equivalence gate?",
+      "expect_paths": [
+        "docs/adr/0011-checkpoint-container.md",
+        "docs/architecture/core-system-runtime.md",
+        "src/rust/machine/state/checkpoint.rs",
+        "docs/track/COVERAGE.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-c5platform-gdb-rsp",
+      "question": "How does the simctl GDB RSP leaf work (wire codec escaping/RLE/checksum, loopback server command subset, RAM-only memory access, software breakpoints without patching memory, real gdb-multiarch probe), and what does it not support?",
+      "expect_paths": [
+        "docs/adr/0012-gdb-rsp-leaf.md",
+        "docs/architecture/core-system-runtime.md",
+        "src/rust/simctl/debugger/gdb.rs",
+        "src/rust/simctl/debugger/rsp.rs",
+        "docs/track/COVERAGE.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-community-borrowings",
+      "question": "Which community projects and specs does simIR borrow patterns from (ISA oracles, QEMU devices, checkpoint/savevm, GDB RSP, TLM/AMBA co-sim, RVFI/Verilator), what does it deliberately not borrow, and where does each land in the borrowing register?",
+      "expect_paths": [
+        "docs/REFERENCES.md",
+        "docs/adr/0010-dependency-tiers-dialect-first.md",
+        "docs/architecture/future-tracks.md",
+        "docs/REFERENCES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-x1-profile-sstc",
+      "question": "What does the X1 oracle profile (Sstc + Zicntr + Zihpm) add, how are stimecmp, menvcfg.STCE and derived MIP.STIP implemented, and how is the frozen c5 profile kept unchanged?",
+      "expect_paths": [
+        "docs/adr/0015-x1-oracle-profile-sstc-zicntr-zihpm.md",
+        "docs/architecture/isa-ir.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/track/ISA.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-x1-pmu-checkpoint",
+      "question": "How does the Zihpm PMU storage model work (mhpmevent write mask, mcountinhibit, storage-only limit) and what changed in State and checkpoint STATE_ABI for X1?",
+      "expect_paths": [
+        "docs/adr/0015-x1-oracle-profile-sstc-zicntr-zihpm.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-gdb-elf-symbols",
+      "question": "How does the GDB stub load ELF symbols (symtab, fallback dynsym, minimal DWARF debug_line), which monitor commands use symbols, and what is still unsupported?",
+      "expect_paths": [
+        "docs/adr/0016-gdb-elf-symbols.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/architecture/cli-config-testing.md",
+        "src/rust/simctl/debugger/elfsym.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-four-track-phasing",
+      "question": "What is the four-track phasing (X1, GDB symbols, AIA, H1+T2, H2, H3 marker) and the acceptance criteria, exclusions and hard compromises recorded in ADR 0014?",
+      "expect_paths": [
+        "docs/adr/0014-h-aia-x-t-phasing.md",
+        "docs/architecture/future-tracks.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-x2-svadu-profile",
+      "question": "What does the X2 oracle profile (Svadu) add: Extension bit, profile bits, menvcfg.ADUE write mask and reset value, and how does resolve_leaf gate hardware A/D updates and faults when ADUE=0?",
+      "expect_paths": [
+        "docs/adr/0017-x2-svadu-profile.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/track/ISA.md",
+        "docs/architecture/isa-ir.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-x2-adue-checkpoint",
+      "question": "How does the X2 Svadu profile interact with checkpoint state (STATE_ABI, profile binding, mixed-profile restore) and which tests and evidence cover it (guest-x2, x2_guest, QEMU cross-check)?",
+      "expect_paths": [
+        "docs/adr/0017-x2-svadu-profile.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-community-follow-strategy",
+      "question": "What is the community-follow strategy (when to assess, latest LTS mainline, latest dev/forked reference, frozen oracle rule, where recorded), and what are the 2026-12-23 mainline/reference pins for Linux, QEMU, OpenSBI and LLVM?",
+      "expect_paths": [
+        "docs/adr/0018-community-follow-strategy-and-rephasing.md",
+        "docs/REFERENCES.md",
+        "docs/REFERENCES.md",
+        "docs/architecture/future-tracks.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-hxat-rephasing",
+      "question": "What are the meaningful stage names introduced by the ADR 0018 re-phasing (X-TIME, X-SVADU, X-AIA, H-STAGE2, H-VIRT-IRQ, H-KVM-BOOT, T-track and A-track names), which old codes are historical aliases, and how is unfinished work described today?",
+      "expect_paths": [
+        "docs/adr/0018-community-follow-strategy-and-rephasing.md",
+        "docs/architecture/future-tracks.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-a-track-nemu-reference",
+      "question": "What does the NEMU A-track reference/plan assessment record: AME/XSAI matrix and rvt tensor (not ARM RME), RVV VLEN=128 C model without explicit intrinsics, and the x86_64 AVX2/SSE2 host SIMD mapping with runtime detection and scalar fallback?",
+      "expect_paths": [
+        "docs/REFERENCES.md",
+        "docs/architecture/future-tracks.md",
+        "docs/track/COVERAGE.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-nemu-host-simd-boundary",
+      "question": "What are the simIR boundaries for borrowing NEMU's x86_64 host SIMD acceleration: patterns not copied code, A-track design/reading vs a demand-gated implementation, host SIMD fast paths staying host acceleration until a measured profile, and no code/dependency/oracle/gate changes?",
+      "expect_paths": [
+        "docs/REFERENCES.md",
+        "docs/architecture/future-tracks.md",
+        "docs/track/COVERAGE.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-x-aia-profile-csrs",
+      "question": "How does the opt-in aia profile add Smaia/Ssaia and AIA indirect CSRs (miselect/mireg/mtopei/mtopi, siselect/sireg/stopei/stopi, miprio/siprio, raw RMW contract) while keeping the frozen c5/x1/x2 profiles unchanged?",
+      "expect_paths": [
+        "docs/adr/0019-x-aia-smaia-ssaia-profile-aia-devices-linux.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/track/FEATURES.md",
+        "docs/track/COVERAGE.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-x-aia-imsic-aplic-linux-gate",
+      "question": "What do the IMSIC/APLIC devices, qemu-virt-aia boards and AIA DTB implement, and how does the ignored Linux 7.3 LTS + OpenSBI v1.9 AIA gate prove S-mode AIA boot without PLIC fallback?",
+      "expect_paths": [
+        "docs/adr/0019-x-aia-smaia-ssaia-profile-aia-devices-linux.md",
+        "docs/architecture/board-machine.md",
+        "docs/architecture/README.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-t-uart-parity",
+      "question": "How did T-UART-PARITY fix I-062: what are QEMU serial-mm multi-byte piece/lane rules (widths 1/2/4/8, ctz splitting, fault past offset 8) and how are they tested against QEMU?",
+      "expect_paths": [
+        "src/rust/devices/serial/uart8250.rs",
+        "tests/guest-uart-parity/uart_parity.c",
+        "docs/adr/0019-x-aia-smaia-ssaia-profile-aia-devices-linux.md",
+        "docs/track/ISSUES.md",
+        "docs/track/FEATURES.md",
+        "docs/track/COVERAGE.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-h-stage2-profile-csrs-traps",
+      "question": "How does the opt-in h profile (ADR 0020 H-STAGE2) add Extension::H bit 17 / bits 0x27fff, the 26 H/VS CSRs with QEMU raw RMW and WARL rules, VirtualInstruction traps, HS/VS bank swapping and trap routing while keeping c5/x1/x2/aia profiles unchanged?",
+      "expect_paths": [
+        "docs/adr/0020-h-stage2-profile-hs-vs-two-stage-hfence-gstage-ad.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/track/ISA.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-h-two-stage-hfence-gstage-ad",
+      "question": "How does H-STAGE2 model two-stage VS+G-stage translation (vsatp/hgatp, Sv39x4/48x4/57x4), henvcfg.ADUE and menvcfg.ADUE-gated A/D write-back, G-stage fault causes with htval/htinst, and stage/VMID-tagged TLB with HFENCE.VVMA/HFENCE.GVMA scoping?",
+      "expect_paths": [
+        "docs/adr/0020-h-stage2-profile-hs-vs-two-stage-hfence-gstage-ad.md",
+        "docs/architecture/isa-ir.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/track/COVERAGE.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-h-guest-checkpoint",
+      "question": "How are the H-STAGE2 guests (tests/guest-h/ h_priv/h_walk/h_hfence/h_checkpoint) checked against QEMU ORACLE_H_CPU, and how does the 1443-byte H checkpoint split/resume and cross-profile restore rejection work?",
+      "expect_paths": [
+        "docs/adr/0020-h-stage2-profile-hs-vs-two-stage-hfence-gstage-ad.md",
+        "docs/architecture/cli-config-testing.md",
+        "docs/architecture/board-machine.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 5
+    }
+  ]
+}

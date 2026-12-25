@@ -113,8 +113,9 @@ pub struct Effects {
     pub mem_read: bool,
     pub mem_write: bool,
     pub control: Control,
-    /// aq/rl annotations for LR/SC/AMO; None for non-atomics. C4 preserves these bits and
-    /// runs atomics in order on one hart; multi-hart ordering is C5-SMP.
+    /// aq/rl annotations for LR/SC/AMO; None for non-atomics. The bits are preserved and
+    /// atomics run in order on one hart; multi-hart ordering follows the deterministic SMP
+    /// scheduler.
     pub atomic_ordering: Option<AtomicOrdering>,
 }
 
