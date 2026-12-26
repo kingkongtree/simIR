@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "accel"
+version = "0.2.0"
+dependencies = [
+ "fabric",
+ "hostsimd",
+ "ir",
+ "isa",
+]
+
+[[package]]
 name = "cosim-proto"
 version = "0.2.0"
 dependencies = [
@@ -50,9 +60,14 @@ dependencies = [
 name = "hart"
 version = "0.2.0"
 dependencies = [
+ "hostsimd",
  "ir",
  "isa",
 ]
+
+[[package]]
+name = "hostsimd"
+version = "0.2.0"
 
 [[package]]
 name = "ir"
@@ -69,6 +84,7 @@ version = "0.2.0"
 name = "machine"
 version = "0.2.0"
 dependencies = [
+ "accel",
  "devices",
  "devir",
  "fabric",
@@ -76,6 +92,7 @@ dependencies = [
  "ir",
  "isa",
  "platform-ir",
+ "simt",
  "vhost",
 ]
 
@@ -90,14 +107,25 @@ dependencies = [
 name = "simctl"
 version = "0.2.0"
 dependencies = [
+ "accel",
  "fabric",
  "hart",
  "ir",
  "isa",
  "machine",
+ "simt",
  "testkit",
  "timing",
  "vhost",
+]
+
+[[package]]
+name = "simt"
+version = "0.2.0"
+dependencies = [
+ "fabric",
+ "ir",
+ "isa",
 ]
 
 [[package]]

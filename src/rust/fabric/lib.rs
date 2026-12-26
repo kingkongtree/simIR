@@ -20,6 +20,7 @@ pub use backend::{
     BackendError, BlobBackend, BlobHandle, ByteBackend, BytePort, CaptureHandle, MAX_RX_QUEUE,
     MAX_TX_CAPTURE, NullBackend, VirtioBackend, VirtioDeviceInfo, VirtioQueue,
 };
+pub use memory::tcm::{TCM_ALIGN, TCM_MAX_BYTES, Tcm, TcmError, TcmOwner, TcmSnapshot};
 pub use ram::{
     RAM_PAGE_SIZE, RAM_PAGE_USIZE, RamError, RamRegion, RamStore, SharedBacking, SharedRam,
     SparseRam,

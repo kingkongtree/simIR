@@ -1,0 +1,14 @@
+[package]
+name = "accel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fabric = { path = "../fabric" }
+hostsimd = { path = "../hostsimd" }
+ir = { path = "../ir" }
+isa = { path = "../isa" }
+
+[lib]
+path = "lib.rs"

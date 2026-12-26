@@ -30,6 +30,8 @@ and back-edges are defects. Crate roots are linked from the table.
 | Timing model | [timing](../../src/rust/timing/lib.rs) | Typed timing config/report and deterministic trace-driven pipeline/cache simulation | Mutating functional state, reading host clocks in model math |
 | Co-sim protocol | [cosim-proto](../../src/rust/cosim-proto/lib.rs) | TLM/AMBA message dialect, wire codec/stream, loopback and env-gated probe | Host I/O in schema, simulator SDK types |
 | vhost leaf | [vhost](../../src/rust/vhost/lib.rs) | vhost-user-blk master subset with isolated Linux host I/O | Unsafe outside its host leaf, canonical semantics |
+| Host SIMD leaf | [hostsimd](../../src/rust/hostsimd/lib.rs) | Runtime-probed SSE2/AVX2 integer vector/matrix kernels with scalar fallback | Core dependency, FP kernels, unprobed dispatch |
+| Accelerator/SIMT leaves | [accel](../../src/rust/accel/lib.rs), [simt](../../src/rust/simt/lib.rs) | Deterministic NPU mailbox/TCM/matrix and GPU warp/shared-memory device models with typed state codecs | Core dependency, CPU ISA extension, host threads |
 | Test harness | [testkit](../../src/rust/testkit/lib.rs) | Guest discovery/build, QEMU/simctl runners, frozen oracle strings | Production runtime hooks |
 | CLI frontend | [simctl](../../src/rust/simctl/main.rs) | Typed CLI/config, command dispatch, traces, GDB stub, exit codes | ISA/device implementation details |
 
@@ -47,6 +49,13 @@ flowchart TD
     machine --> devices[devices]
     machine --> devir[devir]
     machine --> vhost[vhost]
+    machine --> accel[accel]
+    machine --> simt[simt]
+    accel --> hostsimd[hostsimd]
+    simt --> fabric
+    simt --> ir
+    simt --> isa
+    hart --> hostsimd
     hart --> ir[ir]
     hart --> isa[isa]
     ir --> isa
@@ -224,5 +233,6 @@ Source: [device.rs](../../src/rust/platform-ir/model/device.rs),
   iteration order, or thread scheduling in functional results. Timing uses only typed trace
   data and configuration.
 - `unsafe` is forbidden in contract crates (`isa`, `ir`, `hart`, `fabric`, `dialect`,
-  `platform-ir`, `timing`); host-only code such as the vhost Linux leaf keeps it behind a
-  narrow module with explicit invariants.
+  `platform-ir`, `timing`); host-only code such as the vhost Linux leaf and
+  [hostsimd/x86.rs](../../src/rust/hostsimd/x86.rs) keeps it behind a narrow module with
+  explicit invariants.

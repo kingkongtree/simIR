@@ -2072,6 +2072,43 @@ impl Hart {
                 }
             }
         };
+        // Bounded host-SIMD fast path (ACC-03): full unmasked SEW=32 LMUL=1 register groups
+        // for vadd.vv, vmul.vv and vmacc.vv. Every other shape/mask keeps the scalar loop.
+        if !self.simd.is_scalar()
+            && vm
+            && vt.vstart == 0
+            && vt.vl == 4
+            && vt.sew_log2 == 2
+            && vt.lmul == 1
+            && let Some(r) = src_reg
+        {
+            let simd_op = match op {
+                VectorOp::Vadd => Some(hostsimd::VecOp::Add),
+                VectorOp::Vmul => Some(hostsimd::VecOp::Mul),
+                VectorOp::Vmacc => Some(hostsimd::VecOp::Madd),
+                _ => None,
+            };
+            if let Some(simd_op) = simd_op {
+                let mut out = [0u8; 16];
+                let d: &[u8] = if simd_op == hostsimd::VecOp::Madd {
+                    &self.state.v[usize::from(vd)]
+                } else {
+                    &self.state.v[usize::from(vs2)]
+                };
+                if hostsimd::vec_u32(
+                    simd_op,
+                    &self.state.v[usize::from(vs2)],
+                    &self.state.v[usize::from(r)],
+                    d,
+                    &mut out,
+                    self.simd,
+                ) {
+                    self.state.v[usize::from(vd)] = out;
+                    self.state.vstart = 0;
+                    return Ok(());
+                }
+            }
+        }
         let mut i = vt.vstart;
         while i < vt.vl {
             if !vm && !mask_get(&self.state, 0, i) {
@@ -2670,6 +2707,64 @@ mod tests {
         assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
         assert_eq!(h.state.mcause, 2);
         assert_eq!(h.state.mtval, u64::from(w));
+    }
+
+    #[test]
+    fn host_simd_vector_ops_match_scalar_reference() {
+        let mut state = 0x2468_ace0_1357_9bdfu64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            state as u32
+        };
+        for op in [VectorOp::Vadd, VectorOp::Vmul, VectorOp::Vmacc] {
+            for _ in 0..32 {
+                let mut bus = TBus::new();
+                let mut scalar = new_hart();
+                let mut simd = new_hart();
+                scalar.set_simd_kernels(false);
+                simd.set_simd_kernels(true);
+                set_vtype(&mut scalar, 2, 0, 4);
+                set_vtype(&mut simd, 2, 0, 4);
+                for i in 0..4u64 {
+                    let a = u64::from(next());
+                    let b = u64::from(next());
+                    let d = u64::from(next());
+                    for hart in [&mut scalar, &mut simd] {
+                        put_elem(hart, 2, i, 2, a);
+                        put_elem(hart, 3, i, 2, b);
+                        put_elem(hart, 1, i, 2, d);
+                    }
+                }
+                retire_vec(&mut scalar, &mut bus, &vv(op, 1, 2, 3));
+                retire_vec(&mut simd, &mut bus, &vv(op, 1, 2, 3));
+                assert_eq!(simd.state.v, scalar.state.v, "op {op:?}");
+                assert_eq!(simd.state.vstart, scalar.state.vstart);
+                assert_eq!(simd.state.vxsat, scalar.state.vxsat);
+            }
+        }
+        // Masked and partial-vl shapes keep the scalar path and stay bit-identical too.
+        for op in [VectorOp::Vadd, VectorOp::Vmul, VectorOp::Vmacc] {
+            let mut bus = TBus::new();
+            let mut scalar = new_hart();
+            let mut simd = new_hart();
+            scalar.set_simd_kernels(false);
+            simd.set_simd_kernels(true);
+            set_vtype(&mut scalar, 2, 0, 3);
+            set_vtype(&mut simd, 2, 0, 3);
+            for hart in [&mut scalar, &mut simd] {
+                for i in 0..4u64 {
+                    put_elem(hart, 2, i, 2, 0x1000_0000 + i);
+                    put_elem(hart, 3, i, 2, 0x2000_0000 + i);
+                    put_elem(hart, 1, i, 2, 0x3000_0000 + i);
+                }
+                put_mask(hart, 0, 0b1010);
+            }
+            retire_vec(&mut scalar, &mut bus, &masked_vv(op, 1, 2, 3));
+            retire_vec(&mut simd, &mut bus, &masked_vv(op, 1, 2, 3));
+            assert_eq!(simd.state.v, scalar.state.v, "masked op {op:?}");
+        }
     }
 
     #[test]

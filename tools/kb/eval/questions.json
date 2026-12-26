@@ -1241,6 +1241,59 @@
         "docs/VERIFICATION.md"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-accel-domain",
+      "question": "What is the deterministic NPU accelerator domain on virt-accel, how are its TCM/DMA, events and checkpoint state verified?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md",
+        "docs/CLI.md"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-accel-matrix",
+      "question": "What does the ACC-02 matrix tile accelerator submodule on virt-accel support, how are INT8/BF16/FP32 tiles verified and how is matrix state checkpointed?",
+      "expect_paths": [
+        "docs/adr/0037-matrix-tile-accelerator-domain.md",
+        "TODO.md",
+        "docs/architecture/board-machine.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-accel-simd",
+      "question": "What does the ACC-03 host-SIMD integer kernel leaf do, which bounded RVV/matrix operations use it under the L2 semantic tier, how is scalar fallback selected and what equivalence and perf evidence exists?",
+      "expect_paths": [
+        "docs/adr/0038-host-simd-vector-matrix-kernels.md",
+        "TODO.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md",
+        "docs/performance/kpis.md",
+        "docs/dev/architecture.md"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-accel-simt",
+      "question": "What is the ACC-04 GPU SIMT domain on virt-simt, what warp/lane kernels and shared memory model does it use, and how are its events and checkpoint state verified?",
+      "expect_paths": [
+        "docs/adr/0039-gpu-simt-domain.md",
+        "TODO.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md",
+        "docs/architecture/board-machine.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/architecture/extension-seams.md",
+        "docs/dev/data-structures.md"
+      ],
+      "top_k": 10
     }
   ]
 }

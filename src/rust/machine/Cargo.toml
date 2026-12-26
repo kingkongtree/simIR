@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+accel = { path = "../accel" }
+simt = { path = "../simt" }
 ir = { path = "../ir" }
 isa = { path = "../isa" }
 hart = { path = "../hart" }

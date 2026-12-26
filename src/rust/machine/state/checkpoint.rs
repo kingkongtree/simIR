@@ -654,6 +654,23 @@ pub(crate) fn encode_board(board: &BoardSpec) -> Vec<u8> {
         out.extend_from_slice(&wire.source.to_le_bytes());
     }
     out.extend_from_slice(&board.default_profile.bits().to_le_bytes());
+    // Boards with an accelerator append its typed geometry (tag 1); boards without one keep
+    // the frozen board-identity bytes unchanged.
+    if let Some(accel) = board.accel {
+        out.push(1);
+        out.extend_from_slice(&accel.base.to_le_bytes());
+        out.extend_from_slice(&accel.size.to_le_bytes());
+        out.extend_from_slice(&accel.tcm_bytes.to_le_bytes());
+    }
+    // Boards with a SIMT domain append its typed geometry (tag 2, distinct from the
+    // accelerator tag so accel-only and SIMT-only boards cannot collide); other boards keep
+    // the frozen board-identity bytes unchanged.
+    if let Some(simt) = board.simt {
+        out.push(2);
+        out.extend_from_slice(&simt.base.to_le_bytes());
+        out.extend_from_slice(&simt.size.to_le_bytes());
+        out.extend_from_slice(&simt.shared_bytes.to_le_bytes());
+    }
     out
 }
 
@@ -923,6 +940,25 @@ mod tests {
             children: true,
         };
         assert_ne!(aia, encode_board(&other_sources));
+    }
+
+    #[test]
+    fn accelerator_and_simt_board_identity_tags_are_distinct() {
+        let mut accel = BoardSpec::virt();
+        accel.name = "domain-same-name";
+        accel.accel = Some(crate::board::AccelBoardSpec {
+            base: 0x0010_2000,
+            size: 0x1000,
+            tcm_bytes: 0x1000,
+        });
+        let mut simt = BoardSpec::virt();
+        simt.name = "domain-same-name";
+        simt.simt = Some(crate::board::SimtBoardSpec {
+            base: 0x0010_2000,
+            size: 0x1000,
+            shared_bytes: 0x1000,
+        });
+        assert_ne!(encode_board(&accel), encode_board(&simt));
     }
 
     #[test]

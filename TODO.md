@@ -106,14 +106,14 @@ only (7.3); vendor forks/BSPs excluded. Harness and asset discipline: WORK-01.
 | Lane | Capability | Priority | Status | Depends on |
 |---|---|---|---|---|
 | R2 | [VEC-01 CPU vector profile rvv](#vec-01--cpu-vector-profile-rvv-zve64x-integer-first) | P1 | Done | R1 evidence; ADR 0025 |
-| R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P1 | Proposed | VEC-01 |
-| R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Scoped | VEC-01, R1 contract |
-| R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Proposed | ACC-01 |
+| R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Proposed | VEC-01 |
+| R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Done | VEC-01, R1 contract |
+| R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Done | ACC-01 |
 | R1 | [PERF-06 O3b two-stage TLB/permission cache (plan only)](#perf-06--o3b-two-stage-tlbpermission-cache-plan-only) | P3 | Proposed | PERF-02, PERF-03, ADR 0013 |
 | R1 | [PERF-08 Speed and accuracy acceleration model, leaf control, and native leaves](#perf-08--speed-and-accuracy-acceleration-model-leaf-control-and-native-leaves) | P1 | Scoped | PERF-04, PERF-07, ADR 0027/0029 |
 | R1 | [WORK-01 Unified Linux workload harness and asset discipline](#work-01--unified-linux-workload-harness-and-asset-discipline) | P0 | Ready | PERF-08, PLAT-01 virtio-blk |
-| R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Proposed | PERF-03, VEC-01 |
-| R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Proposed | ACC-01, ACC-02 |
+| R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Done | PERF-03, VEC-01 |
+| R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Done | ACC-01, ACC-02 |
 | R3 | [TIM-01 ROB and decoupled queue local timing](#tim-01--rob-and-decoupled-queue-local-timing) | P1 | Scoped | ADR 0026; R2 event vocabulary |
 | R3 | [TIM-02 GEM5 pipeline reference harness](#tim-02--gem5-pipeline-reference-harness) | P1 | Scoped | TIM-01 trace/config schema |
 | R3 | [TIM-03 Memory-system, multi-hart, and hazard timing](#tim-03--memory-system-multi-hart-and-hazard-timing) | P2 | Proposed | TIM-01, TIM-02 |
@@ -269,7 +269,7 @@ reference-accuracy baseline or profiles.
 
 - Priority: P2
 - Lane: R2
-- Status: Scoped
+- Status: Done (ADR 0036)
 - Risk: a second execution domain can leak into CPU semantics, create non-deterministic
   scheduling, or grow into an unpinned compiler project. External implementations are
   licensed or evolving.
@@ -290,11 +290,24 @@ reference-accuracy baseline or profiles.
 | A5 | Checkpoint and CLI/board surface | Versioned accelerator state section and typed board/CLI option | Restore roundtrip and fail-closed cross-profile tests; no runtime environment switches |
 | A6 | Reference and gate | Optional Tier-1 Spike/MPACT-style probe; IREE HAL/Flow mapping checked offline; Coral NPU patterns documented | Probe skips cleanly when absent; pinned probe log matches workload semantics; no vendored IREE or RTL |
 
+- Result (2026-12-26, ADR 0036): implemented the CoreMini fallback minimal vertical slice
+  (`npu_mac8`: mailbox MMIO + bounded 8-entry command queue + 4 KiB ITCM/DTCM + two-phase
+  DMA + 8-lane integer MAC/add/mul + timeline/fence) in the safe `accel` leaf crate,
+  `fabric::Tcm` ownership rules, deterministic one-quantum machine dispatch and event
+  drain, `DomainTag::accelerator(0)` events skipped by CPU timing/RVFI, opt-in
+  `virt-accel` board/CLI/config surface, versioned accelerator state payload inside the
+  checkpoint devices section with split/resume equivalence and cross-board/profile
+  rejection, guest `tests/guest-accel/npu_mac.c` + `simctl/tests/accel_guest.rs`,
+  independent `tools/accel_probe.py` optional Tier-1 probe, and IREE HAL/Flow/Coral NPU
+  mapping in ADR 0036. No third-party crates, no `unsafe`, no runtime `SIMIR_*` switch,
+  no vendored IREE/RTL; full `RvvCoreMini` RVV execution, interrupts/MSI, matrix/GPU and
+  IOMMU remain A-track follow-ups (ACC-02/ACC-04).
+
 ### ACC-02 — Matrix tile accelerator domain
 
 - Priority: P3
 - Lane: R2
-- Status: Proposed
+- Status: Done (ADR 0037)
 - Official status: Coral NPU experimental `Zvt`; not a ratified RISC-V ISA contract.
 - Risk: the matrix extension is experimental and evolving; mixing it into the CPU RVV
   profile would create unstable ISA surface.
@@ -310,11 +323,23 @@ reference-accuracy baseline or profiles.
 | M2 | Reference model | Pure software tile load/store, GEMM accumulate, transpose, and configuration registers | Golden-vector tests for INT8/FP32/BF16 and boundary shapes |
 | M3 | Integration | Event and timing annotations through ACC-01 domain, local memory streaming | Deterministic replay and event consistency; CPU regression suite unchanged |
 
+- Result (2026-12-26, ADR 0037): implemented the additive matrix tile submodule in the
+  `accel` crate: `accel::matrix` pure reference model with 16 `mt0..mt15` tiles
+  (`1..=32` rows/cols), `ElemType::{I8,Bf16,Fp32}`, integer soft-float RNE (no host FP),
+  INT8 saturating accumulation, BF16/FP32 accumulate, `C += A * B` with transpose flags,
+  transpose and 2D DTCM load/store streaming with padding preservation; additive
+  `virt-accel` matrix registers `0x48..0x64` and command kinds 5–8 through the ACC-01
+  queue/scheduler; device-attributed DTCM `AccessEvent`s and commit tags; checkpoint
+  `ACCEL_STATE_VERSION=2` with fail-closed v1/corrupt/cross-board/profile handling;
+  golden-vector tests for INT8/FP32/BF16 and boundary shapes, deterministic replay and
+  split/resume tests, MMIO/fault tests and machine register-surface assertions. CPU ISA,
+  profiles, boards, ACC-01 guest/probe and CPU traces remain unchanged.
+
 ### ACC-03 — Host-SIMD vector and matrix kernels
 
 - Priority: P2
 - Lane: R2
-- Status: Proposed
+- Status: Done
 - Risk: host SIMD bugs, non-bit-exact floating point, or `unsafe` intrinsics spread into
   core crates; performance claims outrun evidence.
 - Benefit: optional bit-exact integer kernels for selected RVV/matrix operations with
@@ -330,11 +355,21 @@ reference-accuracy baseline or profiles.
 | H2 | Integer vector/matrix kernels | Bit-exact kernels for a bounded op list | Differential against scalar reference over generators and all relevant guests |
 | H3 | Performance and safety gates | Before/after baseline rows and equivalence evidence | Meets PERF-03 evidence rules; no semantic or trace divergence |
 
+- Result: `hostsimd` leaf crate (zero project deps, `#![deny(unsafe_code)]`, unsafe only in
+  `x86.rs`) provides runtime `Backend::{Scalar,Sse2,Avx2}` probe and bit-exact `vec_u32`
+  (Add/Mul/Madd) and INT8 GEMM row kernels with scalar fallback; L2 `semantic` enables the
+  detected backend in `accel` (`VecMac`, INT8 `MatMul`) and `hart` (unmasked SEW=32 LMUL=1
+  `vadd/vmul/vmacc`), L1/default stays scalar. Differential generators, 32x32/transpose
+  INT8 GEMM, device event/state, machine Default-vs-Semantic checkpoint and RVV QEMU guest
+  L2 checks pass; paired `host_simd_kpis` rows record ~18.9x INT8 32x32 GEMM and ~14% RVV
+  loop host speedup with identical outputs (8-lane `VecMac` neutral). Decision:
+  [ADR 0038](docs/adr/0038-host-simd-vector-matrix-kernels.md).
+
 ### ACC-04 — GPU SIMT domain
 
 - Priority: P3
 - Lane: R2
-- Status: Proposed
+- Status: Done
 - Risk: huge scope, memory-model and scheduling complexity, and no concrete consumer in
   the current release.
 - Benefit: future SIMT execution domain behind the same accelerator contracts, added only
@@ -347,6 +382,29 @@ reference-accuracy baseline or profiles.
 | G1 | Scenario and contract | Minimal SIMT workload, warp/lane model, memory model, determinism rule | ADR with measurable workload and oracle definition |
 | G2 | Reference execution | Deterministic lane/warp interpreter or model against a fixed kernel set | Golden results and replay checks |
 | G3 | Integration | Shared memory, event/timing integration, optional co-sim/RTL adapter | No regression in CPU/accelerator default suites; independent evidence package |
+
+- Result: safe `simt` leaf crate (`#![forbid(unsafe_code)]`) implements one 8-lane lockstep
+  warp (`Load`/`Store`/`StoreLane0`/wrapping `Add`/`Mul`/`Madd`/`ShflDown`/`Barrier`), the
+  fixed `vec_mac`/`dot_reduce` kernel set, bounded mailbox queue (depth 8), device-local
+  shared `fabric::Tcm` with explicit DMA ownership and two-phase DMA over shared board RAM,
+  and the deterministic `simt_warp8` workload (9 words, FNV-1a `0xf64dc49795f803a6`) with
+  replay and split/resume checks. Opt-in `virt-simt` board/CLI/config adds a non-DTB 4 KiB
+  mailbox at `0x0010_3000`; one machine quantum per dispatch runs the device before the
+  hart step with DMA pumped in the same tick; events use `DomainTag::accelerator(1)`
+  (RAM DMA access, device shared-memory access, per-command commits) and CPU traces/timing
+  skip non-Hart domains. `SIMT_STATE_VERSION=1` payload in the existing devices section
+  fails closed on corrupt, cross-board (`virt`/`virt-accel` <-> `virt-simt`) and
+  cross-profile restore; board identity appends SIMT geometry only for boards with `simt`.
+  Evidence: `simt` UTs, `machine/tests/simt.rs` (geometry, MMIO, trace/replay, L1/L2
+  equivalence, checkpoint split/resume), `tests/guest-simt/simt_warp.c` via
+  `simctl/tests/simt_guest.rs` on `virt-simt` (rejected on `virt`), and optional
+  `SIM_SIMT_PROBE`/`tools/simt_probe.py`. Real Linux SIMT/SIMD gate
+  (`simctl/tests/linux_simt_simd.rs` + `tests/linux/simt_simd_init.c`) boots OpenSBI +
+  Linux 6.12 on `virt-simt-1g`/`rvv`, runs RVV `vadd.vv` and the SIMT mailbox via `/dev/mem`,
+  matches the QEMU SIMD-only oracle and byte-identical L1/L2 logs (152,365,494 steps /
+  2,888 traps); baseline perf rows are in `docs/performance/kpis.md`, `baseline.md` and
+  `boot.md`. Optional co-sim/RTL adapter remains outside this slice; no CPU ISA/profile,
+  accelerator or default-suite change. Decision: [ADR 0039](docs/adr/0039-gpu-simt-domain.md).
 
 ## R3 — Timing and pipeline simulation
 

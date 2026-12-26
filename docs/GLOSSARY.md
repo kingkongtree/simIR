@@ -38,7 +38,16 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | Commit / access / trap event | Retired-instruction record / successful memory access record / trap-entry record, ordered per step sequence number. |
 | EventSink / EventTrace | Observer interface and in-memory collector for typed events; optional and read-only. |
 | Memory attributes | Access properties (cacheable/shareable/device/secure) supplied by the platform (e.g., test-exit is device). |
-| Domain tag | Event identity: execution domain kind, privilege and optional ASID/VMID/DMA IDs; `DomainTag::hart` leaves `asid`/`vmid`/`dma_id` unset (reserved) and `Accelerator` is a reserved domain kind. |
+| Domain tag | Event identity: execution domain kind, privilege and optional ASID/VMID/DMA IDs; `DomainTag::hart` leaves `asid`/`vmid`/`dma_id` unset, and `DomainTag::accelerator(dma_id)` tags accelerator DMA/commit events. |
+| Accelerator domain | Separate deterministic execution domain (`accel` crate) with its own command queue, local memory and DMA; never a CPU hart ISA extension. |
+| `virt-accel` | Opt-in board preset adding the NPU mailbox window at `0x0010_2000` to `virt`; selected with `--board virt-accel` or config `board = virt-accel`. |
+| SIMT domain | Separate deterministic GPU execution domain (`simt` crate, ADR 0039): one 8-lane lockstep warp over a fixed kernel set, device-local shared memory and two-phase DMA; never a CPU hart ISA extension. |
+| `virt-simt` | Opt-in board preset adding the SIMT mailbox window at `0x0010_3000` to `virt`; selected with `--board virt-simt` or config `board = virt-simt`; `virt-simt-1g` is the 1 GiB RAM variant used by real Linux SIMT/SIMD boot gates. |
+| SIMT shared memory | Device-local `fabric::Tcm` region for warp operands/results with explicit accelerator/DMA ownership; not CPU-addressable system RAM. |
+| TCM (ITCM/DTCM) | Device-local accelerator memory (`fabric::Tcm`) backed by sparse fabric RAM with explicit accelerator/DMA ownership; not CPU-addressable system RAM. |
+| Command queue / timeline-fence | Bounded accelerator command FIFO with issued/completed/fence counters and deterministic fence targets. |
+| Matrix tile (`Tile`/`TileConfig`) | One of 16 accelerator tile registers (`mt0..mt15`) with `ElemType::{I8,Bf16,Fp32}`, `1..=32` rows/cols and raw little-endian storage; supports 2D DTCM streaming, GEMM accumulate and transpose. |
+| Soft-float RNE | Integer-only IEEE round-to-nearest-even implementation used for deterministic FP32/BF16 accelerator arithmetic (no host floating point). |
 | ExecutionDomain | Trait pre-embedding execution-domain identity (hart now, accelerators later) for event producers. |
 | CFG | Control-flow graph: basic blocks and their branch edges. |
 | Step | One fetch + decode + execute + commit/trap unit in the core. |
@@ -107,4 +116,4 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | EQueue / timing IR | Scheduling/timing graph idea (ops, deps, resources, latency); separate typed timing IR/dialect, not functional IR. |
 | SMT / hyperthreading | Microarchitectural sharing of one pipeline by multiple threads; timing-only, not guest-visible harts. |
 | Cosim | Co-simulation with external RTL/fast models via TLM/socket/RVFI adapters; tests/evidence, not core dependency. |
-| Host acceleration / JIT | Optional translation of typed blocks to host code; interpreter remains canonical; exact traps/checkpoint required. |
+| Host acceleration / JIT / host SIMD | Optional translation or runtime-probed bit-exact integer SIMD kernels (L2 `semantic` `hostsimd`, scalar fallback); interpreter canonical; exact traps/checkpoint/events required. |

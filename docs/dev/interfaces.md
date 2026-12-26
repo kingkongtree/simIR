@@ -89,7 +89,8 @@ Source: [event.rs](../../src/rust/ir/schema/event.rs),
 
 - `ExecutionDomain` identifies the observing hart/privilege/ASID/VMID/DMA domain.
 - `AccessEvent`, `CommitEvent`, and `TrapEvent` carry deterministic sequence numbers and
-  typed fields; `DomainTag` separates CPU, hypervisor, DMA, and future accelerator domains.
+  typed fields; `DomainTag` separates CPU, hypervisor, DMA, accelerator (`accelerator(0)`)
+  and SIMT (`accelerator(1)`) domains.
 - `EventSink` accepts events without changing execution. `EventTrace` is the owned sequence
   consumed by `timing`, RVFI export, and trace tests.
 - A sink implementation may drop diagnostics, but it cannot reject or alter a retired

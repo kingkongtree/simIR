@@ -1,0 +1,13 @@
+[package]
+name = "simt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fabric = { path = "../fabric" }
+ir = { path = "../ir" }
+isa = { path = "../isa" }
+
+[lib]
+path = "lib.rs"

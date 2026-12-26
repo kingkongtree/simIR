@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+hostsimd = { path = "../hostsimd" }
 ir = { path = "../ir" }
 isa = { path = "../isa" }
 
