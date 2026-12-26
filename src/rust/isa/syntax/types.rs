@@ -268,10 +268,12 @@ impl VecWidth {
 /// Vector scalar-source form encoded by the funct3 field of OP-V instructions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VecSrc {
-    /// Vector register `vs1` (funct3 0 or 2).
+    /// Vector register `vs1` (funct3 0, 1 or 2).
     Vs(u8),
     /// Integer register `rs1` (funct3 4 or 6).
     X(u8),
+    /// Floating-point register `fs1` (funct3 5, OPFVF).
+    F(u8),
     /// 5-bit unsigned immediate `uimm` (funct3 3).
     Imm(u8),
 }
@@ -404,6 +406,78 @@ pub enum VectorOp {
     Vcpop,
     Vfirst,
     VmvX,
+    // Full V floating-point operations (ADR 0035).
+    Vfadd,
+    Vfsub,
+    Vfrsub,
+    Vfwadd,
+    Vfwsub,
+    VfwaddW,
+    VfwsubW,
+    Vfmul,
+    Vfdiv,
+    Vfrdiv,
+    Vfwmul,
+    Vfmacc,
+    Vfnmacc,
+    Vfmsac,
+    Vfnmsac,
+    Vfmadd,
+    Vfnmadd,
+    Vfmsub,
+    Vfnmsub,
+    Vfwmacc,
+    Vfwnmacc,
+    Vfwmsac,
+    Vfwnmsac,
+    Vfsqrt,
+    Vfrsqrt7,
+    Vfrec7,
+    Vfclass,
+    Vfmin,
+    Vfmax,
+    Vfsgnj,
+    Vfsgnjn,
+    Vfsgnjx,
+    Vfslide1up,
+    Vfslide1down,
+    Vmfeq,
+    Vmfne,
+    Vmflt,
+    Vmfle,
+    Vmfgt,
+    Vmfge,
+    Vfmerge,
+    Vfmv,
+    VfcvtXuF,
+    VfcvtXF,
+    VfcvtFXu,
+    VfcvtFX,
+    VfcvtRtzXuF,
+    VfcvtRtzXF,
+    VfwcvtXuF,
+    VfwcvtXF,
+    VfwcvtFXu,
+    VfwcvtFX,
+    VfwcvtFF,
+    VfwcvtRtzXuF,
+    VfwcvtRtzXF,
+    VfncvtXuF,
+    VfncvtXF,
+    VfncvtFXu,
+    VfncvtFX,
+    VfncvtFF,
+    VfncvtRodFF,
+    VfncvtRtzXuF,
+    VfncvtRtzXF,
+    Vfredusum,
+    Vfredosum,
+    Vfredmin,
+    Vfredmax,
+    Vfwredusum,
+    Vfwredosum,
+    VfmvFS,
+    VfmvSF,
 }
 
 impl VectorOp {
@@ -514,7 +588,154 @@ impl VectorOp {
             VectorOp::Vcpop => "vcpop",
             VectorOp::Vfirst => "vfirst",
             VectorOp::VmvX => "vmv.x.s",
+            VectorOp::Vfadd => "vfadd",
+            VectorOp::Vfsub => "vfsub",
+            VectorOp::Vfrsub => "vfrsub",
+            VectorOp::Vfwadd | VectorOp::VfwaddW => "vfwadd",
+            VectorOp::Vfwsub | VectorOp::VfwsubW => "vfwsub",
+            VectorOp::Vfmul => "vfmul",
+            VectorOp::Vfdiv => "vfdiv",
+            VectorOp::Vfrdiv => "vfrdiv",
+            VectorOp::Vfwmul => "vfwmul",
+            VectorOp::Vfmacc => "vfmacc",
+            VectorOp::Vfnmacc => "vfnmacc",
+            VectorOp::Vfmsac => "vfmsac",
+            VectorOp::Vfnmsac => "vfnmsac",
+            VectorOp::Vfmadd => "vfmadd",
+            VectorOp::Vfnmadd => "vfnmadd",
+            VectorOp::Vfmsub => "vfmsub",
+            VectorOp::Vfnmsub => "vfnmsub",
+            VectorOp::Vfwmacc => "vfwmacc",
+            VectorOp::Vfwnmacc => "vfwnmacc",
+            VectorOp::Vfwmsac => "vfwmsac",
+            VectorOp::Vfwnmsac => "vfwnmsac",
+            VectorOp::Vfsqrt => "vfsqrt",
+            VectorOp::Vfrsqrt7 => "vfrsqrt7",
+            VectorOp::Vfrec7 => "vfrec7",
+            VectorOp::Vfclass => "vfclass",
+            VectorOp::Vfmin => "vfmin",
+            VectorOp::Vfmax => "vfmax",
+            VectorOp::Vfsgnj => "vfsgnj",
+            VectorOp::Vfsgnjn => "vfsgnjn",
+            VectorOp::Vfsgnjx => "vfsgnjx",
+            VectorOp::Vfslide1up => "vfslide1up",
+            VectorOp::Vfslide1down => "vfslide1down",
+            VectorOp::Vmfeq => "vmfeq",
+            VectorOp::Vmfne => "vmfne",
+            VectorOp::Vmflt => "vmflt",
+            VectorOp::Vmfle => "vmfle",
+            VectorOp::Vmfgt => "vmfgt",
+            VectorOp::Vmfge => "vmfge",
+            VectorOp::Vfmerge => "vfmerge",
+            VectorOp::Vfmv => "vfmv",
+            VectorOp::VfcvtXuF => "vfcvt.xu.f",
+            VectorOp::VfcvtXF => "vfcvt.x.f",
+            VectorOp::VfcvtFXu => "vfcvt.f.xu",
+            VectorOp::VfcvtFX => "vfcvt.f.x",
+            VectorOp::VfcvtRtzXuF => "vfcvt.rtz.xu.f",
+            VectorOp::VfcvtRtzXF => "vfcvt.rtz.x.f",
+            VectorOp::VfwcvtXuF => "vfwcvt.xu.f",
+            VectorOp::VfwcvtXF => "vfwcvt.x.f",
+            VectorOp::VfwcvtFXu => "vfwcvt.f.xu",
+            VectorOp::VfwcvtFX => "vfwcvt.f.x",
+            VectorOp::VfwcvtFF => "vfwcvt.f.f",
+            VectorOp::VfwcvtRtzXuF => "vfwcvt.rtz.xu.f",
+            VectorOp::VfwcvtRtzXF => "vfwcvt.rtz.x.f",
+            VectorOp::VfncvtXuF => "vfncvt.xu.f",
+            VectorOp::VfncvtXF => "vfncvt.x.f",
+            VectorOp::VfncvtFXu => "vfncvt.f.xu",
+            VectorOp::VfncvtFX => "vfncvt.f.x",
+            VectorOp::VfncvtFF => "vfncvt.f.f",
+            VectorOp::VfncvtRodFF => "vfncvt.rod.f.f",
+            VectorOp::VfncvtRtzXuF => "vfncvt.rtz.xu.f",
+            VectorOp::VfncvtRtzXF => "vfncvt.rtz.x.f",
+            VectorOp::Vfredusum => "vfredusum",
+            VectorOp::Vfredosum => "vfredosum",
+            VectorOp::Vfredmin => "vfredmin",
+            VectorOp::Vfredmax => "vfredmax",
+            VectorOp::Vfwredusum => "vfwredusum",
+            VectorOp::Vfwredosum => "vfwredosum",
+            VectorOp::VfmvFS => "vfmv.f.s",
+            VectorOp::VfmvSF => "vfmv.s.f",
         }
+    }
+
+    /// True for full-V floating-point operations (gated by `Extension::V`).
+    pub const fn is_fp(self) -> bool {
+        matches!(
+            self,
+            VectorOp::Vfadd
+                | VectorOp::Vfsub
+                | VectorOp::Vfrsub
+                | VectorOp::Vfwadd
+                | VectorOp::Vfwsub
+                | VectorOp::VfwaddW
+                | VectorOp::VfwsubW
+                | VectorOp::Vfmul
+                | VectorOp::Vfdiv
+                | VectorOp::Vfrdiv
+                | VectorOp::Vfwmul
+                | VectorOp::Vfmacc
+                | VectorOp::Vfnmacc
+                | VectorOp::Vfmsac
+                | VectorOp::Vfnmsac
+                | VectorOp::Vfmadd
+                | VectorOp::Vfnmadd
+                | VectorOp::Vfmsub
+                | VectorOp::Vfnmsub
+                | VectorOp::Vfwmacc
+                | VectorOp::Vfwnmacc
+                | VectorOp::Vfwmsac
+                | VectorOp::Vfwnmsac
+                | VectorOp::Vfsqrt
+                | VectorOp::Vfrsqrt7
+                | VectorOp::Vfrec7
+                | VectorOp::Vfclass
+                | VectorOp::Vfmin
+                | VectorOp::Vfmax
+                | VectorOp::Vfsgnj
+                | VectorOp::Vfsgnjn
+                | VectorOp::Vfsgnjx
+                | VectorOp::Vfslide1up
+                | VectorOp::Vfslide1down
+                | VectorOp::Vmfeq
+                | VectorOp::Vmfne
+                | VectorOp::Vmflt
+                | VectorOp::Vmfle
+                | VectorOp::Vmfgt
+                | VectorOp::Vmfge
+                | VectorOp::Vfmerge
+                | VectorOp::Vfmv
+                | VectorOp::VfcvtXuF
+                | VectorOp::VfcvtXF
+                | VectorOp::VfcvtFXu
+                | VectorOp::VfcvtFX
+                | VectorOp::VfcvtRtzXuF
+                | VectorOp::VfcvtRtzXF
+                | VectorOp::VfwcvtXuF
+                | VectorOp::VfwcvtXF
+                | VectorOp::VfwcvtFXu
+                | VectorOp::VfwcvtFX
+                | VectorOp::VfwcvtFF
+                | VectorOp::VfwcvtRtzXuF
+                | VectorOp::VfwcvtRtzXF
+                | VectorOp::VfncvtXuF
+                | VectorOp::VfncvtXF
+                | VectorOp::VfncvtFXu
+                | VectorOp::VfncvtFX
+                | VectorOp::VfncvtFF
+                | VectorOp::VfncvtRodFF
+                | VectorOp::VfncvtRtzXuF
+                | VectorOp::VfncvtRtzXF
+                | VectorOp::Vfredusum
+                | VectorOp::Vfredosum
+                | VectorOp::Vfredmin
+                | VectorOp::Vfredmax
+                | VectorOp::Vfwredusum
+                | VectorOp::Vfwredosum
+                | VectorOp::VfmvFS
+                | VectorOp::VfmvSF
+        )
     }
 }
 
@@ -546,6 +767,10 @@ pub enum VectorInsn {
     },
     /// Scalar insertion `vmv.s.x vd, rs1`.
     FromX { vd: u8, rs1: u8 },
+    /// Vector-to-scalar FP move `vfmv.f.s fd, vs2` writing `fd` (NaN-boxed for SEW=32).
+    ToF { rd: u8, vs2: u8 },
+    /// Scalar-to-vector FP insertion `vfmv.s.f vd, fs1`.
+    FromF { vd: u8, rs1: u8 },
     /// Whole-register move `vmv<nf>r.v vd, vs2` with nf in {1,2,4,8}.
     MoveWhole { vd: u8, vs2: u8, nf: u8 },
     /// Whole-register load/store `vl<nf>re<w>.v`/`vs<nf>r.v` with nf in {1,2,4,8}.
@@ -568,6 +793,24 @@ pub enum VectorInsn {
         rs2: u8,
         vm: bool,
     },
+}
+
+impl VectorInsn {
+    /// True when the instruction is part of the full-V floating-point surface.
+    pub const fn uses_vector_fp(self) -> bool {
+        match self {
+            VectorInsn::Arith { op, .. } => op.is_fp(),
+            VectorInsn::ToF { .. } | VectorInsn::FromF { .. } => true,
+            VectorInsn::Vsetvli { .. }
+            | VectorInsn::Vsetivli { .. }
+            | VectorInsn::Vsetvl { .. }
+            | VectorInsn::ToX { .. }
+            | VectorInsn::FromX { .. }
+            | VectorInsn::MoveWhole { .. }
+            | VectorInsn::WholeMem { .. }
+            | VectorInsn::Mem { .. } => false,
+        }
+    }
 }
 
 /// Semantic operation. One variant per architectural operation; pseudo-instructions

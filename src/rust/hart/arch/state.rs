@@ -425,6 +425,9 @@ impl State {
         if profile.contains(Extension::H) {
             misa |= 1 << 7;
         }
+        if profile.contains(Extension::V) {
+            misa |= 1 << 21;
+        }
         let epc_mask = if profile.contains(Extension::C) {
             !1u64
         } else {

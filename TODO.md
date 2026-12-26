@@ -106,7 +106,7 @@ only (7.3); vendor forks/BSPs excluded. Harness and asset discipline: WORK-01.
 | Lane | Capability | Priority | Status | Depends on |
 |---|---|---|---|---|
 | R2 | [VEC-01 CPU vector profile rvv](#vec-01--cpu-vector-profile-rvv-zve64x-integer-first) | P1 | Done | R1 evidence; ADR 0025 |
-| R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Proposed | VEC-01 |
+| R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Done | VEC-01 |
 | R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Done | VEC-01, R1 contract |
 | R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Done | ACC-01 |
 | R1 | [PERF-06 O3b two-stage TLB/permission cache (plan only)](#perf-06--o3b-two-stage-tlbpermission-cache-plan-only) | P3 | Proposed | PERF-02, PERF-03, ADR 0013 |
@@ -264,7 +264,7 @@ reference-accuracy baseline or profiles.
 
 - Priority: P1
 - Lane: R2
-- Status: Proposed
+- Status: Done
 - Official status: Ratified (V 1.0, official ISA manual snapshot 20260120).
 - Risk: host floating-point differences break architectural determinism; enlarging the
   first vector profile would weaken the frozen integer contract.
@@ -280,6 +280,18 @@ reference-accuracy baseline or profiles.
 | F1 | Determinism contract | ADR defining rounding, NaN, exception flag, and softfloat boundaries | Contract accepted with reference vectors and gate definition |
 | F2 | ISA decode and pure scalar reference | Typed vector FP decode and per-op reference model | Exhaustive edge vectors for NaN, flags, rounding, and masked/tail execution |
 | F3 | Profile, checkpoint, and differential | Appended profile, checkpoint section, guest differential | Frozen profiles unchanged; QEMU differential green on new guests |
+
+- Result: `rvv-fp` profile bits `0xc7fff` (appended `Extension::V` bit 19 on top of `rvv`)
+  with CLI/DTB/misa/checkpoint binding; full V vector FP decode/encode/format and pure
+  scalar integer-only `isa::vector_fp` reference with edge unit tests (rounding modes,
+  NaN/sNaN/flags, FMA, ROD, conversions, `frec7`/`frsqrt7`, compares, reductions, masks);
+  hart vector FP execution with FS/VS gating, dynamic `frm < 5` validation, flag accrual
+  and precise traps; `tests/guest-rvv-fp/` (4 guests: digest, illegal matrix, `rvv`
+  gate, checkpoint) plus `simctl/tests/rvv_fp_guest.rs` QEMU 11.1.3
+  `ORACLE_RVV_FP_CPU` differential, profile/config gating, checkpoint split/resume at
+  step 100 byte-identical and bidirectional cross-profile rejection; frozen profiles,
+  `ORACLE_CPU`/`ORACLE_RVV_CPU` strings and existing gates unchanged; ISA/CLI/FEATURES/
+  VERIFICATION/architecture docs, ADR 0035 and KB question updated.
 
 ### ACC-01 — NPU accelerator execution domain
 
@@ -661,7 +673,7 @@ optional suites with cached Linux 7.3 gates; legacy Linux 6.6 perf boot cases st
 - Official status: Ratified entries in official ISA manual snapshot 20260120; completeness
   matrix and gap ownership in [ISA.md §7](docs/ISA.md#7-isa-completeness-and-specification-stages).
 - Scope: RV32/RV32E/RV64E; hints (Zihintntl/Zihintpause), Zimop/Zicond; atomic extensions
-  (Zawrs/Zacas/Zabha/Zalasr) and Ztso; Q/Zfh/BF16/Zfa and Zfinx family; Zc*; remaining B
+  (Zawrs/Zacas/Zabha/Zalasr) and Ztso; Q/Zfh/BF16/Zfa, Zvfh/FP16 and Zfinx family; Zc*; remaining B
   subextensions beyond Zba/Zbb/Zbs; scalar/vector crypto; Zilsd/Zclsd. V and CMO stay with
   `VEC-01`/`VEC-02` and `ISA-01`. The named target is the RVA23U64 mandatory grouping (with
   VEC-02 full V and ISA-01 CMO); scalar/vector crypto (Zk/Zvbb/Zvkt) lands here as the Zk

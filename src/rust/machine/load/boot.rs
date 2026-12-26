@@ -336,9 +336,21 @@ pub fn dtb_for_layout(
             cfg.isa_extensions.push(ext.1.to_string());
         }
     }
-    // Zve64x implies Zve32x; advertise both (matching the QEMU 11.1.3 DT for
-    // `-cpu ...,zve64x=true`, probed at ADR 0025 slice S0).
-    if board.default_profile.contains(Extension::Zve64x) {
+    if board.default_profile.contains(Extension::V) {
+        // Full V: advertise the single-letter `v` right after the base letters and
+        // the implied Zve* set in QEMU 11.1.3 DT order (`v=true`, ADR 0035).
+        let pos = cfg
+            .isa_extensions
+            .iter()
+            .position(|e| e == "c")
+            .map_or(cfg.isa_extensions.len(), |i| i + 1);
+        cfg.isa_extensions.insert(pos, "v".to_string());
+        for ext in ["zve32f", "zve32x", "zve64f", "zve64d", "zve64x"] {
+            cfg.isa_extensions.push(ext.to_string());
+        }
+    } else if board.default_profile.contains(Extension::Zve64x) {
+        // Zve64x implies Zve32x; advertise both (matching the QEMU 11.1.3 DT for
+        // `-cpu ...,zve64x=true`, probed at ADR 0025 slice S0).
         cfg.isa_extensions.push("zve32x".to_string());
         cfg.isa_extensions.push("zve64x".to_string());
     }

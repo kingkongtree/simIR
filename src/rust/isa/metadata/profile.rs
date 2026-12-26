@@ -29,10 +29,13 @@ pub enum Extension {
     H,
     /// Appended by the `rvv` profile (ADR 0025): Zve64x integer vector subset.
     Zve64x,
+    /// Appended by the `rvv-fp` profile (ADR 0035): full V (VLEN=128, ELEN=64)
+    /// floating point and vector ISA.
+    V,
 }
 
 impl Extension {
-    pub const ALL: [Extension; 19] = [
+    pub const ALL: [Extension; 20] = [
         Extension::I,
         Extension::M,
         Extension::A,
@@ -61,6 +64,9 @@ impl Extension {
         // Appended by the `rvv` profile (ADR 0025); every earlier profile bitmask stays
         // unchanged.
         Extension::Zve64x,
+        // Appended by the `rvv-fp` profile (ADR 0035); every earlier profile bitmask stays
+        // unchanged.
+        Extension::V,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -84,6 +90,7 @@ impl Extension {
             Extension::Ssaia => "ssaia",
             Extension::H => "h",
             Extension::Zve64x => "zve64x",
+            Extension::V => "v",
         }
     }
 
@@ -345,6 +352,20 @@ impl Profile {
         }
     }
 
+    /// `rvv-fp` oracle profile: `rvv` plus the appended full-V floating-point extension
+    /// (ADR 0035). Full V at VLEN=128 / ELEN=64 subsumes Zve64d and requires both the
+    /// Zve64x integer subset and V bits so every earlier `rvv` gate stays active while
+    /// vector FP instructions require V. All prior profile bitmasks and checkpoint
+    /// identities remain unchanged.
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v() -> Self {
+        Self {
+            extensions: Self::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x(
+            )
+            .extensions
+            .with(Extension::V),
+        }
+    }
+
     pub const fn extensions(self) -> ExtensionSet {
         self.extensions
     }
@@ -390,8 +411,15 @@ impl Profile {
             Op::Sret | Op::SfenceVma | Op::Mret | Op::Ecall | Op::Ebreak | Op::Wfi => Extension::I,
             // Hypervisor fence instructions belong to the H extension.
             Op::HfenceVvma | Op::HfenceGvma => Extension::H,
-            // Zve64x integer vector instructions (ADR 0025).
-            Op::Vector(_) => Extension::Zve64x,
+            // Zve64x integer vector instructions (ADR 0025); full-V vector
+            // floating-point instructions require the appended V extension (ADR 0035).
+            Op::Vector(v) => {
+                if v.uses_vector_fp() {
+                    Extension::V
+                } else {
+                    Extension::Zve64x
+                }
+            }
             // A (atomics)
             Op::LrW
             | Op::LrD
@@ -530,6 +558,7 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::VectorInsn;
 
     #[test]
     fn first_slice_profile_is_explicit() {
@@ -579,6 +608,7 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v(),
         ] {
             assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
         }
@@ -586,9 +616,10 @@ mod tests {
         assert!(Profile::from_bits(all).is_some());
         assert!(Profile::from_bits(all | (1 << 31)).is_none());
         assert!(ExtensionSet::from_bits(1 << 20).is_none());
-        // New extension bits are adjacent to the old range; bit 19 is the first unknown.
-        assert_eq!(all, 0x7ffff);
-        assert!(!Profile::from_bits(1 << 19).is_some());
+        // New extension bits are adjacent to the old range; bit 20 is the first unknown.
+        assert_eq!(all, 0xfffff);
+        assert!(!Profile::from_bits(1 << 20).is_some());
+        assert!(Profile::from_bits(1 << 19).is_some());
         assert!(Profile::from_bits(1 << 18).is_some());
         assert!(Profile::from_bits(1 << 17).is_some());
     }
@@ -632,6 +663,33 @@ mod tests {
         assert_eq!(
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x().bits(),
             0x47fff
+        );
+        assert_eq!(Extension::V as u32, 19);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v()
+                .bits(),
+            0xc7fff
+        );
+    }
+
+    #[test]
+    fn rvv_fp_profile_is_explicit() {
+        let p = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v();
+        assert!(p.contains(Extension::V));
+        assert!(p.contains(Extension::Zve64x));
+        let rvv = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x();
+        assert!(!rvv.contains(Extension::V));
+        assert_eq!(
+            Profile::required_extension(Op::Vector(VectorInsn::ToF { rd: 0, vs2: 1 })),
+            Extension::V
+        );
+        assert_eq!(
+            Profile::required_extension(Op::Vector(VectorInsn::FromF { vd: 1, rs1: 0 })),
+            Extension::V
+        );
+        assert_eq!(
+            Profile::required_extension(Op::Vector(VectorInsn::FromX { vd: 1, rs1: 0 })),
+            Extension::Zve64x
         );
     }
 

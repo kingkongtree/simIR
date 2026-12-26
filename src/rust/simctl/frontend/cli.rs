@@ -24,6 +24,7 @@ pub(crate) enum ProfileArg {
     Hypervisor,
     HypervisorAia,
     Rvv,
+    RvvFp,
 }
 
 fn parse_profile_value(value: &str) -> Result<ProfileArg, String> {
@@ -35,8 +36,9 @@ fn parse_profile_value(value: &str) -> Result<ProfileArg, String> {
         "hypervisor" => Ok(ProfileArg::Hypervisor),
         "hypervisor-aia" => Ok(ProfileArg::HypervisorAia),
         "rvv" => Ok(ProfileArg::Rvv),
+        "rvv-fp" => Ok(ProfileArg::RvvFp),
         other => Err(format!(
-            "expected base, sstc, svadu, aia, hypervisor, hypervisor-aia or rvv, got '{other}'"
+            "expected base, sstc, svadu, aia, hypervisor, hypervisor-aia, rvv or rvv-fp, got '{other}'"
         )),
     }
 }
@@ -55,6 +57,7 @@ impl ProfileArg {
             ProfileArg::Hypervisor => "hypervisor",
             ProfileArg::HypervisorAia => "hypervisor-aia",
             ProfileArg::Rvv => "rvv",
+            ProfileArg::RvvFp => "rvv-fp",
         }
     }
 
@@ -74,6 +77,10 @@ impl ProfileArg {
             ProfileArg::HypervisorAia => machine::board::hypervisor_aia_profile(),
             ProfileArg::Rvv => {
                 isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x()
+            }
+            ProfileArg::RvvFp => {
+                isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v(
+                )
             }
         }
     }

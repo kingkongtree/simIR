@@ -384,8 +384,11 @@ impl Hart {
             );
         }
         // FP instructions require mstatus.FS != Off (QEMU REQUIRE_FPU); FP CSR accesses are
-        // checked inside State::csr_read/csr_write.
-        if matches!(required, Extension::F | Extension::D) && !self.state.fp_enabled() {
+        // checked inside State::csr_read/csr_write. Full-V vector FP instructions require
+        // both FP and vector state enabled.
+        if matches!(required, Extension::F | Extension::D | Extension::V)
+            && !self.state.fp_enabled()
+        {
             return self.take_trap(
                 Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
                 Some(raw),
@@ -393,7 +396,7 @@ impl Hart {
             );
         }
         // Vector instructions require mstatus.VS != Off (QEMU REQUIRE_RVV).
-        if required == Extension::Zve64x && !self.state.vector_enabled() {
+        if matches!(required, Extension::Zve64x | Extension::V) && !self.state.vector_enabled() {
             return self.take_trap(
                 Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
                 Some(raw),

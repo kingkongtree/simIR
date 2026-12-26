@@ -134,7 +134,7 @@ and adding an extension does not change an existing profile.
 - Adds `stimecmp`, the `menvcfg.STCE` enable, and derived `mip.STIP` from the platform time
   source.
 - S-mode use requires `mcounteren.TM` and `menvcfg.STCE`. U-mode access traps.
-- Profiles: `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`.
+- Profiles: `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`.
 
 ### Svadu — Hardware A/D updates
 
@@ -142,7 +142,7 @@ and adding an extension does not change an existing profile.
 - Adds `menvcfg.ADUE` and controls whether leaf A/D bits are updated in hardware.
 - When `ADUE` is clear, missing A/D bits fault without write-back. H-stage two-stage
   translation has independent `henvcfg.ADUE` and `menvcfg.ADUE` gating.
-- Profiles: `svadu`, `aia`, `hypervisor`, `hypervisor-aia`.
+- Profiles: `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`.
 
 ### Smaia and Ssaia — Advanced Interrupt Architecture
 
@@ -176,7 +176,19 @@ and adding an extension does not change an existing profile.
   arithmetic, mask, permute, reduction, fixed-point, and load/store execution.
 - Vector state is checkpointed only for this profile; all earlier profiles keep their
   frozen bitmasks and payload lengths.
-- Profiles: `rvv`. Vector FP (`Zve64f`/`Zve64d`) and full V stay out of this release.
+- Profiles: `rvv`. Vector FP and full V are provided by the separate `rvv-fp` profile.
+
+### V — Full vector floating point
+
+- Requires Zve64x and adds full V vector floating point at fixed VLEN=128, ELEN=64 for
+  SEW=32/64: single-width f32/f64 arithmetic, FMA, min/max, sign injection, sqrt, rec7,
+  rsqrt7, class, compares, merge/move/slide/scalar moves, reductions, widening f32->f64
+  ops/FMA/reductions/conversions, and integer<->FP conversions including SEW16.
+- SEW16 floating-point operations are illegal (no `Zvfh`). Vector FP requires `mstatus.FS`
+  and `mstatus.VS` enabled; every vector FP instruction validates dynamic `frm < 5`.
+- Semantics follow the deterministic integer-only softfloat contract in
+  [ADR 0035](adr/0035-vector-fp-full-v-softfloat-determinism.md).
+- Profiles: `rvv-fp`.
 
 ## 5. Runtime profiles
 
@@ -193,8 +205,9 @@ development phases.
 | `hypervisor` | `svadu` + H | Hypervisor profile without AIA |
 | `hypervisor-aia` | `hypervisor` + Smaia + Ssaia | Hypervisor with AIA virtual interrupts |
 | `rvv` | `svadu` + Zve64x | RVV 1.0 integer vector subset (VLEN=128) |
+| `rvv-fp` | `rvv` + V | Full V vector floating point (VLEN=128, ELEN=64) |
 
-The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, Zve64x, and all
+The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, Zve64x, V, and all
 other extensions not listed in the table. Profiles append extensions to the frozen base. A
 profile that is not listed is not available in this release.
 
@@ -206,16 +219,13 @@ the contract is implemented and evidenced.
 
 - **CMO** — `Zicbom`/`Zicboz`/`Zicbop` (Ratified, manual Chapter 20) are not implemented;
   TODO `ISA-01` gates on a concrete consumer (ADR 0018).
-- **CPU vector FP and full V** — `Zve64x` integer vector is available only under the
-  appended `rvv` profile (ADR 0025, TODO `VEC-01`); vector floating point
-  (`Zve64f`/`Zve64d`) and full `V` are not implemented and stay in TODO `VEC-02`.
 - **Security and isolation** — Smmtt, CoVE/AP-TEE, and IOMMU/IOPMP are not implemented;
   `PROC-01` records each official stage and only Ratified candidates enter contract
   scope; TODO `ISA-02`/`ISA-04`.
-- **Additional unprivileged breadth** — RV32/RV32E/RV64E, V, CFI, hints
+- **Additional unprivileged breadth** — RV32/RV32E/RV64E, Zvfh/FP16, CFI, hints
   (Zihintntl/Zihintpause), Zimop/Zicond, Zawrs/Zacas/Zabha/Zalasr, Ztso, Q/Zfh/BF16/Zfa,
   Zfinx family, Zc*, B subextensions beyond Zba/Zbb/Zbs, scalar/vector crypto, and
-  Zilsd/Zclsd are outside this release; TODO `ISA-03` (V: `VEC-02`; CMO: `ISA-01`).
+  Zilsd/Zclsd are outside this release; TODO `ISA-03` (CMO: `ISA-01`).
 - **Additional privileged/system breadth** — Smstateen/Ssstateen, Smcsrind/Sscsrind,
   Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer
   masking (Zpm), CFI privileged controls, Svpbmt/Svnapot/Svinval/Svvptc/Svade, and debug
@@ -269,7 +279,7 @@ official catalogue remains exhaustive; an entry not named here stays `Excluded` 
 | Unprivileged: CMO 1.0.0 (`Zicbom`, `Zicboz`, `Zicbop`) | Ratified | Excluded | ISA-01 |
 | Unprivileged: Q 2.2, Zfh/Zfhmin 1.0, BF16 1.0, Zfa 1.0, Zfinx/Zdinx/Zhinx/Zhinxmin 1.0 | Ratified | Excluded | ISA-03 |
 | Unprivileged: Zc* 1.0.0; scalar crypto 1.0.1; vector crypto 1.0; Zilsd/Zclsd 1.0 | Ratified | Excluded | ISA-03 |
-| Unprivileged: V 1.0 | Ratified | Partial: Zve64x integer subset profile-gated (`rvv`) | VEC-02 for vector FP and full V |
+| Unprivileged: V 1.0 | Ratified | Complete for RV64 full V at VLEN=128/ELEN=64 (`rvv`, `rvv-fp`) | — |
 | Unprivileged: CFI (`Zicfilp`/`Zicfiss`) | Ratified | Excluded | ISA-04 |
 | Privileged: Machine-level 1.13; Supervisor-level 1.13 | Ratified | Base | — |
 | Privileged: Sstc 1.0; Svadu (separate spec) | Ratified | Profile-gated (`sstc` onward; `svadu` onward) | — |

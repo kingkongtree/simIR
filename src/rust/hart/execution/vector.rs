@@ -8,6 +8,8 @@
 
 use isa::{Instruction, MemKind, Reg, VecSrc, VecWidth, VectorInsn, VectorOp};
 
+mod vector_fp;
+
 use super::exec::Exec;
 use crate::bus::Bus;
 use crate::hart::Hart;
@@ -459,6 +461,8 @@ impl Hart {
             } => self.exec_arith(op, vd, vs2, src, vm, xc),
             VectorInsn::ToX { op, rd, vs2, vm } => self.exec_to_x(op, rd, vs2, vm, xc),
             VectorInsn::FromX { vd, rs1 } => self.exec_from_x(vd, rs1, xc),
+            VectorInsn::ToF { rd, vs2 } => self.exec_to_f(rd, vs2, xc),
+            VectorInsn::FromF { vd, rs1 } => self.exec_from_f(vd, rs1, xc),
             VectorInsn::MoveWhole { vd, vs2, nf } => self.exec_move_whole(vd, vs2, nf, xc),
             VectorInsn::WholeMem {
                 is_store,
@@ -985,6 +989,9 @@ impl Hart {
         let Some(vt) = VType::parse(&self.state) else {
             return Err(xc.illegal());
         };
+        if op.is_fp() {
+            return self.exec_fp_arith(op, vt, vd, vs2, src, vm, xc);
+        }
         match op {
             VectorOp::Vredsum
             | VectorOp::Vredand
@@ -1394,7 +1401,7 @@ impl Hart {
     ) -> Result<(), Exec> {
         let ok = match src {
             VecSrc::Vs(r) => check_sds(&vt, vd, r, vs2, vm),
-            VecSrc::X(_) | VecSrc::Imm(_) => check_sd(&vt, vd, vs2, vm),
+            VecSrc::X(_) | VecSrc::Imm(_) | VecSrc::F(_) => check_sd(&vt, vd, vs2, vm),
         };
         if !ok {
             return Err(xc.illegal());
@@ -1418,7 +1425,7 @@ impl Hart {
         let scalar = match src {
             VecSrc::X(r) => self.state.read_x(Reg::X(r)) & mask,
             VecSrc::Imm(v) => u64::from(v),
-            VecSrc::Vs(_) => 0,
+            VecSrc::Vs(_) | VecSrc::F(_) => 0,
         };
         let mut i = vt.vstart;
         while i < vt.vl {
@@ -1519,7 +1526,7 @@ impl Hart {
                         && vd != r
                         && require_vm(vm, vd)
                 }
-                VecSrc::X(_) | VecSrc::Imm(_) => {
+                VecSrc::X(_) | VecSrc::Imm(_) | VecSrc::F(_) => {
                     input_eew(&vt, None, Some((vs2, vt.sew_log2)), vm)
                         && align_ok(vd, vt.lmul)
                         && align_ok(vs2, vt.lmul)
@@ -1542,7 +1549,7 @@ impl Hart {
         let scalar = match src {
             VecSrc::X(r) => self.state.read_x(Reg::X(r)),
             VecSrc::Imm(v) => u64::from(v),
-            VecSrc::Vs(_) => 0,
+            VecSrc::Vs(_) | VecSrc::F(_) => 0,
         };
         let src_reg = match src {
             VecSrc::Vs(r) => Some(r),
@@ -1607,7 +1614,7 @@ impl Hart {
         let scalar = match src {
             VecSrc::X(r) => self.state.read_x(Reg::X(r)),
             VecSrc::Imm(v) => u64::from(v),
-            VecSrc::Vs(_) => 0,
+            VecSrc::Vs(_) | VecSrc::F(_) => 0,
         };
         match op {
             VectorOp::Vslideup => {
@@ -1929,7 +1936,7 @@ impl Hart {
             return Ok(());
         }
         let scalar = match src {
-            VecSrc::Vs(_) => 0,
+            VecSrc::Vs(_) | VecSrc::F(_) => 0,
             VecSrc::X(r) => self.state.read_x(Reg::X(r)) & mask,
             VecSrc::Imm(v) => {
                 let raw = u64::from(v) & 0x1f;
@@ -2061,7 +2068,7 @@ impl Hart {
                 | VectorOp::Vmsgt
         );
         let scalar = match src {
-            VecSrc::Vs(_) => 0,
+            VecSrc::Vs(_) | VecSrc::F(_) => 0,
             VecSrc::X(r) => self.state.read_x(Reg::X(r)) & mask,
             VecSrc::Imm(v) => {
                 let raw = u64::from(v) & 0x1f;

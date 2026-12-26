@@ -191,13 +191,21 @@ pub fn effects(ins: &Instruction) -> Effects {
                 read_x(rs2);
                 write_x(rd);
             }
-            VectorInsn::Arith { src, .. } => {
-                if let VecSrc::X(n) = src {
-                    read_x(n);
+            VectorInsn::Arith { src, .. } => match src {
+                VecSrc::X(n) => read_x(n),
+                VecSrc::F(n) => {
+                    out.reg_reads.insert(Reg::F(n));
                 }
-            }
+                _ => {}
+            },
             VectorInsn::ToX { rd, .. } => write_x(rd),
             VectorInsn::FromX { rs1, .. } => read_x(rs1),
+            VectorInsn::ToF { rd, .. } => {
+                out.reg_writes.insert(Reg::F(rd));
+            }
+            VectorInsn::FromF { rs1, .. } => {
+                out.reg_reads.insert(Reg::F(rs1));
+            }
             VectorInsn::MoveWhole { .. } => {}
             VectorInsn::WholeMem { is_store, rs1, .. } => {
                 read_x(rs1);

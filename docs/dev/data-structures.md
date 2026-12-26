@@ -57,8 +57,8 @@ presentation projection and is never parsed back.
 
 | Type / field group | Source | Meaning and invariants |
 |---|---|---|
-| `State` | [state.rs](../../src/rust/hart/arch/state.rs) | Architectural state: `pc`, integer/FP registers, `fcsr`, privilege, traps, CSRs, PMP, counters, reservation, AIA/hypervisor banks, vector registers/CSRs under `rvv`, `profile`, `hartid`. |
-| Vector state | [state.rs](../../src/rust/hart/arch/state.rs), [execution/vector.rs](../../src/rust/hart/execution/vector.rs) | Present only when the profile contains Zve64x: 32 x 16 B registers plus `vl`/`vtype`/`vstart`/`vxrm`/`vxsat`; `vtype.vill` and `mstatus.VS` gate execution and checkpoint encoding. |
+| `State` | [state.rs](../../src/rust/hart/arch/state.rs) | Architectural state: `pc`, integer/FP registers, `fcsr`, privilege, traps, CSRs, PMP, counters, reservation, AIA/hypervisor banks, vector registers/CSRs under `rvv`/`rvv-fp`, `profile`, `hartid`. |
+| Vector state | [state.rs](../../src/rust/hart/arch/state.rs), [execution/vector.rs](../../src/rust/hart/execution/vector.rs), [vector_fp.rs](../../src/rust/isa/extensions/vector_fp.rs) | Present only when the profile contains Zve64x: 32 x 16 B registers plus `vl`/`vtype`/`vstart`/`vxrm`/`vxsat`; `vtype.vill` and `mstatus.VS` gate execution and checkpoint encoding. `rvv-fp` adds V FP semantics over the same state plus scalar FP registers/fcsr. |
 | `State::reservation` | [state.rs](../../src/rust/hart/arch/state.rs) | LR/SC reservation tuple (virtual, physical, width, observed value); cleared by SC or any overlapping store. |
 | Hypervisor/VS state | [state.rs](../../src/rust/hart/arch/state.rs) | Active S CSRs switch between HS and VS banks while `virtual_enabled`; `_hs` fields retain host values. Checkpoint codec serializes the complete architectural bank set. |
 | `Hart` | [hart.rs](../../src/rust/hart/execution/hart.rs) | Owns `State`, immutable `Profile`, observation sequence, and derived cold-start `Tlb`. Exposes step, state snapshots, MMU and observation helpers. |

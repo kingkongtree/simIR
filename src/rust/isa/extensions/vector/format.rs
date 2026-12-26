@@ -11,6 +11,7 @@ fn src_text(op: VectorOp, src: VecSrc) -> String {
     match src {
         VecSrc::Vs(n) => format!("v{n}"),
         VecSrc::X(n) => xreg(n).to_string(),
+        VecSrc::F(n) => reg_name(Reg::F(n)).to_string(),
         VecSrc::Imm(v) => {
             if imm_is_signed(op) && v & 0x10 != 0 {
                 (i16::from(v) - 32).to_string()
@@ -56,6 +57,12 @@ fn form_suffix(op: VectorOp, src: VecSrc) -> &'static str {
         VectorOp::Vmsbf | VectorOp::Vmsif | VectorOp::Vmsof | VectorOp::Viota => "m",
         VectorOp::Vcompress => "vm",
         VectorOp::Vid => "v",
+        VectorOp::Vfredusum
+        | VectorOp::Vfredosum
+        | VectorOp::Vfredmin
+        | VectorOp::Vfredmax
+        | VectorOp::Vfwredusum
+        | VectorOp::Vfwredosum => "vs",
         VectorOp::Vredsum
         | VectorOp::Vredand
         | VectorOp::Vredor
@@ -78,28 +85,99 @@ fn form_suffix(op: VectorOp, src: VecSrc) -> &'static str {
             VecSrc::Vs(_) => "wv",
             VecSrc::X(_) => "wx",
             VecSrc::Imm(_) => "wi",
+            VecSrc::F(_) => "wf",
         },
         VectorOp::VwadduW | VectorOp::VwaddW | VectorOp::VwsubuW | VectorOp::VwsubW => match src {
             VecSrc::Vs(_) => "wv",
             VecSrc::X(_) => "wx",
             VecSrc::Imm(_) => "wi",
+            VecSrc::F(_) => "wf",
+        },
+        VectorOp::VfwaddW | VectorOp::VfwsubW => match src {
+            VecSrc::Vs(_) => "wv",
+            VecSrc::F(_) => "wf",
+            _ => "wv",
         },
         VectorOp::Vmv => match src {
             VecSrc::Vs(_) => "v.v",
             VecSrc::X(_) => "v.x",
             VecSrc::Imm(_) => "v.i",
+            VecSrc::F(_) => "v.f",
         },
+        VectorOp::Vfmv => "v.f",
+        VectorOp::Vfmerge => "vfm",
         VectorOp::Vmerge | VectorOp::Vadc | VectorOp::Vsbc | VectorOp::Vmadc | VectorOp::Vmsbc => {
             match src {
                 VecSrc::Vs(_) => "vvm",
                 VecSrc::X(_) => "vxm",
                 VecSrc::Imm(_) => "vim",
+                VecSrc::F(_) => "vfm",
             }
         }
+        VectorOp::Vfsqrt
+        | VectorOp::Vfrsqrt7
+        | VectorOp::Vfrec7
+        | VectorOp::Vfclass
+        | VectorOp::VfcvtXuF
+        | VectorOp::VfcvtXF
+        | VectorOp::VfcvtFXu
+        | VectorOp::VfcvtFX
+        | VectorOp::VfcvtRtzXuF
+        | VectorOp::VfcvtRtzXF
+        | VectorOp::VfwcvtXuF
+        | VectorOp::VfwcvtXF
+        | VectorOp::VfwcvtFXu
+        | VectorOp::VfwcvtFX
+        | VectorOp::VfwcvtFF
+        | VectorOp::VfwcvtRtzXuF
+        | VectorOp::VfwcvtRtzXF => "v",
+        VectorOp::VfncvtXuF
+        | VectorOp::VfncvtXF
+        | VectorOp::VfncvtFXu
+        | VectorOp::VfncvtFX
+        | VectorOp::VfncvtFF
+        | VectorOp::VfncvtRodFF
+        | VectorOp::VfncvtRtzXuF
+        | VectorOp::VfncvtRtzXF => "w",
+        VectorOp::Vfrsub | VectorOp::Vfrdiv | VectorOp::Vfslide1up | VectorOp::Vfslide1down => "vf",
+        VectorOp::Vfadd
+        | VectorOp::Vfsub
+        | VectorOp::Vfwadd
+        | VectorOp::Vfwsub
+        | VectorOp::Vfmul
+        | VectorOp::Vfdiv
+        | VectorOp::Vfwmul
+        | VectorOp::Vfmacc
+        | VectorOp::Vfnmacc
+        | VectorOp::Vfmsac
+        | VectorOp::Vfnmsac
+        | VectorOp::Vfmadd
+        | VectorOp::Vfnmadd
+        | VectorOp::Vfmsub
+        | VectorOp::Vfnmsub
+        | VectorOp::Vfwmacc
+        | VectorOp::Vfwnmacc
+        | VectorOp::Vfwmsac
+        | VectorOp::Vfwnmsac
+        | VectorOp::Vfmin
+        | VectorOp::Vfmax
+        | VectorOp::Vfsgnj
+        | VectorOp::Vfsgnjn
+        | VectorOp::Vfsgnjx
+        | VectorOp::Vmfeq
+        | VectorOp::Vmfne
+        | VectorOp::Vmflt
+        | VectorOp::Vmfle
+        | VectorOp::Vmfgt
+        | VectorOp::Vmfge => match src {
+            VecSrc::F(_) => "vf",
+            _ => "vv",
+        },
         _ => match src {
             VecSrc::Vs(_) => "vv",
             VecSrc::X(_) => "vx",
             VecSrc::Imm(_) => "vi",
+            VecSrc::F(_) => "vf",
         },
     }
 }
@@ -115,6 +193,18 @@ fn is_scalar_middle_acc(op: VectorOp) -> bool {
             | VectorOp::Vwmacc
             | VectorOp::Vwmaccus
             | VectorOp::Vwmaccsu
+            | VectorOp::Vfmacc
+            | VectorOp::Vfnmacc
+            | VectorOp::Vfmsac
+            | VectorOp::Vfnmsac
+            | VectorOp::Vfmadd
+            | VectorOp::Vfnmadd
+            | VectorOp::Vfmsub
+            | VectorOp::Vfnmsub
+            | VectorOp::Vfwmacc
+            | VectorOp::Vfwnmacc
+            | VectorOp::Vfwmsac
+            | VectorOp::Vfwnmsac
     )
 }
 
@@ -131,13 +221,43 @@ fn is_single_source(op: VectorOp) -> bool {
             | VectorOp::VsextVf2
             | VectorOp::VsextVf4
             | VectorOp::VsextVf8
+            | VectorOp::Vfsqrt
+            | VectorOp::Vfrsqrt7
+            | VectorOp::Vfrec7
+            | VectorOp::Vfclass
+            | VectorOp::VfcvtXuF
+            | VectorOp::VfcvtXF
+            | VectorOp::VfcvtFXu
+            | VectorOp::VfcvtFX
+            | VectorOp::VfcvtRtzXuF
+            | VectorOp::VfcvtRtzXF
+            | VectorOp::VfwcvtXuF
+            | VectorOp::VfwcvtXF
+            | VectorOp::VfwcvtFXu
+            | VectorOp::VfwcvtFX
+            | VectorOp::VfwcvtFF
+            | VectorOp::VfwcvtRtzXuF
+            | VectorOp::VfwcvtRtzXF
+            | VectorOp::VfncvtXuF
+            | VectorOp::VfncvtXF
+            | VectorOp::VfncvtFXu
+            | VectorOp::VfncvtFX
+            | VectorOp::VfncvtFF
+            | VectorOp::VfncvtRodFF
+            | VectorOp::VfncvtRtzXuF
+            | VectorOp::VfncvtRtzXF
     )
 }
 
 fn is_carry_form(op: VectorOp) -> bool {
     matches!(
         op,
-        VectorOp::Vadc | VectorOp::Vsbc | VectorOp::Vmadc | VectorOp::Vmsbc | VectorOp::Vmerge
+        VectorOp::Vadc
+            | VectorOp::Vsbc
+            | VectorOp::Vmadc
+            | VectorOp::Vmsbc
+            | VectorOp::Vmerge
+            | VectorOp::Vfmerge
     )
 }
 
@@ -147,7 +267,7 @@ fn format_arith(op: VectorOp, vd: u8, vs2: u8, src: VecSrc, vm: bool) -> String 
         format!("v{vd}, v{vs2}")
     } else if op == VectorOp::Vid {
         format!("v{vd}")
-    } else if op == VectorOp::Vmv {
+    } else if op == VectorOp::Vmv || op == VectorOp::Vfmv {
         format!("v{vd}, {}", src_text(op, src))
     } else if is_scalar_middle_acc(op) {
         // Multiply-accumulate assembly order is `vd, vs1/x[rs1], vs2` (QEMU
@@ -230,6 +350,12 @@ pub fn format_vector(insn: &VectorInsn) -> String {
             }
         }
         VectorInsn::FromX { vd, rs1 } => format!("vmv.s.x v{vd}, {}", xreg(rs1)),
+        VectorInsn::ToF { rd, vs2 } => {
+            format!("vfmv.f.s {}, v{vs2}", reg_name(Reg::F(rd)))
+        }
+        VectorInsn::FromF { vd, rs1 } => {
+            format!("vfmv.s.f v{vd}, {}", reg_name(Reg::F(rs1)))
+        }
         VectorInsn::MoveWhole { vd, vs2, nf } => {
             format!("vmv{nf}r.v v{vd}, v{vs2}")
         }
