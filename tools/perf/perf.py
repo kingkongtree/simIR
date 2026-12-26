@@ -24,7 +24,7 @@ SCHEMA_VERSION = 1
 DEFAULT_NOISE_BOUND_PCT = 5.0
 DEFAULT_REGRESSION_PCT = 10.0
 DEFAULT_SUITES = ["derived", "kpi", "scale", "timing", "semantic"]
-ALL_SUITES = ["derived", "kpi", "scale", "timing", "semantic", "fast", "direct", "direct_baseline", "boot"]
+ALL_SUITES = ["derived", "kpi", "scale", "timing", "semantic", "fast", "direct", "direct_baseline"]
 
 SUITE_SPECS = {
     "derived": {"test": "perf", "filter": "linux_gate_rows_are_derived_from_recorded_counters", "ignored": False, "tier": "default"},
@@ -301,17 +301,8 @@ def parse_suites(value: str) -> list[str]:
     return names
 
 
-def _suite_command(suite: str, boot_harts: list[str]) -> list[str]:
-    if suite == "boot":
-        harts = boot_harts[0] if boot_harts else "1"
-        spec = {
-            "test": "perf",
-            "filter": f"linux_boot_phased_harts_{harts}",
-            "ignored": True,
-            "tier": "default",
-        }
-    else:
-        spec = SUITE_SPECS[suite]
+def _suite_command(suite: str) -> list[str]:
+    spec = SUITE_SPECS[suite]
     command = ["cargo", "test", "-p", "simctl", "--test", spec["test"], "--release", "--"]
     if spec["ignored"]:
         command.append("--ignored")
@@ -322,7 +313,6 @@ def _suite_command(suite: str, boot_harts: list[str]) -> list[str]:
 def capture(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parents[2]
     suites = parse_suites(args.suite)
-    boot_harts = [part.strip() for part in args.boot_harts.split(",") if part.strip()]
     if not args.no_build:
         build = subprocess.run(
             ["bash", str(root / "scripts" / "build.sh"), "--release"],
@@ -343,27 +333,9 @@ def capture(args: argparse.Namespace) -> int:
     captured_suites: list[str] = []
     skipped: list[dict[str, str]] = []
     for suite in suites:
-        if suite == "boot":
-            if not (os.environ.get("SIM_LINUX_FW") and os.environ.get("SIM_LINUX_KERNEL")):
-                skipped.append({"suite": "boot", "reason": "SIM_LINUX_FW/SIM_LINUX_KERNEL not set"})
-                continue
-            hart_list = boot_harts or ["1"]
-            for hart in hart_list:
-                for _ in range(args.reps):
-                    result = _env_shell(root, _suite_command("boot", [hart]), root / "src" / "rust")
-                    if result.returncode != 0:
-                        raise RuntimeError(
-                            f"boot suite harts={hart} failed: {result.stdout}{result.stderr}"
-                        )
-                    rows, markers = parse_log(result.stdout + "\n" + result.stderr, "boot")
-                    all_rows.extend(rows)
-                    all_markers.extend(markers)
-            if any(row["suite"] == "boot" for row in all_rows):
-                captured_suites.append("boot")
-            continue
         tier = SUITE_SPECS[suite]["tier"]
         for _ in range(args.reps):
-            result = _env_shell(root, _suite_command(suite, boot_harts), root / "src" / "rust")
+            result = _env_shell(root, _suite_command(suite), root / "src" / "rust")
             if result.returncode != 0:
                 raise RuntimeError(f"suite {suite} failed: {result.stdout}{result.stderr}")
             rows, markers = parse_log(result.stdout + "\n" + result.stderr, suite, tier)
@@ -404,6 +376,50 @@ def capture(args: argparse.Namespace) -> int:
     for item in skipped:
         print(f"[perf] skipped suite {item['suite']}: {item['reason']}")
     return 0 if noise["within_bound"] else 1
+
+
+def rebaseline(args: argparse.Namespace) -> int:
+    root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parents[2]
+    baseline = (
+        Path(args.baseline).resolve()
+        if args.baseline
+        else root / "docs" / "performance" / "baseline-capture.json"
+    )
+    baseline.parent.mkdir(parents=True, exist_ok=True)
+    tmp = baseline.with_name(baseline.name + ".tmp")
+    try:
+        if args.from_capture:
+            source = Path(args.from_capture).resolve()
+            data = _load_capture(str(source))
+            source_desc = str(source)
+            if data.get("noise", {}).get("within_bound") is not True:
+                raise ValueError(
+                    "refusing to rebaseline: capture host noise exceeds bound "
+                    f"{data.get('noise', {}).get('bound_pct')}%"
+                )
+            tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        else:
+            capture_args = argparse.Namespace(
+                out=str(tmp),
+                suite=args.suite,
+                reps=args.reps,
+                noise_bound_pct=args.noise_bound_pct,
+                no_build=args.no_build,
+                root=str(root),
+            )
+            if capture(capture_args) != 0:
+                raise ValueError("refusing to rebaseline: capture host noise exceeds bound")
+            data = _load_capture(str(tmp))
+            source_desc = "fresh capture"
+        os.replace(tmp, baseline)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    print(
+        f"[perf] rebaseline updated {baseline} from {source_desc} "
+        f"({len(data.get('rows', []))} rows, suites={','.join(data.get('suites', []))})"
+    )
+    return 0
 
 
 def _load_capture(path: str) -> dict:
@@ -803,7 +819,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="perf.py", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    cap = sub.add_parser("capture", help="capture perf, scaling, timing, and boot rows")
+    cap = sub.add_parser("capture", help="capture perf, scaling, and timing rows")
     cap.add_argument("--out", required=True, help="output capture JSON path")
     cap.add_argument(
         "--suite",
@@ -817,9 +833,38 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_NOISE_BOUND_PCT,
         help=f"host noise bound in percent (default: {DEFAULT_NOISE_BOUND_PCT})",
     )
-    cap.add_argument("--boot-harts", default="1", help="comma hart counts for the boot suite (default: 1)")
     cap.add_argument("--no-build", action="store_true", help="use the existing release simctl binary")
     cap.add_argument("--root", default=None, help="repository root (default: resolved from script path)")
+
+    reb = sub.add_parser(
+        "rebaseline",
+        help="capture or adopt a noise-bounded capture and atomically replace the frozen baseline",
+    )
+    reb.add_argument(
+        "--from",
+        dest="from_capture",
+        default=None,
+        help="adopt an existing candidate capture instead of recapturing",
+    )
+    reb.add_argument(
+        "--baseline",
+        default=None,
+        help="frozen baseline JSON path (default: docs/performance/baseline-capture.json)",
+    )
+    reb.add_argument(
+        "--suite",
+        default=",".join(DEFAULT_SUITES),
+        help=f"comma list from {', '.join(ALL_SUITES)} (default: {','.join(DEFAULT_SUITES)})",
+    )
+    reb.add_argument("--reps", type=int, default=2, help="test invocations per suite (default: 2)")
+    reb.add_argument(
+        "--noise-bound-pct",
+        type=float,
+        default=DEFAULT_NOISE_BOUND_PCT,
+        help=f"host noise bound in percent (default: {DEFAULT_NOISE_BOUND_PCT})",
+    )
+    reb.add_argument("--no-build", action="store_true", help="use the existing release simctl binary")
+    reb.add_argument("--root", default=None, help="repository root (default: resolved from script path)")
 
     rep = sub.add_parser("report", help="render Markdown and JSON summaries from a capture")
     rep.add_argument("--capture", required=True, help="capture JSON path")
@@ -838,6 +883,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.reps < 1:
                 raise ValueError("--reps must be >= 1")
             return capture(args)
+        if args.command == "rebaseline":
+            if args.reps < 1:
+                raise ValueError("--reps must be >= 1")
+            return rebaseline(args)
         if args.command == "report":
             return report(args)
         if args.command == "compare":

@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PERF = HERE / "perf.py"
 CHECK_SCRIPT = ROOT / "scripts" / "check-perf.sh"
+REBASELINE_SCRIPT = ROOT / "scripts" / "rebaseline-perf.sh"
 
 SPEC = importlib.util.spec_from_file_location("simir_perf", PERF)
 perf = importlib.util.module_from_spec(SPEC)
@@ -286,6 +287,73 @@ class CompareTest(unittest.TestCase):
             )
             self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
             self.assertIn("host metric breach", bad.stdout)
+
+
+class RebaselineTest(unittest.TestCase):
+    def test_suites_omit_retired_linux66_boot(self):
+        self.assertNotIn("boot", perf.ALL_SUITES)
+        with self.assertRaises(ValueError):
+            perf.parse_suites("boot")
+
+    def test_rebaseline_wrapper_adopts_capture_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            baseline = root / "docs" / "performance" / "baseline-capture.json"
+            baseline.parent.mkdir(parents=True)
+            old = base_capture()
+            old["captured_at"] = "2026-12-25T00:00:00Z"
+            baseline.write_text(json.dumps(old), encoding="utf-8")
+            candidate = base_capture()
+            candidate["captured_at"] = "2026-12-26T00:00:00Z"
+            capture_path = root / "candidate.json"
+            capture_path.write_text(json.dumps(candidate), encoding="utf-8")
+
+            result = subprocess.run(
+                [
+                    "bash",
+                    str(REBASELINE_SCRIPT),
+                    "--from",
+                    str(capture_path),
+                    "--baseline",
+                    str(baseline),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("rebaseline updated", result.stdout)
+            self.assertEqual(json.loads(baseline.read_text(encoding="utf-8")), candidate)
+            self.assertFalse(baseline.with_name(baseline.name + ".tmp").exists())
+
+    def test_rebaseline_rejects_noisy_capture_and_keeps_existing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            baseline = root / "baseline.json"
+            old = base_capture()
+            old_text = json.dumps(old, sort_keys=True)
+            baseline.write_text(old_text, encoding="utf-8")
+            noisy = base_capture()
+            noisy["noise"] = {"bound_pct": 5.0, "within_bound": False, "groups": []}
+            candidate = root / "noisy.json"
+            candidate.write_text(json.dumps(noisy), encoding="utf-8")
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(PERF),
+                    "rebaseline",
+                    "--from",
+                    str(candidate),
+                    "--baseline",
+                    str(baseline),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("refusing to rebaseline", result.stderr)
+            self.assertEqual(baseline.read_text(encoding="utf-8"), old_text)
+            self.assertFalse(baseline.with_name(baseline.name + ".tmp").exists())
 
 
 if __name__ == "__main__":

@@ -46,11 +46,31 @@ cooperative. It stops before enabled interrupts and rejects `timing`, trace (`--
 ## Baseline data
 
 The capture schema and record table are in [baseline.md](baseline.md). Capture automation,
-noise bounding, report generation, and the optional drift gate live in
-[perf.py](../../tools/perf/perf.py) and [check-perf.sh](../../scripts/check-perf.sh); the
-frozen comparison input is [baseline-capture.json](baseline-capture.json). Baseline captures
-must use the identity, workload, and metric fields defined in [baseline.md](baseline.md) and
-the reproducible commands in [kpis.md](kpis.md) and [timing.md](timing.md).
+noise bounding, report generation, one-click re-baseline, and the optional drift gate live in
+[perf.py](../../tools/perf/perf.py), [check-perf.sh](../../scripts/check-perf.sh), and
+[rebaseline-perf.sh](../../scripts/rebaseline-perf.sh); the frozen comparison input is
+[baseline-capture.json](baseline-capture.json). Baseline captures must use the identity,
+workload, and metric fields defined in [baseline.md](baseline.md) and the reproducible
+commands in [kpis.md](kpis.md) and [timing.md](timing.md). `scripts/rebaseline-perf.sh`
+recaptures the default suites (or adopts `--from` an accepted candidate), refuses captures
+whose host noise exceeds the bound, and atomically replaces the frozen capture.
+
+## Workload coverage roadmap (R2/R3/R5)
+
+The frozen default capture stays on L1/L2 suites until a lane's evidence promotes a new
+default. Future additions are append-only optional suites or cached external gates, not
+silent changes to existing rows, profiles, or checkpoint payloads.
+
+| Lane | Planned workload | Baseline representation | Promotion gate |
+|---|---|---|---|
+| R2 | RVV vector kernels (`rvv`, VEC-01/VEC-02), host-SIMD kernels (ACC-03) | Optional `rvv`/host-leaf suites with `PERF_ROW` rows and guest differential | Stays opt-in; identical guest-visible state and event order with a measured scalar win |
+| R2 | NPU accelerator domain (`virt-accel`, ACC-01/ACC-02) | Optional accelerator dispatch + DMA/queue rows with golden/probe evidence | Deterministic replay and checkpoint equivalence; no core dependency or default regression |
+| R3 | ROB/decoupled queues and memory/hazard timing (TIM-01/03/04) | Deterministic `TIMING_ROW` rows in the `timing` suite; no host wall-time gate | Cycle/event equivalence against the pinned reference; timing stays deterministic |
+| R3 | GEM5 pipeline reference (TIM-02) | Optional external harness comparison (skips when absent) | Same trace/config schema and documented pass matrix; no vendored reference |
+| R5 | New ISA profiles, boards, devices, KVM host completeness (ISA-01..04, HOST-01, PLAT-01) | Optional append-only rows for new profiles/boards; Linux 7.3 boot gates stay cached external evidence | Frozen profile bitmasks/checkpoint payloads unchanged; full differential and fail-closed cross-profile tests |
+
+Linux 6.6 is legacy bring-up/historical evidence only and is not part of the active
+performance test plan; Linux 7.3 LTS is the current Linux baseline asset.
 
 ## Evidence rules for acceleration
 

@@ -58,8 +58,10 @@ The exact formulas and measurement conventions are defined in [kpis.md](kpis.md)
 
 ## Capture automation
 
-Capture, reporting, and comparison live in [perf.py](../../tools/perf/perf.py) (stdlib
-only) and [check-perf.sh](../../scripts/check-perf.sh). The capture command builds release
+Capture, reporting, comparison, and one-click re-baseline live in
+[perf.py](../../tools/perf/perf.py) (stdlib only),
+[check-perf.sh](../../scripts/check-perf.sh), and
+[rebaseline-perf.sh](../../scripts/rebaseline-perf.sh). The capture command builds release
 `simctl`, runs the selected suites, and records identity plus raw rows in this schema:
 
 | Suite | Source | Rows |
@@ -72,21 +74,22 @@ only) and [check-perf.sh](../../scripts/check-perf.sh). The capture command buil
 | `fast` (optional, not in default capture) | ignored `l3_fast_tier_kpis` | `PERF_ROW`, `PERF_BOOT` with tier `fast` (throughput-only) |
 | `direct` / `direct_baseline` (optional, not in default capture) | ignored `direct_memory_kpis` / `direct_memory_baseline_kpis` | `PERF_ROW` shared-RAM rows with tier `semantic` / `default` |
 | host-side leaf evidence (optional, not in default capture) | ignored `semantic_fusion_kpis`, `boot_scan_gate_kpis`, `direct_bulk_kpis`, `parallel_batch_kpis`, `checkpoint_kpis` | `PERF_ROW` rows in [kpis.md](kpis.md) |
-| `boot` | ignored `linux_boot_phased_harts_N` (requires `SIM_LINUX_FW` and `SIM_LINUX_KERNEL`) | `PERF_BOOT`, `PERF_MARKER` |
 
 Capture runs two invocations per suite by default. Deterministic fields (`steps`, `traps`,
-`insts`, `sim_ms`, `step_factor`, timing rows, scaling ratios, boot markers) must match
-exactly across repetitions. Host metrics are bounded per row group by the declared noise
-bound (default 5 percent, matching the sub-second host variance in [kpis.md](kpis.md)). The
-capture JSON records each group's minimum, maximum, median, delta, and delta percent, and
-the command exits non-zero when the bound is exceeded. The boot suite skips cleanly when the
-Linux assets are not set.
+`insts`, `sim_ms`, `step_factor`, timing rows, scaling ratios, and any recorded markers)
+must match exactly across repetitions. Host metrics are bounded per row group by the
+declared noise bound (default 5 percent, matching the sub-second host variance in
+[kpis.md](kpis.md)). The capture JSON records each group's minimum, maximum, median, delta,
+and delta percent, and the command exits non-zero when the bound is exceeded. The legacy
+Linux 6.6 phased-boot suite (`boot`/`linux_boot_phased_harts_N`) was retired in the
+2026-12-26 baseline reset; Linux 7.3 boot gates remain cached external evidence in
+[boot.md](boot.md).
 
 The report command renders a Markdown summary and a JSON summary from a capture. Both carry
 the build, tier, profile, board, and host identity, and the JSON summary keeps every raw
 capture row so published rows are traceable to one capture. The compare command and
 `scripts/check-perf.sh [candidate.json]` compare a candidate capture with the frozen
-baseline. Deterministic rows and boot markers must match exactly. Host metrics must stay
+baseline. Deterministic rows and any recorded markers must match exactly. Host metrics must stay
 within the declared regression threshold (default 10 percent) when the host identity
 matches; a host mismatch skips the host metric gate while still checking deterministic
 rows. Missing candidate or baseline files skip cleanly with exit 0.
@@ -120,13 +123,19 @@ the human-readable record; this file is the machine-readable comparison input.
 4. Append before/after rows to the table below and update the matching baseline page
    ([kpis.md](kpis.md), [boot.md](boot.md), [profile.md](profile.md), or
    [timing.md](timing.md)) in the same change. Historical rows stay append-only.
-5. After accepting the change, replace [baseline-capture.json](baseline-capture.json) with
-   the accepted capture (or a fresh re-capture on the baseline host) and rerun the gate and
-   `scripts/check.sh`.
+5. After accepting the change, update the frozen baseline in one step:
+   - `scripts/rebaseline-perf.sh --from .stage/perf/candidate.json` adopts the accepted
+     capture atomically; or
+   - `scripts/rebaseline-perf.sh` recaptures the default suites on the baseline host.
+   Both commands refuse a capture whose host noise exceeds the bound, leave the existing
+   baseline untouched on failure, clean temporary files, and atomically replace
+   [baseline-capture.json](baseline-capture.json). Rerun `scripts/check-perf.sh` and
+   `scripts/check.sh` afterwards.
 
 Every accepted optimization has before/after rows and a release-doc update in the same
 change. Captures are host- and build-specific; never compare wall metrics across hosts or
-builds without a paired capture.
+builds without a paired capture. R2/R3/R5 workload coverage is tracked in
+[README.md](README.md#workload-coverage-roadmap-r2r3r5).
 
 ## Baseline records
 

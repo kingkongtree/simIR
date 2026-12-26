@@ -11,21 +11,14 @@
 //! from `src/rust`: `source ../../scripts/env.sh && cargo test -p simctl --test perf --release
 //! -- --ignored --nocapture`.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use fabric::{
     BackendBinding, BackendError, BackendPlan, BackendSpec, RouteSelector, VirtioBackend,
     VirtioDeviceInfo, VirtioQueue,
 };
-use machine::boot::{
-    BootImage, BootMachine, BootStop, LINUX_BOOTARGS, LINUX_FORBIDDEN, RUN_INIT_MARKER,
-    prepare_boot,
-};
+use machine::boot::{prepare_boot, BootImage, BootMachine, BootStop, LINUX_BOOTARGS};
 use machine::{BoardSpec, HostBinding, HostPlan, Machine, MemRegion, SmpMachine};
-use testkit::Toolchain;
 
 /// Nanoseconds per platform tick at the 10 MHz timebase. Mirrors
 /// `fabric::virt::NS_PER_TICK`; inlined because simctl does not link the fabric crate.
@@ -423,7 +416,10 @@ fn l3_fast_tier_kpis() {
         }
     }
     for _ in 0..2 {
-        println!("{}", measure_boot_idle_fast().row_as("PERF_BOOT"));
+        println!(
+            "{}",
+            measure_boot_idle(machine::PerfTier::Fast).row_as("PERF_BOOT")
+        );
     }
 }
 
@@ -562,10 +558,6 @@ fn l3_idle_baseline_kpis() {
     }
 }
 
-fn measure_boot_idle_fast() -> Kpi {
-    measure_boot_idle(machine::PerfTier::Fast)
-}
-
 fn measure_boot_idle(tier: machine::PerfTier) -> Kpi {
     let board = BoardSpec::virt();
     let mut fw = vec![0u8; 0x1000];
@@ -688,228 +680,6 @@ fn smp_hart_count_scaling() {
             prev = Some(k);
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Full Linux boot scaling (phased: firmware, SMP bring-up, kernel, init)
-// ---------------------------------------------------------------------------
-
-const LINUX_PHASED_MAX_STEPS: u64 = 8_000_000_000;
-const LINUX_PHASED_DEADLINE: Duration = Duration::from_secs(6 * 3600);
-const BOOT_CHUNK_STEPS: u64 = 10_000_000;
-/// OpenSBI prints this right before jumping to the kernel (same marker as linux_boot.rs).
-const MARK_FIRMWARE_DONE: &str = "Domain0 Next Address        : 0x0000000080200000";
-/// Printed by tests/linux/init.c once userspace init has run.
-const MARK_INIT_OK: &str = "SIMIR_LINUX_INIT_OK";
-
-/// Flags copied from linux_boot.rs so the perf harness builds the same initramfs without
-/// touching the gate's cached digest (the gate hashes its own test executable).
-const MINIMAL_CC_ARGS: &[&str] = &[
-    "--target=riscv64-unknown-elf",
-    "-march=rv64gc",
-    "-mabi=lp64",
-    "-mcmodel=medany",
-    "-O2",
-    "-nostdlib",
-    "-ffreestanding",
-    "-fno-pic",
-    "-fno-stack-protector",
-    "-c",
-];
-const MINIMAL_LD_ARGS: &[&str] = &[
-    "-m",
-    "elf64lriscv",
-    "--no-relax",
-    "-Ttext=0x10000",
-    "-e",
-    "_start",
-    "-o",
-];
-
-fn run_tool(cmd: &mut Command, what: &str) -> Result<(), String> {
-    let out = cmd.output().map_err(|e| format!("spawn {what}: {e}"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    Err(format!(
-        "{what} failed ({}): {}{}",
-        out.status,
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    ))
-}
-
-fn append_newc(out: &mut Vec<u8>, name: &str, mode: u32, data: &[u8]) {
-    let mut hdr = String::from("070701");
-    for v in [
-        1u32,
-        mode,
-        0,
-        0,
-        1,
-        0,
-        data.len() as u32,
-        0,
-        0,
-        0,
-        0,
-        (name.len() + 1) as u32,
-        0,
-    ] {
-        hdr.push_str(&format!("{v:08x}"));
-    }
-    out.extend_from_slice(hdr.as_bytes());
-    out.extend_from_slice(name.as_bytes());
-    out.push(0);
-    while !out.len().is_multiple_of(4) {
-        out.push(0);
-    }
-    out.extend_from_slice(data);
-    while !out.len().is_multiple_of(4) {
-        out.push(0);
-    }
-}
-
-/// Build the minimal newc initramfs (tests/linux/init.c) into memory under a per-test temp dir,
-/// so parallel hart-count measurements never share artifacts.
-fn minimal_initramfs(tc: &Toolchain, harts: u32) -> Result<Vec<u8>, String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .map_err(|e| format!("repo root: {e}"))?;
-    let src = root.join("tests/linux/init.c");
-    let dir =
-        std::env::temp_dir().join(format!("simir-perf-initrd-{}-{harts}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-    let obj = dir.join("init.o");
-    let elf = dir.join("init.elf");
-    let mut cc = Command::new(&tc.cc);
-    cc.args(MINIMAL_CC_ARGS);
-    cc.arg(&src).arg("-o").arg(&obj);
-    run_tool(&mut cc, "compile Linux init")?;
-    let mut ld = Command::new(&tc.lld);
-    ld.args(MINIMAL_LD_ARGS);
-    ld.arg(&elf).arg(&obj);
-    run_tool(&mut ld, "link Linux init")?;
-    let elf_bytes = fs::read(&elf).map_err(|e| format!("read {}: {e}", elf.display()))?;
-    let _ = fs::remove_dir_all(&dir);
-    let mut bytes = Vec::new();
-    append_newc(&mut bytes, "init", 0o100755, &elf_bytes);
-    append_newc(&mut bytes, "TRAILER!!!", 0, &[]);
-    Ok(bytes)
-}
-
-fn output_tail(output: &str, lines: usize) -> String {
-    output
-        .lines()
-        .rev()
-        .take(lines)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Full Linux boot from reset to `SIMIR_LINUX_INIT_OK`, split into phases by exact serial
-/// markers: firmware (OpenSBI -> kernel jump), SMP bring-up (harts > 1), kernel (up to
-/// `Run /init as init process`) and init. Each phase prints a `PERF_BOOT` row (delta counters
-/// and delta wall time) plus a `total` row. Chunked with progress lines so a long cold boot
-/// stays observable; the run panics on forbidden markers, early exit or budget/deadline.
-fn measure_linux_boot_phased(harts: u32) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .expect("repo root");
-    let tc = Toolchain::from_env(&root).expect("toolchain");
-    let env_path = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| panic!("{name} is not set (source scripts/env.sh)"))
-    };
-    let fw = fs::read(env_path("SIM_LINUX_FW")).expect("read firmware");
-    let kernel = fs::read(env_path("SIM_LINUX_KERNEL")).expect("read kernel");
-    let initrd = minimal_initramfs(&tc, harts).expect("build minimal initramfs");
-    let board = BoardSpec::virt_1g().with_harts(harts);
-    let (layout, dtb) =
-        prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).expect("prepare Linux boot");
-    let image = BootImage {
-        firmware: &fw,
-        kernel: &kernel,
-        initrd: &initrd,
-        dtb: &dtb,
-    };
-    let mut m = BootMachine::new(&board, layout, &image).expect("boot machine");
-    let ticks = m.memory().clock_ticks();
-    let smp_mark = format!("smp: Brought up 1 node, {harts} CPUs");
-    let mut phases: Vec<(&str, &str)> = vec![("firmware", MARK_FIRMWARE_DONE)];
-    if harts > 1 {
-        phases.push(("smp_up", smp_mark.as_str()));
-    }
-    phases.push(("kernel", RUN_INIT_MARKER));
-    phases.push(("init", MARK_INIT_OK));
-
-    let start = Instant::now();
-    let mut budget = 0u64;
-    let mut prev_steps = 0u64;
-    let mut prev_traps = 0u64;
-    let mut prev_wall = 0u64;
-    for (phase, marker) in phases {
-        let mut done: Option<(u64, u64)> = None;
-        while budget < LINUX_PHASED_MAX_STEPS && start.elapsed() < LINUX_PHASED_DEADLINE {
-            budget = (budget + BOOT_CHUNK_STEPS).min(LINUX_PHASED_MAX_STEPS);
-            let r = m.run(budget, Some(marker), LINUX_FORBIDDEN);
-            println!(
-                "PERF_BOOT_PROGRESS harts={harts} phase={phase} steps={} traps={} wall_s={:.1}",
-                r.steps,
-                r.traps,
-                start.elapsed().as_secs_f64()
-            );
-            if !matches!(r.stop, BootStop::MaxSteps) {
-                match &r.stop {
-                    BootStop::Marker(hit) if hit == marker => done = Some((r.steps, r.traps)),
-                    other => panic!(
-                        "phased Linux boot failed: harts={harts} phase={phase} stop={other:?}\n--- output tail ---\n{}",
-                        output_tail(&m.output(), 12)
-                    ),
-                }
-                break;
-            }
-        }
-        let Some((steps, traps)) = done else {
-            panic!(
-                "phased Linux boot ran out of budget/deadline: harts={harts} phase={phase} steps={} wall_s={:.1}\n--- output tail ---\n{}",
-                m.steps(),
-                start.elapsed().as_secs_f64(),
-                output_tail(&m.output(), 12)
-            )
-        };
-        let now_ns = start.elapsed().as_nanos() as u64;
-        println!(
-            "PERF_MARKER harts={harts} phase={phase} steps={steps} traps={traps} marker={marker}"
-        );
-        let k = Kpi {
-            workload: phase,
-            harts,
-            steps: steps - prev_steps,
-            traps: traps - prev_traps,
-            ticks_per_step: ticks,
-            wall_ns: now_ns - prev_wall,
-        };
-        println!("{}", k.row_as("PERF_BOOT"));
-        prev_steps = steps;
-        prev_traps = traps;
-        prev_wall = now_ns;
-    }
-    let total = Kpi {
-        workload: "total",
-        harts,
-        steps: prev_steps,
-        traps: prev_traps,
-        ticks_per_step: ticks,
-        wall_ns: prev_wall,
-    };
-    println!("{}", total.row_as("PERF_BOOT"));
 }
 
 /// L2 IR/dialect fusion observed-path rows: default recomputes IR effects per commit;
@@ -1115,32 +885,4 @@ fn checkpoint_kpis() {
             );
         }
     }
-}
-
-/// Full Linux boot on 1 hart: firmware, kernel, init phase rows (cold; minutes).
-#[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/performance/boot.md"]
-fn linux_boot_phased_harts_1() {
-    measure_linux_boot_phased(1);
-}
-
-/// Full Linux boot on 2 harts: firmware, smp_up, kernel, init phase rows (cold; minutes).
-#[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/performance/boot.md"]
-fn linux_boot_phased_harts_2() {
-    measure_linux_boot_phased(2);
-}
-
-/// Full Linux boot on 4 harts: firmware, smp_up, kernel, init phase rows (cold; minutes).
-#[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/performance/boot.md"]
-fn linux_boot_phased_harts_4() {
-    measure_linux_boot_phased(4);
-}
-
-/// Full Linux boot on 8 harts: firmware, smp_up, kernel, init phase rows (cold; minutes).
-#[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/performance/boot.md"]
-fn linux_boot_phased_harts_8() {
-    measure_linux_boot_phased(8);
 }

@@ -1,7 +1,7 @@
 ---
 kind: note
 audience: maintainer
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 # Future capability TODO
 
@@ -40,7 +40,7 @@ at a release cut without changing capability IDs.
 
 | Lane | Theme | Ordering rule |
 |---|---|---|
-| R1 | Performance optimization L1 to L3 and performance baseline | First: improves every later lane and validates acceleration safety; measured data lives in [docs/performance/](docs/performance/README.md) |
+| R1 | Performance optimization speed/accuracy tiers, workload harness, and baseline | First: improves every later lane and validates acceleration safety; measured data lives in [docs/performance/](docs/performance/README.md) |
 | R2 | CPU vector, matrix, SIMD, and NPU domains | Uses IREE, Coral NPU, and NEMU as gates and reference patterns; builds on the R1 acceleration contract |
 | R3 | Timing and pipeline simulation | Uses GEM5 as the pipeline reference and gate; consumes R2 execution and event vocabulary |
 | R4 | Co-simulation, RTL, and DV | Uses the R2/R3 event and trace surfaces; each adapter justifies its own claim |
@@ -66,15 +66,52 @@ at a release cut without changing capability IDs.
   Only official-stage `Ratified` specifications may enter a contract or profile; stage
   changes and new catalogue entries are reconciled by `PROC-01`.
 
+### Acceleration model: speed × accuracy (cross-cutting dimension)
+
+No numeric ladder or `-O` aliases. Place a run on two orthogonal axes: the accuracy you
+require and the speed you want. Guest-visible architectural state is exact everywhere — any
+level that changes it is a defect, not an optimization.
+
+- Accuracy (fidelity floor — which observation surfaces stay valid), strongest first:
+  `timing` (timing-model/cycle fidelity plus full trace), `events` (deterministic event
+  order, trace and checkpoint identity), `state` (architectural state plus final output).
+- Speed (host acceleration), fastest last: `reference` (canonical interpreter), `semantic`
+  (bit-exact caches, IR fusion, direct memory, host-SIMD integer), `relaxed` (idle/tick
+  fast-forward plus cross-machine batch), `native` (DBT and intra-machine hart threading).
+
+| Accuracy \ Speed | reference | semantic | relaxed | native |
+|---|---|---|---|---|
+| `timing` | yes | yes, faster | no | no |
+| `events` | yes | yes | checkpoint only | no |
+| `state` | yes | yes | yes | yes |
+
+The relaxed `events`/checkpoint cell is gated by the cadence-independence audit (PERF-08
+N2); until then relaxed keeps `state` only. `semantic` is accuracy-neutral (free speedup).
+The CLI takes accuracy and speed intent as words (not numbers), auto-selects the fastest
+speed preserving the required accuracy, and rejects an impossible pair with the reason;
+`--accel`/`--no-accel`/`--accel-list` tune leaves individually, and a leaf whose minimum
+speed exceeds the choice raises speed (lowering accuracy) with a notice. Cycle-approx
+u-arch is `timing` accuracy at reference/semantic speed via `simctl timing`.
+Legacy contract names in existing ADRs and docs map once: L1=`reference`, L2=`semantic`,
+L3=`relaxed`; `native` is new. Existing entries keep their names until the rename lands.
+
+Real Linux workloads share one pinned base (OpenSBI v1.9 + upstream Linux 7.3 LTS Image +
+base rootfs); per-workload deltas ship as initramfs overlay, virtio-blk disk image
+(`virt-full` + canonical-blk), or kernel `.ko`, never a second kernel tree. Toolchain is
+LLVM-preferred (upstream clang 21 + lld; kernel LLVM=1); base Linux is upstream latest LTS
+only (7.3); vendor forks/BSPs excluded. Harness and asset discipline: WORK-01.
+
 ### Cross-release roadmap
 
 | Lane | Capability | Priority | Status | Depends on |
 |---|---|---|---|---|
 | R2 | [VEC-01 CPU vector profile rvv](#vec-01--cpu-vector-profile-rvv-zve64x-integer-first) | P1 | Done | R1 evidence; ADR 0025 |
-| R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Proposed | VEC-01 |
+| R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P1 | Proposed | VEC-01 |
 | R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Scoped | VEC-01, R1 contract |
 | R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Proposed | ACC-01 |
 | R1 | [PERF-06 O3b two-stage TLB/permission cache (plan only)](#perf-06--o3b-two-stage-tlbpermission-cache-plan-only) | P3 | Proposed | PERF-02, PERF-03, ADR 0013 |
+| R1 | [PERF-08 Speed and accuracy acceleration model, leaf control, and native leaves](#perf-08--speed-and-accuracy-acceleration-model-leaf-control-and-native-leaves) | P1 | Scoped | PERF-04, PERF-07, ADR 0027/0029 |
+| R1 | [WORK-01 Unified Linux workload harness and asset discipline](#work-01--unified-linux-workload-harness-and-asset-discipline) | P0 | Ready | PERF-08, PLAT-01 virtio-blk |
 | R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Proposed | PERF-03, VEC-01 |
 | R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Proposed | ACC-01, ACC-02 |
 | R3 | [TIM-01 ROB and decoupled queue local timing](#tim-01--rob-and-decoupled-queue-local-timing) | P1 | Scoped | ADR 0026; R2 event vocabulary |
@@ -89,7 +126,7 @@ at a release cut without changing capability IDs.
 | R5 | [ISA-02 Security, isolation, and IOMMU extensions](#isa-02--security-isolation-and-iommu-extensions) | P3 | Proposed | dedicated ADRs and scenarios |
 | R5 | [ISA-03 Additional unprivileged ISA breadth](#isa-03--additional-unprivileged-isa-breadth) | P2 | Scoped | PROC-01 |
 | R5 | [ISA-04 Additional privileged and system ISA breadth](#isa-04--additional-privileged-and-system-isa-breadth) | P2 | Scoped | PROC-01 |
-| R5 | [HOST-01 KVM host completeness](#host-01--kvm-host-completeness) | P3 | Proposed | hypervisor-aia gates |
+| R5 | [HOST-01 KVM host completeness](#host-01--kvm-host-completeness) | P2 | Proposed | hypervisor-aia gates |
 | R5 | [PLAT-01 Additional platform devices and board presets](#plat-01--additional-platform-devices-and-board-presets) | P3 | Proposed | concrete consumer or board |
 | Continuous | [PROC-01 Official list and dependency change tracking](#proc-01--official-list-and-dependency-change-tracking) | P1 | Ready | pinned reference register |
 | Continuous | [PROC-02 Documentation drift and developer-experience gate](#proc-02--documentation-drift-and-developer-experience-gate) | P2 | Scoped | docs/dev and gate scripts |
@@ -103,6 +140,63 @@ Measured release baselines live in [docs/performance/kpis.md](docs/performance/k
 [performance/README.md](docs/performance/README.md). Baseline capture records go to
 [performance/baseline.md](docs/performance/baseline.md).
 
+Baseline reset (2026-12-26): `simctl/tests/perf.rs` drops the retired Linux 6.6 phased-boot
+cases and `perf.py` drops the `boot` suite; `scripts/rebaseline-perf.sh` provides one-click
+capture/adopt plus noise-gated atomic replacement of the frozen capture. Linux 7.3 LTS is
+the active Linux baseline asset; R2/R3/R5 workload coverage is tracked in
+[performance/README.md](docs/performance/README.md#workload-coverage-roadmap-r2r3r5).
+The speed×accuracy model, per-leaf control, and the unified Linux workload harness are the
+cross-cutting dimension above; delivery is PERF-08 (two-axis options plus native leaves)
+and WORK-01 (harness and assets), rephased ahead of R2/R5 breadth.
+
+### PERF-08 — Speed and accuracy acceleration model, leaf control, and native leaves
+
+- Priority: P1
+- Lane: R1
+- Status: Scoped
+- Risk: relaxing accuracy beyond the declared floor; native DBT or intra-machine threading
+  creates a second semantics path (ADR 0029 kill gate); two-axis options plus leaf control
+  can sprawl the CLI surface.
+- Benefit: a user-friendly speed×accuracy model (no numbers or aliases) where users state
+  the accuracy they need and take the fastest preserving speed; surfaces degrade by binding
+  class (state versus cadence) instead of tier splits; native hosts DBT and intra-machine
+  hart threading behind spike gates, measured on real workloads (WORK-01), not
+  microbenchmarks.
+- Impact: `simctl` CLI/help/option resolution, `machine` speed wiring and surface rejection,
+  isolated native leaves (ADR 0029 §4 re-adoption and a new ADR 0040); reference and
+  semantic contracts unchanged.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| N1 | CLI speed/accuracy/leaf surface | accuracy and speed intent words, impossible-pair rejection, auto-select fastest, `--accel`/`--no-accel`/`--accel-list`, leaf-driven speed raise with notice, help text | accuracy/speed/leaf tests; `--print-config` shows speed/accuracy/leaves/surfaces |
+| N2 | Surface-by-binding audit | checkpoint cadence-independence audit; narrow relaxed rejection to cadence-bound surfaces | audit evidence; relaxed keeps ckpt/gdb, rejects timing/trace; tests updated |
+| N3 | Native DBT spike | isolated leaf per ADR 0029 §4 (full guest plus random differential, event/trap order) | kill-or-adopt ADR; measured on WORK-01 workloads |
+| N4 | Native intra-machine MT experiment | per-hart sharding plus event reconciliation, output equivalence | kill-or-adopt ADR; real-workload makespan plus equivalence |
+
+### WORK-01 — Unified Linux workload harness and asset discipline
+
+- Priority: P0
+- Lane: R1
+- Status: Ready
+- Risk: asset/toolchain drift breaks digest-cached gates; initramfs bloat; vendor fork
+  contamination; touching testkit/linux_boot.rs invalidates existing gate caches.
+- Benefit: one pinned upstream base (OpenSBI v1.9 + Linux 7.3 LTS + base rootfs) serves
+  all real workloads (For_AI llama2.c int8, ISP conv, software crypto, KVM Linux guest);
+  deltas via initramfs overlay / virtio-blk disk / `.ko`; LLVM-preferred toolchain; boot
+  checkpoint residency for demo iteration. Measurement base for PERF-08 native spikes.
+- Impact: new `tools/` harness + independent test files (no testkit/linux_boot.rs edits),
+  `simctl boot --workload` manifest entry, virtio-blk Linux gate, asset digests; REFERENCES
+  pins for clang/lld/sysroot/kernel.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| W0 | Probes | virtio-blk `root=/dev/vda` Linux gate; clang+sysroot dynamic bin; LLVM=1 `.ko` insmod; QEMU rva23 ↔ clang 21 alignment; ckpt tick audit | each probe logged; gates digest-cached |
+| W1 | Base + manifest | LLVM=1 7.3 Image, base rootfs, workload manifest + unified boot entry | QEMU differential on shared manifest; legacy gates migrate incrementally |
+| W2 | Workload gates | llama2.c int8 + mt/SIMT offload, ISP conv, software crypto gates + boot ckpt | deterministic steps/traps + checksums; speed/accuracy rows recorded |
+| W3 | KVM guest + crypto A/B | Linux-as-KVM-guest (UP→SMP) on same 7.3 tree; Zk A/B after RVA23 | marker/differential gates; asset pins recorded |
+
 ## R2 — CPU vector, matrix, SIMD, and NPU domains
 
 Reference inputs: [notes/x-rvv-profile-plan.md](docs/notes/x-rvv-profile-plan.md),
@@ -111,6 +205,11 @@ external references in [docs/REFERENCES.md](docs/REFERENCES.md). Gates and refer
 QEMU 11.1.3 for CPU ISA differential, IREE HAL/Flow/Stream for accelerator contracts,
 Coral NPU for the first NPU and matrix target, and NEMU for matrix/config and host-SIMD
 patterns. These are references and gates only, never vendored code.
+
+Baseline plan: R2 workloads stay opt-in and append-only - `rvv` vector kernels, `virt-accel`
+NPU dispatch/DMA rows, and future ACC-03 host-SIMD kernels are optional suites until their
+ADR evidence and differential gates justify promotion; they must not perturb the frozen
+reference-accuracy baseline or profiles.
 
 ### VEC-01 — CPU vector profile rvv (Zve64x integer first)
 
@@ -147,14 +246,15 @@ patterns. These are references and gates only, never vendored code.
 
 ### VEC-02 — CPU vector floating point and full V
 
-- Priority: P3
+- Priority: P1
 - Lane: R2
 - Status: Proposed
 - Official status: Ratified (V 1.0, official ISA manual snapshot 20260120).
 - Risk: host floating-point differences break architectural determinism; enlarging the
   first vector profile would weaken the frozen integer contract.
 - Benefit: a separate appended profile for vector floating point with a documented softfloat
-  contract and its own evidence, without changing VEC-01.
+  contract and its own evidence, without changing VEC-01. Priority raised: feeds the
+  RVA23U64 target (ISA-03) and For_AI fp32 workloads (WORK-01).
 - Impact: `isa` vector FP ops, `hart` FP flags/rounding, `testkit` oracle additions,
   separate profile ADR; no host-float shortcuts in core semantics.
 - Phased plan:
@@ -253,7 +353,9 @@ patterns. These are references and gates only, never vendored code.
 Baseline timing data lives in [docs/performance/timing.md](docs/performance/timing.md) and
 the model contract in [docs/architecture/timing-perf.md](docs/architecture/timing-perf.md).
 GEM5 is the pipeline reference and gate for this lane. Design appendix:
-[notes/timing-rob-plan.md](docs/notes/timing-rob-plan.md).
+[notes/timing-rob-plan.md](docs/notes/timing-rob-plan.md). Baseline plan: TIM-01/02 add
+deterministic `TIMING_ROW` coverage to the `timing` suite (no host wall-time gate); GEM5
+TIM-02 stays an optional external harness that skips cleanly when absent.
 
 ### TIM-01 — ROB and decoupled queue local timing
 
@@ -432,7 +534,8 @@ the dialect-first template and prove their own claim.
 
 These items activate on a concrete consumer or an official/community change captured by
 PROC-01. New ISA capabilities append profiles and evidence; frozen profiles and oracle
-strings do not change.
+strings do not change. Baseline plan: new profile/board/KVM host rows are append-only
+optional suites with cached Linux 7.3 gates; legacy Linux 6.6 perf boot cases stay retired.
 
 ### ISA-01 — CMO extensions
 
@@ -486,7 +589,9 @@ strings do not change.
 - Scope: RV32/RV32E/RV64E; hints (Zihintntl/Zihintpause), Zimop/Zicond; atomic extensions
   (Zawrs/Zacas/Zabha/Zalasr) and Ztso; Q/Zfh/BF16/Zfa and Zfinx family; Zc*; remaining B
   subextensions beyond Zba/Zbb/Zbs; scalar/vector crypto; Zilsd/Zclsd. V and CMO stay with
-  `VEC-01`/`VEC-02` and `ISA-01`.
+  `VEC-01`/`VEC-02` and `ISA-01`. The named target is the RVA23U64 mandatory grouping (with
+  VEC-02 full V and ISA-01 CMO); scalar/vector crypto (Zk/Zvbb/Zvkt) lands here as the Zk
+  acceleration A/B.
 - Risk: adding extensions without demand or evidence inflates decode and test surface;
   grouped extensions interact through encodings, rounding, and atomicity; non-Ratified
   entries can change and must not be claimed.
@@ -536,14 +641,15 @@ strings do not change.
 
 ### HOST-01 — KVM host completeness
 
-- Priority: P3
+- Priority: P2
 - Lane: R5
 - Status: Proposed
 - Risk: KVM host behavior spans SBI, interrupts, guest OS, checkpointing, and SMP; partial
   support can mislead users.
 - Benefit: move beyond the marker-level KVM host gate to complete SBI/interrupt handling,
   guest OS execution, checkpoint support, and multi-hart validation. Measured by expanded
-  Linux KVM host gates and checkpoint/resume equivalence.
+  Linux KVM host gates and checkpoint/resume equivalence. Priority raised: Linux-as-KVM-guest
+  (UP then SMP) on the shared 7.3 tree (WORK-01 W3).
 - Impact: `machine` boot assets and KVM gate tests, H/AIA virtualization paths, checkpoint
   profile binding, Linux asset scripts and performance rows; no default gate dependency on
   external Linux assets.
