@@ -1258,9 +1258,10 @@ impl SimtDevice {
         if error.is_some() && count != 0 {
             return Err(SimtError::StateCorrupt);
         }
+        // encode_state only accepts quiescent state (no active/pending DMA), so a valid
+        // snapshot is always Accelerator-owned; reject DMA ownership as corrupt.
         let owner = match r.u8()? {
             0 => TcmOwner::Accelerator,
-            1 => TcmOwner::Dma,
             _ => return Err(SimtError::StateCorrupt),
         };
         let size = r.u64()?;
@@ -1372,8 +1373,12 @@ impl Device for SimtDevice {
                 if value & STATUS_DONE != 0 {
                     self.done_pending = false;
                 }
-                if value & STATUS_ERROR != 0 {
+                if value & STATUS_ERROR != 0 && self.error.is_some() {
+                    // A fault cleared the pending queue but left its abandoned IDs in the
+                    // timeline; clear the timeline with the error so recovered state stays
+                    // checkpointable (pending == queue length).
                     self.error = None;
+                    self.queue.reset();
                 }
             }
             REG_Q_KIND => self.stage[0] = value,
@@ -1838,11 +1843,27 @@ mod tests {
         let mut restored = SimtDevice::new(0x103000, DEFAULT_WINDOW_SIZE, 4096).unwrap();
         restored.restore_state(&state).unwrap();
         assert_eq!(restored.error(), Some(SimtError::DmaFault));
-        // MMIO reset clears the error and accepts commands again.
-        restored.write(REG_CTRL, 4, u64::from(CTRL_RESET)).unwrap();
+        // STATUS.ERROR W1C clears the error and abandoned timeline IDs so a recovered
+        // device checkpoints cleanly.
+        restored
+            .write(REG_STATUS, 4, u64::from(STATUS_ERROR))
+            .unwrap();
         assert_eq!(restored.error(), None);
         assert_eq!(restored.timeline().issued(), 0);
+        assert_eq!(restored.timeline().completed(), 0);
         assert!(restored.push_command(Command::Fence { target: 0 }).is_ok());
+        restored.step_quantum();
+        assert_eq!(restored.timeline().issued(), 1);
+        assert_eq!(restored.timeline().completed(), 1);
+        let mut recovered_state = Vec::new();
+        restored.encode_state(&mut recovered_state).unwrap();
+        let mut recovered = SimtDevice::new(0x103000, DEFAULT_WINDOW_SIZE, 4096).unwrap();
+        recovered.restore_state(&recovered_state).unwrap();
+        // MMIO reset clears the error and accepts commands again.
+        recovered.write(REG_CTRL, 4, u64::from(CTRL_RESET)).unwrap();
+        assert_eq!(recovered.error(), None);
+        assert_eq!(recovered.timeline().issued(), 0);
+        assert!(recovered.push_command(Command::Fence { target: 0 }).is_ok());
     }
 
     #[test]
@@ -1858,6 +1879,11 @@ mod tests {
         assert_eq!(device.restore_state(&bad), Err(SimtError::StateCorrupt));
         let mut bad = state.clone();
         bad.push(0);
+        assert_eq!(device.restore_state(&bad), Err(SimtError::StateCorrupt));
+        // A quiescent checkpoint can never have DMA-owned shared memory; owner byte 1 is
+        // rejected rather than restoring a device that later faults with SharedOwnership.
+        let mut bad = state.clone();
+        bad[89] = 1;
         assert_eq!(device.restore_state(&bad), Err(SimtError::StateCorrupt));
         assert!(device.restore_state(&state).is_ok());
     }

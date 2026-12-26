@@ -1484,9 +1484,10 @@ impl NpuDevice {
         }
         let mut tcms = Vec::with_capacity(2);
         for _ in 0..2 {
+            // encode_state only accepts quiescent state (no active/pending DMA), so a valid
+            // snapshot is always Accelerator-owned; reject DMA ownership as corrupt.
             let owner = match r.u8()? {
                 0 => TcmOwner::Accelerator,
-                1 => TcmOwner::Dma,
                 _ => return Err(AccelError::StateCorrupt),
             };
             let size = r.u64()?;
@@ -1634,8 +1635,12 @@ impl Device for NpuDevice {
                 if value & STATUS_DONE != 0 {
                     self.done_pending = false;
                 }
-                if value & STATUS_ERROR != 0 {
+                if value & STATUS_ERROR != 0 && self.error.is_some() {
+                    // A fault cleared the pending queue but left its abandoned IDs in the
+                    // timeline; clear the timeline with the error so recovered state stays
+                    // checkpointable (pending == queue length).
                     self.error = None;
+                    self.queue.reset();
                 }
             }
             REG_Q_KIND => self.stage[0] = value,
@@ -2270,11 +2275,27 @@ mod tests {
         let mut out = Vec::new();
         restored.encode_state(&mut out).unwrap();
         assert_eq!(out, state);
-        // MMIO reset clears the error and accepts commands again.
-        assert!(restored.write(REG_CTRL, 4, u64::from(CTRL_RESET)).is_ok());
+        // STATUS.ERROR W1C clears the error and abandoned timeline IDs so a recovered
+        // device checkpoints cleanly.
+        restored
+            .write(REG_STATUS, 4, u64::from(STATUS_ERROR))
+            .unwrap();
         assert_eq!(restored.error(), None);
         assert_eq!(restored.timeline().issued(), 0);
+        assert_eq!(restored.timeline().completed(), 0);
         assert!(restored.push_command(Command::Fence { target: 0 }).is_ok());
+        restored.step_quantum();
+        assert_eq!(restored.timeline().issued(), 1);
+        assert_eq!(restored.timeline().completed(), 1);
+        let mut recovered_state = Vec::new();
+        restored.encode_state(&mut recovered_state).unwrap();
+        let mut recovered = NpuDevice::new(0x102000, 0x1000, 4096).unwrap();
+        recovered.restore_state(&recovered_state).unwrap();
+        // MMIO reset clears the error and accepts commands again.
+        assert!(recovered.write(REG_CTRL, 4, u64::from(CTRL_RESET)).is_ok());
+        assert_eq!(recovered.error(), None);
+        assert_eq!(recovered.timeline().issued(), 0);
+        assert!(recovered.push_command(Command::Fence { target: 0 }).is_ok());
     }
 
     #[test]
@@ -2616,6 +2637,9 @@ mod tests {
         assert_eq!(device.restore_state(&bad), Err(AccelError::StateCorrupt));
         let mut bad = state.clone();
         bad.push(0);
+        assert_eq!(device.restore_state(&bad), Err(AccelError::StateCorrupt));
+        let mut bad = state.clone();
+        bad[89] = 1;
         assert_eq!(device.restore_state(&bad), Err(AccelError::StateCorrupt));
         assert!(device.restore_state(&state).is_ok());
     }

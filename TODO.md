@@ -300,7 +300,7 @@ patterns. These are references and gates only, never vendored code.
   `simctl/tests/simt_guest.rs` on `virt-simt` (rejected on `virt`), and optional
   `SIM_SIMT_PROBE`/`tools/simt_probe.py`. Real Linux SIMT/SIMD gate
   (`simctl/tests/linux_simt_simd.rs` + `tests/linux/simt_simd_init.c`) boots OpenSBI +
-  Linux on `virt-simt-1g`/`rvv`, runs RVV `vadd.vv` and the SIMT mailbox via `/dev/mem`,
+  Linux 6.12 on `virt-simt-1g`/`rvv`, runs RVV `vadd.vv` and the SIMT mailbox via `/dev/mem`,
   matches the QEMU SIMD-only oracle and byte-identical L1/L2 logs (152,365,494 steps /
   2,888 traps); baseline perf rows are in `docs/performance/kpis.md`, `baseline.md` and
   `boot.md`. Optional co-sim/RTL adapter remains outside this slice; no CPU ISA/profile,

@@ -97,7 +97,7 @@ accelerator domain and guest gates are unchanged.
    (CLI/config) and rejected on `virt`; optional `SIM_SIMT_PROBE` probe
    (`tools/simt_probe.py`, skip when absent). The real Linux SIMT/SIMD gate
    (`simctl/tests/linux_simt_simd.rs`, `tests/linux/simt_simd_init.c`) boots OpenSBI +
-   Linux on `virt-simt-1g` with the `rvv` profile, runs RVV Zve64x `vadd.vv` in userspace
+   Linux 6.12 on `virt-simt-1g` with the `rvv` profile, runs RVV Zve64x `vadd.vv` in userspace
    and drives the SIMT mailbox through `/dev/mem` over pagemap-translated physical RAM;
    QEMU provides a SIMD-only oracle (no SIMT device), and simIR L1/L2 produce identical
    steps/traps and byte-identical serial logs (`LINUX_SIMD_OK 0x644b37549e19bd55`,
