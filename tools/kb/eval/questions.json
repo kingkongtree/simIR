@@ -28,9 +28,10 @@
     },
     {
       "id": "q-guest-tests",
-      "question": "How are guest RISC-V binaries used as ISA tests and how do Rust unit tests differ?",
+      "question": "How are guest RISC-V binaries used as evidence, and how do Rust unit tests differ?",
       "expect_paths": [
         "tests/guest/README.md",
+        "docs/VERIFICATION.md",
         "docs/architecture/cli-config-testing.md"
       ],
       "top_k": 5
@@ -51,33 +52,21 @@
         "track": "isa"
       },
       "expect_paths": [
-        "docs/track/ISA.md",
-        "docs/track/COVERAGE.md",
-        "docs/track/FEATURES.md"
+        "docs/ISA.md",
+        "docs/VERIFICATION.md",
+        "docs/FEATURES.md"
       ],
       "top_k": 10
     },
     {
       "id": "q-b-pmp",
-      "question": "What is the plan for the B extension and PMP enforcement?",
+      "question": "How are the B bit-manipulation extensions and PMP enforcement defined and verified?",
       "expect_paths": [
-        "docs/track/ISA.md",
-        "docs/track/FEATURES.md",
-        "docs/track/ISSUES.md"
+        "docs/ISA.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md"
       ],
-      "top_k": 5,
-      "filters": {
-        "path": "docs/track"
-      }
-    },
-    {
-      "id": "q-cadence",
-      "question": "What is the team structure and weekly learning cadence (12 h/week)?",
-      "expect_paths": [
-        "docs/PLAN.md",
-        "docs/REFERENCES.md"
-      ],
-      "top_k": 5
+      "top_k": 8
     },
     {
       "id": "q-code-decode",
@@ -273,14 +262,12 @@
     },
     {
       "id": "q-timing-data",
-      "question": "What do the C2 pipeline and cache microbenchmark measurements show and how are they reproduced?",
+      "question": "What do the performance report's simulator cost KPIs and directed timing rows show, and how are they reproduced?",
       "expect_paths": [
-        "docs/track/PERF.md"
+        "docs/performance/kpis.md",
+        "docs/performance/timing.md"
       ],
-      "top_k": 5,
-      "filters": {
-        "kind": "tracker"
-      }
+      "top_k": 12
     },
     {
       "id": "q-code-rvc",
@@ -351,7 +338,7 @@
     },
     {
       "id": "q-arch-board-linux",
-      "question": "What does the board slice inject, and how is simIR Linux boot gated and claimed after C5-BOOT?",
+      "question": "What does the board slice inject, and how is simIR Linux boot gated and claimed after base boot?",
       "expect_paths": [
         "docs/architecture/board-machine.md",
         "docs/adr/0003-board-machine-linux-boot.md"
@@ -360,26 +347,27 @@
     },
     {
       "id": "q-host-accel",
-      "question": "What is tracked as host acceleration and what gates apply before any fast path is implemented?",
-      "filters": {
-        "kind": "tracker"
-      },
+      "question": "What host acceleration is included or excluded, and what evidence rules apply before a fast path is implemented?",
       "expect_paths": [
-        "docs/track/HOST-ACCEL.md"
+        "docs/VERIFICATION.md",
+        "docs/architecture/extension-seams.md",
+        "docs/FEATURES.md"
       ],
-      "top_k": 5
+      "top_k": 10
     },
     {
-      "id": "q-c4-c5-split",
-      "question": "What is the C4/C5 milestone split in the owner decisions, which MMU modes (Sv39/Sv48 vs Sv57) and frozen QEMU oracle CPU profile are frozen, and what are the C5-BOARD/C5-BOOT/C5-SMP/C5-PLATFORM sub-milestones plus the C4 exit gate?",
+      "id": "q-c4-base-split",
+      "question": "How are base privilege, Sv39/Sv48/Sv57, PMP, platform behaviour, and profile-dependent extensions separated in the ISA reference, and what is the frozen base profile composition?",
       "expect_paths": [
-        "docs/PLAN.md"
+        "docs/ISA.md",
+        "docs/architecture/board-machine.md",
+        "docs/architecture/core-system-runtime.md"
       ],
       "top_k": 10
     },
     {
       "id": "q-c4-privilege-mmu",
-      "question": "How does C4 implement S/U privilege, synchronous medeleg delegation, Sv39/Sv48 translation, hardware A/D updates and MPRV/SUM/MXR, and which oracle quirks are documented?",
+      "question": "How does implements S/U privilege, synchronous medeleg delegation, Sv39/Sv48 translation, hardware A/D updates and MPRV/SUM/MXR, and which oracle quirks are documented?",
       "expect_paths": [
         "docs/adr/0004-c4-privilege-mmu-pmp.md",
         "docs/architecture/core-system-runtime.md"
@@ -388,9 +376,9 @@
     },
     {
       "id": "q-c4-pmp",
-      "question": "What PMP geometry and enforcement rules does C4 implement (TOR/NA4/NAPOT, locked rules, partial overlap, M bypass, page-walk checks)?",
+      "question": "What PMP geometry and enforcement rules does implements (TOR/NA4/NAPOT, locked rules, partial overlap, M bypass, page-walk checks)?",
       "expect_paths": [
-        "docs/track/ISA.md",
+        "docs/ISA.md",
         "docs/architecture/core-system-runtime.md",
         "docs/adr/0004-c4-privilege-mmu-pmp.md"
       ],
@@ -398,7 +386,7 @@
     },
     {
       "id": "q-c4-harness",
-      "question": "How are the C4 privilege/MMU/PMP guest tests built and run, what does the priv harness do, and which oracle/testing caveats apply?",
+      "question": "How are the privilege/MMU/PMP guest tests built and run, what does the priv harness do, and which oracle/testing caveats apply?",
       "expect_paths": [
         "tests/guest/README.md",
         "docs/architecture/core-system-runtime.md",
@@ -410,7 +398,7 @@
       "id": "q-c4-trap-matrix",
       "question": "Which trap causes, delegation cases and trap priority rules do the priv trap-matrix guests cover (ecall, ebreak, misaligned atomics, page faults)?",
       "expect_paths": [
-        "docs/track/ISA.md",
+        "docs/ISA.md",
         "tests/guest/priv/trap_matrix.c",
         "docs/architecture/core-system-runtime.md"
       ],
@@ -423,8 +411,8 @@
       "top_k": 3
     },
     {
-      "id": "q-c5-boot-abi",
-      "question": "How does C5-BOOT boot OpenSBI and Linux on simIR: where are firmware, kernel, initrd, DTB and fw_dynamic_info placed, and what ABI does the hart start with?",
+      "id": "q-base-boot-abi",
+      "question": "How does base boot boot OpenSBI and Linux on simIR: where are firmware, kernel, initrd, DTB and fw_dynamic_info placed, and what ABI does the hart start with?",
       "expect_paths": [
         "docs/adr/0005-c5-boot-sv57-irq-devices-linux.md",
         "docs/architecture/board-machine.md",
@@ -433,8 +421,8 @@
       "top_k": 5
     },
     {
-      "id": "q-c5-firmware-dtb",
-      "question": "Why does C5-BOOT use real OpenSBI and a generated DTB rather than a built-in SBI or checked-in DTB, and how is the DTB validated?",
+      "id": "q-base-firmware-dtb",
+      "question": "Why does base boot use real OpenSBI and a generated DTB rather than a built-in SBI or checked-in DTB, and how is the DTB validated?",
       "expect_paths": [
         "docs/adr/0005-c5-boot-sv57-irq-devices-linux.md",
         "docs/architecture/board-machine.md"
@@ -442,18 +430,17 @@
       "top_k": 5
     },
     {
-      "id": "q-c5-timer-policy",
-      "question": "What boot clock cadence does C5-BOOT use, and why did 100 ticks per step stall Linux in timekeeping?",
+      "id": "q-base-timer-policy",
+      "question": "What boot clock cadence does base boot use, and why did 100 ticks per step stall Linux in timekeeping?",
       "expect_paths": [
         "docs/adr/0005-c5-boot-sv57-irq-devices-linux.md",
-        "docs/architecture/core-system-runtime.md",
-        "docs/track/ISSUES.md"
+        "docs/architecture/core-system-runtime.md"
       ],
       "top_k": 5
     },
     {
-      "id": "q-c5-wx-erratum",
-      "question": "Why did C4 reject W|X leaf PTEs, and how did C5-BOOT correct that with QEMU parity evidence?",
+      "id": "q-base-wx-erratum",
+      "question": "Why did the privilege/MMU implementation reject W|X leaf PTEs, and how did base boot correct that with QEMU parity evidence?",
       "expect_paths": [
         "docs/adr/0005-c5-boot-sv57-irq-devices-linux.md",
         "docs/adr/0004-c4-privilege-mmu-pmp.md",
@@ -462,7 +449,7 @@
       "top_k": 5
     },
     {
-      "id": "q-c5-smp-scheduler",
+      "id": "q-base-smp-scheduler",
       "question": "Architecture of the machine runtime: how does SmpMachine schedule harts cooperatively with one platform tick per dispatch, count steps and traps, and how does BootMachine choose Machine or SmpMachine?",
       "expect_paths": [
         "docs/adr/0006-c5-smp-multi-hart.md",
@@ -471,8 +458,8 @@
       "top_k": 12
     },
     {
-      "id": "q-c5-smp-devices",
-      "question": "How does C5-SMP model per-hart ACLINT MSWI and MTIMECMP and PLIC 2*h contexts with a single claim owner per source?",
+      "id": "q-base-smp-devices",
+      "question": "How does base SMP model per-hart ACLINT MSWI and MTIMECMP and PLIC 2*h contexts with a single claim owner per source?",
       "expect_paths": [
         "docs/adr/0006-c5-smp-multi-hart.md",
         "docs/architecture/core-system-runtime.md",
@@ -481,8 +468,8 @@
       "top_k": 5
     },
     {
-      "id": "q-c5-smp-reservation",
-      "question": "How does C5-SMP invalidate cross-hart LR/SC reservations, and what does the smp/reservation guest check against QEMU?",
+      "id": "q-base-smp-reservation",
+      "question": "How does base SMP invalidate cross-hart LR/SC reservations, and what does the smp/reservation guest check against QEMU?",
       "expect_paths": [
         "docs/adr/0006-c5-smp-multi-hart.md",
         "docs/architecture/core-system-runtime.md",
@@ -492,8 +479,8 @@
       "top_k": 5
     },
     {
-      "id": "q-c5-smp-dtb-linux",
-      "question": "How do C5-SMP multi-CPU DTB, --harts/boot smp CLI and the QEMU/simIR 2-hart minimal-init Linux gates work while keeping the N=1 DTB unchanged?",
+      "id": "q-base-smp-dtb-linux",
+      "question": "How do base SMP multi-CPU DTB, --harts/boot smp CLI and the QEMU/simIR 2-hart minimal-init Linux gates work while keeping the N=1 DTB unchanged?",
       "expect_paths": [
         "docs/adr/0006-c5-smp-multi-hart.md",
         "docs/architecture/core-system-runtime.md",
@@ -504,7 +491,7 @@
     },
     {
       "id": "q-c6-device-core-fdt",
-      "question": "How does C6-DEVICE-CORE parse and validate an external DTB, discover registered devices and console/IRQ wiring, then lower them into Memory without hot-path string lookup?",
+      "question": "How does device core parse and validate an external DTB, discover registered devices and console/IRQ wiring, then lower them into Memory without hot-path string lookup?",
       "expect_paths": [
         "docs/architecture/board-machine.md",
         "docs/adr/0007-c6-platform-kernel-device-seams.md",
@@ -515,7 +502,7 @@
     },
     {
       "id": "q-c6-device-core-backends",
-      "question": "What are the fabric/devices responsibilities, Sparse versus Shared RamStore semantics, explicit byte backend bindings and current fail-closed limits in C6-DEVICE-CORE?",
+      "question": "What are the fabric/devices responsibilities, Sparse versus Shared RamStore semantics, explicit byte backend bindings and current fail-closed limits in device core?",
       "expect_paths": [
         "docs/architecture/board-machine.md",
         "docs/adr/0007-c6-platform-kernel-device-seams.md",
@@ -526,7 +513,7 @@
     },
     {
       "id": "q-c6-device-ir-lowering",
-      "question": "How does C6-DEVICE-IR verify DeviceIr schemas and lower them once at construction into numeric rules, and why is the IR test-exit frontend opt-in while native stays the default?",
+      "question": "How does device IR verify DeviceIr schemas and lower them once at construction into numeric rules, and why is the IR test-exit frontend opt-in while native stays the default?",
       "expect_paths": [
         "docs/architecture/board-machine.md",
         "docs/adr/0007-c6-platform-kernel-device-seams.md",
@@ -558,10 +545,11 @@
     },
     {
       "id": "q-c6-device-ext-full-board-cli",
-      "question": "What does the qemu-virt-full board add for virtio-mmio v2 and canonical blk, and how do simctl inspect dtb and run --dtb --backend --serial-in bind devices without changing the default DTB goldens?",
+      "question": "What does the virt-full board add for virtio-mmio v2 and canonical blk, and how do simctl inspect dtb and run --dtb --backend --serial-in bind devices without changing the default DTB goldens?",
       "expect_paths": [
+        "docs/CLI.md",
         "docs/architecture/board-machine.md",
-        "docs/architecture/cli-config-testing.md",
+        "docs/FEATURES.md",
         "src/rust/machine/platform/board.rs"
       ],
       "top_k": 12
@@ -583,15 +571,15 @@
       "question": "How does simctl bind a real vhost-user-blk socket with memfd-backed shared RAM through HostPlan, and what equivalence evidence pins the host data plane against the canonical blk backend and sparse RAM?",
       "expect_paths": [
         "docs/architecture/board-machine.md",
-        "docs/track/HOST-ACCEL.md",
-        "src/rust/machine/platform/memory.rs",
-        "src/rust/simctl/main.rs"
+        "docs/architecture/extension-seams.md",
+        "docs/VERIFICATION.md",
+        "src/rust/machine/platform/memory.rs"
       ],
-      "top_k": 5
+      "top_k": 10
     },
     {
       "id": "q-c6-cosim-proto-projection",
-      "question": "How does cosim-proto project the TLM-2.0 generic payload and AMBA APB4/AXI4-Lite/AXI-Stream subsets into typed messages, and why is the C6 cosim scope probe-gated with loopback explicitly not capability evidence?",
+      "question": "How does cosim-proto project the TLM-2.0 generic payload and AMBA APB4/AXI4-Lite/AXI-Stream subsets into typed messages, and why is the co-simulation scope probe-gated with loopback explicitly not capability evidence?",
       "expect_paths": [
         "docs/adr/0009-c6-cosim-probe-gated.md",
         "docs/architecture/extension-seams.md",
@@ -626,7 +614,7 @@
     },
     {
       "id": "q-ecosystem-cosim-adapter",
-      "question": "What can a third-party co-sim adapter developer integrate today using the cosim-proto dialect, what evidence bar applies to a new adapter milestone, and why is the C2 bridge demand-gated?",
+      "question": "What can a third-party co-sim adapter developer integrate today using the cosim-proto dialect, what evidence bar applies to a new adapter milestone, and why is the co-simulation bridge demand-gated?",
       "expect_paths": [
         "docs/architecture/extension-seams.md",
         "docs/adr/0009-c6-cosim-probe-gated.md"
@@ -650,31 +638,30 @@
       "expect_paths": [
         "docs/architecture/future-tracks.md",
         "docs/adr/0010-dependency-tiers-dialect-first.md",
-        "docs/track/FEATURES.md",
-        "docs/track/ISSUES.md"
+        "docs/FEATURES.md"
       ],
       "top_k": 5
     },
     {
-      "id": "q-c5platform-checkpoint",
-      "question": "How does the C5-PLATFORM checkpoint container work (140-byte header, eight ordered sections, build artifact and ELF image identity binding, derived state excluded, I-061 reservation cross-check, transactional restore), and what is its CLI equivalence gate?",
+      "id": "q-baseplatform-checkpoint",
+      "question": "How does the platform checkpoint checkpoint container work (140-byte header, eight ordered sections, build artifact and ELF image identity binding, derived state excluded, reservation cross-check, transactional restore), and what is its CLI equivalence gate?",
       "expect_paths": [
         "docs/adr/0011-checkpoint-container.md",
         "docs/architecture/core-system-runtime.md",
         "src/rust/machine/state/checkpoint.rs",
-        "docs/track/COVERAGE.md"
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
     {
-      "id": "q-c5platform-gdb-rsp",
+      "id": "q-baseplatform-gdb-rsp",
       "question": "How does the simctl GDB RSP leaf work (wire codec escaping/RLE/checksum, loopback server command subset, RAM-only memory access, software breakpoints without patching memory, real gdb-multiarch probe), and what does it not support?",
       "expect_paths": [
         "docs/adr/0012-gdb-rsp-leaf.md",
         "docs/architecture/core-system-runtime.md",
         "src/rust/simctl/debugger/gdb.rs",
         "src/rust/simctl/debugger/rsp.rs",
-        "docs/track/COVERAGE.md"
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
@@ -690,23 +677,23 @@
       "top_k": 5
     },
     {
-      "id": "q-x1-profile-sstc",
-      "question": "What does the X1 oracle profile (Sstc + Zicntr + Zihpm) add, how are stimecmp, menvcfg.STCE and derived MIP.STIP implemented, and how is the frozen c5 profile kept unchanged?",
+      "id": "q-sstc-profile-sstc",
+      "question": "What does the sstc oracle profile (Sstc + Zicntr + Zihpm) add, how are stimecmp, menvcfg.STCE and derived MIP.STIP implemented, and how is the frozen base profile kept unchanged?",
       "expect_paths": [
         "docs/adr/0015-x1-oracle-profile-sstc-zicntr-zihpm.md",
         "docs/architecture/isa-ir.md",
         "docs/architecture/core-system-runtime.md",
-        "docs/track/ISA.md"
+        "docs/ISA.md"
       ],
       "top_k": 5
     },
     {
-      "id": "q-x1-pmu-checkpoint",
-      "question": "How does the Zihpm PMU storage model work (mhpmevent write mask, mcountinhibit, storage-only limit) and what changed in State and checkpoint STATE_ABI for X1?",
+      "id": "q-sstc-pmu-checkpoint",
+      "question": "How does the Zihpm PMU storage model work (mhpmevent write mask, mcountinhibit, storage-only limit) and what changed in State and checkpoint STATE_ABI for sstc?",
       "expect_paths": [
         "docs/adr/0015-x1-oracle-profile-sstc-zicntr-zihpm.md",
         "docs/architecture/core-system-runtime.md",
-        "docs/track/FEATURES.md"
+        "docs/FEATURES.md"
       ],
       "top_k": 5
     },
@@ -723,7 +710,7 @@
     },
     {
       "id": "q-four-track-phasing",
-      "question": "What is the four-track phasing (X1, GDB symbols, AIA, H1+T2, H2, H3 marker) and the acceptance criteria, exclusions and hard compromises recorded in ADR 0014?",
+      "question": "What is the four-track phasing (sstc, GDB symbols, AIA, H1+T2, H2, H3 marker) and the acceptance criteria, exclusions and hard compromises recorded in ADR 0014?",
       "expect_paths": [
         "docs/adr/0014-h-aia-x-t-phasing.md",
         "docs/architecture/future-tracks.md"
@@ -731,25 +718,25 @@
       "top_k": 5
     },
     {
-      "id": "q-x2-svadu-profile",
-      "question": "What does the X2 oracle profile (Svadu) add: Extension bit, profile bits, menvcfg.ADUE write mask and reset value, and how does resolve_leaf gate hardware A/D updates and faults when ADUE=0?",
+      "id": "q-svadu-svadu-profile",
+      "question": "What does the svadu oracle profile (Svadu) add: Extension bit, profile bits, menvcfg.ADUE write mask and reset value, and how does resolve_leaf gate hardware A/D updates and faults when ADUE=0?",
       "expect_paths": [
         "docs/adr/0017-x2-svadu-profile.md",
         "docs/architecture/core-system-runtime.md",
-        "docs/track/ISA.md",
+        "docs/ISA.md",
         "docs/architecture/isa-ir.md"
       ],
       "top_k": 5
     },
     {
-      "id": "q-x2-adue-checkpoint",
-      "question": "How does the X2 Svadu profile interact with checkpoint state (STATE_ABI, profile binding, mixed-profile restore) and which tests and evidence cover it (guest-x2, x2_guest, QEMU cross-check)?",
+      "id": "q-svadu-adue-checkpoint",
+      "question": "How does the svadu profile (Svadu) interact with checkpoint state (STATE_ABI, profile binding, mixed-profile restore) and which tests and evidence cover it (guest-svadu, svadu_guest, QEMU cross-check)?",
       "expect_paths": [
         "docs/adr/0017-x2-svadu-profile.md",
         "docs/architecture/core-system-runtime.md",
-        "docs/track/FEATURES.md"
+        "docs/FEATURES.md"
       ],
-      "top_k": 5
+      "top_k": 10
     },
     {
       "id": "q-community-follow-strategy",
@@ -764,21 +751,21 @@
     },
     {
       "id": "q-hxat-rephasing",
-      "question": "What are the meaningful stage names introduced by the ADR 0018 re-phasing (X-TIME, X-SVADU, X-AIA, H-STAGE2, H-VIRT-IRQ, H-KVM-BOOT, T-track and A-track names), which old codes are historical aliases, and how is unfinished work described today?",
+      "question": "What are the meaningful stage names introduced by the ADR 0018 re-phasing (X-TIME, X-SVADU, X-AIA, hypervisor profile, hypervisor-aia, KVM host boot, T-track and A-track names), which old codes are historical aliases, and how is unfinished work described today?",
       "expect_paths": [
         "docs/adr/0018-community-follow-strategy-and-rephasing.md",
         "docs/architecture/future-tracks.md",
-        "docs/track/FEATURES.md"
+        "docs/FEATURES.md"
       ],
       "top_k": 5
     },
     {
       "id": "q-a-track-nemu-reference",
-      "question": "What does the NEMU A-track reference/plan assessment record: AME/XSAI matrix and rvt tensor (not ARM RME), RVV VLEN=128 C model without explicit intrinsics, and the x86_64 AVX2/SSE2 host SIMD mapping with runtime detection and scalar fallback?",
+      "question": "What does the NEMU A-track reference/plan assessment record: AME/XSAI matrix and rvt tensor (not ARM RME), RVV VLEN=128 C model without explicit intrinsics, and the x86_64 AVsvadu/SSE2 host SIMD mapping with runtime detection and scalar fallback?",
       "expect_paths": [
         "docs/REFERENCES.md",
         "docs/architecture/future-tracks.md",
-        "docs/track/COVERAGE.md"
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
@@ -788,75 +775,74 @@
       "expect_paths": [
         "docs/REFERENCES.md",
         "docs/architecture/future-tracks.md",
-        "docs/track/COVERAGE.md"
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
     {
       "id": "q-x-aia-profile-csrs",
-      "question": "How does the opt-in aia profile add Smaia/Ssaia and AIA indirect CSRs (miselect/mireg/mtopei/mtopi, siselect/sireg/stopei/stopi, miprio/siprio, raw RMW contract) while keeping the frozen c5/x1/x2 profiles unchanged?",
+      "question": "How does the opt-in aia profile add Smaia/Ssaia and AIA indirect CSRs (miselect/mireg/mtopei/mtopi, siselect/sireg/stopei/stopi, miprio/siprio, raw RMW contract) while keeping the frozen base/sstc/svadu profiles unchanged?",
       "expect_paths": [
         "docs/adr/0019-x-aia-smaia-ssaia-profile-aia-devices-linux.md",
         "docs/architecture/core-system-runtime.md",
-        "docs/track/FEATURES.md",
-        "docs/track/COVERAGE.md"
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
     {
       "id": "q-x-aia-imsic-aplic-linux-gate",
-      "question": "What do the IMSIC/APLIC devices, qemu-virt-aia boards and AIA DTB implement, and how does the ignored Linux 7.3 LTS + OpenSBI v1.9 AIA gate prove S-mode AIA boot without PLIC fallback?",
+      "question": "What do the IMSIC/APLIC devices, virt-aia boards and AIA DTB implement, and how does the ignored Linux 7.3 LTS + OpenSBI v1.9 AIA gate prove S-mode AIA boot without PLIC fallback?",
       "expect_paths": [
         "docs/adr/0019-x-aia-smaia-ssaia-profile-aia-devices-linux.md",
         "docs/architecture/board-machine.md",
         "docs/architecture/README.md",
-        "docs/track/FEATURES.md"
+        "docs/FEATURES.md"
       ],
       "top_k": 5
     },
     {
       "id": "q-t-uart-parity",
-      "question": "How did T-UART-PARITY fix I-062: what are QEMU serial-mm multi-byte piece/lane rules (widths 1/2/4/8, ctz splitting, fault past offset 8) and how are they tested against QEMU?",
+      "question": "How did UART parity fix what are QEMU serial-mm multi-byte piece/lane rules (widths 1/2/4/8, ctz splitting, fault past offset 8) and how are they tested against QEMU?",
       "expect_paths": [
         "src/rust/devices/serial/uart8250.rs",
         "tests/guest-uart-parity/uart_parity.c",
         "docs/adr/0019-x-aia-smaia-ssaia-profile-aia-devices-linux.md",
-        "docs/track/ISSUES.md",
-        "docs/track/FEATURES.md",
-        "docs/track/COVERAGE.md"
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
     {
       "id": "q-h-stage2-profile-csrs-traps",
-      "question": "How does the opt-in h profile (ADR 0020 H-STAGE2) add Extension::H bit 17 / bits 0x27fff, the 26 H/VS CSRs with QEMU raw RMW and WARL rules, VirtualInstruction traps, HS/VS bank swapping and trap routing while keeping c5/x1/x2/aia profiles unchanged?",
+      "question": "How does the opt-in hypervisor profile (ADR 0020) add Extension::H bit 17 / bits 0x27fff, the 26 H/VS CSRs with QEMU raw RMW and WARL rules, VirtualInstruction traps, HS/VS bank swapping and trap routing while keeping base/sstc/svadu/aia profiles unchanged?",
       "expect_paths": [
         "docs/adr/0020-h-stage2-profile-hs-vs-two-stage-hfence-gstage-ad.md",
         "docs/architecture/core-system-runtime.md",
-        "docs/track/ISA.md",
-        "docs/track/FEATURES.md"
+        "docs/ISA.md",
+        "docs/FEATURES.md"
       ],
       "top_k": 5
     },
     {
       "id": "q-h-two-stage-hfence-gstage-ad",
-      "question": "How does H-STAGE2 model two-stage VS+G-stage translation (vsatp/hgatp, Sv39x4/48x4/57x4), henvcfg.ADUE and menvcfg.ADUE-gated A/D write-back, G-stage fault causes with htval/htinst, and stage/VMID-tagged TLB with HFENCE.VVMA/HFENCE.GVMA scoping?",
+      "question": "How does hypervisor profile model two-stage VS+G-stage translation (vsatp/hgatp, Sv39x4/48x4/57x4), henvcfg.ADUE and menvcfg.ADUE-gated A/D write-back, G-stage fault causes with htval/htinst, and stage/VMID-tagged TLB with HFENCE.VVMA/HFENCE.GVMA scoping?",
       "expect_paths": [
         "docs/adr/0020-h-stage2-profile-hs-vs-two-stage-hfence-gstage-ad.md",
         "docs/architecture/isa-ir.md",
         "docs/architecture/core-system-runtime.md",
-        "docs/track/COVERAGE.md"
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
     {
       "id": "q-h-guest-checkpoint",
-      "question": "How are the H-STAGE2 guests (tests/guest-h/ h_priv/h_walk/h_hfence/h_checkpoint) checked against QEMU ORACLE_H_CPU, and how does the H-profile checkpoint split/resume (1451-byte payload incl. the senvcfg section from ADR 0022) and cross-profile restore rejection work?",
+      "question": "How are the hypervisor profile guests (tests/guest-hypervisor/ priv/walk/hfence/checkpoint) checked against QEMU ORACLE_HYPERVISOR_CPU, and how does the H-profile checkpoint split/resume (1451-byte payload incl. the senvcfg section from ADR 0022) and cross-profile restore rejection work?",
       "expect_paths": [
         "docs/adr/0020-h-stage2-profile-hs-vs-two-stage-hfence-gstage-ad.md",
         "docs/architecture/cli-config-testing.md",
         "docs/architecture/board-machine.md",
-        "docs/track/FEATURES.md"
+        "docs/FEATURES.md"
       ],
       "top_k": 5
     },
@@ -926,30 +912,30 @@
       "top_k": 5
     },
     {
-      "id": "q-h-virt-irq-profile-csrs",
-      "question": "How does the opt-in h-virt profile (ADR 0021) combine Smaia/Ssaia with H (bits 0x3ffff), which H-AIA CSRs (vsiselect/vsireg/vstopei/vstopi, hvien/hvip/hvictl/hviprio1/2) are gated on H && Smaia/Ssaia, how do hstatus.VGEIN, hgeie/hgeip and the derived VSEIP/VSTIP interrupts work, and why does an hvictl.VTI read fault?",
+      "id": "q-hypervisor-aia-irq-profile-csrs",
+      "question": "How does the opt-in hypervisor-aia profile (ADR 0021) combine Smaia/Ssaia with H (bits 0x3ffff), which H-AIA CSRs (vsiselect/vsireg/vstopei/vstopi, hvien/hvip/hvictl/hviprio1/2) are gated on H && Smaia/Ssaia, how do hstatus.VGEIN, hgeie/hgeip and the derived VSEIP/VSTIP interrupts work, and why does an hvictl.VTI read fault?",
       "expect_paths": [
         "docs/adr/0021-h-virt-irq-aia-h-guest-interrupt-files-hvien.md",
         "docs/architecture/core-system-runtime.md",
         "docs/architecture/isa-ir.md",
-        "docs/track/ISA.md",
-        "docs/track/FEATURES.md"
+        "docs/ISA.md",
+        "docs/FEATURES.md"
       ],
       "top_k": 5
     },
     {
-      "id": "q-h-virt-imsic-guest-files-purge",
-      "question": "How do IMSIC guest interrupt files work (MAX_GUESTS, guest-index-bits stride layout, MSI write page routing, guest_lines driving hgeip, rmw_with virt/vgein dispatch), and how are the h-virt Linux 7.3 LTS gate and the two guest-h-virt differential guests verified?",
+      "id": "q-hypervisor-aia-imsic-guest-files-purge",
+      "question": "How do IMSIC guest interrupt files work (MAX_GUESTS, guest-index-bits stride layout, MSI write page routing, guest_lines driving hgeip, rmw_with virt/vgein dispatch), and how are the hypervisor-aia Linux 7.3 LTS gate and the two guest-hypervisor-aia differential guests verified?",
       "expect_paths": [
         "docs/adr/0021-h-virt-irq-aia-h-guest-interrupt-files-hvien.md",
         "docs/architecture/board-machine.md",
         "src/rust/devices/interrupt/imsic.rs",
-        "docs/track/COVERAGE.md"
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
     {
-      "id": "q-code-h-virt-csr-dispatch",
+      "id": "q-code-hypervisor-aia-csr-dispatch",
       "question": "Where are H-AIA CSR read-modify-write dispatch (AiaOutcome, h_aia_vstopi_value, VS-mode alias translation) and the hgeip/hvien/hvip/vs_pending_mask interrupt views implemented?",
       "filters": {
         "kind": "code",
@@ -964,36 +950,36 @@
     },
     {
       "id": "q-h-kvm-boot-gate",
-      "question": "How does the H-KVM-BOOT Linux 7.3 LTS CONFIG_KVM=y host boot gate work: /dev/kvm ioctls in tests/linux/kvm_init.c (KVM_CREATE_VM, KVM_CREATE_VCPU, KVM_SET_USER_MEMORY_REGION, KVM_SET_ONE_REG PC, KVM_RUN -> KVM_EXIT_MMIO), the flat VS guest kvm_guest.S, and the markers/forbidden strings asserted by simctl/tests/h_kvm_boot.rs?",
+      "question": "How does the KVM host boot Linux 7.3 LTS CONFIG_KVM=y host boot gate work: /dev/kvm ioctls in tests/linux/kvm_init.c (KVM_CREATE_VM, KVM_CREATE_VCPU, KVM_SET_USER_MEMORY_REGION, KVM_SET_ONE_REG PC, KVM_RUN -> KVM_EXIT_MMIO), the flat VS guest kvm_guest.S, and the markers/forbidden strings asserted by simctl/tests/kvm_host_boot.rs?",
       "expect_paths": [
         "docs/adr/0022-h-kvm-boot-linux-config-kvm-vs-guest-boot-gate.md",
         "docs/architecture/board-machine.md",
-        "docs/track/COVERAGE.md",
-        "docs/track/FEATURES.md"
+        "docs/VERIFICATION.md",
+        "docs/FEATURES.md"
       ],
       "top_k": 5
     },
     {
       "id": "q-h-kvm-senvcfg-checkpoint",
-      "question": "Why did the H-KVM-BOOT gate need the S-mode senvcfg CSR (0x10a), what QEMU write mask (0xf1) and HS/VS sharing rules does it follow, and how is its 8-byte H-profile checkpoint section appended while frozen c5/x1/x2/aia payloads stay unchanged (InvalidSenvcfg)?",
+      "question": "Why did the KVM host boot gate need the S-mode senvcfg CSR (0x10a), what QEMU write mask (0xf1) and HS/VS sharing rules does it follow, and how is its 8-byte H-profile checkpoint section appended while frozen base/sstc/svadu/aia payloads stay unchanged (InvalidSenvcfg)?",
       "expect_paths": [
         "docs/adr/0022-h-kvm-boot-linux-config-kvm-vs-guest-boot-gate.md",
         "docs/architecture/board-machine.md",
-        "docs/track/ISA.md",
-        "docs/track/FEATURES.md"
+        "docs/ISA.md",
+        "docs/FEATURES.md"
       ],
       "top_k": 5
     },
     {
       "id": "q-code-h-kvm-boot-gate",
-      "question": "Where is the ignored Linux 7.3 LTS CONFIG_KVM=y host gate implemented: guest ELF to flat image extraction, KVM initramfs builder, oracle_hvirt_cpu copy, required and forbidden markers, and the KVM_RUN / KVM_EXIT_MMIO loop?",
+      "question": "Where is the ignored Linux 7.3 LTS CONFIG_KVM=y host gate implemented: guest ELF to flat image extraction, KVM initramfs builder, oracle_hypervisor_aia_cpu copy, required and forbidden markers, and the KVM_RUN / KVM_EXIT_MMIO loop?",
       "filters": {
         "kind": "code",
         "lang": "rust",
         "crate": "simctl"
       },
       "expect_paths": [
-        "src/rust/simctl/tests/h_kvm_boot.rs"
+        "src/rust/simctl/tests/kvm_host_boot.rs"
       ],
       "top_k": 5
     },
@@ -1042,7 +1028,7 @@
     },
     {
       "id": "q-t-verify-tooling-config-doctor",
-      "question": "What does T-VERIFY-TOOLING decide for the flat key=value config format and precedence, --config and --print-config behavior, simctl doctor checks and exit codes, and the env-gated LLVM MC cross-check?",
+      "question": "What does config and verification tooling decide for the flat key=value config format and precedence, --config and --print-config behavior, simctl doctor checks and exit codes, and the env-gated LLVM MC cross-check?",
       "expect_paths": [
         "docs/adr/0023-t-verify-tooling-mc-xcheck-trace-golden-config-doctor.md",
         "docs/architecture/cli-config-testing.md"
@@ -1121,7 +1107,7 @@
       "question": "How does the guest-level RVC page-straddle oracle place a 32-bit instruction at page offset 0xffe and a compressed instruction at pc mod 4 equal to 2, and where is it documented?",
       "expect_paths": [
         "tests/guest/isa/c/rvc_page_straddle.S",
-        "docs/track/ISA.md",
+        "docs/ISA.md",
         "docs/adr/0024-t-isa-edge-fidelity-fence-rvc-straddle-timing.md"
       ],
       "top_k": 8
@@ -1133,7 +1119,7 @@
         "tests/guest/timing/rvc_chain.S",
         "tests/guest/timing/amo_chain.S",
         "src/rust/simctl/tests/timing.rs",
-        "docs/track/PERF.md"
+        "docs/performance/timing.md"
       ],
       "top_k": 10
     },
@@ -1152,7 +1138,7 @@
     },
     {
       "id": "q-note-a-coral-spike",
-      "question": "What are the A-track design and borrowing boundaries from Coral NPU and IREE for a future accel domain, and what does the A-CORAL-SPIKE note say about command queues, DMA descriptors, TCMs, IREE HAL vocabulary and the demand gate?",
+      "question": "What are the A-track design and borrowing boundaries from Coral NPU and IREE for a future accel domain, and what does the Coral spike note note say about command queues, DMA descriptors, TCMs, IREE HAL vocabulary and the demand gate?",
       "expect_paths": [
         "docs/notes/a-coral-spike.md",
         "docs/architecture/future-tracks.md"
@@ -1174,6 +1160,75 @@
       "expect_paths": [
         "docs/adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md",
         "docs/notes/timing-rob-plan.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-dev-architecture",
+      "question": "Where is the third-party developer guide for code organization, control flow, and data flow across workspace crates?",
+      "expect_paths": [
+        "docs/dev/architecture.md",
+        "docs/dev/README.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-dev-data-structures",
+      "question": "What are the key data structures, ownership rules, and invariants for hart state, machine, checkpoint, IR, and timing?",
+      "expect_paths": [
+        "docs/dev/data-structures.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-dev-interfaces",
+      "question": "What are the core interface contracts, Bus and Device traits, extension recipes, and interaction sequences?",
+      "expect_paths": [
+        "docs/dev/interfaces.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-dev-ir-dialects",
+      "question": "How do the instruction-level IR, observation events, dialect framework, and dialect definitions such as DeviceIr work?",
+      "expect_paths": [
+        "docs/dev/ir-dialects.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-planning-todo",
+      "question": "Where are future capabilities outside this release tracked with priority, risk and benefit, impact, and phased plans?",
+      "expect_paths": [
+        "TODO.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-isa-completeness-stages",
+      "question": "What official specification stages (Draft and Development, Stable, Frozen, Ratified) apply to ISA completeness, and what is the pinned ratified ISA manual snapshot 20260120?",
+      "expect_paths": [
+        "docs/ISA.md",
+        "docs/REFERENCES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-isa-completeness-mapping",
+      "question": "Where are Base, Profile-gated, Partial, and Excluded release contracts mapped to official ratified manual chapters with gap owners ISA-01 ISA-02 ISA-03 ISA-04?",
+      "expect_paths": [
+        "docs/ISA.md",
+        "TODO.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-isa-stage-policy",
+      "question": "Which official RISC-V specification stage is allowed to enter a simIR contract, and how does PROC-01 track stage transitions and new ratified extensions?",
+      "expect_paths": [
+        "TODO.md",
+        "docs/ISA.md",
+        "docs/REFERENCES.md"
       ],
       "top_k": 5
     }

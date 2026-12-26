@@ -3,11 +3,11 @@
 //! hart count. This is the first cut of the E7 wall-time cost profile (design question Q5).
 //!
 //! These rows measure the cost of the *functional* interpreter on the host. They are not timing
-//! model results, hardware predictions or QEMU cycle comparisons (docs/track/PERF.md, no perf claim).
+//! model results, hardware predictions or QEMU cycle comparisons (docs/performance/kpis.md, no perf claim).
 //! The measurement loop is host wall-clock; the simulated-time axis is the deterministic platform
 //! clock (one 10 MHz tick per dispatch by default), never the host clock.
 //!
-//! The ignored tests print compact `PERF_ROW` lines for the tables in docs/track/PERF.md. Reproduce
+//! The ignored tests print compact `PERF_ROW` lines for the tables in docs/performance/kpis.md. Reproduce
 //! from `src/rust`: `source ../../scripts/env.sh && cargo test -p simctl --test perf --release
 //! -- --ignored --nocapture`.
 
@@ -24,7 +24,7 @@ use machine::{BoardSpec, Machine, SmpMachine};
 use testkit::Toolchain;
 
 /// Nanoseconds per platform tick at the 10 MHz timebase. Mirrors
-/// `fabric::qemu_virt::NS_PER_TICK`; inlined because simctl does not link the fabric crate.
+/// `fabric::virt::NS_PER_TICK`; inlined because simctl does not link the fabric crate.
 const NS_PER_TICK: u64 = 100;
 
 /// `addi t0, t0, 1 ; jal x0, -4` — a two-instruction loop that only ever retires, so the
@@ -160,7 +160,7 @@ impl Kpi {
 }
 
 fn board(harts: u32) -> BoardSpec {
-    BoardSpec::qemu_virt().with_harts(harts)
+    BoardSpec::virt().with_harts(harts)
 }
 
 /// Dispatches on a throwaway machine before each measurement test, so reported rows are
@@ -213,7 +213,7 @@ fn measure_smp(workload: &'static str, code: &[u32], harts: u32, per_hart: u64) 
 }
 
 /// Derived KPI row from recorded counters of an already-evidenced run (Linux boot gates in
-/// docs/adr/0005 and docs/adr/0006), so the table in docs/track/PERF.md stays reproducible without
+/// docs/adr/0005 and docs/adr/0006), so the table in docs/performance/kpis.md stays reproducible without
 /// re-running a minutes-long cold boot.
 fn derived(workload: &'static str, harts: u32, steps: u64, traps: u64, wall_ms: u64) -> Kpi {
     Kpi {
@@ -315,7 +315,7 @@ fn dispatch_and_trap_accounting_is_exact_up_and_smp() {
 
 /// Single-hart cost profile of the functional interpreter (RTF / MIPS / step factor).
 #[test]
-#[ignore = "wall-time measurement; prints PERF_ROW for docs/track/PERF.md"]
+#[ignore = "wall-time measurement; prints PERF_ROW for docs/performance/kpis.md"]
 fn simulator_cost_kpis() {
     warm_up();
     for (name, code) in WORKLOADS {
@@ -327,7 +327,7 @@ fn simulator_cost_kpis() {
 
 /// Instruction count, wall time, step count and MIPS against hart count at fixed per-hart work.
 #[test]
-#[ignore = "wall-time measurement; prints PERF_ROW for docs/track/PERF.md"]
+#[ignore = "wall-time measurement; prints PERF_ROW for docs/performance/kpis.md"]
 fn smp_hart_count_scaling() {
     warm_up();
     for (name, code) in WORKLOADS {
@@ -493,7 +493,7 @@ fn measure_linux_boot_phased(harts: u32) {
     let fw = fs::read(env_path("SIM_LINUX_FW")).expect("read firmware");
     let kernel = fs::read(env_path("SIM_LINUX_KERNEL")).expect("read kernel");
     let initrd = minimal_initramfs(&tc, harts).expect("build minimal initramfs");
-    let board = BoardSpec::qemu_virt_1g().with_harts(harts);
+    let board = BoardSpec::virt_1g().with_harts(harts);
     let (layout, dtb) =
         prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).expect("prepare Linux boot");
     let image = BootImage {
@@ -574,28 +574,28 @@ fn measure_linux_boot_phased(harts: u32) {
 
 /// Full Linux boot on 1 hart: firmware, kernel, init phase rows (cold; minutes).
 #[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/track/PERF.md"]
+#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/performance/boot.md"]
 fn linux_boot_phased_harts_1() {
     measure_linux_boot_phased(1);
 }
 
 /// Full Linux boot on 2 harts: firmware, smp_up, kernel, init phase rows (cold; minutes).
 #[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/track/PERF.md"]
+#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/performance/boot.md"]
 fn linux_boot_phased_harts_2() {
     measure_linux_boot_phased(2);
 }
 
 /// Full Linux boot on 4 harts: firmware, smp_up, kernel, init phase rows (cold; minutes).
 #[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/track/PERF.md"]
+#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/performance/boot.md"]
 fn linux_boot_phased_harts_4() {
     measure_linux_boot_phased(4);
 }
 
 /// Full Linux boot on 8 harts: firmware, smp_up, kernel, init phase rows (cold; minutes).
 #[test]
-#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/track/PERF.md"]
+#[ignore = "cold Linux boot measurement (minutes-hours); prints PERF_BOOT rows for docs/performance/boot.md"]
 fn linux_boot_phased_harts_8() {
     measure_linux_boot_phased(8);
 }

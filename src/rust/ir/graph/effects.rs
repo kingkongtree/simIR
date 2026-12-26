@@ -525,7 +525,7 @@ mod tests {
     }
 
     #[test]
-    fn c3_effects_cover_fp_atomics_and_bitmanip() {
+    fn effects_cover_fp_atomics_and_bitmanip() {
         // fadd.s fa2, fa0, fa1: reads f10/f11, writes f12; no integer/CSR/memory effects.
         let fp = effects(&decode(0x00b5_7653).unwrap());
         assert_eq!(
@@ -557,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn c4_sret_sfence_and_atomic_ordering_effects() {
+    fn sret_sfence_and_atomic_ordering_effects() {
         // sret: return control, no rd/memory/CSR.
         let sret = effects(&decode(0x1020_0073).unwrap());
         assert_eq!(sret.control, Control::Return);

@@ -1,1 +1,1 @@
-pub mod qemu_virt;
+pub mod virt;

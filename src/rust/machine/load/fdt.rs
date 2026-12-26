@@ -1318,8 +1318,8 @@ pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
             .ok_or_else(|| missing("/cpus", "timebase-frequency"))?,
         irq_wires: discovery.irq_wires,
         default_profile: match (has_aia, has_h) {
-            (true, true) => crate::board::qemu_virt_h_virt_profile(),
-            (true, false) => crate::board::qemu_virt_aia_profile(),
+            (true, true) => crate::board::hypervisor_aia_profile(),
+            (true, false) => crate::board::aia_profile(),
             (false, true) => {
                 isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h()
             }
@@ -1367,7 +1367,7 @@ mod tests {
     fn generated_tree_discovers_ram_devices_and_two_hart_irq_geometry() {
         let bytes = build_dtb(&DtbConfig::default().with_harts(2));
         let board = board_from_dtb(&bytes).unwrap();
-        let expected = BoardSpec::qemu_virt_1g().with_harts(2);
+        let expected = BoardSpec::virt_1g().with_harts(2);
         assert_eq!(board.harts, expected.harts);
         assert_eq!(board.ram, expected.ram);
         assert_eq!(board.devices, expected.devices);
@@ -1378,16 +1378,16 @@ mod tests {
 
         let mut memory = Memory::from_dtb(&bytes).unwrap();
         memory
-            .write(crate::board::QEMU_VIRT_UART_BASE, 1, u64::from(b'X'))
+            .write(crate::board::VIRT_UART_BASE, 1, u64::from(b'X'))
             .unwrap();
         assert_eq!(memory.uart_output(), b"X");
     }
 
     #[test]
     fn full_platform_tree_round_trips_through_discovery() {
-        let bytes = build_dtb(&DtbConfig::qemu_virt_full());
+        let bytes = build_dtb(&DtbConfig::virt_full());
         let board = board_from_dtb(&bytes).unwrap();
-        let expected = BoardSpec::qemu_virt_full();
+        let expected = BoardSpec::virt_full();
         assert_eq!(board.harts, expected.harts);
         assert_eq!(board.ram, expected.ram);
         assert_eq!(board.devices, expected.devices);
@@ -1522,10 +1522,7 @@ mod tests {
         let board = board_from_dtb(&build_dtb(&config)).unwrap();
         let mut memory = Memory::new(&board).unwrap();
         memory.tick();
-        assert_eq!(
-            memory.read(crate::board::QEMU_VIRT_RTC_BASE, 4).unwrap(),
-            1_000
-        );
+        assert_eq!(memory.read(crate::board::VIRT_RTC_BASE, 4).unwrap(), 1_000);
     }
 
     #[test]

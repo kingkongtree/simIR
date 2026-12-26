@@ -22,41 +22,41 @@ pub const MAX_HARTS: u32 = fabric::MAX_HARTS as u32;
 pub const PAGE_SIZE: u64 = 4096;
 
 /// Base of QEMU's RISC-V `virt` RAM.
-pub const QEMU_VIRT_RAM_BASE: u64 = 0x8000_0000;
+pub const VIRT_RAM_BASE: u64 = 0x8000_0000;
 /// QEMU `virt` default RAM (matches QEMU's MachineClass default of 128 MiB).
-pub const QEMU_VIRT_RAM_SIZE: u64 = 128 * 1024 * 1024;
+pub const VIRT_RAM_SIZE: u64 = 128 * 1024 * 1024;
 /// QEMU `virt` RAM with `-m 1024` (used for real Linux boot tests).
-pub const QEMU_VIRT_1G_RAM_SIZE: u64 = 1024 * 1024 * 1024;
+pub const VIRT_1G_RAM_SIZE: u64 = 1024 * 1024 * 1024;
 /// QEMU `virt` sifive_test finisher page (4-byte write: low 16 status, high 16 code).
-pub const QEMU_VIRT_TEST_EXIT_BASE: u64 = 0x0010_0000;
+pub const VIRT_TEST_EXIT_BASE: u64 = 0x0010_0000;
 /// The sifive_test device occupies a 4 KiB page in QEMU's `virt` map.
-pub const QEMU_VIRT_TEST_EXIT_SIZE: u64 = PAGE_SIZE;
+pub const VIRT_TEST_EXIT_SIZE: u64 = PAGE_SIZE;
 /// QEMU virt Goldfish RTC (PLIC source 11).
-pub const QEMU_VIRT_RTC_BASE: u64 = 0x0010_1000;
-pub const QEMU_VIRT_RTC_SIZE: u64 = PAGE_SIZE;
+pub const VIRT_RTC_BASE: u64 = 0x0010_1000;
+pub const VIRT_RTC_SIZE: u64 = PAGE_SIZE;
 /// QEMU virt ACLINT/CLINT MSWI + MTIMER at 10 MHz (PLIC-independent).
-pub const QEMU_VIRT_ACLINT_BASE: u64 = 0x0200_0000;
-pub const QEMU_VIRT_ACLINT_SIZE: u64 = 0x1_0000;
+pub const VIRT_ACLINT_BASE: u64 = 0x0200_0000;
+pub const VIRT_ACLINT_SIZE: u64 = 0x1_0000;
 /// QEMU virt PLIC: sources 1..=95, two contexts (M/S) per hart.
-pub const QEMU_VIRT_PLIC_BASE: u64 = 0x0c00_0000;
-pub const QEMU_VIRT_PLIC_SIZE: u64 = 0x60_0000;
-pub const QEMU_VIRT_PLIC_NDEV: u32 = 95;
+pub const VIRT_PLIC_BASE: u64 = 0x0c00_0000;
+pub const VIRT_PLIC_SIZE: u64 = 0x60_0000;
+pub const VIRT_PLIC_NDEV: u32 = 95;
 /// QEMU virt AIA: per-hart IMSIC M/S interrupt files at 0x2400_0000 / 0x2800_0000.
-pub const QEMU_VIRT_IMSIC_M_BASE: u64 = 0x2400_0000;
-pub const QEMU_VIRT_IMSIC_S_BASE: u64 = 0x2800_0000;
-pub const QEMU_VIRT_IMSIC_HART_SIZE: u64 = 0x1000;
-pub const QEMU_VIRT_IMSIC_NUM_IDS: u32 = 0xff;
-/// Supervisor guest interrupt files per hart on the `h-virt` oracle (`aia-guests=1`).
-pub const QEMU_VIRT_IMSIC_GUESTS: u8 = 1;
+pub const VIRT_IMSIC_M_BASE: u64 = 0x2400_0000;
+pub const VIRT_IMSIC_S_BASE: u64 = 0x2800_0000;
+pub const VIRT_IMSIC_HART_SIZE: u64 = 0x1000;
+pub const VIRT_IMSIC_NUM_IDS: u32 = 0xff;
+/// Supervisor guest interrupt files per hart on the `hypervisor-aia` oracle (`aia-guests=1`).
+pub const VIRT_IMSIC_GUESTS: u8 = 1;
 /// QEMU virt AIA: M/S APLIC domains (96 sources, 3 priority bits, MSI delivery).
-pub const QEMU_VIRT_APLIC_M_BASE: u64 = 0x0c00_0000;
-pub const QEMU_VIRT_APLIC_S_BASE: u64 = 0x0d00_0000;
-pub const QEMU_VIRT_APLIC_SIZE: u64 = 0x8000;
-pub const QEMU_VIRT_APLIC_NUM_SOURCES: u32 = 96;
-pub const QEMU_VIRT_APLIC_PRIO_BITS: u32 = 3;
+pub const VIRT_APLIC_M_BASE: u64 = 0x0c00_0000;
+pub const VIRT_APLIC_S_BASE: u64 = 0x0d00_0000;
+pub const VIRT_APLIC_SIZE: u64 = 0x8000;
+pub const VIRT_APLIC_NUM_SOURCES: u32 = 96;
+pub const VIRT_APLIC_PRIO_BITS: u32 = 3;
 /// QEMU virt NS16550A UART (PLIC source 10).
-pub const QEMU_VIRT_UART_BASE: u64 = 0x1000_0000;
-pub const QEMU_VIRT_UART_SIZE: u64 = 0x100;
+pub const VIRT_UART_BASE: u64 = 0x1000_0000;
+pub const VIRT_UART_SIZE: u64 = 0x100;
 
 /// Contiguous RAM region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,17 +106,17 @@ pub struct IrqWire {
 }
 
 /// QEMU-virt's two external device wires; direct ACLINT/PLIC hart lines are not PLIC sources.
-pub fn qemu_virt_irq_wires() -> Vec<IrqWire> {
+pub fn virt_irq_wires() -> Vec<IrqWire> {
     vec![
         IrqWire {
             device: DeviceKind::Uart8250,
-            base: devices::qemu_virt::UART_BASE,
-            source: devices::qemu_virt::UART_IRQ,
+            base: devices::virt::UART_BASE,
+            source: devices::virt::UART_IRQ,
         },
         IrqWire {
             device: DeviceKind::GoldfishRtc,
-            base: devices::qemu_virt::RTC_BASE,
-            source: devices::qemu_virt::RTC_IRQ,
+            base: devices::virt::RTC_BASE,
+            source: devices::virt::RTC_IRQ,
         },
     ]
 }
@@ -219,7 +219,7 @@ impl fmt::Display for BoardError {
                 write!(f, "IRQ wire references absent {} device", kind.name())
             }
             BoardError::InvalidIrqSource(source) => {
-                write!(f, "IRQ source {source} outside 1..={}", QEMU_VIRT_PLIC_NDEV)
+                write!(f, "IRQ source {source} outside 1..={}", VIRT_PLIC_NDEV)
             }
             BoardError::DuplicateIrqWire(kind) => {
                 write!(f, "duplicate IRQ wire for {} device", kind.name())
@@ -300,33 +300,33 @@ pub struct BoardSpec {
 
 /// Device list matching QEMU virt: sifive_test + RTC + ACLINT + PLIC + UART. Order is
 /// stable (test-exit first) so test_exit() and diagnostics are deterministic.
-pub fn qemu_virt_devices() -> Vec<DeviceSpec> {
+pub fn virt_devices() -> Vec<DeviceSpec> {
     vec![
         DeviceSpec::TestExit {
-            base: QEMU_VIRT_TEST_EXIT_BASE,
-            size: QEMU_VIRT_TEST_EXIT_SIZE,
+            base: VIRT_TEST_EXIT_BASE,
+            size: VIRT_TEST_EXIT_SIZE,
         },
         DeviceSpec::GoldfishRtc {
-            base: QEMU_VIRT_RTC_BASE,
-            size: QEMU_VIRT_RTC_SIZE,
+            base: VIRT_RTC_BASE,
+            size: VIRT_RTC_SIZE,
         },
         DeviceSpec::Aclint {
-            base: QEMU_VIRT_ACLINT_BASE,
-            size: QEMU_VIRT_ACLINT_SIZE,
+            base: VIRT_ACLINT_BASE,
+            size: VIRT_ACLINT_SIZE,
         },
         DeviceSpec::Plic {
-            base: QEMU_VIRT_PLIC_BASE,
-            size: QEMU_VIRT_PLIC_SIZE,
-            ndev: QEMU_VIRT_PLIC_NDEV,
+            base: VIRT_PLIC_BASE,
+            size: VIRT_PLIC_SIZE,
+            ndev: VIRT_PLIC_NDEV,
         },
         DeviceSpec::Uart8250 {
-            base: QEMU_VIRT_UART_BASE,
-            size: QEMU_VIRT_UART_SIZE,
+            base: VIRT_UART_BASE,
+            size: VIRT_UART_SIZE,
         },
     ]
 }
 
-pub fn qemu_virt_device_paths() -> Vec<String> {
+pub fn virt_device_paths() -> Vec<String> {
     [
         "/soc/test@100000",
         "/soc/rtc@101000",
@@ -339,61 +339,61 @@ pub fn qemu_virt_device_paths() -> Vec<String> {
     .collect()
 }
 
-/// AIA oracle profile: x2 plus Smaia/Ssaia.
-pub const fn qemu_virt_aia_profile() -> Profile {
+/// AIA oracle profile: svadu plus Smaia/Ssaia.
+pub const fn aia_profile() -> Profile {
     Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia()
 }
 
 /// Device list matching QEMU virt with `-machine virt,aia=aplic-imsic`: sifive_test + RTC +
 /// ACLINT + UART + M/S IMSIC + M/S APLIC (no PLIC), in frontend registry order.
-pub fn qemu_virt_aia_devices(harts: u32) -> Vec<DeviceSpec> {
+pub fn virt_aia_devices(harts: u32) -> Vec<DeviceSpec> {
     let harts = harts.clamp(1, MAX_HARTS);
-    let imsic_size = QEMU_VIRT_IMSIC_HART_SIZE * u64::from(harts);
+    let imsic_size = VIRT_IMSIC_HART_SIZE * u64::from(harts);
     vec![
         DeviceSpec::TestExit {
-            base: QEMU_VIRT_TEST_EXIT_BASE,
-            size: QEMU_VIRT_TEST_EXIT_SIZE,
+            base: VIRT_TEST_EXIT_BASE,
+            size: VIRT_TEST_EXIT_SIZE,
         },
         DeviceSpec::GoldfishRtc {
-            base: QEMU_VIRT_RTC_BASE,
-            size: QEMU_VIRT_RTC_SIZE,
+            base: VIRT_RTC_BASE,
+            size: VIRT_RTC_SIZE,
         },
         DeviceSpec::Aclint {
-            base: QEMU_VIRT_ACLINT_BASE,
-            size: QEMU_VIRT_ACLINT_SIZE,
+            base: VIRT_ACLINT_BASE,
+            size: VIRT_ACLINT_SIZE,
         },
         DeviceSpec::Uart8250 {
-            base: QEMU_VIRT_UART_BASE,
-            size: QEMU_VIRT_UART_SIZE,
+            base: VIRT_UART_BASE,
+            size: VIRT_UART_SIZE,
         },
         DeviceSpec::Imsic {
-            base: QEMU_VIRT_IMSIC_M_BASE,
+            base: VIRT_IMSIC_M_BASE,
             size: imsic_size,
-            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: VIRT_IMSIC_NUM_IDS,
             mmode: true,
             guests: 0,
         },
         DeviceSpec::Imsic {
-            base: QEMU_VIRT_IMSIC_S_BASE,
+            base: VIRT_IMSIC_S_BASE,
             size: imsic_size,
-            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: VIRT_IMSIC_NUM_IDS,
             mmode: false,
             guests: 0,
         },
         DeviceSpec::Aplic {
-            base: QEMU_VIRT_APLIC_M_BASE,
-            size: QEMU_VIRT_APLIC_SIZE,
-            num_sources: QEMU_VIRT_APLIC_NUM_SOURCES,
-            iprio_bits: QEMU_VIRT_APLIC_PRIO_BITS,
+            base: VIRT_APLIC_M_BASE,
+            size: VIRT_APLIC_SIZE,
+            num_sources: VIRT_APLIC_NUM_SOURCES,
+            iprio_bits: VIRT_APLIC_PRIO_BITS,
             msimode: true,
             mmode: true,
             children: true,
         },
         DeviceSpec::Aplic {
-            base: QEMU_VIRT_APLIC_S_BASE,
-            size: QEMU_VIRT_APLIC_SIZE,
-            num_sources: QEMU_VIRT_APLIC_NUM_SOURCES,
-            iprio_bits: QEMU_VIRT_APLIC_PRIO_BITS,
+            base: VIRT_APLIC_S_BASE,
+            size: VIRT_APLIC_SIZE,
+            num_sources: VIRT_APLIC_NUM_SOURCES,
+            iprio_bits: VIRT_APLIC_PRIO_BITS,
             msimode: true,
             mmode: false,
             children: false,
@@ -401,7 +401,7 @@ pub fn qemu_virt_aia_devices(harts: u32) -> Vec<DeviceSpec> {
     ]
 }
 
-pub fn qemu_virt_aia_device_paths() -> Vec<String> {
+pub fn virt_aia_device_paths() -> Vec<String> {
     [
         "/soc/test@100000",
         "/soc/rtc@101000",
@@ -417,17 +417,17 @@ pub fn qemu_virt_aia_device_paths() -> Vec<String> {
     .collect()
 }
 
-/// `h-virt` oracle profile: AIA plus the hypervisor extension H (ADR 0021).
-pub const fn qemu_virt_h_virt_profile() -> Profile {
+/// `hypervisor-aia` oracle profile: AIA plus the hypervisor extension H (ADR 0021).
+pub const fn hypervisor_aia_profile() -> Profile {
     Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h()
 }
 
 /// Device list matching QEMU virt with `-machine virt,aia=aplic-imsic,aia-guests=1`:
 /// the AIA devices with one supervisor guest interrupt file per hart (S IMSIC window
 /// `harts * 0x2000`, M IMSIC window `harts * 0x1000`).
-pub fn qemu_virt_h_virt_devices(harts: u32) -> Vec<DeviceSpec> {
+pub fn virt_hypervisor_aia_devices(harts: u32) -> Vec<DeviceSpec> {
     let harts = harts.clamp(1, MAX_HARTS);
-    let mut devices = qemu_virt_aia_devices(harts);
+    let mut devices = virt_aia_devices(harts);
     for device in &mut devices {
         if let DeviceSpec::Imsic {
             mmode: false,
@@ -436,8 +436,8 @@ pub fn qemu_virt_h_virt_devices(harts: u32) -> Vec<DeviceSpec> {
             ..
         } = device
         {
-            *guests = QEMU_VIRT_IMSIC_GUESTS;
-            *size = u64::from(harts) * devices::imsic::stride_bytes(QEMU_VIRT_IMSIC_GUESTS);
+            *guests = VIRT_IMSIC_GUESTS;
+            *size = u64::from(harts) * devices::imsic::stride_bytes(VIRT_IMSIC_GUESTS);
         }
     }
     devices
@@ -446,45 +446,45 @@ pub fn qemu_virt_h_virt_devices(harts: u32) -> Vec<DeviceSpec> {
 impl BoardSpec {
     /// QEMU RISC-V `virt` with default 128 MiB RAM and the sifive_test finisher at
     /// 0x0010_0000. Used by the bare-metal guest harness and as the CLI default.
-    pub fn qemu_virt() -> Self {
+    pub fn virt() -> Self {
         Self {
-            name: "qemu-virt",
+            name: "virt",
             harts: 1,
-            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
-            devices: qemu_virt_devices(),
-            device_paths: qemu_virt_device_paths(),
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_RAM_SIZE)],
+            devices: virt_devices(),
+            device_paths: virt_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
-            irq_wires: qemu_virt_irq_wires(),
+            timebase_hz: devices::virt::TIMEBASE_HZ,
+            irq_wires: virt_irq_wires(),
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
 
     /// QEMU RISC-V `virt` with `-m 1024` (1 GiB RAM), for real Linux boot tests.
-    pub fn qemu_virt_1g() -> Self {
+    pub fn virt_1g() -> Self {
         Self {
-            name: "qemu-virt-1g",
+            name: "virt-1g",
             harts: 1,
-            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_1G_RAM_SIZE)],
-            devices: qemu_virt_devices(),
-            device_paths: qemu_virt_device_paths(),
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_1G_RAM_SIZE)],
+            devices: virt_devices(),
+            device_paths: virt_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
-            irq_wires: qemu_virt_irq_wires(),
+            timebase_hz: devices::virt::TIMEBASE_HZ,
+            irq_wires: virt_irq_wires(),
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
 
     /// QEMU `virt` with the full platform devices: fw_cfg plus eight virtio-mmio slots
     /// (PLIC sources 1..=8). Slots start empty; the CLI binds canonical blk images cold.
-    pub fn qemu_virt_full() -> Self {
-        use devices::qemu_virt::{
+    pub fn virt_full() -> Self {
+        use devices::virt::{
             FW_CFG_BASE, FW_CFG_SIZE, VIRTIO_MMIO_BASE, VIRTIO_MMIO_COUNT, VIRTIO_MMIO_IRQ_BASE,
             VIRTIO_MMIO_SIZE, VIRTIO_MMIO_STRIDE,
         };
-        let mut devices = qemu_virt_devices();
-        let mut device_paths = qemu_virt_device_paths();
-        let mut irq_wires = qemu_virt_irq_wires();
+        let mut devices = virt_devices();
+        let mut device_paths = virt_device_paths();
+        let mut irq_wires = virt_irq_wires();
         devices.push(DeviceSpec::FwCfg {
             base: FW_CFG_BASE,
             size: FW_CFG_SIZE,
@@ -504,13 +504,13 @@ impl BoardSpec {
             });
         }
         Self {
-            name: "qemu-virt-full",
+            name: "virt-full",
             harts: 1,
-            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_RAM_SIZE)],
             devices,
             device_paths,
             console_path: Some("/soc/serial@10000000".to_string()),
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
@@ -522,74 +522,74 @@ impl BoardSpec {
         Self {
             name: "bare",
             harts: 1,
-            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_RAM_SIZE)],
             devices: Vec::new(),
             device_paths: Vec::new(),
             console_path: None,
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
 
     /// QEMU RISC-V `virt` with `-machine virt,aia=aplic-imsic` and 128 MiB RAM.
-    pub fn qemu_virt_aia() -> Self {
+    pub fn virt_aia() -> Self {
         Self {
-            name: "qemu-virt-aia",
+            name: "virt-aia",
             harts: 1,
-            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
-            devices: qemu_virt_aia_devices(1),
-            device_paths: qemu_virt_aia_device_paths(),
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_RAM_SIZE)],
+            devices: virt_aia_devices(1),
+            device_paths: virt_aia_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
-            irq_wires: qemu_virt_irq_wires(),
-            default_profile: qemu_virt_aia_profile(),
+            timebase_hz: devices::virt::TIMEBASE_HZ,
+            irq_wires: virt_irq_wires(),
+            default_profile: aia_profile(),
         }
     }
 
     /// QEMU RISC-V `virt` AIA with `-m 1024` (1 GiB RAM), for Linux AIA boot tests.
-    pub fn qemu_virt_aia_1g() -> Self {
+    pub fn virt_aia_1g() -> Self {
         Self {
-            name: "qemu-virt-aia-1g",
+            name: "virt-aia-1g",
             harts: 1,
-            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_1G_RAM_SIZE)],
-            devices: qemu_virt_aia_devices(1),
-            device_paths: qemu_virt_aia_device_paths(),
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_1G_RAM_SIZE)],
+            devices: virt_aia_devices(1),
+            device_paths: virt_aia_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
-            irq_wires: qemu_virt_irq_wires(),
-            default_profile: qemu_virt_aia_profile(),
+            timebase_hz: devices::virt::TIMEBASE_HZ,
+            irq_wires: virt_irq_wires(),
+            default_profile: aia_profile(),
         }
     }
 
     /// QEMU RISC-V `virt` AIA with `aia-guests=1` and 128 MiB RAM.
-    pub fn qemu_virt_h_virt() -> Self {
+    pub fn virt_hypervisor_aia() -> Self {
         Self {
-            name: "qemu-virt-h-virt",
+            name: "virt-hypervisor-aia",
             harts: 1,
-            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
-            devices: qemu_virt_h_virt_devices(1),
-            device_paths: qemu_virt_aia_device_paths(),
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_RAM_SIZE)],
+            devices: virt_hypervisor_aia_devices(1),
+            device_paths: virt_aia_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
-            irq_wires: qemu_virt_irq_wires(),
-            default_profile: qemu_virt_h_virt_profile(),
+            timebase_hz: devices::virt::TIMEBASE_HZ,
+            irq_wires: virt_irq_wires(),
+            default_profile: hypervisor_aia_profile(),
         }
     }
 
     /// QEMU RISC-V `virt` AIA with `aia-guests=1` and `-m 1024` (1 GiB RAM), for Linux
-    /// `h-virt` boot tests.
-    pub fn qemu_virt_h_virt_1g() -> Self {
+    /// `hypervisor-aia` boot tests.
+    pub fn virt_hypervisor_aia_1g() -> Self {
         Self {
-            name: "qemu-virt-h-virt-1g",
+            name: "virt-hypervisor-aia-1g",
             harts: 1,
-            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_1G_RAM_SIZE)],
-            devices: qemu_virt_h_virt_devices(1),
-            device_paths: qemu_virt_aia_device_paths(),
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_1G_RAM_SIZE)],
+            devices: virt_hypervisor_aia_devices(1),
+            device_paths: virt_aia_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
-            irq_wires: qemu_virt_irq_wires(),
-            default_profile: qemu_virt_h_virt_profile(),
+            timebase_hz: devices::virt::TIMEBASE_HZ,
+            irq_wires: virt_irq_wires(),
+            default_profile: hypervisor_aia_profile(),
         }
     }
 
@@ -611,13 +611,13 @@ impl BoardSpec {
     /// Static registry of named presets.
     pub fn names() -> &'static [&'static str] {
         &[
-            "qemu-virt",
-            "qemu-virt-1g",
-            "qemu-virt-full",
-            "qemu-virt-aia",
-            "qemu-virt-aia-1g",
-            "qemu-virt-h-virt",
-            "qemu-virt-h-virt-1g",
+            "virt",
+            "virt-1g",
+            "virt-full",
+            "virt-aia",
+            "virt-aia-1g",
+            "virt-hypervisor-aia",
+            "virt-hypervisor-aia-1g",
             "bare",
         ]
     }
@@ -625,13 +625,13 @@ impl BoardSpec {
     /// Resolve a named preset; unknown names return None (CLI converts to a usage error).
     pub fn by_name(name: &str) -> Option<Self> {
         match name {
-            "qemu-virt" => Some(Self::qemu_virt()),
-            "qemu-virt-1g" => Some(Self::qemu_virt_1g()),
-            "qemu-virt-full" => Some(Self::qemu_virt_full()),
-            "qemu-virt-aia" => Some(Self::qemu_virt_aia()),
-            "qemu-virt-aia-1g" => Some(Self::qemu_virt_aia_1g()),
-            "qemu-virt-h-virt" => Some(Self::qemu_virt_h_virt()),
-            "qemu-virt-h-virt-1g" => Some(Self::qemu_virt_h_virt_1g()),
+            "virt" => Some(Self::virt()),
+            "virt-1g" => Some(Self::virt_1g()),
+            "virt-full" => Some(Self::virt_full()),
+            "virt-aia" => Some(Self::virt_aia()),
+            "virt-aia-1g" => Some(Self::virt_aia_1g()),
+            "virt-hypervisor-aia" => Some(Self::virt_hypervisor_aia()),
+            "virt-hypervisor-aia-1g" => Some(Self::virt_hypervisor_aia_1g()),
             "bare" => Some(Self::bare()),
             _ => None,
         }
@@ -956,7 +956,7 @@ mod tests {
             }],
             device_paths: Vec::new(),
             console_path: None,
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
@@ -965,35 +965,32 @@ mod tests {
     #[test]
     fn presets_validate_and_have_expected_maps() {
         for board in [
-            BoardSpec::qemu_virt(),
-            BoardSpec::qemu_virt_1g(),
-            BoardSpec::qemu_virt_full(),
-            BoardSpec::qemu_virt_aia(),
-            BoardSpec::qemu_virt_aia_1g(),
-            BoardSpec::qemu_virt_h_virt(),
-            BoardSpec::qemu_virt_h_virt_1g(),
+            BoardSpec::virt(),
+            BoardSpec::virt_1g(),
+            BoardSpec::virt_full(),
+            BoardSpec::virt_aia(),
+            BoardSpec::virt_aia_1g(),
+            BoardSpec::virt_hypervisor_aia(),
+            BoardSpec::virt_hypervisor_aia_1g(),
             BoardSpec::bare(),
         ] {
             board.validate().unwrap();
-            assert!(board.ram_contains(QEMU_VIRT_RAM_BASE, 4));
+            assert!(board.ram_contains(VIRT_RAM_BASE, 4));
         }
-        let q = BoardSpec::qemu_virt();
+        let q = BoardSpec::virt();
         assert_eq!(
             q.test_exit(),
-            Some((
-                QEMU_VIRT_TEST_EXIT_BASE,
-                QEMU_VIRT_TEST_EXIT_BASE + PAGE_SIZE
-            ))
+            Some((VIRT_TEST_EXIT_BASE, VIRT_TEST_EXIT_BASE + PAGE_SIZE))
         );
-        assert!(!q.ram_contains(QEMU_VIRT_RAM_BASE + QEMU_VIRT_RAM_SIZE, 1));
-        assert!(q.ram_contains(QEMU_VIRT_RAM_BASE + QEMU_VIRT_RAM_SIZE - 1, 1));
-        let g = BoardSpec::qemu_virt_1g();
-        assert!(g.ram_contains(QEMU_VIRT_RAM_BASE + QEMU_VIRT_RAM_SIZE, 4));
+        assert!(!q.ram_contains(VIRT_RAM_BASE + VIRT_RAM_SIZE, 1));
+        assert!(q.ram_contains(VIRT_RAM_BASE + VIRT_RAM_SIZE - 1, 1));
+        let g = BoardSpec::virt_1g();
+        assert!(g.ram_contains(VIRT_RAM_BASE + VIRT_RAM_SIZE, 4));
         assert_eq!(BoardSpec::bare().test_exit(), None);
-        assert_eq!(BoardSpec::by_name("qemu-virt-1g").unwrap(), g);
+        assert_eq!(BoardSpec::by_name("virt-1g").unwrap(), g);
         assert!(BoardSpec::by_name("nope").is_none());
         assert_eq!(BoardSpec::names().len(), 8);
-        let full = BoardSpec::qemu_virt_full();
+        let full = BoardSpec::virt_full();
         assert_eq!(full.devices.len(), 14);
         assert_eq!(full.device_paths.len(), 14);
         assert_eq!(full.irq_wires.len(), 10);
@@ -1002,32 +999,32 @@ mod tests {
             full.device_range("virtio-mmio"),
             Some((0x1000_1000, 0x1000))
         );
-        assert_eq!(BoardSpec::by_name("qemu-virt-full").unwrap(), full);
+        assert_eq!(BoardSpec::by_name("virt-full").unwrap(), full);
         assert_eq!(
-            BoardSpec::by_name("qemu-virt-aia").unwrap(),
-            BoardSpec::qemu_virt_aia()
+            BoardSpec::by_name("virt-aia").unwrap(),
+            BoardSpec::virt_aia()
         );
         assert_eq!(
-            BoardSpec::by_name("qemu-virt-aia-1g").unwrap(),
-            BoardSpec::qemu_virt_aia_1g()
+            BoardSpec::by_name("virt-aia-1g").unwrap(),
+            BoardSpec::virt_aia_1g()
         );
         assert_eq!(
-            BoardSpec::by_name("qemu-virt-h-virt").unwrap(),
-            BoardSpec::qemu_virt_h_virt()
+            BoardSpec::by_name("virt-hypervisor-aia").unwrap(),
+            BoardSpec::virt_hypervisor_aia()
         );
         assert_eq!(
-            BoardSpec::by_name("qemu-virt-h-virt-1g").unwrap(),
-            BoardSpec::qemu_virt_h_virt_1g()
+            BoardSpec::by_name("virt-hypervisor-aia-1g").unwrap(),
+            BoardSpec::virt_hypervisor_aia_1g()
         );
     }
 
     #[test]
     fn aia_presets_validate_and_enforce_topology() {
-        let aia = BoardSpec::qemu_virt_aia();
+        let aia = BoardSpec::virt_aia();
         assert_eq!(aia.devices.len(), 8);
         assert_eq!(aia.device_paths.len(), 8);
         assert_eq!(aia.irq_wires.len(), 2);
-        assert_eq!(aia.default_profile, qemu_virt_aia_profile());
+        assert_eq!(aia.default_profile, aia_profile());
         assert!(aia.default_profile.contains(Extension::Smaia));
         assert!(aia.default_profile.contains(Extension::Ssaia));
         assert!(
@@ -1037,7 +1034,7 @@ mod tests {
         );
         assert_eq!(
             aia.device_range("imsic"),
-            Some((QEMU_VIRT_IMSIC_M_BASE, QEMU_VIRT_IMSIC_HART_SIZE))
+            Some((VIRT_IMSIC_M_BASE, VIRT_IMSIC_HART_SIZE))
         );
         let two = aia.clone().with_harts(2);
         two.validate().unwrap();
@@ -1055,8 +1052,8 @@ mod tests {
         let mut bad_profile = aia.clone();
         bad_profile.default_profile = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
         assert_eq!(bad_profile.validate(), Err(BoardError::AiaRequiresProfile));
-        let mut plic_aia_profile = BoardSpec::qemu_virt();
-        plic_aia_profile.default_profile = qemu_virt_aia_profile();
+        let mut plic_aia_profile = BoardSpec::virt();
+        plic_aia_profile.default_profile = aia_profile();
         assert_eq!(
             plic_aia_profile.validate(),
             Err(BoardError::PlicForbiddenWithAia)
@@ -1066,9 +1063,9 @@ mod tests {
             .devices
             .retain(|d| !matches!(d, DeviceSpec::Aplic { mmode: true, .. }));
         mixed.devices.push(DeviceSpec::Plic {
-            base: QEMU_VIRT_APLIC_M_BASE,
-            size: QEMU_VIRT_APLIC_SIZE,
-            ndev: QEMU_VIRT_PLIC_NDEV,
+            base: VIRT_APLIC_M_BASE,
+            size: VIRT_APLIC_SIZE,
+            ndev: VIRT_PLIC_NDEV,
         });
         assert_eq!(mixed.validate(), Err(BoardError::MixedIrqControllers));
 
@@ -1076,8 +1073,8 @@ mod tests {
         let mut dup = aia.clone();
         dup.devices.push(DeviceSpec::Imsic {
             base: 0x3000_0000,
-            size: QEMU_VIRT_IMSIC_HART_SIZE,
-            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            size: VIRT_IMSIC_HART_SIZE,
+            num_ids: VIRT_IMSIC_NUM_IDS,
             mmode: true,
             guests: 0,
         });
@@ -1089,9 +1086,9 @@ mod tests {
         );
         let mut bad_size = aia.clone();
         bad_size.devices[4] = DeviceSpec::Imsic {
-            base: QEMU_VIRT_IMSIC_M_BASE,
+            base: VIRT_IMSIC_M_BASE,
             size: 0x2000,
-            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: VIRT_IMSIC_NUM_IDS,
             mmode: true,
             guests: 0,
         };
@@ -1101,8 +1098,8 @@ mod tests {
         ));
         let mut bad_ids = aia.clone();
         bad_ids.devices[4] = DeviceSpec::Imsic {
-            base: QEMU_VIRT_IMSIC_M_BASE,
-            size: QEMU_VIRT_IMSIC_HART_SIZE,
+            base: VIRT_IMSIC_M_BASE,
+            size: VIRT_IMSIC_HART_SIZE,
             num_ids: 0x80,
             mmode: true,
             guests: 0,
@@ -1113,10 +1110,10 @@ mod tests {
         ));
         let mut bad_sources = aia.clone();
         bad_sources.devices[6] = DeviceSpec::Aplic {
-            base: QEMU_VIRT_APLIC_M_BASE,
-            size: QEMU_VIRT_APLIC_SIZE,
+            base: VIRT_APLIC_M_BASE,
+            size: VIRT_APLIC_SIZE,
             num_sources: 0,
-            iprio_bits: QEMU_VIRT_APLIC_PRIO_BITS,
+            iprio_bits: VIRT_APLIC_PRIO_BITS,
             msimode: true,
             mmode: true,
             children: true,
@@ -1127,10 +1124,10 @@ mod tests {
         ));
         let mut small_window = aia.clone();
         small_window.devices[6] = DeviceSpec::Aplic {
-            base: QEMU_VIRT_APLIC_M_BASE,
+            base: VIRT_APLIC_M_BASE,
             size: 0x1000,
-            num_sources: QEMU_VIRT_APLIC_NUM_SOURCES,
-            iprio_bits: QEMU_VIRT_APLIC_PRIO_BITS,
+            num_sources: VIRT_APLIC_NUM_SOURCES,
+            iprio_bits: VIRT_APLIC_PRIO_BITS,
             msimode: true,
             mmode: true,
             children: true,
@@ -1174,20 +1171,18 @@ mod tests {
         no_root.device_paths.pop();
         assert_eq!(no_root.validate(), Err(BoardError::MissingIrqController));
         let mut bad_wire = aia.clone();
-        bad_wire.irq_wires[0].source = QEMU_VIRT_APLIC_NUM_SOURCES + 1;
+        bad_wire.irq_wires[0].source = VIRT_APLIC_NUM_SOURCES + 1;
         assert_eq!(
             bad_wire.validate(),
-            Err(BoardError::InvalidIrqSource(
-                QEMU_VIRT_APLIC_NUM_SOURCES + 1
-            ))
+            Err(BoardError::InvalidIrqSource(VIRT_APLIC_NUM_SOURCES + 1))
         );
     }
 
     #[test]
-    fn h_virt_preset_adds_one_guest_file_per_hart() {
-        let hv = BoardSpec::qemu_virt_h_virt();
+    fn hypervisor_aia_preset_adds_one_guest_file_per_hart() {
+        let hv = BoardSpec::virt_hypervisor_aia();
         hv.validate().unwrap();
-        assert_eq!(hv.default_profile, qemu_virt_h_virt_profile());
+        assert_eq!(hv.default_profile, hypervisor_aia_profile());
         assert!(hv.default_profile.contains(Extension::H));
         assert!(hv.default_profile.contains(Extension::Smaia));
         assert!(hv.default_profile.contains(Extension::Ssaia));
@@ -1218,9 +1213,9 @@ mod tests {
         // M-level guest files and inconsistent S geometry fail closed.
         let mut m_guest = hv.clone();
         m_guest.devices[4] = DeviceSpec::Imsic {
-            base: QEMU_VIRT_IMSIC_M_BASE,
-            size: QEMU_VIRT_IMSIC_HART_SIZE,
-            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            base: VIRT_IMSIC_M_BASE,
+            size: VIRT_IMSIC_HART_SIZE,
+            num_ids: VIRT_IMSIC_NUM_IDS,
             mmode: true,
             guests: 1,
         };
@@ -1230,9 +1225,9 @@ mod tests {
         ));
         let mut bad_stride = hv.clone();
         bad_stride.devices[5] = DeviceSpec::Imsic {
-            base: QEMU_VIRT_IMSIC_S_BASE,
-            size: QEMU_VIRT_IMSIC_HART_SIZE,
-            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            base: VIRT_IMSIC_S_BASE,
+            size: VIRT_IMSIC_HART_SIZE,
+            num_ids: VIRT_IMSIC_NUM_IDS,
             mmode: false,
             guests: 1,
         };
@@ -1242,9 +1237,9 @@ mod tests {
         ));
         let mut too_many = hv.clone();
         too_many.devices[5] = DeviceSpec::Imsic {
-            base: QEMU_VIRT_IMSIC_S_BASE,
+            base: VIRT_IMSIC_S_BASE,
             size: 0x2000,
-            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: VIRT_IMSIC_NUM_IDS,
             mmode: false,
             guests: 8,
         };
@@ -1257,9 +1252,9 @@ mod tests {
         for (gaps, size) in [(2u8, 0x4000u64), (5u8, 0x8000u64)] {
             let mut lossy = hv.clone();
             lossy.devices[5] = DeviceSpec::Imsic {
-                base: QEMU_VIRT_IMSIC_S_BASE,
+                base: VIRT_IMSIC_S_BASE,
                 size,
-                num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+                num_ids: VIRT_IMSIC_NUM_IDS,
                 mmode: false,
                 guests: gaps,
             };
@@ -1270,18 +1265,18 @@ mod tests {
         }
         let mut three_guests = hv.clone();
         three_guests.devices[5] = DeviceSpec::Imsic {
-            base: QEMU_VIRT_IMSIC_S_BASE,
+            base: VIRT_IMSIC_S_BASE,
             size: 0x4000,
-            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: VIRT_IMSIC_NUM_IDS,
             mmode: false,
             guests: 3,
         };
         three_guests.validate().unwrap();
         let mut seven_guests = hv.clone();
         seven_guests.devices[5] = DeviceSpec::Imsic {
-            base: QEMU_VIRT_IMSIC_S_BASE,
+            base: VIRT_IMSIC_S_BASE,
             size: 0x8000,
-            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: VIRT_IMSIC_NUM_IDS,
             mmode: false,
             guests: 7,
         };
@@ -1300,7 +1295,7 @@ mod tests {
             devices: Vec::new(),
             device_paths: Vec::new(),
             console_path: None,
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
@@ -1318,7 +1313,7 @@ mod tests {
             devices: Vec::new(),
             device_paths: Vec::new(),
             console_path: None,
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             default_profile: b.default_profile,
         };
@@ -1337,20 +1332,16 @@ mod tests {
 
     #[test]
     fn harts_default_to_one_and_validate_range() {
-        for board in [
-            BoardSpec::qemu_virt(),
-            BoardSpec::qemu_virt_1g(),
-            BoardSpec::bare(),
-        ] {
+        for board in [BoardSpec::virt(), BoardSpec::virt_1g(), BoardSpec::bare()] {
             assert_eq!(board.harts, 1);
         }
-        let two = BoardSpec::qemu_virt().with_harts(2);
+        let two = BoardSpec::virt().with_harts(2);
         assert_eq!(two.harts, 2);
         two.validate().unwrap();
-        let max = BoardSpec::qemu_virt().with_harts(MAX_HARTS);
+        let max = BoardSpec::virt().with_harts(MAX_HARTS);
         max.validate().unwrap();
         for bad in [0, MAX_HARTS + 1, u32::MAX] {
-            let board = BoardSpec::qemu_virt().with_harts(bad);
+            let board = BoardSpec::virt().with_harts(bad);
             assert_eq!(board.validate(), Err(BoardError::InvalidHarts(bad)));
         }
         assert_eq!(
@@ -1361,20 +1352,20 @@ mod tests {
 
     #[test]
     fn validation_fails_closed() {
-        let mut b = BoardSpec::qemu_virt();
+        let mut b = BoardSpec::virt();
         b.ram.clear();
         assert_eq!(b.validate(), Err(BoardError::EmptyRam));
-        let mut b = BoardSpec::qemu_virt();
+        let mut b = BoardSpec::virt();
         b.ram[0].size = 0;
         assert_eq!(b.validate(), Err(BoardError::ZeroSizeRam { index: 0 }));
-        let mut b = BoardSpec::qemu_virt();
-        b.ram.push(MemRegion::new(QEMU_VIRT_RAM_BASE, 0x1000));
+        let mut b = BoardSpec::virt();
+        b.ram.push(MemRegion::new(VIRT_RAM_BASE, 0x1000));
         assert!(matches!(b.validate(), Err(BoardError::RamOverlap { .. })));
-        let mut b = BoardSpec::qemu_virt();
+        let mut b = BoardSpec::virt();
         b.ram[0].base = u64::MAX - 0x100;
         b.ram[0].size = 0x1000;
         assert_eq!(b.validate(), Err(BoardError::RamOverflow { index: 0 }));
-        let mut b = BoardSpec::qemu_virt();
+        let mut b = BoardSpec::virt();
         b.devices[0] = DeviceSpec::TestExit {
             base: 0x8000_0000,
             size: 0x1000,
@@ -1383,33 +1374,33 @@ mod tests {
             b.validate(),
             Err(BoardError::DeviceOverlapRam { .. })
         ));
-        let mut b = BoardSpec::qemu_virt();
+        let mut b = BoardSpec::virt();
         b.devices.push(DeviceSpec::TestExit {
             base: 0x0020_0000,
             size: 0x1000,
         });
         b.device_paths.push("/soc/test@200000".to_string());
         assert_eq!(b.validate(), Err(BoardError::MultipleTestExit));
-        let mut b = BoardSpec::qemu_virt();
+        let mut b = BoardSpec::virt();
         b.devices[0] = DeviceSpec::TestExit {
             base: 0x0010_0002,
             size: 0x1000,
         };
         assert_eq!(b.validate(), Err(BoardError::DeviceNotAligned { index: 0 }));
         // Base+size overflow is reported as overflow, not misalignment.
-        let mut b = BoardSpec::qemu_virt();
+        let mut b = BoardSpec::virt();
         b.devices[0] = DeviceSpec::TestExit {
             base: u64::MAX - 3,
             size: 8,
         };
         assert_eq!(b.validate(), Err(BoardError::DeviceOverflow { index: 0 }));
-        let mut b = BoardSpec::qemu_virt();
+        let mut b = BoardSpec::virt();
         b.devices[0] = DeviceSpec::TestExit {
             base: 0x0010_0000,
             size: 0,
         };
         assert_eq!(b.validate(), Err(BoardError::DeviceZeroSize { index: 0 }));
-        let mut b = BoardSpec::qemu_virt();
+        let mut b = BoardSpec::virt();
         b.console_path = Some("/soc/rtc@101000".to_string());
         assert_eq!(
             b.validate(),

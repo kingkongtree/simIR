@@ -118,7 +118,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cause_codes_match_privileged_spec() {
+    fn cause_codes_matcprivileged_spec() {
         assert_eq!(TrapCause::InstructionMisaligned.code(), 0);
         assert_eq!(TrapCause::InstructionAccess.code(), 1);
         assert_eq!(TrapCause::IllegalInstruction.code(), 2);

@@ -1,0 +1,167 @@
+---
+kind: architecture
+audience: contributor maintainer
+updated: 2026-12-26
+---
+# Key data structures
+
+This page maps the types a contributor touches most often, where they are defined, who owns
+them, and which invariants must hold when changing them. Signatures are summarized; the
+linked source is authoritative. Interface behavior is in [interfaces.md](interfaces.md);
+IR and dialect schemas are expanded in [ir-dialects.md](ir-dialects.md).
+
+## 1. Ownership map
+
+Source: [machine.rs](../../src/rust/machine/runtime/machine.rs),
+[hart.rs](../../src/rust/hart/execution/hart.rs),
+[memory.rs](../../src/rust/machine/platform/memory.rs).
+```text
+CLI/config (simctl) ──builds──▶ BoardSpec + Profile + image/boot assets
+                                      │
+                                      ▼
+                         Machine / SmpMachine  (board + Memory + harts + identity)
+                          │          │            │
+                    Hart/State    Memory       Checkpoint
+                          │          │            │
+                    Instruction   Bus/Device   sections
+                          │
+                    ir/events ──▶ timing / trace observers
+```
+
+Ownership rules:
+
+- `machine` owns RAM, board policy, run loops, exit mapping, and checkpoints.
+- `hart` owns architectural `State` and derived TLB; it reaches memory and devices only
+  through `Bus`.
+- `isa` owns immutable decode/profile types; `ir` owns pure analysis and event types.
+- Observers (`timing`, trace sinks, RVFI) borrow events and never mutate functional state.
+- `simctl` owns presentation, CLI/config conversion, debug, and exit code mapping.
+
+## 2. ISA and profile types
+
+| Type | Source | Meaning and invariants |
+|---|---|---|
+| `RawInsn` | [isa/syntax/types.rs](../../src/rust/isa/syntax/types.rs) | Raw instruction bits and length in halfword parcels. Identity for trap `tval`, encodings, trace, and cache keys. |
+| `Instruction` | [isa/syntax/types.rs](../../src/rust/isa/syntax/types.rs) | Canonical typed decoded instruction: operation, registers, validated immediates, CSR addresses. Execution and IR consume this, never mnemonic strings. |
+| Typed operands and formats | [isa/syntax/fields.rs](../../src/rust/isa/syntax/fields.rs), [format.rs](../../src/rust/isa/syntax/format.rs) | Field extraction/format tables shared by decode, encode, and text rendering. Format rules keep decode and encode in lockstep. |
+| `Profile` | [isa/metadata/profile.rs](../../src/rust/isa/metadata/profile.rs) | Immutable capability set built from `ExtensionSet`; answers `allows(instruction)` and carries frozen profile identity. Existing bitmasks stay append-only. |
+| `Extension` / `ExtensionSet` | [isa/metadata/profile.rs](../../src/rust/isa/metadata/profile.rs) | Named extension bit and typed set used to compose profiles, checkpoints, and oracle strings. |
+| CSR metadata | [isa/metadata/csr.rs](../../src/rust/isa/metadata/csr.rs) | Address, privilege, read/write rules, WARL masks, and profile gating for CSRs. |
+| Decode / encode entry points | [decode.rs](../../src/rust/isa/syntax/decode.rs), [encode.rs](../../src/rust/isa/syntax/encode.rs) | Fail-closed conversion between `RawInsn` and typed `Instruction`; invalid encodings return typed errors. |
+
+Invariant: execution semantics exist once, on typed `Instruction`. Text rendering is a
+presentation projection and is never parsed back.
+
+## 3. Hart state and execution types
+
+| Type / field group | Source | Meaning and invariants |
+|---|---|---|
+| `State` | [state.rs](../../src/rust/hart/arch/state.rs) | Architectural state: `pc`, integer/FP registers, `fcsr`, privilege, traps, CSRs, PMP, counters, reservation, AIA and hypervisor banks, `profile`, `hartid`. |
+| `State::reservation` | [state.rs](../../src/rust/hart/arch/state.rs) | LR/SC reservation tuple (virtual, physical, width, observed value); cleared by SC or any overlapping store. |
+| Hypervisor/VS state | [state.rs](../../src/rust/hart/arch/state.rs) | Active S CSRs switch between HS and VS banks while `virtual_enabled`; `_hs` fields retain host values. Checkpoint codec serializes the complete architectural bank set. |
+| `Hart` | [hart.rs](../../src/rust/hart/execution/hart.rs) | Owns `State`, immutable `Profile`, observation sequence, and derived cold-start `Tlb`. Exposes step, state snapshots, MMU and observation helpers. |
+| `Tlb` | [tlb.rs](../../src/rust/hart/memory/tlb.rs) | Derived translation cache; never serialized; invalidated by generation, fence, or `satp` change. |
+| `Pmp` | [pmp.rs](../../src/rust/hart/memory/pmp.rs) | PMP entries/addresses and matching policy. |
+| Trap handling | [trap.rs](../../src/rust/hart/arch/trap.rs), [csr.rs](../../src/rust/hart/arch/csr.rs) | Typed cause/tval/epc entry and delegation; precise state updates for traps and returns. |
+| `StepOutcome` | [hart.rs](../../src/rust/hart/execution/hart.rs) | `Retired` or `Trapped` result of one hart step. |
+| Execution | [exec.rs](../../src/rust/hart/execution/exec.rs) | Typed instruction execution against `Bus`, returning next state or a trap. No RAM/ELF/device policy. |
+| Observation hooks | [observe.rs](../../src/rust/hart/execution/observe.rs) | Optional event sink plumbing; carries typed access/commit/trap events without changing execution. |
+
+## 4. Machine, board, memory, and fabric types
+
+| Type | Source | Meaning and invariants |
+|---|---|---|
+| `BoardSpec` / board presets | [board.rs](../../src/rust/machine/platform/board.rs) | Data-driven board definition: name, hart counts, RAM region, device specs/windows, IRQ wires, console/timebase policy, default profile, DTB/UART parameters. No board addresses in hart. |
+| `Machine` | [machine.rs](../../src/rust/machine/runtime/machine.rs) | One hart + `Memory` + `BoardSpec` + `Profile` + source identity + step/trap counters. Owns run loop, stop conditions, observed run, checkpoint save/load. |
+| `SmpMachine` | [machine.rs](../../src/rust/machine/runtime/machine.rs) | Multi-hart machine with deterministic cooperative scheduling and shared memory/device topology. |
+| Boot/runtime models | [boot.rs](../../src/rust/machine/load/boot.rs), [dtb.rs](../../src/rust/machine/load/dtb.rs) | Boot asset identity, firmware handoff layout, generated DTB parameters. |
+| `Memory` | [memory.rs](../../src/rust/machine/platform/memory.rs) | RAM pages + device windows + test-exit policy; implements the hart `Bus` contract and routes accesses fail closed. |
+| `FrontendPlan` / host bindings | [host.rs](../../src/rust/machine/platform/host.rs) | Typed console/backend bindings resolved from CLI/config; no env switches in core. |
+| `Device` trait | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Native or lowered device contract: window bounds, MMIO read/write, IRQ level, tick, pending effect/DMA, DMA completion. |
+| `Window` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Half-open MMIO window `[base, base + size)`. |
+| `DmaRequest` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Typed DMA request issued by a device to the bus/machine. |
+| `FabricError` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Typed access/route/protocol errors; never panics on guest accesses. |
+| RAM stores | [ram.rs](../../src/rust/fabric/memory/ram.rs) | Sparse/shared RAM stores and reservation/PTE watch hooks used by machine memory. |
+| Routes and backends | [route.rs](../../src/rust/fabric/device/route.rs), [backend.rs](../../src/rust/fabric/device/backend.rs) | Typed backend selection and fail-closed external route decisions. |
+| Native devices and registry | [devices/lib.rs](../../src/rust/devices/lib.rs), [registry.rs](../../src/rust/devices/model/registry.rs) | Compatible-string registry, native device construction, typed codec/state machines. |
+| Device IR binding | [devices/model/ir.rs](../../src/rust/devices/model/ir.rs) | Connects verified `DeviceIr`/lowered devices to the device registry and native adapters. |
+
+Invariant: a device window is data on the board. The hart sees only `Bus`; no crate below
+`machine` knows a board physical address.
+
+## 5. Checkpoint container types
+
+| Type / constant | Source | Meaning and invariants |
+|---|---|---|
+| Container constants | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Magic, format version, format ABI, state ABI, device ABI, section codec version, header length, section keys. Versioning is fail-closed. |
+| `CheckpointInfo` | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Decoded header metadata: format/ABI/profile identity, source identity, sections, totals. Returned by inspect/verify without mutation. |
+| `SectionInfo` | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Section key, offset, length, checksum metadata used for validation and diagnostics. |
+| `CheckpointError` | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Typed rejection reasons for format, identity, section, codec, or validation failures. |
+| Identity | [identity.rs](../../src/rust/machine/state/identity.rs) | Artifact/boot-asset identity bound into checkpoints; validates source compatibility. |
+| Device sections | [devices/model/codec.rs](../../src/rust/devices/model/codec.rs) | Versioned device state codecs; each device section names its ABI and validates before restore. |
+
+Invariants:
+
+- Derived state (TLB, host caches, observation counters) is excluded from checkpoints.
+- Restore validates the whole container and composes the replacement machine before swapping
+  live state; failure leaves the target untouched.
+- Cross-profile and cross-identity restore fail closed. New fields require ABI/version
+  decisions, not silent extension.
+
+## 6. IR and event structures
+
+| Type | Source | Meaning and invariants |
+|---|---|---|
+| `IrInst` | [cfg.rs](../../src/rust/ir/graph/cfg.rs) | PC + typed `Instruction` + `Effects`; instruction-level IR node, never executed. |
+| `BasicBlock` / `BlockId` | [cfg.rs](../../src/rust/ir/graph/cfg.rs) | Ordered instructions and outgoing edges with typed edge kinds. |
+| `Cfg` / `Edge` / `EdgeKind` | [cfg.rs](../../src/rust/ir/graph/cfg.rs) | Typed control-flow graph built by `lift`; edges distinguish fallthrough, branches, calls/returns, traps, and exits. |
+| `Effects` / `Control` | [effects.rs](../../src/rust/ir/graph/effects.rs) | Summarized register reads/writes, memory/CSR effects, and control classification. |
+| `RegSet` | [effects.rs](../../src/rust/ir/graph/effects.rs) | Compact bit set of architectural registers touched by an instruction. |
+| `Event` | [event.rs](../../src/rust/ir/schema/event.rs) | Closed enum of typed observation events: access, commit, trap. |
+| `AccessEvent` / `MemoryAttrs` | [event.rs](../../src/rust/ir/schema/event.rs) | Memory access observation: sequence, PC, address/width/value, typed attributes (cacheable, shareable, device, secure). |
+| `CommitEvent` | [event.rs](../../src/rust/ir/schema/event.rs) | Retired instruction observation including typed effects, next PC, and destination data. |
+| `TrapEvent` | [event.rs](../../src/rust/ir/schema/event.rs) | Trap observation including cause, `tval`, `epc`, next PC, and optional raw instruction. |
+| `DomainTag` / `DomainKind` / `ExecutionDomain` | [event.rs](../../src/rust/ir/schema/event.rs) | Execution-domain identity for hart, privilege, ASID, VMID, DMA, and future accelerators. |
+| `EventSink` / `EventTrace` | [event.rs](../../src/rust/ir/schema/event.rs) | Optional typed observation sink and owned deterministic trace consumed by timing/trace. |
+| Text render | [render.rs](../../src/rust/ir/text/render.rs) | LLVM-IR-style presentation only; never parsed back or used by execution. |
+
+## 7. Dialect schema structures
+
+| Type | Source | Meaning and invariants |
+|---|---|---|
+| `DialectId` / `Version` | [dialect/lib.rs](../../src/rust/dialect/lib.rs) | Closed dialect name and schema version; every schema carries both. |
+| `Stage` | [dialect/lib.rs](../../src/rust/dialect/lib.rs) | Verification stage ordering for deterministic diagnostics. |
+| `Verify` / `Render` | [dialect/lib.rs](../../src/rust/dialect/lib.rs) | Schema validation and deterministic rendering traits; rendered text is never parsed back. |
+| `DeviceIr` | [device.rs](../../src/rust/platform-ir/model/device.rs) | Device dialect schema: registers, rules, ports, IRQ outputs, effects. Contains offsets and abstract ports, no physical addresses. |
+| `RuleIr`, `ExprIr`, `ActionIr`, `AccessKind` | [device.rs](../../src/rust/platform-ir/model/device.rs) | Typed MMIO matching, expression evaluation, and action/effect representation verified before execution. |
+| `PlatformIr` | [platform.rs](../../src/rust/platform-ir/model/platform.rs) | Platform dialect schema: nodes, windows, ports, IRQ wires, clocks, resets, bindings. Owns physical topology. |
+| `DeviceTxn`, `PassthroughContract` | [txn.rs](../../src/rust/platform-ir/model/txn.rs) | Normalized device transaction records and passthrough contract with canonical fallback policy. |
+| `LoweredDevice` / `LowerError` | [devir/lib.rs](../../src/rust/devir/lib.rs) | Compact numeric execution representation produced by `lower_device`; errors are typed and fail closed. |
+| Co-sim model | [cosim-proto/model/mod.rs](../../src/rust/cosim-proto/model/mod.rs) | TLM/AMBA transaction dialect payloads and message envelopes with dialect identity/version checks. |
+| Co-sim wire/runtime | [codec.rs](../../src/rust/cosim-proto/wire/codec.rs), [loopback.rs](../../src/rust/cosim-proto/runtime/loopback.rs) | Deterministic wire encode/decode and loopback session; host transports stay outside the schema. |
+
+## 8. Timing, CLI, and configuration types
+
+| Type | Source | Meaning and invariants |
+|---|---|---|
+| `TimingConfig` | [config.rs](../../src/rust/timing/schema/config.rs) | Validated pipeline, cache, and memory-hierarchy parameters. Invalid configs fail closed. |
+| `PipelineConfig` / `CacheConfig` / `MemoryHierarchyConfig` / `BranchResolution` | [config.rs](../../src/rust/timing/schema/config.rs) | Typed timing parameters with explicit defaults and validation rules. |
+| `TimingReport` | [report.rs](../../src/rust/timing/schema/report.rs) | Deterministic result: cycles, instructions, traps, stall counts, cache report, commit timeline. |
+| `StallCounts` / `CommitTiming` | [report.rs](../../src/rust/timing/schema/report.rs) | Typed stall categories and per-commit cycle/pc timing rows. |
+| `PipelineModel` | [pipeline.rs](../../src/rust/timing/model/pipeline.rs) | Deterministic state machine fed by `EventTrace`; read-only with respect to guest state. |
+| `Command` / `Config` / `GlobalArgs` | [cli.rs](../../src/rust/simctl/frontend/cli.rs) | Closed CLI command enum, validated config key/value model, and global arguments. |
+| Subcommand args | [cli.rs](../../src/rust/simctl/frontend/cli.rs) | Typed `RunArgs`, `TimingArgs`, `BootArgs`, `InspectArgs`, `CkptArgs`, `DebugArgs`, backend bindings, and `PerfTier`. |
+| Exit mapping | [main.rs](../../src/rust/simctl/main.rs) | Maps typed command errors and guest outcomes to stable CLI exit codes. |
+
+## 9. Evolution checklist
+
+When adding or changing a structure:
+
+1. Decide whether it is architectural, derived, presentation, or planning state.
+2. Add typed construction and validation. Guest-controlled malformed input fails closed.
+3. Check determinism: ordering, serialization, iteration, and arithmetic must not depend on
+   host clocks, randomness, or hash-map order.
+4. Decide checkpoint/profile/dialect/event compatibility. Append or version explicitly;
+   never change frozen identities silently.
+5. Update this page plus the relevant interface or IR/dialect page when ownership, fields,
+   or boundaries change.

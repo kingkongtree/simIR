@@ -72,7 +72,7 @@ fn spin_guest_elf() -> Vec<u8> {
 }
 
 /// Raw firmware image at RAM base: write "OK\n" to the UART, write FINISHER_PASS to the
-/// qemu-virt test-exit page and spin.
+/// virt test-exit page and spin.
 fn tiny_boot_firmware() -> Vec<u8> {
     let code: [u32; 12] = [
         0x1000_02b7, // lui t0, 0x10000 (UART)
@@ -509,7 +509,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--max-steps",
         "100",
         "--checkpoint-out",
@@ -543,7 +543,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--max-steps",
         "100",
         "--checkpoint-at",
@@ -576,7 +576,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--max-steps",
         "100",
         "--checkpoint-in",
@@ -608,7 +608,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--max-steps",
         "100",
         "--checkpoint-in",
@@ -636,7 +636,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--max-steps",
         "100",
         "--checkpoint-in",
@@ -656,7 +656,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--checkpoint-in",
         path_str(&dir.join("missing.ckpt")),
     ]);
@@ -690,7 +690,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--max-steps",
         "100",
         "--checkpoint-in",
@@ -714,7 +714,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--max-steps",
         "100",
         "--checkpoint-out",
@@ -731,7 +731,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--max-steps",
         "100",
         "--checkpoint-at",
@@ -750,7 +750,7 @@ fn boot_checkpoint_pause_resume_binds_boot_identity() {
         "--initrd",
         initrd,
         "--board",
-        "qemu-virt",
+        "virt",
         "--max-steps",
         "100",
         "--checkpoint-in",

@@ -1,5 +1,5 @@
 //! Trace golden gates (T-TRACE-GOLDEN): checkpoint split partition of events/RVFI
-//! (modulo per-run seq/order counters), profile isolation (c5 vs x1), and run/timing
+//! (modulo per-run seq/order counters), profile isolation (base vs sstc), and run/timing
 //! event equivalence on a hermetic tiny guest. Uses inline ELF, no toolchain/QEMU.
 
 use std::fs;
@@ -244,7 +244,7 @@ fn profile_choice_does_not_change_observations() {
     fs::write(&elf, golden_guest_elf()).expect("write elf");
     let elf_s = elf.to_str().unwrap();
 
-    let events_c5 = out.join("c5.events");
+    let events_base = out.join("base.events");
     let rvfi_c5 = out.join("c5.rvfi");
     let events_x1 = out.join("x1.events");
     let rvfi_x1 = out.join("x1.rvfi");
@@ -253,11 +253,11 @@ fn profile_choice_does_not_change_observations() {
         "run",
         elf_s,
         "--profile",
-        "c5",
+        "base",
         "--max-steps",
         "100",
         "--events-out",
-        events_c5.to_str().unwrap(),
+        events_base.to_str().unwrap(),
         "--rvfi-out",
         rvfi_c5.to_str().unwrap(),
     ]);
@@ -266,7 +266,7 @@ fn profile_choice_does_not_change_observations() {
         "run",
         elf_s,
         "--profile",
-        "x1",
+        "sstc",
         "--max-steps",
         "100",
         "--events-out",
@@ -277,7 +277,7 @@ fn profile_choice_does_not_change_observations() {
     assert_eq!(x1.code, 0, "x1 run must PASS: {}", x1.stderr);
 
     assert_eq!(
-        fs::read_to_string(&events_c5).expect("c5 events"),
+        fs::read_to_string(&events_base).expect("c5 events"),
         fs::read_to_string(&events_x1).expect("x1 events"),
         "profile choice must not change the event stream"
     );

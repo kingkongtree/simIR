@@ -33,14 +33,14 @@
 use fabric::{Device, FabricError, MAX_HARTS, Window};
 
 use crate::codec::{DeviceStateError, StateDecoder, put_bool, put_u8, put_u32};
-use crate::qemu_virt;
+use crate::virt;
 
 /// MMIO page size per hart (`IMSIC_HART_SIZE(0)` with no supervisor guests).
-pub const MMIO_PAGE_SIZE: u64 = qemu_virt::IMSIC_HART_SIZE;
+pub const MMIO_PAGE_SIZE: u64 = virt::IMSIC_HART_SIZE;
 /// Maximum number of supervisor guest interrupt files (QEMU `VIRT_IRQCHIP_MAX_GUESTS`).
 pub const MAX_GUESTS: u8 = 7;
 /// Default `riscv,num-ids` advertised by QEMU `virt`.
-pub const DEFAULT_NUM_IDS: u32 = qemu_virt::IMSIC_NUM_IDS;
+pub const DEFAULT_NUM_IDS: u32 = virt::IMSIC_NUM_IDS;
 /// Minimum legal `num-ids` (low 7 bits all ones, at least 127).
 pub const MIN_NUM_IDS: u32 = 0x7f;
 /// Maximum legal `num-ids` (QEMU asserts `num_ids <= IMSIC_TOPEI_IID_MASK`).
@@ -626,20 +626,20 @@ impl Device for Imsic {
 mod tests {
     use super::*;
 
-    const BASE: u64 = qemu_virt::IMSIC_M_BASE;
+    const BASE: u64 = virt::IMSIC_M_BASE;
 
     fn dev(mmode: bool) -> Imsic {
         let base = if mmode {
-            qemu_virt::IMSIC_M_BASE
+            virt::IMSIC_M_BASE
         } else {
-            qemu_virt::IMSIC_S_BASE
+            virt::IMSIC_S_BASE
         };
         Imsic::new(base, MMIO_PAGE_SIZE, mmode)
     }
 
     fn guest_dev(harts: usize, guests: u8) -> Imsic {
         Imsic::with_geometry(
-            qemu_virt::IMSIC_S_BASE,
+            virt::IMSIC_S_BASE,
             harts as u64 * stride_bytes(guests),
             harts,
             DEFAULT_NUM_IDS,
@@ -910,14 +910,8 @@ mod tests {
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored, imsic);
         // A no-guest board rejects a guest board's state.
-        let mut plain = Imsic::with_geometry(
-            qemu_virt::IMSIC_S_BASE,
-            2 * MMIO_PAGE_SIZE,
-            2,
-            0xff,
-            false,
-            0,
-        );
+        let mut plain =
+            Imsic::with_geometry(virt::IMSIC_S_BASE, 2 * MMIO_PAGE_SIZE, 2, 0xff, false, 0);
         assert!(plain.restore_state(&bytes).is_err());
     }
 

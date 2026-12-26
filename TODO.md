@@ -1,0 +1,750 @@
+---
+kind: note
+audience: maintainer
+updated: 2026-12-26
+---
+# Future capability TODO
+
+This is the single planning and tracking document for capabilities that are not implemented
+in the current release. Release references describe current behaviour only. This file owns
+future priorities, risk/benefit assessment, impact scope, phased plans, and cross-release
+tracking. Detailed design appendices in [docs/notes/](docs/notes/) remain reference material
+only; every planning field lives here.
+
+## Planning model
+
+### Status values
+
+| Status | Meaning |
+|---|---|
+| Proposed | Idea or external trigger recorded, no boundary agreed |
+| Scoped | Scope, non-goals, owner references, and acceptance gates agreed |
+| Ready | Entry conditions, module boundary, and first phase defined |
+| In progress | A phase is active and linked to its implementation change |
+| Blocked | Entry or acceptance depends on an unmet external or cross-item condition |
+| Done | Delivered, evidenced in release docs, and removed from active tracking |
+
+### Priority levels
+
+| Priority | Meaning |
+|---|---|
+| P0 | Next release blocker for the stated lane; starts after its prerequisites |
+| P1 | High value and low ambiguity; scheduled within its release lane |
+| P2 | Valuable but depends on P0/P1 evidence or a concrete scenario |
+| P3 | Backlog or research; activates only on a trigger or pinned external input |
+
+### Release lanes
+
+Lanes are planning slots, not API identifiers. A lane can be promoted, split, or reordered
+at a release cut without changing capability IDs.
+
+| Lane | Theme | Ordering rule |
+|---|---|---|
+| R1 | Performance optimization L1 to L3 and performance baseline | First: improves every later lane and validates acceleration safety; measured data lives in [docs/performance/](docs/performance/README.md) |
+| R2 | CPU vector, matrix, SIMD, and NPU domains | Uses IREE, Coral NPU, and NEMU as gates and reference patterns; builds on the R1 acceleration contract |
+| R3 | Timing and pipeline simulation | Uses GEM5 as the pipeline reference and gate; consumes R2 execution and event vocabulary |
+| R4 | Co-simulation, RTL, and DV | Uses the R2/R3 event and trace surfaces; each adapter justifies its own claim |
+| R5 | ISA, extension, profile, board, and device expansion | Filled on demand by R1 to R4 needs and by community or dependency changes |
+| Continuous | Official list sync, dependency tracking, and documentation maintenance | Runs across releases and feeds R1 to R5 plans |
+
+### Common planning rules
+
+- Every capability keeps one module boundary per phase. A phase must have a measurable
+  exit, an explicit non-goal, and no silent semantic change to existing profiles or boards.
+- Every optimization or acceleration phase records before/after baseline rows in
+  [docs/performance/baseline.md](docs/performance/baseline.md) or its linked baseline
+  documents before becoming a default.
+- Frozen identifiers stay frozen. Existing profiles, checkpoint ABI, oracle strings,
+  evidence files, and public CLI behaviour remain valid unless a new ADR explicitly
+  supersedes them.
+- External references are patterns or gates, never vendored code. Dependency tiers follow
+  [docs/architecture/future-tracks.md §9](docs/architecture/future-tracks.md#9-dependency-tiers-and-dialect-first-extension-policy).
+- Each delivered capability updates [ISA.md](docs/ISA.md), [CLI.md](docs/CLI.md),
+  [FEATURES.md](docs/FEATURES.md), [VERIFICATION.md](docs/VERIFICATION.md), and relevant
+  developer documentation in the same change, then marks its TODO entry Done.
+- ISA entries map to the official completeness matrix in [ISA.md §7](docs/ISA.md#7-isa-completeness-and-specification-stages).
+  Only official-stage `Ratified` specifications may enter a contract or profile; stage
+  changes and new catalogue entries are reconciled by `PROC-01`.
+
+### Cross-release roadmap
+
+| Lane | Capability | Priority | Status | Depends on |
+|---|---|---|---|---|
+| R1 | [PERF-01 Baseline automation and drift gate](#perf-01--baseline-capture-automation-and-drift-gate) | P0 | Scoped | none |
+| R1 | [PERF-02 L1 default deterministic acceleration](#perf-02--l1-default-deterministic-acceleration) | P0 | Scoped | PERF-01 |
+| R1 | [PERF-03 L2 semantic-equivalent optional acceleration](#perf-03--l2-semantic-equivalent-optional-acceleration) | P1 | Scoped | PERF-01, PERF-02 |
+| R1 | [PERF-04 L3 speed-over-determinism tier](#perf-04--l3-speed-over-determinism-tier) | P2 | Proposed | PERF-02, PERF-03 |
+| R2 | [PERF-05 Direct-memory, JIT, and C ABI surfaces](#perf-05--direct-memory-jit-and-c-abi-surfaces) | P3 | Proposed | PERF-03 |
+| R2 | [VEC-01 CPU vector profile rvv](#vec-01--cpu-vector-profile-rvv-zve64x-integer-first) | P1 | Scoped | R1 evidence; ADR 0025 |
+| R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Proposed | VEC-01 |
+| R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Scoped | VEC-01, R1 contract |
+| R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Proposed | ACC-01 |
+| R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Proposed | PERF-03, VEC-01 |
+| R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Proposed | ACC-01, ACC-02 |
+| R3 | [TIM-01 ROB and decoupled queue local timing](#tim-01--rob-and-decoupled-queue-local-timing) | P1 | Scoped | ADR 0026; R2 event vocabulary |
+| R3 | [TIM-02 GEM5 pipeline reference harness](#tim-02--gem5-pipeline-reference-harness) | P1 | Scoped | TIM-01 trace/config schema |
+| R3 | [TIM-03 Memory-system, multi-hart, and hazard timing](#tim-03--memory-system-multi-hart-and-hazard-timing) | P2 | Proposed | TIM-01, TIM-02 |
+| R3 | [TIM-04 Offline calibration and op-graph timing dialect](#tim-04--offline-calibration-and-op-graph-timing-dialect) | P2 | Proposed | TIM-01, TIM-02 |
+| R4 | [COSIM-01 External co-sim bridge runtime](#cosim-01--external-co-sim-bridge-runtime) | P2 | Scoped | R2/R3 trace surfaces |
+| R4 | [COSIM-02 TLM, Fast Models, and LISA adapters](#cosim-02--tlm-fast-models-and-lisa-adapters) | P3 | Proposed | COSIM-01, licensed target |
+| R4 | [RTL-01 RVFI trace and Verilator lockstep](#rtl-01--rvfi-trace-and-verilator-lockstep) | P2 | Scoped | pinned RTL target |
+| R4 | [DV-01 Compliance, random DV, and formal hooks](#dv-01--compliance-random-dv-and-formal-hooks) | P2 | Scoped | RTL-01 optional, CI assets |
+| R5 | [ISA-01 CMO extensions](#isa-01--cmo-extensions) | P2 | Blocked | concrete consumer |
+| R5 | [ISA-02 Security, isolation, and IOMMU extensions](#isa-02--security-isolation-and-iommu-extensions) | P3 | Proposed | dedicated ADRs and scenarios |
+| R5 | [ISA-03 Additional unprivileged ISA breadth](#isa-03--additional-unprivileged-isa-breadth) | P2 | Scoped | PROC-01 |
+| R5 | [ISA-04 Additional privileged and system ISA breadth](#isa-04--additional-privileged-and-system-isa-breadth) | P2 | Scoped | PROC-01 |
+| R5 | [HOST-01 KVM host completeness](#host-01--kvm-host-completeness) | P3 | Proposed | hypervisor-aia gates |
+| R5 | [PLAT-01 Additional platform devices and board presets](#plat-01--additional-platform-devices-and-board-presets) | P3 | Proposed | concrete consumer or board |
+| Continuous | [PROC-01 Official list and dependency change tracking](#proc-01--official-list-and-dependency-change-tracking) | P1 | Ready | pinned reference register |
+| Continuous | [PROC-02 Documentation drift and developer-experience gate](#proc-02--documentation-drift-and-developer-experience-gate) | P2 | Scoped | docs/dev and gate scripts |
+| Continuous | [TOOL-01 Hybrid knowledge-base retrieval](#tool-01--hybrid-knowledge-base-retrieval) | P3 | Proposed | KB corpus size or user need |
+
+## R1 — Performance optimization and baseline
+
+Measured release baselines live in [docs/performance/kpis.md](docs/performance/kpis.md),
+[boot.md](docs/performance/boot.md), [profile.md](docs/performance/profile.md), and
+[timing.md](docs/performance/timing.md). Tier contracts are in
+[performance/README.md](docs/performance/README.md). Baseline capture records go to
+[performance/baseline.md](docs/performance/baseline.md).
+
+### PERF-01 — Baseline capture automation and drift gate
+
+- Priority: P0
+- Lane: R1
+- Status: Scoped
+- Risk: measurements are noisy or incomparable across hosts; treating one host run as a
+  gate can cause false regressions or false confidence.
+- Benefit: reproducible baseline and candidate rows with a measured drift threshold. A
+  candidate is accepted only when it improves the target metric and stays within the
+  declared noise and regression bounds.
+- Impact: `scripts/`, `tools/`, [docs/performance/](docs/performance/README.md);
+  no change to `isa`, `hart`, or guest semantics.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| B1 | `tools/perf/` capture command | Deterministic capture of `PERF_ROW`, `PERF_SCALE`, `TIMING_ROW`, boot markers, and host profile fields into the [baseline schema](docs/performance/baseline.md) | Re-running on the same host yields rows whose host-noise delta is recorded and bounded |
+| B2 | `scripts/check-perf.sh` optional gate | Compare candidate capture with a frozen baseline file in `docs/performance/` | Exit non-zero on declared threshold breach; absent opt-in assets skip cleanly |
+| B3 | Report generator | Markdown and JSON summary for KPIs, boot gates, and timing rows | Published rows match raw capture and include build/profile/board identity |
+| B4 | Drift review workflow | Update [baseline.md](docs/performance/baseline.md) and relevant baseline page in one change | Every accepted optimization has before/after rows and a release-doc update |
+
+### PERF-02 — L1 default deterministic acceleration
+
+- Priority: P0
+- Lane: R1
+- Status: Scoped
+- Risk: optimization changes trap, timing, or event ordering; cache/TLB fast paths become
+  host-visible semantics accidentally.
+- Benefit: lower default `ns_per_dispatch` and wall time with byte-identical guest results,
+  event traces, timing reports, and checkpoints. Target: measurable improvement on the
+  pinned hot profile rows with zero trace or trace-digest divergence.
+- Impact: `hart`, `machine`, `isa` runtime helpers, `simctl` launch path; no new default
+  dependency; no profile or board change.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| L1-a | Profile-guided decode/dispatch micro-optimizations inside `hart/execution` | Faster instruction dispatch while keeping typed `Instruction` as the semantic source | All unit tests, trace golden, and guest differential unchanged; target hotspots improve in the baseline report |
+| L1-b | Translation and memory access fast paths inside `hart/memory` and `machine/platform/memory` | Bounded stage-1/leaf fast path and precomputed board window lookup | Same translation/trap matrix and TLB stats contract; no event digest change |
+| L1-c | CLI startup and boot warm-path cleanup outside guest semantics | Lower host overhead for `run`, `timing`, and `boot` without changing output formats | Startup and boot profile rows improve; CLI and exit-code tests unchanged |
+| L1-d | Evidence consolidation | Update [baseline.md](docs/performance/baseline.md), [FEATURES.md](docs/FEATURES.md), and `VERIFICATION` only where contract text changes | Full check passes and candidate rows beat baseline beyond the declared threshold |
+
+### PERF-03 — L2 semantic-equivalent optional acceleration
+
+- Priority: P1
+- Lane: R1
+- Status: Scoped
+- Risk: optional fast path drifts from the canonical interpreter, unordered host execution
+  breaks deterministic observations, or `unsafe` spreads outside one leaf.
+- Benefit: optional acceleration selected by `--perf-tier semantic` preserves guest state,
+  event order, trace digests, timing observations, and checkpoint compatibility. Gains are
+  measured on pinned vector, memory, and boot workloads rather than claimed abstractly.
+- Impact: new optional leaf module or feature under `src/rust/`; `simctl` tier selection;
+  `machine` execution dispatch; no core semantic change; no new third-party runtime
+  dependency.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| L2-a | Typed tier selection and fallback in `simctl/frontend` plus a narrow execution hook | `semantic` accepted only when a verified fast-path implementation exists for the target operation | Unknown or unsupported cases fall back deterministically; `default` path unchanged |
+| L2-b | Isolated host acceleration leaf (for example SIMD or direct-memory helpers) | Bit-exact helper with scalar reference and no `unsafe` outside the leaf | Differential gate over all guests and seeded random cases matches bit for bit |
+| L2-c | Equivalence and observation gate | Compare trace digests, timing reports, checkpoint split/resume, and guest results between L1 and L2 | Full functional and observation equivalence; no checkpoint ABI change |
+| L2-d | Performance evidence | Before/after rows for target workloads and non-regression rows for default workloads | Candidate improves the target metric above the PERF-01 threshold with zero correctness diffs |
+
+### PERF-04 — L3 speed-over-determinism tier
+
+- Priority: P2
+- Lane: R1
+- Status: Proposed
+- Risk: relaxing determinism breaks reproducibility, checkpoint equivalence, or test
+  oracles; users may mistake a non-default tier for a canonical result.
+- Benefit: explicit opt-in throughput for batch or exploratory work, with a written
+  contract listing exactly which determinism property is relaxed and which guest-visible
+  invariants remain.
+- Impact: `simctl` tier contract, optional host scheduling or parallel execution module,
+  documentation and evidence policy; never default; no guest-visible ISA change.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| L3-a | ADR and contract for the relaxed determinism set | Exact list of relaxed properties and preserved guest-visible invariants | Contract accepted before code; ADR records tier boundary and safety gates |
+| L3-b | Isolated execution/ordering module | Opt-in scheduling or parallel path behind a leaf boundary | Guest-visible results match canonical runs on the functional differential corpus |
+| L3-c | Throughput benchmark harness | Pinned multi-hart and boot workloads with wall-time and RTF rows | Measured speedup against L1/L2; deterministic observation claims are explicitly not made |
+| L3-d | Guardrails | Default, timing, trace, and checkpoint APIs reject unsupported tier combinations | Negative tests cover every forbidden combination; default behavior unchanged |
+
+### PERF-05 — Direct-memory, JIT, and C ABI surfaces
+
+- Priority: P3
+- Lane: R2
+- Status: Proposed
+- Risk: host memory shortcuts or a JIT create a second semantics path; a C ABI freezes
+  internal layouts prematurely.
+- Benefit: optional direct-memory and JIT acceleration for proven hotspots and a stable
+  embedding boundary for external callers, each behind its own evidence gate.
+- Impact: optional leaf crates or modules, `machine` memory dispatch, public embedding ABI;
+  no change to default interpreter or core dependency tier.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| A1 | Direct-memory fast path behind PERF-03 tier contract | Explicit host-visible memory adapter with fallback | Bit-exact memory behaviour and identical events/traps; measured speedup on pinned rows |
+| A2 | JIT leaf evaluation | Spike or prototype outside core with a typed trace-to-native contract | Equivalence on all default guests plus random differential; kill or adopt per ADR |
+| A3 | Stable C ABI proposal | Small versioned embedding surface for machine/checkpoint operations | ABI conformance tests and an external caller fixture; no internal layout leakage |
+
+## R2 — CPU vector, matrix, SIMD, and NPU domains
+
+Reference inputs: [notes/x-rvv-profile-plan.md](docs/notes/x-rvv-profile-plan.md),
+[notes/a-coral-spike.md](docs/notes/a-coral-spike.md), ADR 0025, ADR 0026, and the
+external references in [docs/REFERENCES.md](docs/REFERENCES.md). Gates and references:
+QEMU 11.1.3 for CPU ISA differential, IREE HAL/Flow/Stream for accelerator contracts,
+Coral NPU for the first NPU and matrix target, and NEMU for matrix/config and host-SIMD
+patterns. These are references and gates only, never vendored code.
+
+### VEC-01 — CPU vector profile rvv (Zve64x integer first)
+
+- Priority: P1
+- Lane: R2
+- Status: Scoped
+- Official status: Ratified (V 1.0, official ISA manual snapshot 20260120).
+- Risk: vector edge semantics (`vstart`, tail/mask policies, `vill`, fault-only-first) are
+  subtle; large opcode tables can sprawl; checkpoint growth can disturb frozen profile
+  payloads if gating is wrong.
+- Benefit: the appended `rvv` profile executes RVV 1.0 integer vector instructions with
+  fixed VLEN=128 while all existing profiles, oracle strings, and checkpoint payloads stay
+  frozen. Acceptance is measured by guest differential against the frozen QEMU oracle and
+  per-op unit coverage.
+- Impact: `isa` (profile bit, decode/encode/format, CSRs), `hart` (vector state and
+  execution), `machine` (checkpoint section), `testkit` and `simctl` tests, guest suite
+  `tests/guest-rvv/`; no host SIMD in core.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| S0 | External probe only, no repo code change | Frozen-QEMU probe log for `Zve64x`, `vlenb`, `mstatus.VS`, tail/mask policy, `vill`, alignment, `vstart`, fault-only-first, rounding CSRs | Probe answers every question in the design appendix and derives the local oracle string without editing the frozen string |
+| S1 | Profile plumbing and checkpoint section | Appended `Zve64x` bit, `rvv` profile, CLI profile selection, profile-bound checkpoint section | Existing profile bitmasks and golden payload lengths unchanged; cross-profile restore fails closed; roundtrip passes |
+| S2 | ISA decode/encode/format and CSRs | Vector CSRs and instruction table with typed operands and fail-closed reserved decoding | MC cross-check and exhaustive/negative encoding tests; profile gating tests |
+| S3 | Execution semantics in `hart` | Integer vector arithmetic, mask, permute, reduction, fixed-point, load/store and precise trap behaviour | Per-op unit tests and edge-case matrix pass; vector events are normal typed events |
+| S4 | Guests and differential gate | `tests/guest-rvv/` and `rvv_guest.rs` differential with checkpoint split/resume | QEMU differential green; full check green; docs and KB updated |
+
+### VEC-02 — CPU vector floating point and full V
+
+- Priority: P3
+- Lane: R2
+- Status: Proposed
+- Official status: Ratified (V 1.0, official ISA manual snapshot 20260120).
+- Risk: host floating-point differences break architectural determinism; enlarging the
+  first vector profile would weaken the frozen integer contract.
+- Benefit: a separate appended profile for vector floating point with a documented softfloat
+  contract and its own evidence, without changing VEC-01.
+- Impact: `isa` vector FP ops, `hart` FP flags/rounding, `testkit` oracle additions,
+  separate profile ADR; no host-float shortcuts in core semantics.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| F1 | Determinism contract | ADR defining rounding, NaN, exception flag, and softfloat boundaries | Contract accepted with reference vectors and gate definition |
+| F2 | ISA decode and pure scalar reference | Typed vector FP decode and per-op reference model | Exhaustive edge vectors for NaN, flags, rounding, and masked/tail execution |
+| F3 | Profile, checkpoint, and differential | Appended profile, checkpoint section, guest differential | Frozen profiles unchanged; QEMU differential green on new guests |
+
+### ACC-01 — NPU accelerator execution domain
+
+- Priority: P2
+- Lane: R2
+- Status: Scoped
+- Risk: a second execution domain can leak into CPU semantics, create non-deterministic
+  scheduling, or grow into an unpinned compiler project. External implementations are
+  licensed or evolving.
+- Benefit: a deterministic accelerator domain that reuses fabric memory, typed events, and
+  checkpoint discipline for a small NPU workload. Success is measurable by workload
+  conformance, deterministic replay, and event/timing reuse without changing CPU results.
+- Impact: new optional `accel` leaf crate, `fabric` device-local TCM/DMA integration,
+  `machine` scheduler and checkpoint hook, `ir` event domain tags, CLI/board surface only
+  after ADR; no core dependency on IREE or Spike.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| A1 | Scenario and ADR | Small NPU workload with inputs, expected checksums, target Coral NPU subset, determinism tick rule, state layout | ADR and scenario acceptance criteria pinned before code |
+| A2 | Typed accelerator contract crate | Command queue, dispatch/executable descriptor, timeline/fence counters, local memory and DMA interfaces | Unit tests for verify/validate and deterministic ordering; no host threads or wall clock |
+| A3 | Memory and DMA integration | Fabric device-local TCM regions and a `Device` DMA engine with explicit ownership and fault rules | Shared-memory and DMA tests pass; canonical CPU memory results unchanged |
+| A4 | Execution and observation | Deterministic cooperative dispatch steps, typed events on the shared trace, timing consumer reuse | Workload checksum passes; replay produces identical event traces; CPU traces unchanged |
+| A5 | Checkpoint and CLI/board surface | Versioned accelerator state section and typed board/CLI option | Restore roundtrip and fail-closed cross-profile tests; no runtime environment switches |
+| A6 | Reference and gate | Optional Tier-1 Spike/MPACT-style probe; IREE HAL/Flow mapping checked offline; Coral NPU patterns documented | Probe skips cleanly when absent; pinned probe log matches workload semantics; no vendored IREE or RTL |
+
+### ACC-02 — Matrix tile accelerator domain
+
+- Priority: P3
+- Lane: R2
+- Status: Proposed
+- Official status: Coral NPU experimental `Zvt`; not a ratified RISC-V ISA contract.
+- Risk: the matrix extension is experimental and evolving; mixing it into the CPU RVV
+  profile would create unstable ISA surface.
+- Benefit: a separately gated tile/accumulator execution domain modeled on Coral NPU
+  `VmeCoreMini` and NEMU AME/rvt patterns, with its own ISA-like contract and gold model.
+- Impact: optional accelerator matrix submodule, local tile memory and load/store
+  streaming, event/timing vocabulary; never a CPU hart extension.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| M1 | Reference pin and contract | Pinned upstream matrix spec/reference snapshot, tile/config/accumulator type model, non-goals | Contract review with reference version recorded in [REFERENCES.md](docs/REFERENCES.md) |
+| M2 | Reference model | Pure software tile load/store, GEMM accumulate, transpose, and configuration registers | Golden-vector tests for INT8/FP32/BF16 and boundary shapes |
+| M3 | Integration | Event and timing annotations through ACC-01 domain, local memory streaming | Deterministic replay and event consistency; CPU regression suite unchanged |
+
+### ACC-03 — Host-SIMD vector and matrix kernels
+
+- Priority: P2
+- Lane: R2
+- Status: Proposed
+- Risk: host SIMD bugs, non-bit-exact floating point, or `unsafe` intrinsics spread into
+  core crates; performance claims outrun evidence.
+- Benefit: optional bit-exact integer kernels for selected RVV/matrix operations with
+  runtime dispatch and scalar fallback. Target: measured host speedup on pinned workloads
+  with identical guest and event results.
+- Impact: isolated acceleration leaf modules only, selected through PERF-03 tier contract
+  and runtime capability check; canonical scalar path untouched.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| H1 | Kernel leaf and capability dispatch | Runtime feature probe with scalar fallback and no core dependency | Missing host feature falls back cleanly; default tests pass on hosts without SIMD |
+| H2 | Integer vector/matrix kernels | Bit-exact kernels for a bounded op list | Differential against scalar reference over generators and all relevant guests |
+| H3 | Performance and safety gates | Before/after baseline rows and equivalence evidence | Meets PERF-03 evidence rules; no semantic or trace divergence |
+
+### ACC-04 — GPU SIMT domain
+
+- Priority: P3
+- Lane: R2
+- Status: Proposed
+- Risk: huge scope, memory-model and scheduling complexity, and no concrete consumer in
+  the current release.
+- Benefit: future SIMT execution domain behind the same accelerator contracts, added only
+  after ACC-01 and ACC-02 establish the domain boundary.
+- Impact: new optional crates and memory model; no CPU ISA or default runtime change.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| G1 | Scenario and contract | Minimal SIMT workload, warp/lane model, memory model, determinism rule | ADR with measurable workload and oracle definition |
+| G2 | Reference execution | Deterministic lane/warp interpreter or model against a fixed kernel set | Golden results and replay checks |
+| G3 | Integration | Shared memory, event/timing integration, optional co-sim/RTL adapter | No regression in CPU/accelerator default suites; independent evidence package |
+
+## R3 — Timing and pipeline simulation
+
+Baseline timing data lives in [docs/performance/timing.md](docs/performance/timing.md) and
+the model contract in [docs/architecture/timing-perf.md](docs/architecture/timing-perf.md).
+GEM5 is the pipeline reference and gate for this lane. Design appendix:
+[notes/timing-rob-plan.md](docs/notes/timing-rob-plan.md).
+
+### TIM-01 — ROB and decoupled queue local timing
+
+- Priority: P1
+- Lane: R3
+- Status: Scoped
+- Risk: the timing model grows a second semantics path or non-deterministic math; model
+  parameters become unverified guesses.
+- Benefit: deterministic vector/matrix/ROB queue timing with integer arithmetic and typed
+  stall breakdowns while all existing timing rows remain stable unless explicitly
+  re-measured.
+- Impact: `timing` schema/config/pipeline/cache/report, optional timing config flags,
+  microbenchmarks and timing guests; `hart` and `machine` functional path unchanged.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| T1 | `timing/schema/config.rs` | Typed validated local-model parameters with defaults matching the current five-stage model | Replay determinism unit test and fail-closed invalid-config test |
+| T2 | `timing/model/` queue sub-model | Vector command/uop/RS/ROB occupancy and issue/retire latency in integer cycles | Existing timing rows unchanged under default config; synthetic trace tests pass |
+| T3 | Optional core ROB/scoreboard model | Parameterized occupancy and issue width only after profiling evidence | Deterministic replay; default model byte-identical to baseline |
+| T4 | Evidence rows | New microbenchmarks/timing guests, calibrated rows in [timing.md](docs/performance/timing.md) | Each parameter has a reproducible command, config, and pinned row |
+
+### TIM-02 — GEM5 pipeline reference harness
+
+- Priority: P1
+- Lane: R3
+- Status: Scoped
+- Risk: comparing unlike models produces misleading correlation claims; GEM5 versions and
+  build configurations drift.
+- Benefit: an env-located, pinned GEM5 harness that consumes a trace and benchmark matrix
+  and reports measurable IPC/stall/cache deltas against the simIR timing model. Missing
+  GEM5 skips cleanly and never becomes a default dependency.
+- Impact: testkit or `tools/` adapter, external GEM5 pin in [REFERENCES.md](docs/REFERENCES.md),
+  timing report comparison schema; no core dependency and no change to functional events.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| G1 | Trace export adapter | Portable typed trace export consumable by a GEM5-side bridge | Round-trip schema validation and stable digest on fixed traces |
+| G2 | Pinned reference harness | Fixed GEM5 version/build config and benchmark suite definition | Reproducible reference rows with pinned provenance |
+| G3 | Comparison report | Delta table for cycles, IPC, stall categories, and cache metrics with declared tolerances | Harness fails only on configured tolerance breach; absent GEM5 SKIPs cleanly |
+| G4 | Calibration feedback | Documented model parameter changes driven by measured deltas | Every change carries before/after rows and does not alter functional results |
+
+### TIM-03 — Memory-system, multi-hart, and hazard timing
+
+- Priority: P2
+- Lane: R3
+- Status: Proposed
+- Risk: adding multi-hart and memory-system detail multiplies state complexity and can
+  make results unstable if ordering is not specified.
+- Benefit: honest timing for multi-hart contention, TLB-miss, store-load forwarding,
+  branch prediction, structural hazards, and simplified trap/CSR/device timing. Each
+  feature is optional and measured against GEM5 or pinned microbenchmarks.
+- Impact: `timing` sub-models and report fields, optional configuration presets, timing
+  guests; no functional state or event-envelope change without a separate ADR.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| X1 | Single-hart hazard extensions | Store-load forwarding, structural port limits, predictor model as configurable modules | Row-stability check for existing presets; new directed rows match expected trends |
+| X2 | Translation and memory system | TLB-miss and page-walk timing hooks plus coherence cost options | Directed microbenchmarks with pinned deltas against the baseline model |
+| X3 | Multi-hart timing | Deterministic shared-pipeline/cache contention model for selected presets | GEM5 comparison report on multi-hart workloads; default single-hart rows unchanged |
+
+### TIM-04 — Offline calibration and op-graph timing dialect
+
+- Priority: P2
+- Lane: R3
+- Status: Proposed
+- Risk: runtime inference or untraceable fitted weights enter the model; op-graph
+  dialect duplicates functional IR.
+- Benefit: offline calibration with pinned provenance and a separate timing/op-graph
+  dialect for accelerator schedules, keeping functional IR canonical. Measured benefit:
+  every accepted calibration has a reproducible score and passes determinism checklists.
+- Impact: offline `tools/` calibration scripts, static typed `TimingConfig` presets,
+  optional timing/op-graph dialect crate or module, optional IREE trace adapter; never
+  linked runtime inference.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| T4-1 | Offline dataset and scoring script | Versioned trace dataset, deterministic scoring command, provenance block | A candidate can be replayed to the same score from recorded inputs |
+| T4-2 | Static parameter provenance | Calibration fields linked to ADR/row evidence and baseline records | Accepted parameters are static typed values with no runtime inference dependency |
+| T4-3 | Timing/op-graph dialect | Separate typed schedule/resource/latency schema with `Verify` and `Render` contracts | Verify/render tests and loopback/roundtrip checks; no CPU execution semantics |
+| T4-4 | External feedback adapter | Optional IREE-style HAL profile trace import for offline comparison | Missing data skips cleanly; adapter never enters core dependency graph |
+
+## R4 — Co-simulation, RTL, and DV
+
+Existing boundaries: [docs/architecture/extension-seams.md](docs/architecture/extension-seams.md),
+[cosim-proto](src/rust/cosim-proto/lib.rs), and
+[docs/architecture/future-tracks.md](docs/architecture/future-tracks.md). Adapters follow
+the dialect-first template and prove their own claim.
+
+### COSIM-01 — External co-sim bridge runtime
+
+- Priority: P2
+- Lane: R4
+- Status: Scoped
+- Risk: transport deadlocks, timing mismatch, address or interrupt translation errors, and
+  accidentally claiming transaction support from a stream-only probe.
+- Benefit: a real bridge that forwards selected MMIO/IRQ transactions to an external
+  endpoint while keeping the canonical native device path default. Measured by loopback
+  plus one pinned real-endpoint probe and per-device equivalence tests.
+- Impact: new optional adapter crate or module, transport leaf isolating host I/O,
+  `fabric` route target activation, machine/trace evidence; no core semantic change.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| B1 | External adapter boundary | Typed endpoint contract, address mapping, timeout/error policy, and deterministic shutdown | Loopback session tests and fail-closed malformed-message tests |
+| B2 | MMIO and IRQ forwarding | Forward selected board windows and interrupt lines to an external endpoint | Per-device equivalence tests against native device with identical guest results |
+| B3 | Real-endpoint probe | Env-gated probe against one pinned external endpoint (for example QEMU chardev or a Fast Models target) | Probe log proves transaction or stream claim exactly; absent endpoint SKIPs |
+| B4 | Evidence and docs | Update extension-seams, FEATURES, VERIFICATION, and baseline if timing claims are made | Full check green; capability claim matches probe evidence |
+
+### COSIM-02 — TLM, Fast Models, and LISA adapters
+
+- Priority: P3
+- Lane: R4
+- Status: Proposed
+- Risk: licensed external tools, version drift, and a large integration surface; adopting
+  a modeling language as core IR would violate the dependency policy.
+- Benefit: optional TLM/AMBA PV and Fast Models adapters over COSIM-01 and optional
+  LISA/ADL metadata export, each activated only with a licensed pinned target.
+- Impact: optional Tier-2/3 adapter crates, metadata export tooling, external pins in
+  [REFERENCES.md](docs/REFERENCES.md); never vendored and never default-tested.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| T1 | TLM/AMBA mapping | Contract mapping between cosim-proto transactions and TLM-style payloads | Codec/projection tests and loopback report |
+| T2 | Fast Models endpoint | Pinned licensed target probe through COSIM-01 | Reproducible endpoint log on the pinned target; missing target SKIPs |
+| T3 | LISA/ADL export | ISA/platform metadata export in ADL style only | Exported metadata validates against a schema; never treated as core IR |
+
+### RTL-01 — RVFI trace and Verilator lockstep
+
+- Priority: P2
+- Lane: R4
+- Status: Scoped
+- Risk: RTL trace timing and reset state differ; an unpinned RTL target gives
+  incomparable results; lockstep can be mistaken for formal proof.
+- Benefit: RVFI-compatible retire trace and an env-gated Verilator lockstep harness against
+  a pinned RTL target (Rocket, CVA6, BOOM, or Coral NPU candidate). Measured exit:
+  first-difference reporting over PC/instruction/register/memory/CSR/trap on pinned
+  workloads, with no default CI dependency.
+- Impact: simctl trace/export and optional adapter module, testkit/RTL harness, pinned
+  target and tool versions in [REFERENCES.md](docs/REFERENCES.md); no core change.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| R1 | RVFI trace schema/export | Stable trace fields and golden comparison against simIR trace | Deterministic digest and first-difference on seeded mismatches |
+| R2 | RTL target pin and harness | Pinned RTL source/build and Verilator launch integration | Env-gated smoke workload retires with matching architectural state |
+| R3 | Lockstep evidence | Pinned workload matrix and mismatch triage report | Documented pass matrix or classified external differences; missing toolchain SKIPs cleanly |
+
+### DV-01 — Compliance, random DV, and formal hooks
+
+- Priority: P2
+- Lane: R4
+- Status: Scoped
+- Risk: external suites are heavy and unstable; formal claims can exceed what properties
+  actually prove.
+- Benefit: broader compliance coverage beyond the current self-authored random
+  differential: upstream suites, controlled random generation, and optional formal/Sail
+  hooks with explicit scope of claims.
+- Impact: testkit runners, optional external assets, coverage reporting in verification
+  docs; no core semantics change.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| D1 | Upstream suite adapter | Optional ACT4/RISCOF or equivalent suite runner with pinned versions | Env-gated pass/fail summary and skip when assets are absent |
+| D2 | Random differential growth | Expanded generator seeds, constraints, and coverage buckets over ISA/profile matrix | Seeded run reports coverage buckets and reproduces failures |
+| D3 | Formal/Sail hooks | Bounded property tests or external formal/Sail comparison recipe | Documented claim scope and reproducible result; no unqualified formal-proof claim |
+| D4 | Coverage integration | Map new evidence to [VERIFICATION.md](docs/VERIFICATION.md) coverage matrix | Each capability row has an evidence link and known limitations |
+
+## R5 — ISA, extension, profile, board, and device expansion
+
+These items activate on a concrete consumer or an official/community change captured by
+PROC-01. New ISA capabilities append profiles and evidence; frozen profiles and oracle
+strings do not change.
+
+### ISA-01 — CMO extensions
+
+- Priority: P2
+- Lane: R5
+- Status: Blocked
+- Official status: Ratified (Unprivileged manual 20260120, Chapter 20, CMO 1.0.0); gap
+  owner in [ISA.md §7](docs/ISA.md#7-isa-completeness-and-specification-stages).
+- Risk: cache management semantics interact with timing and host memory; no current
+  consumer, so behavior can be guessed wrongly.
+- Benefit: Zicbom/Zicboz/Zicbop support only when a concrete consumer defines observable
+  effects and evidence. Measured by guest differential and defined cache-block semantics.
+- Impact: `isa` decode/profile, `hart` execution hooks, optional timing/memory metadata,
+  guest tests; separate profile ADR.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| CMO-A | Consumer trigger and ADR | Consumer workload, observable cache-block effects, and non-goals | ADR accepted; profile composition and test oracle defined |
+| CMO-B | ISA and execution | Typed instructions, profile gating, and architectural effect contract | Unit tests and guest differential against pinned oracle |
+| CMO-C | Timing/evidence | Optional timing metadata and guest/timing rows if observable | Evidence recorded in verification docs; existing profiles unchanged |
+
+### ISA-02 — Security, isolation, and IOMMU extensions
+
+- Priority: P3
+- Lane: R5
+- Status: Proposed
+- Official status: mixed per spec; `PROC-01` records official stage and version, and only
+  Ratified candidates enter scope. Gap owner in [ISA.md §7](docs/ISA.md#7-isa-completeness-and-specification-stages).
+- Risk: very large architectural surface; premature implementation creates unsafe security
+  claims and unverified isolation assumptions.
+- Benefit: structured path for Smmtt, CoVE/AP-TEE, and IOMMU/IOPMP security work after
+  concrete scenarios and ADRs. No security claim before evidence.
+- Impact: new ISA modules and profile ADRs, hart/machine/fabric isolation contracts,
+  potential accelerator DMA integration; reading and design work only until scoped.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| S1 | Threat model and reading study | Pinned spec references, threat model, scope split from ARM/CoVE references | Decision record identifying first implementable subset |
+| S2 | Minimal profile contract | Typed ISA/state contract for one chosen security/isolation capability | ADR with profile bit, trap/delegation rules, checkpoint layout, and oracle plan |
+| S3 | Incremental evidence | Guest/negative tests and isolation differential | Existing system behavior unchanged; new isolation properties covered by guest tests |
+
+### ISA-03 — Additional unprivileged ISA breadth
+
+- Priority: P2
+- Lane: R5
+- Status: Scoped
+- Official status: Ratified entries in official ISA manual snapshot 20260120; completeness
+  matrix and gap ownership in [ISA.md §7](docs/ISA.md#7-isa-completeness-and-specification-stages).
+- Scope: RV32/RV32E/RV64E; hints (Zihintntl/Zihintpause), Zimop/Zicond; atomic extensions
+  (Zawrs/Zacas/Zabha/Zalasr) and Ztso; Q/Zfh/BF16/Zfa and Zfinx family; Zc*; remaining B
+  subextensions beyond Zba/Zbb/Zbs; scalar/vector crypto; Zilsd/Zclsd. V and CMO stay with
+  `VEC-01`/`VEC-02` and `ISA-01`.
+- Risk: adding extensions without demand or evidence inflates decode and test surface;
+  grouped extensions interact through encodings, rounding, and atomicity; non-Ratified
+  entries can change and must not be claimed.
+- Benefit: each accepted ratified group closes named rows in the ISA completeness matrix,
+  stays append-only, and is independently evidenced; measured by matrix rows, decode/unit
+  coverage, and guest differential, with frozen profile bitmasks and payloads unchanged.
+- Impact: `isa` extension/opcode tables, `hart` execution/state, profile compositions,
+  guest/testkit suites, ISA/VERIFICATION/FEATURES docs; one ADR slice and profile per group
+  only when needed.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| U1 | Ratified intake and grouping | PROC-01 delta record, exact manual/spec pin in REFERENCES, prerequisite grouping, non-goals, and chosen first group | Intake decision linked to TODO gap owner and an ADR slice; stage recorded as Ratified |
+| U2 | ISA decode/CSR slice | Typed opcode/CSR support and profile gating for one group | Encoding, negative, and profile-matrix tests pass; matrix row reflects scope |
+| U3 | Execution and guest evidence | Semantics, checkpoint fields only if new state exists, guest differential or property evidence | Capability row updated in ISA/FEATURES/VERIFICATION with measured evidence |
+| U4 | Profile promotion | Appended profile composition only if the group is user-selectable | Existing profile bitmasks and golden payloads unchanged; full check and KB eval green |
+
+### ISA-04 — Additional privileged and system ISA breadth
+
+- Priority: P2
+- Lane: R5
+- Status: Scoped
+- Official status: Ratified manual chapters and separate specs per official catalogue;
+  only Ratified candidates enter scope. Gap owner in [ISA.md §7](docs/ISA.md#7-isa-completeness-and-specification-stages).
+- Scope: Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi, Smcdeleg,
+  Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer masking (Zpm), CFI controls, Svpbmt, Svnapot,
+  Svinval, Svvptc, Svade, and debug triggers beyond the GDB RSP frontend.
+- Risk: privileged additions interact with traps, delegation, CSR banks, checkpoint ABI,
+  devices, and two-stage translation; an unclear group boundary can create inconsistent
+  profile semantics or overstate debug/security support.
+- Benefit: closes privileged/system rows of the ISA completeness matrix in prerequisite
+  order, starting from OS, KVM, or security scenarios; each group is independently
+  evidenced and append-only. Measured by updated matrix rows, CSR legality tests, guest
+  differential/property evidence, and unchanged existing profiles.
+- Impact: `isa` CSR metadata and profile bits, `hart` trap/delegation/CSR state, `machine`
+  checkpoint sections only for new state, devices/fabric for debug or translation hooks,
+  guest suites, and architecture/dev docs; separate ADR per group.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| P1 | Prerequisite graph and first-group ADR | Ranked gap prerequisite graph from ISA.md §7, consumer-backed first group, stage/version pin, and non-goals | Accepted ADR names first group, profile impact, evidence bar, and unchanged-profile guarantee |
+| P2 | CSR, trap, and state contract | Typed CSR/delegation rules, profile gating, and checkpoint layout only when new state is required | CSR legality/WARL tests and cross-profile checkpoint fail-closed tests pass |
+| P3 | Execution and guest evidence | Full chosen-group semantics plus negative and isolation tests | Guest differential against pinned oracle or property evidence; existing guest gates unchanged |
+| P4 | Matrix and release sync | Update ISA §7, VERIFICATION, FEATURES, REFERENCES, and this entry | Full check and KB eval green; capability moved to Done only with evidence links |
+
+### HOST-01 — KVM host completeness
+
+- Priority: P3
+- Lane: R5
+- Status: Proposed
+- Risk: KVM host behavior spans SBI, interrupts, guest OS, checkpointing, and SMP; partial
+  support can mislead users.
+- Benefit: move beyond the marker-level KVM host gate to complete SBI/interrupt handling,
+  guest OS execution, checkpoint support, and multi-hart validation. Measured by expanded
+  Linux KVM host gates and checkpoint/resume equivalence.
+- Impact: `machine` boot assets and KVM gate tests, H/AIA virtualization paths, checkpoint
+  profile binding, Linux asset scripts and performance rows; no default gate dependency on
+  external Linux assets.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| K1 | Gate gap matrix | Enumerate missing SBI, interrupt, guest OS, SMP, and checkpoint behaviours with evidence ownership | Each gap has a test design and expected marker or guest outcome |
+| K2 | Interrupts and guest OS boot | Add required virtualization interrupt paths and boot a minimal guest OS path | New marker gate passes; existing hypervisor gates unchanged |
+| K3 | Checkpoint and SMP | KVM-host checkpoint/resume and multi-hart validation | Split/resume equivalence and deterministic replay pass on pinned assets |
+| K4 | Evidence consolidation | Update verification matrix and performance boot rows | Full check green; external asset gate documented as optional |
+
+### PLAT-01 — Additional platform devices and board presets
+
+- Priority: P3
+- Lane: R5
+- Status: Proposed
+- Risk: speculative device and board work expands maintenance cost without a user; board
+  presets can drift from the QEMU golden map.
+- Benefit: demand-driven additions such as new virtio devices, platform services, PCIe or
+  IOMMU windows, and board presets, each with device-contract tests and QEMU golden-gate
+  equivalence where applicable.
+- Impact: `fabric` contracts if needed, `devices` models and registry, `machine` board
+  presets/DTB/FDT parsing, `simctl` board option, guest tests and golden evidence.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| P1 | Consumer and board contract | Device/board requirement, memory map, IRQ wiring, reset and DTB contract, golden oracle scope | Board or device contract reviewed and added to architecture docs |
+| P2 | Native device and registry | Device state machine implementing `Device` with effect/DMA hooks and fail-closed codec | Unit tests and MMIO/edge tests; no board addresses in core hart |
+| P3 | Machine/CLI integration | Board preset, FDT validation, IRQ lowering, optional backend binding | Board appears in CLI and boot tests; default boards unchanged |
+| P4 | Oracle evidence | Guest or Linux test and QEMU golden comparison where a QEMU model exists | Evidence row in verification docs; otherwise limitation recorded |
+
+## Continuous — Process, tracking, and tooling
+
+### PROC-01 — Official list and dependency change tracking
+
+- Priority: P1
+- Lane: Continuous
+- Status: Ready
+- Risk: silent upstream drift invalidates references, oracle strings, or platform
+  assumptions; chasing every draft creates churn.
+- Benefit: a repeatable sync that records every pinned dependency and triages official
+  drafts, ratified ISA, non-ISA platform/binding lists, and tool versions into TODO
+  entries or ADRs. Measured by a delta report per sync with disposition for every change.
+- Impact: [REFERENCES.md](docs/REFERENCES.md), [ISA.md §7](docs/ISA.md#7-isa-completeness-and-specification-stages),
+  this TODO, ADRs, testkit oracle pins, verification evidence; no runtime dependency on
+  network or external tools.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| P1 | Source register | Pinned official stage source (`https://riscv.org/specifications/ratified/`), ratified ISA manual snapshot (`https://docs.riscv.org/reference/isa/index.html`), official draft/non-ISA lists, and Linux/QEMU/LLVM/IREE/Coral NPU/NEMU/GEM5 references | Every source has an official stage/version/revision field, check date, and owner section in REFERENCES |
+| P2 | Sync checklist | Structured delta review: stage transitions (Draft/Stable/Frozen/Ratified), new ratified manual/extension entries, non-ISA list changes, tool fixes, and impact classification | Each delta maps to no-action, ISA §7/TODO update, ADR proposal, or evidence update |
+| P3 | Disposition loop | Promote or reject ISA §7 gap owners and TODO candidates, refresh pins, and record stage changes for every ISA row | REFERENCES pins, ISA §7 matrix cells, and TODO gap owners agree; unchanged claims retain their evidence |
+
+### PROC-02 — Documentation drift and developer-experience gate
+
+- Priority: P2
+- Lane: Continuous
+- Status: Scoped
+- Risk: diagrams and interface tables lag behind code, or docs gate becomes too strict to
+  maintain.
+- Benefit: third-party developer docs stay accurate and navigable as interfaces evolve.
+  Measured by link/source checks, code-path resolution, and periodic fresh-reader
+  walkthroughs of the documented onboarding path.
+- Impact: [docs/dev/](docs/dev/README.md), [docs/DOCS.md](docs/DOCS.md), formatting and KB
+  scripts, documentation CI; no runtime change.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| D1 | Docs gate alignment | Extend checks to developer docs for front matter, links, fenced `Source:` lines, and budget | Gate passes on current docs and fails on each injected violation |
+| D2 | Interface drift checklist | Require updates to data-structure/interface/dialect docs when public workspace types or flows change | Review checklist item and KB eval coverage for developer docs |
+| D3 | Onboarding walkthrough | Fresh-reader exercise from README to first code change using only docs | Every step resolves; gaps become docs or TODO updates |
+
+### TOOL-01 — Hybrid knowledge-base retrieval
+
+- Priority: P3
+- Lane: Continuous
+- Status: Proposed
+- Risk: adding embeddings introduces nondeterministic ranking or a heavy dependency into
+  the lexical, reproducible KB tool.
+- Benefit: optional semantic retrieval for natural-language developer questions while
+  retaining the deterministic lexical path and 100% expected-path eval gate.
+- Impact: `tools/kb/` and eval harness only; optional model/runtime outside core; no
+  change to simulation crates or dependencies.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| K1 | Evaluation extension | Hybrid eval set with expected paths and citation checks | Deterministic lexical baseline stays green; hybrid mode reports per-question evidence |
+| K2 | Optional index backend | Opt-in embedding index stored outside the core KB database | Missing backend falls back to lexical mode; no core dependency added |
+| K3 | Retrieval quality gate | Compare lexical versus hybrid on pinned questions | Hybrid enabled only if it improves declared metrics without breaking citation accuracy |
+
+## Completed items (archive)
+
+Move finished capabilities here with a one-line link to the release doc that owns the
+delivered contract. Remove them from the roadmap table above.
+
+| Capability | Delivered in | Release evidence |
+|---|---|---|
+| Initial release baseline | Current release | [docs/README.md](docs/README.md), [docs/VERIFICATION.md](docs/VERIFICATION.md) |

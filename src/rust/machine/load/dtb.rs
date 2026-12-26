@@ -50,16 +50,16 @@
 /// Root compatible string for QEMU's RISC-V virt machine.
 pub const ROOT_COMPATIBLE: &str = "riscv-virtio";
 /// Default root model string (matches QEMU's -machine virt).
-pub const QEMU_VIRT_MODEL: &str = "riscv-virtio,qemu";
+pub const VIRT_MODEL: &str = "riscv-virtio,qemu";
 /// Default /cpus timebase-frequency in Hz (QEMU's 10 MHz ACLINT/CLINT clock).
-pub const QEMU_VIRT_TIMEBASE_HZ: u32 = 10_000_000;
+pub const VIRT_TIMEBASE_HZ: u32 = 10_000_000;
 /// Default /chosen/bootargs for the Linux console.
 pub const DEFAULT_BOOTARGS: &str = "console=ttyS0 rdinit=/init";
 /// Default riscv,isa-base value.
 pub const DEFAULT_ISA_BASE: &str = "rv64i";
 /// Default riscv,isa-extensions list; also drives the derived riscv,isa string.
 ///
-/// This is the frozen c5 profile (rv64imafdc_zicsr_zifencei_zba_zbb_zbs), so the tree
+/// This is the frozen base profile (rv64imafdc_zicsr_zifencei_zba_zbb_zbs), so the tree
 /// advertises exactly what the hart implements. QEMU's reference tree lists many profiling
 /// and cache-block extensions that are not part of the simIR profile; those are omitted.
 pub const DEFAULT_ISA_EXTENSIONS: &[&str] = &[
@@ -375,8 +375,8 @@ pub struct VirtioMmioConfig {
 
 /// Typed description of the generated device tree.
 ///
-/// Default (and [DtbConfig::qemu_virt_1g]) matches the QEMU virt board with -m 1024, one hart
-/// and the frozen c5 CPU profile. Every field is data: addresses, IRQs, ISA lists, model,
+/// Default (and [DtbConfig::virt_1g]) matches the QEMU virt board with -m 1024, one hart
+/// and the frozen base CPU profile. Every field is data: addresses, IRQs, ISA lists, model,
 /// boot arguments, hart count and the optional initrd range can be overridden without
 /// touching the encoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -425,10 +425,10 @@ pub struct DtbConfig {
 impl Default for DtbConfig {
     fn default() -> Self {
         Self {
-            model: QEMU_VIRT_MODEL.to_string(),
+            model: VIRT_MODEL.to_string(),
             ram_base: 0x8000_0000,
             ram_size: 0x4000_0000,
-            timebase_hz: QEMU_VIRT_TIMEBASE_HZ,
+            timebase_hz: VIRT_TIMEBASE_HZ,
             harts: 1,
             isa_base: DEFAULT_ISA_BASE.to_string(),
             isa_extensions: DEFAULT_ISA_EXTENSIONS
@@ -452,8 +452,8 @@ impl Default for DtbConfig {
 }
 
 impl DtbConfig {
-    /// QEMU virt with 1 GiB RAM and the frozen c5 profile; identical to Default.
-    pub fn qemu_virt_1g() -> Self {
+    /// QEMU virt with 1 GiB RAM and the frozen base profile; identical to Default.
+    pub fn virt_1g() -> Self {
         Self::default()
     }
 
@@ -488,8 +488,8 @@ impl DtbConfig {
     }
 
     /// QEMU `virt` with the full platform device set (fw_cfg + eight virtio-mmio slots
-    /// on PLIC sources 1..=8) and 128 MiB RAM, mirroring `BoardSpec::qemu_virt_full`.
-    pub fn qemu_virt_full() -> Self {
+    /// on PLIC sources 1..=8) and 128 MiB RAM, mirroring `BoardSpec::virt_full`.
+    pub fn virt_full() -> Self {
         let mut cfg = Self {
             ram_size: 0x0800_0000,
             fw_cfg: Some(FwCfgConfig::default()),
@@ -506,7 +506,7 @@ impl DtbConfig {
     }
 
     /// QEMU `virt` with `-machine virt,aia=aplic-imsic` (128 MiB, M/S IMSIC + M/S APLIC).
-    pub fn qemu_virt_aia() -> Self {
+    pub fn virt_aia() -> Self {
         let mut cfg = Self {
             ram_size: 0x0800_0000,
             aia: Some(AiaConfig::default()),
@@ -519,7 +519,7 @@ impl DtbConfig {
     }
 
     /// QEMU `virt` with `-machine virt,aia=aplic-imsic,aia-guests=1` and H (128 MiB).
-    pub fn qemu_virt_h_virt() -> Self {
+    pub fn virt_hypervisor_aia() -> Self {
         let mut cfg = Self {
             ram_size: 0x0800_0000,
             aia: Some(AiaConfig {
@@ -1592,9 +1592,9 @@ mod tests {
                 "repeated builds must be byte-identical"
             );
         }
-        assert_eq!(build_dtb(&DtbConfig::qemu_virt_1g()), first);
+        assert_eq!(build_dtb(&DtbConfig::virt_1g()), first);
         assert_eq!(cfg.build(), first);
-        assert_eq!(DtbConfig::qemu_virt_1g(), DtbConfig::default());
+        assert_eq!(DtbConfig::virt_1g(), DtbConfig::default());
         // Any intentional change to the default tree or encoding must update this digest.
         assert_eq!(
             fnv1a(&first),
@@ -1604,11 +1604,11 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------------------------
-    // Default qemu-virt 1 GiB tree contract
+    // Default virt 1 GiB tree contract
     // ---------------------------------------------------------------------------------------
 
     #[test]
-    fn default_tree_matches_qemu_virt_contract() {
+    fn default_tree_matches_virt_contract() {
         let fdt = default_fdt();
         let root = &fdt.root;
 
@@ -1648,7 +1648,7 @@ mod tests {
             "/soc/serial@10000000"
         );
 
-        // CPUs: one RV64 hart at 10 MHz, frozen c5 ISA profile, Sv57, cpu-map.
+        // CPUs: one RV64 hart at 10 MHz, frozen base ISA profile, Sv57, cpu-map.
         let cpus = root.child("cpus");
         assert_eq!(cpus.u32_prop("#address-cells"), 1);
         assert_eq!(cpus.u32_prop("#size-cells"), 0);
@@ -1861,7 +1861,7 @@ mod tests {
                 .iter()
                 .all(|name| !name.starts_with("virtio_mmio"))
         );
-        let fdt = Fdt::parse(build_dtb(&DtbConfig::qemu_virt_full()));
+        let fdt = Fdt::parse(build_dtb(&DtbConfig::virt_full()));
         let fw = fdt.root.child("fw-cfg@10100000");
         assert_eq!(fw.str_prop("compatible"), "qemu,fw-cfg-mmio");
         assert_reg(fw, 0x1010_0000, 0x18);
@@ -2180,9 +2180,9 @@ mod tests {
     /// SIM_DTB_OUT=... cargo test -p machine dtb --release -- --ignored --nocapture.
     /// Optional SIM_DTB_BOOTARGS overrides /chosen/bootargs; optional SIM_DTB_INITRD
     /// (start:end, hex) adds the initrd range. Default output is
-    /// target/c5-boot/qemu-virt.dtb.
+    /// target/virt-dtb/virt.dtb.
     #[test]
-    #[ignore = "writes a DTB under target/c5-boot for external dtc/QEMU validation"]
+    #[ignore = "writes a DTB under target/virt-dtb for external dtc/QEMU validation"]
     fn emit_dtb_for_external_validation() {
         let mut cfg = DtbConfig::default();
         if let Ok(bootargs) = std::env::var("SIM_DTB_BOOTARGS") {
@@ -2201,7 +2201,7 @@ mod tests {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../target/c5-boot/qemu-virt.dtb")
+                    .join("../../../target/virt-dtb/virt.dtb")
             });
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent).expect("create DTB output directory");

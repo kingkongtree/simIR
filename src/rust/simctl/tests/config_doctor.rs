@@ -62,8 +62,8 @@ const DOCTOR_ENV: &[(&str, Option<&str>)] = &[
 
 const GOOD_CONFIG: &str = "\
 # flat key=value config
-board = qemu-virt-1g
-profile = x1
+board = virt-1g
+profile = sstc
 harts = 3
 max_steps = 500
 stop_marker = BOOT_DONE
@@ -98,7 +98,7 @@ fn config_file_sets_defaults_and_cli_overrides() {
     assert_eq!(boot.code, 0, "stderr: {}", boot.stderr);
     assert_eq!(
         boot.stdout,
-        "board=qemu-virt-1g\nprofile=x1\nharts=3\nmax_steps=500\n\
+        "board=virt-1g\nprofile=sstc\nharts=3\nmax_steps=500\n\
          stop_marker=BOOT_DONE\nappend=console=ttyS0 earlycon\n"
     );
 
@@ -110,7 +110,7 @@ fn config_file_sets_defaults_and_cli_overrides() {
         "run",
         "guest.elf",
         "--profile",
-        "c5",
+        "base",
         "--harts",
         "2",
         "--max-steps",
@@ -119,7 +119,7 @@ fn config_file_sets_defaults_and_cli_overrides() {
     assert_eq!(run_override.code, 0, "stderr: {}", run_override.stderr);
     assert_eq!(
         run_override.stdout,
-        "board=qemu-virt-1g\nprofile=c5\nharts=2\nmax_steps=42\n"
+        "board=virt-1g\nprofile=base\nharts=2\nmax_steps=42\n"
     );
 
     // Only keys applicable to the command are printed.
@@ -127,7 +127,7 @@ fn config_file_sets_defaults_and_cli_overrides() {
     assert_eq!(timing.code, 0, "stderr: {}", timing.stderr);
     assert_eq!(
         timing.stdout,
-        "board=qemu-virt-1g\nprofile=x1\nmax_steps=500\n"
+        "board=virt-1g\nprofile=sstc\nmax_steps=500\n"
     );
 
     let debug = run(&[
@@ -139,14 +139,14 @@ fn config_file_sets_defaults_and_cli_overrides() {
         "guest.elf",
     ]);
     assert_eq!(debug.code, 0, "stderr: {}", debug.stderr);
-    assert_eq!(debug.stdout, "board=qemu-virt-1g\nprofile=x1\nharts=3\n");
+    assert_eq!(debug.stdout, "board=virt-1g\nprofile=sstc\nharts=3\n");
 
     // Without a subcommand, --print-config prints only the config-set entries.
     let bare = run(&["--config", cfg_s, "--print-config"]);
     assert_eq!(bare.code, 0, "stderr: {}", bare.stderr);
     assert_eq!(
         bare.stdout,
-        "board=qemu-virt-1g\nprofile=x1\nharts=3\nmax_steps=500\n\
+        "board=virt-1g\nprofile=sstc\nharts=3\nmax_steps=500\n\
          stop_marker=BOOT_DONE\nappend=console=ttyS0 earlycon\n"
     );
 
@@ -169,7 +169,7 @@ fn config_file_sets_defaults_and_cli_overrides() {
     assert!(
         boot_defaults
             .stdout
-            .starts_with("board=qemu-virt-1g\nprofile=c5\nharts=2\nmax_steps=7\n"),
+            .starts_with("board=virt-1g\nprofile=base\nharts=2\nmax_steps=7\n"),
         "got: {}",
         boot_defaults.stdout
     );
@@ -181,19 +181,15 @@ fn config_errors_fail_closed() {
     for (name, text, needle) in [
         (
             "unknown.conf",
-            "board = qemu-virt\nbogus = 1\n",
+            "board = virt\nbogus = 1\n",
             "line 2: unknown key 'bogus'",
         ),
         (
             "duplicate.conf",
-            "profile = c5\nprofile = x1\n",
+            "profile = base\nprofile = sstc\n",
             "line 2: duplicate key 'profile'",
         ),
-        (
-            "noeq.conf",
-            "board qemu-virt\n",
-            "line 1: expected key=value",
-        ),
+        ("noeq.conf", "board virt\n", "line 1: expected key=value"),
         (
             "badboard.conf",
             "board = nope\n",

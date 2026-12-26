@@ -21,10 +21,10 @@ use crate::identity;
 use crate::machine::{Machine, StepOutcome};
 use crate::memory::{FrontendPlan, Memory, TestExitFrontend};
 
-const TB: u64 = crate::board::QEMU_VIRT_TEST_EXIT_BASE;
-const UART: u64 = devices::qemu_virt::UART_BASE;
-const UART_IRQ: usize = devices::qemu_virt::UART_IRQ as usize;
-/// qemu_virt device order: test-exit, rtc, aclint, plic, uart.
+const TB: u64 = crate::board::VIRT_TEST_EXIT_BASE;
+const UART: u64 = devices::virt::UART_BASE;
+const UART_IRQ: usize = devices::virt::UART_IRQ as usize;
+/// virt device order: test-exit, rtc, aclint, plic, uart.
 const PLIC_DEVICE: usize = 3;
 
 fn tiny_elf(entry: u64, code: &[u8]) -> Vec<u8> {
@@ -93,7 +93,7 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let elf = lr_sc_guest();
-    let board = BoardSpec::qemu_virt();
+    let board = BoardSpec::virt();
     let mut machine = lr_sc_machine(&elf, &board);
     // UART output + THRI interrupt (PLIC source 10 high), and a second RAM page.
     machine
@@ -594,7 +594,7 @@ fn host_plan_parts() -> (BackendPlan, impl Fn() -> HostPlan) {
 #[test]
 fn non_checkpointable_sources_fail_closed() {
     // IR-lowered device frontends cannot be serialized.
-    let board = BoardSpec::qemu_virt();
+    let board = BoardSpec::virt();
     let ir = Memory::with_frontends(
         &board,
         &BackendPlan::default(),
@@ -616,7 +616,7 @@ fn non_checkpointable_sources_fail_closed() {
 
     // Host-backed (and therefore shared-RAM) machines fail closed through the Machine API.
     let elf = tiny_elf(0x8000_0000, &0x0000_0013u32.to_le_bytes());
-    let board = BoardSpec::qemu_virt_full();
+    let board = BoardSpec::virt_full();
     let (plan, hosts) = host_plan_parts();
     let machine = Machine::with_hosts(&elf, &board, &plan, hosts(), None).expect("bind host");
     assert!(machine.memory().ram_is_shared());
@@ -628,7 +628,7 @@ fn non_checkpointable_sources_fail_closed() {
     );
 
     // A single-hart machine over a multi-hart board cannot emit an incoherent checkpoint.
-    let board = BoardSpec::qemu_virt().with_harts(2);
+    let board = BoardSpec::virt().with_harts(2);
     let single = Machine::new(&elf, &board).expect("load single-hart view");
     assert_eq!(
         single.save_checkpoint(),
@@ -641,7 +641,7 @@ fn non_checkpointable_sources_fail_closed() {
 
 #[test]
 fn boot_machines_checkpoint_with_bound_boot_identity() {
-    let board = BoardSpec::qemu_virt();
+    let board = BoardSpec::virt();
     let fw = vec![0u8; 0x1000];
     let kernel = vec![0u8; 0x1000];
     let initrd = vec![0u8; 0x1000];
@@ -795,7 +795,7 @@ fn boot_machines_checkpoint_with_bound_boot_identity() {
 
 #[test]
 fn debug_ram_access_is_ram_only_and_invalidates_reservations() {
-    let board = BoardSpec::qemu_virt();
+    let board = BoardSpec::virt();
     let mut memory = Memory::new(&board).unwrap();
     let base = board.ram[0].base;
 
@@ -843,7 +843,7 @@ fn debug_ram_access_is_ram_only_and_invalidates_reservations() {
 
 #[test]
 fn debug_read_spans_ram_and_safe_mmio_without_side_effects() {
-    let board = BoardSpec::qemu_virt();
+    let board = BoardSpec::virt();
     let mut memory = Memory::new(&board).unwrap();
     let base = board.ram[0].base;
     memory
@@ -857,13 +857,13 @@ fn debug_read_spans_ram_and_safe_mmio_without_side_effects() {
     assert_eq!(tail, [0; 8]);
 
     // Safe MMIO windows return live register values via peek.
-    let aclint = crate::board::QEMU_VIRT_ACLINT_BASE;
+    let aclint = crate::board::VIRT_ACLINT_BASE;
     Bus::write(&mut memory, aclint + 0xbff8, 8, 42).unwrap();
     let mut mtime = [0u8; 8];
     memory.debug_read(aclint + 0xbff8, &mut mtime).unwrap();
     assert_eq!(u64::from_le_bytes(mtime), 42);
 
-    let plic = crate::board::QEMU_VIRT_PLIC_BASE;
+    let plic = crate::board::VIRT_PLIC_BASE;
     let mut claim = [0u8; 4];
     memory.debug_read(plic + 0x200004, &mut claim).unwrap();
     assert_eq!(u32::from_le_bytes(claim), 0);

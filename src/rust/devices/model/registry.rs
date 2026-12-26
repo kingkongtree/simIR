@@ -120,7 +120,7 @@ fn simple(kind: DeviceKind, node: &NodeBinding<'_>) -> Result<DeviceSpec, Fronte
             base,
             size,
             num_sources: node.num_sources.unwrap_or(0),
-            iprio_bits: crate::qemu_virt::APLIC_PRIO_BITS,
+            iprio_bits: crate::virt::APLIC_PRIO_BITS,
             msimode: node.msimode,
             mmode: node.mmode.unwrap_or(false),
             children: node.children,

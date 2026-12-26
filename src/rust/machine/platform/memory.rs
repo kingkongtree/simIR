@@ -1825,16 +1825,15 @@ impl Bus for Memory {
 mod tests {
     use super::*;
     use crate::board::{
-        BoardSpec, DeviceSpec, MemRegion, QEMU_VIRT_ACLINT_BASE, QEMU_VIRT_PLIC_BASE,
-        QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE, QEMU_VIRT_RTC_BASE, QEMU_VIRT_TEST_EXIT_BASE,
-        QEMU_VIRT_UART_BASE,
+        BoardSpec, DeviceSpec, MemRegion, VIRT_ACLINT_BASE, VIRT_PLIC_BASE, VIRT_RAM_BASE,
+        VIRT_RAM_SIZE, VIRT_RTC_BASE, VIRT_TEST_EXIT_BASE, VIRT_UART_BASE,
     };
 
-    const TB: u64 = QEMU_VIRT_TEST_EXIT_BASE;
-    const RAM: u64 = QEMU_VIRT_RAM_BASE;
+    const TB: u64 = VIRT_TEST_EXIT_BASE;
+    const RAM: u64 = VIRT_RAM_BASE;
 
     fn mem() -> Memory {
-        Memory::new(&BoardSpec::qemu_virt()).unwrap()
+        Memory::new(&BoardSpec::virt()).unwrap()
     }
 
     fn custom_board() -> BoardSpec {
@@ -1848,7 +1847,7 @@ mod tests {
             }],
             device_paths: Vec::new(),
             console_path: None,
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
@@ -1864,7 +1863,7 @@ mod tests {
         m.write(RAM + 1, 2, 0xbeef).unwrap();
         assert_eq!(m.read(RAM, 4).unwrap(), 0x89be_efef);
         assert_eq!(m.read(RAM + 0x1000, 4).unwrap(), 0);
-        assert!(m.read(RAM + QEMU_VIRT_RAM_SIZE, 4).is_err());
+        assert!(m.read(RAM + VIRT_RAM_SIZE, 4).is_err());
         assert!(m.read(0x9000_0000, 4).is_err());
     }
 
@@ -1901,7 +1900,7 @@ mod tests {
             }],
             device_paths: Vec::new(),
             console_path: None,
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
@@ -1924,10 +1923,10 @@ mod tests {
         assert_eq!(m.memory_attrs(TB + PAGE_SIZE), MemoryAttrs::device());
         assert_eq!(m.memory_attrs(0x0010_2000), MemoryAttrs::ram());
         for addr in [
-            QEMU_VIRT_RTC_BASE,
-            QEMU_VIRT_ACLINT_BASE,
-            QEMU_VIRT_PLIC_BASE,
-            QEMU_VIRT_UART_BASE,
+            VIRT_RTC_BASE,
+            VIRT_ACLINT_BASE,
+            VIRT_PLIC_BASE,
+            VIRT_UART_BASE,
         ] {
             assert_eq!(m.memory_attrs(addr), MemoryAttrs::device(), "{addr:#x}");
         }
@@ -1946,24 +1945,21 @@ mod tests {
     #[test]
     fn ram_bounds_are_enforced_and_whole_range_prechecks_are_precise() {
         let mut m = mem();
-        for addr in [0x7fff_fffe, 0x0010_2000, RAM + QEMU_VIRT_RAM_SIZE, 0] {
+        for addr in [0x7fff_fffe, 0x0010_2000, RAM + VIRT_RAM_SIZE, 0] {
             assert!(m.read(addr, 4).is_err(), "read {addr:#x}");
             assert!(m.write(addr, 4, 0x1234).is_err(), "write {addr:#x}");
         }
-        assert_eq!(m.read(RAM + QEMU_VIRT_RAM_SIZE - 4, 4).unwrap(), 0);
-        m.write(RAM + QEMU_VIRT_RAM_SIZE - 2, 2, 0xbeef).unwrap();
+        assert_eq!(m.read(RAM + VIRT_RAM_SIZE - 4, 4).unwrap(), 0);
+        m.write(RAM + VIRT_RAM_SIZE - 2, 2, 0xbeef).unwrap();
+        assert!(m.write(RAM + VIRT_RAM_SIZE - 2, 4, 0xdead_beef).is_err());
+        assert_eq!(m.read(RAM + VIRT_RAM_SIZE - 2, 2).unwrap(), 0xbeef);
         assert!(
-            m.write(RAM + QEMU_VIRT_RAM_SIZE - 2, 4, 0xdead_beef)
+            m.load_bytes(RAM + VIRT_RAM_SIZE - 2, &[1, 2, 3, 4])
                 .is_err()
         );
-        assert_eq!(m.read(RAM + QEMU_VIRT_RAM_SIZE - 2, 2).unwrap(), 0xbeef);
-        assert!(
-            m.load_bytes(RAM + QEMU_VIRT_RAM_SIZE - 2, &[1, 2, 3, 4])
-                .is_err()
-        );
-        assert!(m.zero_range(RAM + QEMU_VIRT_RAM_SIZE - 2, 4).is_err());
+        assert!(m.zero_range(RAM + VIRT_RAM_SIZE - 2, 4).is_err());
         assert!(m.load_bytes(TB, &[1, 2, 3, 4]).is_err());
-        assert!(m.fetch_half(RAM + QEMU_VIRT_RAM_SIZE).is_err());
+        assert!(m.fetch_half(RAM + VIRT_RAM_SIZE).is_err());
     }
 
     #[test]
@@ -2008,49 +2004,47 @@ mod tests {
         let mut m = mem();
         // Reset: mtime == mtimecmp == 0, so MTIP is asserted (matches QEMU mip=0x80).
         assert!(m.irq_lines(0).mtip);
-        m.write(QEMU_VIRT_ACLINT_BASE + 0x4000, 8, 100).unwrap();
+        m.write(VIRT_ACLINT_BASE + 0x4000, 8, 100).unwrap();
         assert!(!m.irq_lines(0).mtip);
         m.tick();
         for _ in 0..99 {
             m.tick();
         }
-        assert_eq!(m.read(QEMU_VIRT_ACLINT_BASE + 0xbff8, 8).unwrap(), 100);
+        assert_eq!(m.read(VIRT_ACLINT_BASE + 0xbff8, 8).unwrap(), 100);
         assert!(m.irq_lines(0).mtip);
-        m.write(QEMU_VIRT_ACLINT_BASE, 4, 1).unwrap();
+        m.write(VIRT_ACLINT_BASE, 4, 1).unwrap();
         assert!(m.irq_lines(0).msip);
-        m.write(QEMU_VIRT_ACLINT_BASE, 4, 0).unwrap();
+        m.write(VIRT_ACLINT_BASE, 4, 0).unwrap();
         assert!(!m.irq_lines(0).msip);
     }
 
     #[test]
     fn uart_tx_output_and_plic_irq_routing() {
         let mut m = mem();
-        m.write(QEMU_VIRT_PLIC_BASE + 4 * 10, 4, 1).unwrap();
-        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 10).unwrap();
-        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0x02).unwrap(); // IER.THRI
+        m.write(VIRT_PLIC_BASE + 4 * 10, 4, 1).unwrap();
+        m.write(VIRT_PLIC_BASE + 0x2080, 4, 1 << 10).unwrap();
+        m.write(VIRT_UART_BASE + 1, 1, 0x02).unwrap(); // IER.THRI
         assert!(
             m.irq_lines(0).seip,
             "UART THRI should assert PLIC S context"
         );
-        let claim = m.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap();
+        let claim = m.read(VIRT_PLIC_BASE + 0x201004, 4).unwrap();
         assert_eq!(claim, 10);
         assert!(!m.irq_lines(0).seip, "claim clears the pending bit");
-        m.write(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 10).unwrap(); // complete = claim register
+        m.write(VIRT_PLIC_BASE + 0x201004, 4, 10).unwrap(); // complete = claim register
         assert!(m.irq_lines(0).seip, "level remains high after complete");
-        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0).unwrap();
+        m.write(VIRT_UART_BASE + 1, 1, 0).unwrap();
         assert!(!m.irq_lines(0).seip);
-        m.write(QEMU_VIRT_UART_BASE, 1, u64::from(b'X')).unwrap();
+        m.write(VIRT_UART_BASE, 1, u64::from(b'X')).unwrap();
         assert_eq!(m.uart_output(), b"X");
     }
 
     #[test]
     fn backend_plan_binds_console_only_during_construction() {
-        let board = BoardSpec::qemu_virt();
+        let board = BoardSpec::virt();
         let mut default = Memory::new(&board).unwrap();
         assert!(!default.ram_is_shared());
-        default
-            .write(QEMU_VIRT_UART_BASE, 1, u64::from(b'A'))
-            .unwrap();
+        default.write(VIRT_UART_BASE, 1, u64::from(b'A')).unwrap();
         assert_eq!(default.uart_output(), b"A");
 
         for selector in [
@@ -2065,9 +2059,7 @@ mod tests {
                 routes: Vec::new(),
             };
             let mut memory = Memory::with_backends(&board, &plan).unwrap();
-            memory
-                .write(QEMU_VIRT_UART_BASE, 1, u64::from(b'X'))
-                .unwrap();
+            memory.write(VIRT_UART_BASE, 1, u64::from(b'X')).unwrap();
             assert!(memory.uart_output().is_empty());
         }
 
@@ -2092,9 +2084,7 @@ mod tests {
             }],
         };
         let mut local = Memory::with_backends(&board, &local_route).unwrap();
-        local
-            .write(QEMU_VIRT_UART_BASE, 1, u64::from(b'L'))
-            .unwrap();
+        local.write(VIRT_UART_BASE, 1, u64::from(b'L')).unwrap();
         assert_eq!(local.uart_output(), b"L");
 
         for target in [
@@ -2121,7 +2111,7 @@ mod tests {
             bindings: Vec::new(),
             routes: vec![fabric::RoutePlan {
                 selector: RouteSelector::Window {
-                    base: QEMU_VIRT_UART_BASE,
+                    base: VIRT_UART_BASE,
                     size: 0x100,
                 },
                 target: fabric::RouteTarget::External {
@@ -2130,20 +2120,20 @@ mod tests {
             }],
         };
         let mut stub = Memory::with_backends(&board, &stub_route).unwrap();
-        stub.write(QEMU_VIRT_UART_BASE, 1, u64::from(b'S')).unwrap();
-        assert_eq!(stub.read(QEMU_VIRT_UART_BASE + 5, 1).unwrap(), 0);
+        stub.write(VIRT_UART_BASE, 1, u64::from(b'S')).unwrap();
+        assert_eq!(stub.read(VIRT_UART_BASE + 5, 1).unwrap(), 0);
         assert!(stub.uart_output().is_empty());
     }
 
     #[test]
     fn irq_storm_work_is_bounded_by_level_edges() {
-        let mut m = Memory::new(&BoardSpec::qemu_virt().with_harts(MAX_HARTS as u32)).unwrap();
+        let mut m = Memory::new(&BoardSpec::virt().with_harts(MAX_HARTS as u32)).unwrap();
         let before = m.kernel_stats().plic_input_writes;
         for hart in 0..MAX_HARTS as u64 {
-            m.write(QEMU_VIRT_ACLINT_BASE + 4 * hart, 4, 1).unwrap();
+            m.write(VIRT_ACLINT_BASE + 4 * hart, 4, 1).unwrap();
         }
         for _ in 0..32 {
-            m.write(QEMU_VIRT_UART_BASE + 1, 1, 2).unwrap();
+            m.write(VIRT_UART_BASE + 1, 1, 2).unwrap();
             m.tick();
         }
         let stats = m.kernel_stats();
@@ -2151,37 +2141,36 @@ mod tests {
         // input write: the UART's initial false -> true edge. No hart/source broadcast occurs.
         assert_eq!(stats.plic_input_writes - before, 1);
         assert_eq!(stats.device_ticks, 2 * 32);
-        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0).unwrap();
+        m.write(VIRT_UART_BASE + 1, 1, 0).unwrap();
         assert_eq!(m.kernel_stats().plic_input_writes - before, 2);
     }
 
     #[test]
     fn multi_hart_irq_routing_and_aclint_plic_instances() {
-        let mut m = Memory::new(&BoardSpec::qemu_virt().with_harts(2)).unwrap();
+        let mut m = Memory::new(&BoardSpec::virt().with_harts(2)).unwrap();
         assert_eq!(m.harts(), 2);
         assert!(m.irq_lines(0).mtip && m.irq_lines(1).mtip);
-        m.write(QEMU_VIRT_ACLINT_BASE + 0x4008, 8, u64::MAX)
-            .unwrap();
+        m.write(VIRT_ACLINT_BASE + 0x4008, 8, u64::MAX).unwrap();
         assert!(m.irq_lines(0).mtip && !m.irq_lines(1).mtip);
-        m.write(QEMU_VIRT_ACLINT_BASE + 4, 4, 1).unwrap();
+        m.write(VIRT_ACLINT_BASE + 4, 4, 1).unwrap();
         assert!(!m.irq_lines(0).msip && m.irq_lines(1).msip);
         // Hart 1 S-mode is PLIC context 3: enable 0x2180, claim/complete 0x203004.
-        m.write(QEMU_VIRT_PLIC_BASE + 4 * 10, 4, 1).unwrap();
-        m.write(QEMU_VIRT_PLIC_BASE + 0x2180, 4, 1 << 10).unwrap();
-        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0x02).unwrap();
+        m.write(VIRT_PLIC_BASE + 4 * 10, 4, 1).unwrap();
+        m.write(VIRT_PLIC_BASE + 0x2180, 4, 1 << 10).unwrap();
+        m.write(VIRT_UART_BASE + 1, 1, 0x02).unwrap();
         assert!(m.irq_lines(1).seip);
         assert!(!m.irq_lines(1).meip && !m.irq_lines(0).seip && !m.irq_lines(0).meip);
-        assert_eq!(m.read(QEMU_VIRT_PLIC_BASE + 0x203004, 4).unwrap(), 10);
+        assert_eq!(m.read(VIRT_PLIC_BASE + 0x203004, 4).unwrap(), 10);
         assert!(!m.irq_lines(1).seip);
-        m.write(QEMU_VIRT_PLIC_BASE + 0x203004, 4, 10).unwrap();
+        m.write(VIRT_PLIC_BASE + 0x203004, 4, 10).unwrap();
         assert!(m.irq_lines(1).seip, "still-high level re-pends on hart 1 S");
         // Out-of-range hart lines stay quiet.
         assert!(!m.irq_lines(2).msip && !m.irq_lines(2).mtip && !m.irq_lines(2).seip);
     }
 
     #[test]
-    fn h_virt_guest_imsic_files_drive_hgeip_and_accept_virt_rmw() {
-        let mut m = Memory::new(&BoardSpec::qemu_virt_h_virt()).unwrap();
+    fn hypervisor_aia_guest_imsic_files_drive_hgeip_and_accept_virt_rmw() {
+        let mut m = Memory::new(&BoardSpec::virt_hypervisor_aia()).unwrap();
         assert_eq!(m.irq_lines(0).hgeip, 0);
         // Guest file 1: eidelivery=1, eie0 bit 5, then an MSI write to page 0x1000.
         assert_eq!(
@@ -2200,8 +2189,7 @@ mod tests {
             ),
             Ok(0)
         );
-        m.write(devices::qemu_virt::IMSIC_S_BASE + 0x1000, 4, 5)
-            .unwrap();
+        m.write(devices::virt::IMSIC_S_BASE + 0x1000, 4, 5).unwrap();
         let lines = m.irq_lines(0);
         assert_eq!(lines.hgeip, 1 << 1);
         assert!(!lines.seip, "guest file must not raise the host S line");
@@ -2221,7 +2209,7 @@ mod tests {
         );
         assert_eq!(m.irq_lines(0).hgeip, 0);
         // A plain AIA board has no guest files.
-        let mut plain = Memory::new(&BoardSpec::qemu_virt_aia()).unwrap();
+        let mut plain = Memory::new(&BoardSpec::virt_aia()).unwrap();
         assert!(
             plain
                 .imsic_rmw(0, isa::Privilege::Supervisor, true, 1, 0x70, 1, u64::MAX)
@@ -2232,7 +2220,7 @@ mod tests {
 
     #[test]
     fn cross_hart_reservations_invalidate_on_overlapping_writes() {
-        let mut m = Memory::new(&BoardSpec::qemu_virt().with_harts(2)).unwrap();
+        let mut m = Memory::new(&BoardSpec::virt().with_harts(2)).unwrap();
         m.set_reservation(0, RAM + 0x1000, 4);
         m.set_reservation(1, RAM + 0x1000, 8);
         assert!(m.reservation_valid(0) && m.reservation_valid(1));
@@ -2248,10 +2236,10 @@ mod tests {
         m.write(RAM + 0x1002, 1, 7).unwrap();
         assert!(!m.reservation_valid(0));
         // Device writes also invalidate overlapping reservations; failed writes do not.
-        m.set_reservation(0, QEMU_VIRT_ACLINT_BASE, 4);
-        assert!(m.write(QEMU_VIRT_ACLINT_BASE, 8, 0).is_err());
+        m.set_reservation(0, VIRT_ACLINT_BASE, 4);
+        assert!(m.write(VIRT_ACLINT_BASE, 8, 0).is_err());
         assert!(m.reservation_valid(0));
-        m.write(QEMU_VIRT_ACLINT_BASE, 4, 1).unwrap();
+        m.write(VIRT_ACLINT_BASE, 4, 1).unwrap();
         assert!(!m.reservation_valid(0));
         // Invalid hart indices are inert.
         m.set_reservation(9, RAM, 4);
@@ -2261,11 +2249,11 @@ mod tests {
     #[test]
     fn rtc_alarm_routes_through_plic_source_11() {
         let mut m = mem();
-        m.write(QEMU_VIRT_PLIC_BASE + 4 * 11, 4, 1).unwrap();
-        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 11).unwrap();
-        m.write(QEMU_VIRT_RTC_BASE + 0x8, 4, 1000).unwrap();
-        m.write(QEMU_VIRT_RTC_BASE + 0xc, 4, 0).unwrap();
-        m.write(QEMU_VIRT_RTC_BASE + 0x10, 4, 1).unwrap();
+        m.write(VIRT_PLIC_BASE + 4 * 11, 4, 1).unwrap();
+        m.write(VIRT_PLIC_BASE + 0x2080, 4, 1 << 11).unwrap();
+        m.write(VIRT_RTC_BASE + 0x8, 4, 1000).unwrap();
+        m.write(VIRT_RTC_BASE + 0xc, 4, 0).unwrap();
+        m.write(VIRT_RTC_BASE + 0x10, 4, 1).unwrap();
         assert!(!m.irq_lines(0).seip);
         for _ in 0..10 {
             m.tick();
@@ -2274,12 +2262,12 @@ mod tests {
             m.irq_lines(0).seip,
             "RTC alarm should assert PLIC S context"
         );
-        let claim = m.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap();
+        let claim = m.read(VIRT_PLIC_BASE + 0x201004, 4).unwrap();
         assert_eq!(claim, 11);
     }
 
-    const VIRTIO0: u64 = devices::qemu_virt::VIRTIO_MMIO_BASE;
-    const FW_CFG: u64 = devices::qemu_virt::FW_CFG_BASE;
+    const VIRTIO0: u64 = devices::virt::VIRTIO_MMIO_BASE;
+    const FW_CFG: u64 = devices::virt::FW_CFG_BASE;
     const DESC: u64 = RAM + 0x10_0000;
     const HEADER: u64 = DESC + 0x100;
     const DATA: u64 = DESC + 0x200;
@@ -2350,7 +2338,7 @@ mod tests {
 
     #[test]
     fn full_board_canonical_blk_dma_pumps_through_the_bus() {
-        let board = BoardSpec::qemu_virt_full();
+        let board = BoardSpec::virt_full();
         let plan = BackendPlan {
             bindings: vec![fabric::BackendBinding {
                 selector: RouteSelector::NodePath("/soc/virtio_mmio@10001000".to_string()),
@@ -2367,8 +2355,8 @@ mod tests {
         // Sibling slots stay empty transports.
         assert_eq!(m.read(VIRTIO0 + 0x1000 + 8, 4).unwrap(), 0);
 
-        m.write(QEMU_VIRT_PLIC_BASE + 4, 4, 1).unwrap(); // source 1 priority
-        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 1).unwrap();
+        m.write(VIRT_PLIC_BASE + 4, 4, 1).unwrap(); // source 1 priority
+        m.write(VIRT_PLIC_BASE + 0x2080, 4, 1 << 1).unwrap();
 
         // IN sector 1: the notify write pumps the whole DMA chain inside the bus access.
         blk_setup(&mut m, VIRTIO0, 0, 1, 512, true, 1);
@@ -2381,9 +2369,9 @@ mod tests {
         assert_eq!(m.read(USED + 8, 4).unwrap(), 513); // data + status byte
         assert_eq!(m.read(VIRTIO0 + 0x060, 4).unwrap(), 1); // ISR vring bit
         assert!(m.irq_lines(0).seip);
-        assert_eq!(m.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 1);
+        assert_eq!(m.read(VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 1);
         m.write(VIRTIO0 + 0x064, 4, 1).unwrap(); // ISR ack
-        m.write(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 1).unwrap(); // complete
+        m.write(VIRT_PLIC_BASE + 0x201004, 4, 1).unwrap(); // complete
         assert!(!m.irq_lines(0).seip);
 
         // OUT sector 1, then read it back through a fresh IN request.
@@ -2402,7 +2390,7 @@ mod tests {
 
     #[test]
     fn virtio_irq_wires_resolve_instances_by_base() {
-        let board = BoardSpec::qemu_virt_full();
+        let board = BoardSpec::virt_full();
         let last = VIRTIO0 + 7 * 0x1000;
         let plan = BackendPlan {
             bindings: vec![fabric::BackendBinding {
@@ -2414,13 +2402,13 @@ mod tests {
             routes: Vec::new(),
         };
         let mut m = Memory::with_backends(&board, &plan).unwrap();
-        m.write(QEMU_VIRT_PLIC_BASE + 4 * 8, 4, 1).unwrap();
-        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 8).unwrap();
+        m.write(VIRT_PLIC_BASE + 4 * 8, 4, 1).unwrap();
+        m.write(VIRT_PLIC_BASE + 0x2080, 4, 1 << 8).unwrap();
         blk_setup(&mut m, last, 0, 0, 512, true, 1);
         m.write(last + 0x050, 4, 0).unwrap();
         assert!(m.irq_lines(0).seip);
         // The wire resolves the last slot (source 8), not the first virtio instance.
-        assert_eq!(m.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 8);
+        assert_eq!(m.read(VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 8);
         assert_eq!(m.read(VIRTIO0 + 8, 4).unwrap(), 0);
         assert_eq!(m.read(VIRTIO0 + 0x060, 4).unwrap(), 0);
 
@@ -2452,7 +2440,7 @@ mod tests {
 
     #[test]
     fn fw_cfg_signature_selector_and_dma_read_on_full_board() {
-        let mut m = Memory::new(&BoardSpec::qemu_virt_full()).unwrap();
+        let mut m = Memory::new(&BoardSpec::virt_full()).unwrap();
         assert_eq!(m.read(FW_CFG + 0x10, 8).unwrap(), 0x4746_4320_554d_4551);
         m.write(FW_CFG + 8, 2, 0x00).unwrap(); // signature item
         for byte in b"QEMU" {
@@ -2481,16 +2469,16 @@ mod tests {
     #[test]
     fn uart_input_push_reaches_rx_fifo_and_plic() {
         let mut m = mem();
-        m.write(QEMU_VIRT_PLIC_BASE + 4 * 10, 4, 1).unwrap();
-        m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 10).unwrap();
-        m.write(QEMU_VIRT_UART_BASE + 1, 1, 0x01).unwrap(); // IER.ERBI
+        m.write(VIRT_PLIC_BASE + 4 * 10, 4, 1).unwrap();
+        m.write(VIRT_PLIC_BASE + 0x2080, 4, 1 << 10).unwrap();
+        m.write(VIRT_UART_BASE + 1, 1, 0x01).unwrap(); // IER.ERBI
         assert!(!m.irq_lines(0).seip);
         m.push_uart_input(b"hi");
         assert!(m.irq_lines(0).seip);
-        assert_eq!(m.read(QEMU_VIRT_UART_BASE + 5, 1).unwrap() & 1, 1); // LSR.DR
-        assert_eq!(m.read(QEMU_VIRT_UART_BASE, 1).unwrap(), u64::from(b'h'));
-        assert_eq!(m.read(QEMU_VIRT_UART_BASE, 1).unwrap(), u64::from(b'i'));
-        assert_eq!(m.read(QEMU_VIRT_UART_BASE + 5, 1).unwrap() & 1, 0);
+        assert_eq!(m.read(VIRT_UART_BASE + 5, 1).unwrap() & 1, 1); // LSR.DR
+        assert_eq!(m.read(VIRT_UART_BASE, 1).unwrap(), u64::from(b'h'));
+        assert_eq!(m.read(VIRT_UART_BASE, 1).unwrap(), u64::from(b'i'));
+        assert_eq!(m.read(VIRT_UART_BASE + 5, 1).unwrap() & 1, 0);
         assert!(!m.irq_lines(0).seip);
     }
 
@@ -2561,7 +2549,7 @@ mod tests {
 
     #[test]
     fn host_plan_validation_fails_closed() {
-        let board = BoardSpec::qemu_virt_full();
+        let board = BoardSpec::virt_full();
         let selector = RouteSelector::NodePath("/soc/virtio_mmio@10001000".to_string());
         let vhost_plan = BackendPlan {
             bindings: vec![fabric::BackendBinding {
@@ -2712,7 +2700,7 @@ mod tests {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
     fn host_loopback_blk_matches_canonical_blk_on_the_full_board() {
-        let board = BoardSpec::qemu_virt_full();
+        let board = BoardSpec::virt_full();
         let canonical_plan = BackendPlan {
             bindings: vec![fabric::BackendBinding {
                 selector: RouteSelector::NodePath("/soc/virtio_mmio@10001000".to_string()),
@@ -2746,8 +2734,8 @@ mod tests {
         assert_eq!(canonical.read(VIRTIO0 + 0x034, 4).unwrap(), 256);
         assert_eq!(host.read(VIRTIO0 + 0x034, 4).unwrap(), 128);
         for m in [&mut canonical, &mut host] {
-            m.write(QEMU_VIRT_PLIC_BASE + 4, 4, 1).unwrap();
-            m.write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 1).unwrap();
+            m.write(VIRT_PLIC_BASE + 4, 4, 1).unwrap();
+            m.write(VIRT_PLIC_BASE + 0x2080, 4, 1 << 1).unwrap();
         }
 
         // IN sector 1: canonical pumps inside the notify write; the host data plane writes
@@ -2760,14 +2748,11 @@ mod tests {
         assert_blk_parity(&mut canonical, &mut host);
         assert_eq!(host.read(DATA, 8).unwrap(), 0x1414_1414_1414_1414);
         assert!(host.irq_lines(0).seip);
-        assert_eq!(host.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 1);
-        assert_eq!(
-            canonical.read(QEMU_VIRT_PLIC_BASE + 0x201004, 4).unwrap(),
-            1
-        );
+        assert_eq!(host.read(VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 1);
+        assert_eq!(canonical.read(VIRT_PLIC_BASE + 0x201004, 4).unwrap(), 1);
         for m in [&mut canonical, &mut host] {
             m.write(VIRTIO0 + 0x064, 4, 1).unwrap();
-            m.write(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 1).unwrap();
+            m.write(VIRT_PLIC_BASE + 0x201004, 4, 1).unwrap();
             assert!(!m.irq_lines(0).seip);
         }
 
@@ -2807,7 +2792,7 @@ mod tests {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
     fn sparse_heap_shared_and_memfd_backed_ram_are_byte_equivalent() {
-        let board = BoardSpec::qemu_virt_full();
+        let board = BoardSpec::virt_full();
         let mut sparse = Memory::new(&board).unwrap();
         let (plan, hosts, _) = host_plan(&board, false);
         let mut heap_shared =
@@ -2822,7 +2807,7 @@ mod tests {
             m.load_bytes(RAM + 0x1000, &pattern).unwrap();
             m.write(RAM + 0x1ffe, 4, 0xdead_beef).unwrap(); // crosses a page boundary
             m.zero_range(RAM + 0x4000, 0x1000).unwrap();
-            m.load_bytes(RAM + QEMU_VIRT_RAM_SIZE - 2, &[9, 9]).unwrap();
+            m.load_bytes(RAM + VIRT_RAM_SIZE - 2, &[9, 9]).unwrap();
         }
         for index in (0..8192u64).step_by(8) {
             let addr = RAM + 0x1000 + index;
@@ -2834,7 +2819,7 @@ mod tests {
             (RAM + 0x1ffe, 4u32),
             (RAM + 0x4000, 8),
             (RAM + 0x4ff8, 8),
-            (RAM + QEMU_VIRT_RAM_SIZE - 2, 2),
+            (RAM + VIRT_RAM_SIZE - 2, 2),
             (RAM + 0x9000, 8),
         ] {
             let expected = sparse.read(addr, width).unwrap();
@@ -2842,7 +2827,7 @@ mod tests {
             assert_eq!(memfd.read(addr, width).unwrap(), expected);
         }
         for m in [&mut sparse, &mut heap_shared, &mut memfd] {
-            assert!(m.read(RAM + QEMU_VIRT_RAM_SIZE, 1).is_err());
+            assert!(m.read(RAM + VIRT_RAM_SIZE, 1).is_err());
             assert!(m.write(RAM - 1, 1, 0).is_err());
         }
     }

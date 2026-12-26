@@ -22,7 +22,7 @@ fn simctl(args: &[&str]) -> Output {
 }
 
 /// Minimal RV64 ELF with one PT_LOAD at 0x8000_0000: write FINISHER_PASS (0x5555) to the
-/// qemu-virt test-exit page (0x0010_0000), then spin.
+/// virt test-exit page (0x0010_0000), then spin.
 fn exit_guest_elf() -> Vec<u8> {
     let code: [u32; 5] = [
         0x0010_02b7, // lui t0, 0x100
@@ -66,7 +66,7 @@ fn exit_guest_elf() -> Vec<u8> {
 fn inspect_dtb_summarizes_the_full_platform_and_fails_closed() {
     let dir = tmp_dir("inspect");
     let dtb = dir.join("full.dtb");
-    fs::write(&dtb, build_dtb(&DtbConfig::qemu_virt_full())).unwrap();
+    fs::write(&dtb, build_dtb(&DtbConfig::virt_full())).unwrap();
     let out = simctl(&["inspect", "dtb", dtb.to_str().unwrap()]);
     assert_eq!(
         out.status.code(),
@@ -97,7 +97,7 @@ fn run_accepts_dtb_backends_and_serial_input() {
     let elf = dir.join("guest.elf");
     fs::write(&elf, exit_guest_elf()).unwrap();
     let dtb = dir.join("full.dtb");
-    fs::write(&dtb, build_dtb(&DtbConfig::qemu_virt_full())).unwrap();
+    fs::write(&dtb, build_dtb(&DtbConfig::virt_full())).unwrap();
     let image = dir.join("disk.img");
     fs::write(&image, vec![0xa5u8; 1024]).unwrap();
     let input = dir.join("input.txt");
@@ -130,7 +130,7 @@ fn run_accepts_dtb_backends_and_serial_input() {
         "run",
         elf.to_str().unwrap(),
         "--board",
-        "qemu-virt-full",
+        "virt-full",
         "--backend",
         &binding,
     ]);
@@ -148,7 +148,7 @@ fn run_accepts_dtb_backends_and_serial_input() {
         "run",
         elf.to_str().unwrap(),
         "--board",
-        "qemu-virt-full",
+        "virt-full",
         "--backend",
         &format!(
             "/soc/virtio_mmio@10001000=canonical-blk:{}",
@@ -162,7 +162,7 @@ fn run_accepts_dtb_backends_and_serial_input() {
         "run",
         elf.to_str().unwrap(),
         "--board",
-        "qemu-virt-full",
+        "virt-full",
         "--backend",
         "/soc/virtio_mmio@10001000=vhost-user-blk:/tmp/missing.sock",
     ]);
@@ -242,4 +242,46 @@ fn run_prints_captured_uart_output() {
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "Z");
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn perf_tier_reserved_values_fail_closed_with_exit_2() {
+    let cases: &[&[&str]] = &[
+        &["run", "guest.elf", "--perf-tier", "semantic"],
+        &["run", "guest.elf", "--perf-tier", "fast"],
+        &["timing", "guest.elf", "--perf-tier", "semantic"],
+        &["timing", "guest.elf", "--perf-tier", "fast"],
+        &[
+            "boot",
+            "linux",
+            "--bios",
+            "f",
+            "--kernel",
+            "k",
+            "--initrd",
+            "i",
+            "--perf-tier",
+            "semantic",
+        ],
+        &[
+            "boot",
+            "linux",
+            "--bios",
+            "f",
+            "--kernel",
+            "k",
+            "--initrd",
+            "i",
+            "--perf-tier",
+            "fast",
+        ],
+        &["debug", "gdb", "guest.elf", "--perf-tier", "semantic"],
+        &["debug", "gdb", "guest.elf", "--perf-tier", "fast"],
+    ];
+    for argv in cases {
+        let out = simctl(argv);
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("reserved"), "{argv:?}: {err}");
+    }
 }

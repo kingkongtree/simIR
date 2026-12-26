@@ -45,10 +45,10 @@
 use fabric::{Device, FabricError, MAX_HARTS, Window};
 
 use crate::codec::{DeviceStateError, StateDecoder, put_u8, put_u32};
-use crate::qemu_virt;
+use crate::virt;
 
 /// Number of interrupt source IDs exposed to software (`riscv,ndev`): sources 1..=95.
-pub const NUM_SOURCES: u32 = qemu_virt::PLIC_NDEV;
+pub const NUM_SOURCES: u32 = virt::PLIC_NDEV;
 /// Contexts per hart: M-mode first, then S-mode.
 pub const CONTEXTS_PER_HART: usize = 2;
 /// Maximum contexts across [`MAX_HARTS`] harts.
@@ -128,7 +128,7 @@ impl Plic {
     /// `[base, base+size)`.
     ///
     /// The standard QEMU-virt device is `Plic::new(0x0c00_0000, 0x60_0000)`, or
-    /// [`Plic::qemu_virt`]. Use [`Plic::with_harts`] or [`Plic::qemu_virt_with_harts`] for a
+    /// [`Plic::virt`]. Use [`Plic::with_harts`] or [`Plic::virt_with_harts`] for a
     /// multi-hart board.
     pub const fn new(base: u64, size: u64) -> Self {
         Self::with_harts(base, size, 1)
@@ -162,13 +162,13 @@ impl Plic {
     }
 
     /// QEMU `virt` PLIC for one hart: base `0x0c00_0000`, size `0x60_0000`, 95 sources.
-    pub const fn qemu_virt() -> Self {
-        Self::new(qemu_virt::PLIC_BASE, qemu_virt::PLIC_SIZE)
+    pub const fn virt() -> Self {
+        Self::new(virt::PLIC_BASE, virt::PLIC_SIZE)
     }
 
     /// QEMU `virt` PLIC for `harts` harts (1..=[`MAX_HARTS`]).
-    pub const fn qemu_virt_with_harts(harts: usize) -> Self {
-        Self::with_harts(qemu_virt::PLIC_BASE, qemu_virt::PLIC_SIZE, harts)
+    pub const fn virt_with_harts(harts: usize) -> Self {
+        Self::with_harts(virt::PLIC_BASE, virt::PLIC_SIZE, harts)
     }
 
     /// Absolute base address of the device window.
@@ -610,12 +610,12 @@ impl Device for Plic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::qemu_virt;
+    use crate::virt;
 
-    const BASE: u64 = qemu_virt::PLIC_BASE;
+    const BASE: u64 = virt::PLIC_BASE;
 
     fn dev() -> Plic {
-        Plic::qemu_virt()
+        Plic::virt()
     }
 
     fn prio(source: u32) -> u64 {
@@ -678,9 +678,9 @@ mod tests {
     }
 
     #[test]
-    fn geometry_matches_qemu_virt() {
+    fn geometry_matches_virt() {
         assert_eq!(NUM_SOURCES, 95);
-        assert_eq!(qemu_virt::PLIC_NDEV, 95);
+        assert_eq!(virt::PLIC_NDEV, 95);
         assert_eq!(CONTEXTS_PER_HART, 2);
         let d = dev();
         assert_eq!(d.harts(), 1);
@@ -704,7 +704,7 @@ mod tests {
     fn reset_state_is_quiet() {
         let mut d = dev();
         assert_eq!(d.base(), BASE);
-        assert_eq!(d.size(), qemu_virt::PLIC_SIZE);
+        assert_eq!(d.size(), virt::PLIC_SIZE);
         assert!(!d.meip(0));
         assert!(!d.seip(0));
         assert_eq!(d.read(prio(0), 4).unwrap(), 0);
@@ -722,8 +722,8 @@ mod tests {
             assert_eq!(d.claim(ctx), 0);
         }
         assert!(d.contains(BASE));
-        assert!(d.contains(BASE + qemu_virt::PLIC_SIZE - 1));
-        assert!(!d.contains(BASE + qemu_virt::PLIC_SIZE));
+        assert!(d.contains(BASE + virt::PLIC_SIZE - 1));
+        assert!(!d.contains(BASE + virt::PLIC_SIZE));
         assert_eq!(d.offset_of(BASE + 0x201004), Some(0x201004));
     }
 
@@ -1214,7 +1214,7 @@ mod tests {
 
     #[test]
     fn multi_hart_contexts_and_owners_are_isolated() {
-        let mut d = Plic::qemu_virt_with_harts(2);
+        let mut d = Plic::virt_with_harts(2);
         assert_eq!(d.harts(), 2);
         assert_eq!(d.contexts(), 4);
         // Hart 1's contexts are 2 (M) and 3 (S), with the same register geometry as hart 0.
@@ -1275,7 +1275,7 @@ mod tests {
         let mut d = dev();
         let dev: &mut dyn Device = &mut d;
         assert_eq!(dev.base(), BASE);
-        assert_eq!(dev.size(), qemu_virt::PLIC_SIZE);
+        assert_eq!(dev.size(), virt::PLIC_SIZE);
         assert!(dev.contains(BASE + 0x201004));
         assert_eq!(dev.offset_of(BASE + 0x201004), Some(0x201004));
         dev.write(prio(10), 4, 1).unwrap();

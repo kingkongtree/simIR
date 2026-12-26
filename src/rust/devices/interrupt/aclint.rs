@@ -25,7 +25,7 @@
 use fabric::{Device, FabricError, MAX_HARTS, Window};
 
 use crate::codec::{DeviceStateError, StateDecoder, put_bool, put_u64};
-use crate::qemu_virt;
+use crate::virt;
 
 /// MSWI offset from the ACLINT base; hart `h`'s 32-bit `msip` is at `+4 * h`.
 pub const MSWI_OFFSET: u64 = 0x0000;
@@ -56,7 +56,7 @@ impl Aclint {
     /// Build an ACLINT for one hart with the given window and timebase frequency.
     ///
     /// The standard QEMU-virt device is `Aclint::new(0x0200_0000, 0x1_0000, 10_000_000)`, or
-    /// [`Aclint::qemu_virt`]. The window should cover the MTIMER block (`>= 0xc000` bytes) for
+    /// [`Aclint::virt`]. The window should cover the MTIMER block (`>= 0xc000` bytes) for
     /// `mtime` to be reachable; a narrower window simply reports those offsets as unmapped.
     pub const fn new(base: u64, size: u64, timebase_hz: u64) -> Self {
         Self::with_harts(base, size, timebase_hz, 1)
@@ -79,20 +79,16 @@ impl Aclint {
     }
 
     /// QEMU `virt` ACLINT for one hart: base `0x0200_0000`, size `0x1_0000`, 10 MHz timebase.
-    pub const fn qemu_virt() -> Self {
-        Self::new(
-            qemu_virt::ACLINT_BASE,
-            qemu_virt::ACLINT_SIZE,
-            qemu_virt::TIMEBASE_HZ,
-        )
+    pub const fn virt() -> Self {
+        Self::new(virt::ACLINT_BASE, virt::ACLINT_SIZE, virt::TIMEBASE_HZ)
     }
 
     /// QEMU `virt` ACLINT for `harts` harts (1..=[`MAX_HARTS`]).
-    pub const fn qemu_virt_with_harts(harts: usize) -> Self {
+    pub const fn virt_with_harts(harts: usize) -> Self {
         Self::with_harts(
-            qemu_virt::ACLINT_BASE,
-            qemu_virt::ACLINT_SIZE,
-            qemu_virt::TIMEBASE_HZ,
+            virt::ACLINT_BASE,
+            virt::ACLINT_SIZE,
+            virt::TIMEBASE_HZ,
             harts,
         )
     }
@@ -345,13 +341,13 @@ impl Device for Aclint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::qemu_virt;
+    use crate::virt;
 
-    const BASE: u64 = qemu_virt::ACLINT_BASE;
-    const SIZE: u64 = qemu_virt::ACLINT_SIZE;
+    const BASE: u64 = virt::ACLINT_BASE;
+    const SIZE: u64 = virt::ACLINT_SIZE;
 
     fn dev() -> Aclint {
-        Aclint::qemu_virt()
+        Aclint::virt()
     }
 
     fn bad(offset: u64, width: u32, write: bool) -> FabricError {
@@ -636,7 +632,7 @@ mod tests {
 
     #[test]
     fn multi_hart_mswi_and_mtimecmp_are_per_hart() {
-        let mut d = Aclint::qemu_virt_with_harts(2);
+        let mut d = Aclint::virt_with_harts(2);
         assert_eq!(d.harts(), 2);
         // Independent MSWI registers at +0x0 and +0x4.
         d.write(MSWI_OFFSET, 4, 1).unwrap();

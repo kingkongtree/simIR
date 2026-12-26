@@ -29,7 +29,7 @@ pub const BLK_S_IOERR: u8 = 1;
 pub const BLK_S_UNSUPP: u8 = 2;
 
 /// Upper bound for one request's data payload; longer chains report IOERR. This bounds
-/// guest-controlled allocation and per-request kernel work (recorded in docs/track/ISSUES.md).
+/// guest-controlled allocation and per-request kernel work.
 pub const MAX_BLK_DATA: usize = 1024 * 1024;
 
 /// Image validation failures at bind time (configuration errors, never guest traps).

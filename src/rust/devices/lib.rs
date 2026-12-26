@@ -13,7 +13,7 @@ mod serial;
 mod storage;
 mod timer;
 
-pub use board::qemu_virt;
+pub use board::virt;
 pub use boot::fw_cfg;
 pub use interrupt::{aclint, aplic, imsic, plic};
 pub(crate) use model::{codec, ir, native, registry};

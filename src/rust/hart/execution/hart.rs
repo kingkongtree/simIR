@@ -698,7 +698,7 @@ mod tests {
         }
     }
 
-    fn c3_profile() -> Profile {
+    fn minimal_profile() -> Profile {
         Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
     }
 
@@ -706,7 +706,7 @@ mod tests {
     fn rvc_fetch_advances_by_instruction_length_and_keeps_fetch_widths() {
         // c.addi a0, 1 ; c.addi a0, 1   at 0x8000_0000 / 0x8000_0002
         let mut bus = HalfBus::new(&[(0x8000_0000, 0x0505), (0x8000_0002, 0x0505)]);
-        let mut h = Hart::new(0x8000_0000, c3_profile());
+        let mut h = Hart::new(0x8000_0000, minimal_profile());
         let mut trace = EventTrace::new();
         assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Retired);
         assert_eq!(h.state().pc, 0x8000_0002);
@@ -728,7 +728,7 @@ mod tests {
     fn unaligned_32_bit_instruction_at_pc_mod_4_eq_2_fetches_both_halves() {
         // addi a0, a0, 1 = 0x0015_0513; low half at 0x...02, high at 0x...04.
         let mut bus = HalfBus::new(&[(0x8000_0002, 0x0513), (0x8000_0004, 0x0015)]);
-        let mut h = Hart::new(0x8000_0002, c3_profile());
+        let mut h = Hart::new(0x8000_0002, minimal_profile());
         let mut trace = EventTrace::new();
         assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Retired);
         assert_eq!(h.state().pc, 0x8000_0006);
@@ -749,7 +749,7 @@ mod tests {
     fn page_straddle_fault_reports_upper_parcel_and_mepc_keeps_pc() {
         // 32-bit instruction at 0x8000_0ffe: low parcel mapped, upper parcel on unmapped page.
         let mut bus = HalfBus::new(&[(0x8000_0ffe, 0x0513)]);
-        let mut h = Hart::new(0x8000_0ffe, c3_profile());
+        let mut h = Hart::new(0x8000_0ffe, minimal_profile());
         assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
         assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 1);
         assert_eq!(h.state().csr_read(isa::csr::MEPC).unwrap(), 0x8000_0ffe);
@@ -761,7 +761,7 @@ mod tests {
     fn compressed_instruction_at_page_end_does_not_prefetch_next_page() {
         // c.addi a0, 1 at the last 2 bytes of a page: no fault, advances to 0x...1000.
         let mut bus = HalfBus::new(&[(0x8000_0ffe, 0x0505)]);
-        let mut h = Hart::new(0x8000_0ffe, c3_profile());
+        let mut h = Hart::new(0x8000_0ffe, minimal_profile());
         assert_eq!(h.step(&mut bus), StepOutcome::Retired);
         assert_eq!(h.state().pc, 0x8000_1000);
         assert_eq!(h.state().read_x(isa::Reg::new(10).unwrap()), 1);
@@ -813,7 +813,7 @@ mod tests {
 
         // FS=0: FP instruction and FP CSR access are illegal.
         let mut bus = Words(vec![fadd, 0x0030_22f3 /* csrr t0, fcsr */]);
-        let mut h = Hart::new(0x8000_0000, c3_profile());
+        let mut h = Hart::new(0x8000_0000, minimal_profile());
         assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
         assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 2);
         assert_eq!(
@@ -823,14 +823,14 @@ mod tests {
 
         // A trap redirects pc to mtvec (0), so use a fresh hart for the FP CSR case.
         let mut bus = Words(vec![0x0030_22f3 /* csrr t0, fcsr */]);
-        let mut h = Hart::new(0x8000_0000, c3_profile());
+        let mut h = Hart::new(0x8000_0000, minimal_profile());
         assert_eq!(h.step(&mut bus), StepOutcome::Trapped);
         assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 2);
         assert_eq!(h.state().csr_read(isa::csr::MTVAL).unwrap(), 0x0030_22f3);
 
         // Enable FS (Initial) and run 1.0 + 2.0 -> 3.0 with no flags; FS becomes Dirty.
         let mut bus = Words(vec![fadd]);
-        let mut h = Hart::new(0x8000_0000, c3_profile());
+        let mut h = Hart::new(0x8000_0000, minimal_profile());
         h.state.csr_write(isa::csr::MSTATUS, 0x2000).unwrap();
         h.state
             .write_f(isa::Reg::f(10).unwrap(), 0xffff_ffff_3f80_0000);
@@ -846,7 +846,7 @@ mod tests {
 
         // 1.0 / 0.0 raises DZ (architectural fflags bit 3) and produces +inf.
         let mut bus = Words(vec![fdiv]);
-        let mut h = Hart::new(0x8000_0000, c3_profile());
+        let mut h = Hart::new(0x8000_0000, minimal_profile());
         h.state.csr_write(isa::csr::MSTATUS, 0x2000).unwrap();
         h.state
             .write_f(isa::Reg::f(10).unwrap(), 0xffff_ffff_3f80_0000);
@@ -861,8 +861,8 @@ mod tests {
     }
 
     #[test]
-    fn c5_misa_matches_oracle_base_without_b_bit() {
-        let h = Hart::new(0x8000_0000, c3_profile());
+    fn base_misa_matches_oracle_without_b_bit() {
+        let h = Hart::new(0x8000_0000, minimal_profile());
         let misa = h.state.csr_read(isa::csr::MISA).unwrap();
         // MXL=2 (RV64) and I/M/A/F/D/C; the B bit stays clear while Zba/Zbb/Zbs remain
         // implemented, matching QEMU's rv64imafdc base (OpenSBI Base ISA parity).
@@ -942,7 +942,7 @@ mod tests {
         assert_eq!(h.state.read_x(isa::Reg::RA), 1);
     }
 
-    // ---- x1 profile: time sampling and Sstc S timer interrupt (ADR 0015) ------------
+    // ---- sstc profile: time sampling and Sstc S timer interrupt (ADR 0015) ------------
 
     struct TimeBus {
         words: Vec<u32>,
@@ -973,7 +973,7 @@ mod tests {
         }
     }
 
-    fn x1_profile() -> Profile {
+    fn sstc_profile() -> Profile {
         Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm()
     }
 
@@ -983,7 +983,7 @@ mod tests {
             words: vec![0x0010_0093, 0x0010_8093], // addi x1, x0, 1 ; addi x1, x1, 1
             time: 0x1234,
         };
-        let mut h = Hart::new(0x8000_0000, x1_profile());
+        let mut h = Hart::new(0x8000_0000, sstc_profile());
         assert_eq!(h.step(&mut bus), StepOutcome::Retired);
         assert_eq!(h.state().time, 0x1234);
         assert_eq!(h.state().csr_read(isa::csr::TIME).unwrap(), 0x1234);
@@ -999,7 +999,7 @@ mod tests {
             words: vec![0x0010_0093],
             time: 0x0ff,
         };
-        let mut h = Hart::new(0x8000_0000, x1_profile());
+        let mut h = Hart::new(0x8000_0000, sstc_profile());
         let s = &mut h.state;
         s.csr_write(isa::csr::MIDELEG, 1 << 5).unwrap();
         s.csr_write(isa::csr::MIE, 1 << 5).unwrap();

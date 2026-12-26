@@ -2,18 +2,20 @@
 
 Stdlib-only Python (3.11+). No network, no embedding dependency, no daemon.
 - Index: SQLite FTS5 (BM25 + heading/title weights), metadata filters, snippets, citations.
-- Corpus: Markdown under `docs/` (PLAN.md, architecture/, track/, REFERENCES.md, GLOSSARY.md,
-  adr/), plus `README.md`, `src/rust/README.md`, `tests/guest/README.md` and this file
-  **plus code** under src/rust/, tests/guest/, scripts/ (Rust, C, asm, headers, linker, shell).
+- Corpus: release references, architecture, developer guides, and planning under `docs/`
+  and root `TODO.md` (ISA.md, CLI.md, FEATURES.md, VERIFICATION.md, performance/,
+  architecture/, dev/, REFERENCES.md, GLOSSARY.md, adr/, notes/), plus `README.md`,
+  `docs/README.md`, `src/rust/README.md`, `tests/guest/README.md`, and this file, **plus
+  code** under src/rust/, tests/guest/, and scripts/.
 - Code chunks are line-addressed: citations are path#Lstart-Lend; docs use path#section.
 - Truth lives in sources; the index is derived and gitignored (tools/kb/index.sqlite).
-- Coding is learning material: source, guest tests and docs/architecture/ walkthroughs are
-  searchable together; code eval questions live in tools/kb/eval/questions.json.
+- Source, guest tests and docs/architecture/ walkthroughs are searchable together; code eval
+  questions live in tools/kb/eval/questions.json.
 
 ## Commands
 ~~~
 scripts/kb.sh ingest
-scripts/kb.sh query "typed decoder" --track isa --kind architecture --limit 5
+scripts/kb.sh query "typed decoder" --kind architecture --limit 5
 scripts/kb.sh query "decode_system csr funct3" --kind code --lang rust --crate isa
 scripts/kb.sh query "test exit code QEMU" --crate machine
 scripts/kb.sh query "how to add a guest test" --kind architecture
@@ -56,16 +58,14 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
   start_line, end_line.
 - chunks_fts: body, heading, title indexed; metadata + anchor + lang + crate + chunk_id
   unindexed.
-Kinds: architecture, code, tracker, plan, learning, note, adr, feature, isa,
-doc. Code crates: isa, ir, hart, timing, machine, testkit, simctl, guest, scripts.
-Front matter is optional (inferred from path/title when absent); to state it explicitly:
+Kinds: architecture, code, note, adr, feature, isa, doc. Code crates: isa, ir, hart, timing, machine, testkit, simctl, guest, scripts.
+Front matter is optional (inferred from path or title when absent). Release documents use:
+
 ~~~
 ---
 kind: architecture
-audience: [owner, agent, maintainer]
-tracks: [isa]
-tags: [decoder, rvc, csr]
-updated: 2026-12-25
+audience: [user, maintainer]
+updated: 2026-12-26
 ---
 ~~~
 
@@ -77,7 +77,6 @@ updated: 2026-12-25
 - Code is chunked text, not a semantic index: no call graph/type resolution/rustdoc HTML;
   exact line citations let readers open the source. Not a compiler/IDE replacement.
 - No incremental ingest (full rebuild; fast at current size); no LLM calls in the tool.
-- Upgrade path: local embeddings + hybrid rerank behind a flag, keeping citations and the
-  dependency-free fallback; incremental hashing; rustdoc HTML/symbol index if needed; agent
-  integration (query before doc/code edits). Do not add a network service or heavy dependency
-  without an owner decision.
+- Not included: embeddings, hybrid reranking, incremental hashing, rustdoc HTML or symbol
+  indexes, and network services. The lexical index and stable citations are the release
+  contract.

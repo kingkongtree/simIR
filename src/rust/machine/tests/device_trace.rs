@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 
 use hart::Bus;
 use machine::board::{
-    QEMU_VIRT_ACLINT_BASE, QEMU_VIRT_PLIC_BASE, QEMU_VIRT_RAM_BASE, QEMU_VIRT_RTC_BASE,
-    QEMU_VIRT_TEST_EXIT_BASE, QEMU_VIRT_UART_BASE,
+    VIRT_ACLINT_BASE, VIRT_PLIC_BASE, VIRT_RAM_BASE, VIRT_RTC_BASE, VIRT_TEST_EXIT_BASE,
+    VIRT_UART_BASE,
 };
 use machine::{BoardSpec, Memory};
 
@@ -26,7 +26,7 @@ fn snapshot(memory: &Memory) -> String {
 }
 
 fn canonical_trace() -> Vec<u8> {
-    let mut m = Memory::new(&BoardSpec::qemu_virt().with_harts(2)).unwrap();
+    let mut m = Memory::new(&BoardSpec::virt().with_harts(2)).unwrap();
     m.set_clock_ticks(1);
     let mut out = String::new();
     macro_rules! read {
@@ -63,63 +63,63 @@ fn canonical_trace() -> Vec<u8> {
         }};
     }
 
-    read!(QEMU_VIRT_TEST_EXIT_BASE, 4);
-    read!(QEMU_VIRT_TEST_EXIT_BASE + 0xffc, 4);
-    read!(QEMU_VIRT_TEST_EXIT_BASE + 0xffe, 4);
-    write!(QEMU_VIRT_TEST_EXIT_BASE, 4, 0x7777);
-    write!(QEMU_VIRT_TEST_EXIT_BASE, 4, 0x1234);
-    write!(QEMU_VIRT_TEST_EXIT_BASE + 4, 4, 0x5555);
-    fetch!(QEMU_VIRT_TEST_EXIT_BASE);
+    read!(VIRT_TEST_EXIT_BASE, 4);
+    read!(VIRT_TEST_EXIT_BASE + 0xffc, 4);
+    read!(VIRT_TEST_EXIT_BASE + 0xffe, 4);
+    write!(VIRT_TEST_EXIT_BASE, 4, 0x7777);
+    write!(VIRT_TEST_EXIT_BASE, 4, 0x1234);
+    write!(VIRT_TEST_EXIT_BASE + 4, 4, 0x5555);
+    fetch!(VIRT_TEST_EXIT_BASE);
 
-    write!(QEMU_VIRT_ACLINT_BASE + 0x4000, 8, u64::MAX);
-    write!(QEMU_VIRT_ACLINT_BASE + 0x4008, 8, u64::MAX);
-    write!(QEMU_VIRT_ACLINT_BASE, 4, 1);
-    write!(QEMU_VIRT_ACLINT_BASE + 4, 4, 1);
-    read!(QEMU_VIRT_ACLINT_BASE + 4, 4);
-    m.set_reservation(0, QEMU_VIRT_ACLINT_BASE, 4);
-    write!(QEMU_VIRT_ACLINT_BASE, 8, 0);
+    write!(VIRT_ACLINT_BASE + 0x4000, 8, u64::MAX);
+    write!(VIRT_ACLINT_BASE + 0x4008, 8, u64::MAX);
+    write!(VIRT_ACLINT_BASE, 4, 1);
+    write!(VIRT_ACLINT_BASE + 4, 4, 1);
+    read!(VIRT_ACLINT_BASE + 4, 4);
+    m.set_reservation(0, VIRT_ACLINT_BASE, 4);
+    write!(VIRT_ACLINT_BASE, 8, 0);
     writeln!(out, "LR0={}", m.reservation_valid(0)).unwrap();
-    write!(QEMU_VIRT_ACLINT_BASE, 4, 0);
+    write!(VIRT_ACLINT_BASE, 4, 0);
     writeln!(out, "LR0={}", m.reservation_valid(0)).unwrap();
-    write!(QEMU_VIRT_ACLINT_BASE + 0x4000, 8, 3);
-    read!(QEMU_VIRT_ACLINT_BASE + 0xbff8, 8);
+    write!(VIRT_ACLINT_BASE + 0x4000, 8, 3);
+    read!(VIRT_ACLINT_BASE + 0xbff8, 8);
     tick!();
     tick!();
-    read!(QEMU_VIRT_ACLINT_BASE + 0xbff8, 8);
+    read!(VIRT_ACLINT_BASE + 0xbff8, 8);
     tick!();
 
-    write!(QEMU_VIRT_PLIC_BASE + 4 * 10, 4, 1);
-    write!(QEMU_VIRT_PLIC_BASE + 4 * 11, 4, 1);
-    write!(QEMU_VIRT_PLIC_BASE + 0x2080, 4, (1 << 10) | (1 << 11));
-    write!(QEMU_VIRT_PLIC_BASE + 0x200000, 4, 0);
-    write!(QEMU_VIRT_UART_BASE + 1, 1, 2);
-    read!(QEMU_VIRT_UART_BASE + 2, 1);
-    read!(QEMU_VIRT_PLIC_BASE + 0x201004, 4);
-    write!(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 10);
-    write!(QEMU_VIRT_UART_BASE, 1, u64::from(b'X'));
-    write!(QEMU_VIRT_UART_BASE + 1, 1, 0);
+    write!(VIRT_PLIC_BASE + 4 * 10, 4, 1);
+    write!(VIRT_PLIC_BASE + 4 * 11, 4, 1);
+    write!(VIRT_PLIC_BASE + 0x2080, 4, (1 << 10) | (1 << 11));
+    write!(VIRT_PLIC_BASE + 0x200000, 4, 0);
+    write!(VIRT_UART_BASE + 1, 1, 2);
+    read!(VIRT_UART_BASE + 2, 1);
+    read!(VIRT_PLIC_BASE + 0x201004, 4);
+    write!(VIRT_PLIC_BASE + 0x201004, 4, 10);
+    write!(VIRT_UART_BASE, 1, u64::from(b'X'));
+    write!(VIRT_UART_BASE + 1, 1, 0);
     writeln!(out, "UART={:?}", m.uart_output()).unwrap();
 
-    write!(QEMU_VIRT_RTC_BASE + 0x08, 4, 1_000);
-    write!(QEMU_VIRT_RTC_BASE + 0x0c, 4, 0);
-    write!(QEMU_VIRT_RTC_BASE + 0x10, 4, 1);
-    read!(QEMU_VIRT_RTC_BASE, 4);
-    read!(QEMU_VIRT_RTC_BASE + 4, 4);
+    write!(VIRT_RTC_BASE + 0x08, 4, 1_000);
+    write!(VIRT_RTC_BASE + 0x0c, 4, 0);
+    write!(VIRT_RTC_BASE + 0x10, 4, 1);
+    read!(VIRT_RTC_BASE, 4);
+    read!(VIRT_RTC_BASE + 4, 4);
     for _ in 0..10 {
         tick!();
     }
-    read!(QEMU_VIRT_PLIC_BASE + 0x201004, 4);
-    write!(QEMU_VIRT_RTC_BASE + 0x1c, 4, 1);
-    write!(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 11);
-    read!(QEMU_VIRT_RTC_BASE + 0x18, 1);
-    read!(QEMU_VIRT_RTC_BASE + 0x24, 4);
+    read!(VIRT_PLIC_BASE + 0x201004, 4);
+    write!(VIRT_RTC_BASE + 0x1c, 4, 1);
+    write!(VIRT_PLIC_BASE + 0x201004, 4, 11);
+    read!(VIRT_RTC_BASE + 0x18, 1);
+    read!(VIRT_RTC_BASE + 0x24, 4);
 
-    write!(QEMU_VIRT_RAM_BASE, 8, 0x0123_4567_89ab_cdef);
-    read!(QEMU_VIRT_RAM_BASE, 8);
-    fetch!(QEMU_VIRT_RAM_BASE);
-    read!(QEMU_VIRT_RAM_BASE - 2, 4);
-    write!(QEMU_VIRT_TEST_EXIT_BASE, 4, 0x0001_3333);
-    read!(QEMU_VIRT_TEST_EXIT_BASE, 4);
+    write!(VIRT_RAM_BASE, 8, 0x0123_4567_89ab_cdef);
+    read!(VIRT_RAM_BASE, 8);
+    fetch!(VIRT_RAM_BASE);
+    read!(VIRT_RAM_BASE - 2, 4);
+    write!(VIRT_TEST_EXIT_BASE, 4, 0x0001_3333);
+    read!(VIRT_TEST_EXIT_BASE, 4);
     out.into_bytes()
 }
 

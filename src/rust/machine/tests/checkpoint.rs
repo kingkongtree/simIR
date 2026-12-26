@@ -6,9 +6,7 @@
 
 use hart::Bus;
 use isa::{Profile, Reg};
-use machine::board::{
-    QEMU_VIRT_ACLINT_BASE, QEMU_VIRT_PLIC_BASE, QEMU_VIRT_RAM_BASE, QEMU_VIRT_UART_BASE,
-};
+use machine::board::{VIRT_ACLINT_BASE, VIRT_PLIC_BASE, VIRT_RAM_BASE, VIRT_UART_BASE};
 use machine::{BoardSpec, CheckpointError, Machine, SmpMachine, StepOutcome};
 
 /// Minimal 64-bit little-endian RISC-V ELF with one PT_LOAD segment at `entry`.
@@ -72,7 +70,7 @@ fn lr_sc_exit_guest() -> Vec<u8> {
 }
 
 fn lr_sc_machine(elf: &[u8]) -> Machine {
-    let board = BoardSpec::qemu_virt();
+    let board = BoardSpec::virt();
     let mut machine = Machine::new(elf, &board).expect("load lr/sc guest");
     machine
         .hart_mut()
@@ -92,7 +90,7 @@ fn run_to_exit(machine: &mut Machine) -> u32 {
 #[test]
 fn checkpoint_roundtrip_and_continuation_are_byte_identical() {
     let elf = lr_sc_exit_guest();
-    let board = BoardSpec::qemu_virt();
+    let board = BoardSpec::virt();
 
     // Reference run: uninterrupted execution to guest exit.
     let mut full = lr_sc_machine(&elf);
@@ -140,43 +138,43 @@ fn checkpoint_preserves_ram_devices_plic_and_counters() {
     let code = [0x0000_0013u32, 0x0000_006fu32];
     let bytes: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let elf = tiny_elf(0x8000_0000, &bytes);
-    let board = BoardSpec::qemu_virt_full();
+    let board = BoardSpec::virt_full();
     let mut machine = Machine::new(&elf, &board).expect("load full board");
 
     // Build rich state: UART output buffer, PLIC priority/enable/level/claim, RTC/ACLINT
     // clock, RAM contents and multiple step attempts.
     machine
         .memory_mut()
-        .write(QEMU_VIRT_UART_BASE, 1, u64::from(b'h'))
+        .write(VIRT_UART_BASE, 1, u64::from(b'h'))
         .unwrap();
     machine
         .memory_mut()
-        .write(QEMU_VIRT_UART_BASE, 1, u64::from(b'i'))
+        .write(VIRT_UART_BASE, 1, u64::from(b'i'))
         .unwrap();
     machine
         .memory_mut()
-        .write(QEMU_VIRT_PLIC_BASE + 4 * 10, 4, 3)
+        .write(VIRT_PLIC_BASE + 4 * 10, 4, 3)
         .unwrap();
     machine
         .memory_mut()
-        .write(QEMU_VIRT_PLIC_BASE + 0x2080, 4, 1 << 10)
+        .write(VIRT_PLIC_BASE + 0x2080, 4, 1 << 10)
         .unwrap();
     machine
         .memory_mut()
-        .write(QEMU_VIRT_UART_BASE + 1, 1, 0x02)
+        .write(VIRT_UART_BASE + 1, 1, 0x02)
         .unwrap();
     assert!(machine.memory().irq_lines(0).seip);
     assert_eq!(
         machine
             .memory_mut()
-            .read(QEMU_VIRT_PLIC_BASE + 0x201004, 4)
+            .read(VIRT_PLIC_BASE + 0x201004, 4)
             .unwrap(),
         10
     );
     assert!(!machine.memory().irq_lines(0).seip);
     machine
         .memory_mut()
-        .load_bytes(QEMU_VIRT_RAM_BASE + 0x2000, b"checkpoint-ram")
+        .load_bytes(VIRT_RAM_BASE + 0x2000, b"checkpoint-ram")
         .unwrap();
     assert_eq!(machine.step(), StepOutcome::Retired);
     assert_eq!(machine.step(), StepOutcome::Retired);
@@ -187,27 +185,27 @@ fn checkpoint_preserves_ram_devices_plic_and_counters() {
     // Mutate the running machine across every checkpointed domain.
     machine
         .memory_mut()
-        .write(QEMU_VIRT_UART_BASE, 1, u64::from(b'!'))
+        .write(VIRT_UART_BASE, 1, u64::from(b'!'))
         .unwrap();
     machine
         .memory_mut()
-        .write(QEMU_VIRT_UART_BASE + 1, 1, 0)
+        .write(VIRT_UART_BASE + 1, 1, 0)
         .unwrap();
     machine
         .memory_mut()
-        .write(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 10)
+        .write(VIRT_PLIC_BASE + 0x201004, 4, 10)
         .unwrap();
     machine
         .memory_mut()
-        .write(QEMU_VIRT_PLIC_BASE + 4 * 10, 4, 1)
+        .write(VIRT_PLIC_BASE + 4 * 10, 4, 1)
         .unwrap();
     machine
         .memory_mut()
-        .load_bytes(QEMU_VIRT_RAM_BASE + 0x2000, b"mutated")
+        .load_bytes(VIRT_RAM_BASE + 0x2000, b"mutated")
         .unwrap();
     machine
         .memory_mut()
-        .write(QEMU_VIRT_ACLINT_BASE + 0x4000, 8, 99)
+        .write(VIRT_ACLINT_BASE + 0x4000, 8, 99)
         .unwrap();
     assert_eq!(machine.step(), StepOutcome::Retired);
     assert_eq!(machine.steps(), 3);
@@ -229,13 +227,13 @@ fn checkpoint_preserves_ram_devices_plic_and_counters() {
     let mut ram = [0u8; 14];
     machine
         .memory_mut()
-        .ram_read(QEMU_VIRT_RAM_BASE + 0x2000, &mut ram)
+        .ram_read(VIRT_RAM_BASE + 0x2000, &mut ram)
         .unwrap();
     assert_eq!(&ram, b"checkpoint-ram");
     // Completing the restored claim re-forwards the still-high UART level.
     machine
         .memory_mut()
-        .write(QEMU_VIRT_PLIC_BASE + 0x201004, 4, 10)
+        .write(VIRT_PLIC_BASE + 0x201004, 4, 10)
         .unwrap();
     assert!(machine.memory().irq_lines(0).seip);
 }
@@ -243,7 +241,7 @@ fn checkpoint_preserves_ram_devices_plic_and_counters() {
 #[test]
 fn restore_rolls_back_and_failures_are_transactional() {
     let elf = lr_sc_exit_guest();
-    let board = BoardSpec::qemu_virt();
+    let board = BoardSpec::virt();
     let mut machine = lr_sc_machine(&elf);
     assert_eq!(machine.step(), StepOutcome::Retired); // lr.w
     let snapshot = machine.save_checkpoint().unwrap();
@@ -328,7 +326,7 @@ fn smp_checkpoint_preserves_round_robin_cursor_and_continuation() {
     let code = [0x0012_8293u32, 0xffdf_f06f];
     let bytes: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let elf = tiny_elf(0x8000_0000, &bytes);
-    let board = BoardSpec::qemu_virt().with_harts(2);
+    let board = BoardSpec::virt().with_harts(2);
 
     let mut full = SmpMachine::new(&elf, &board).expect("load 2-hart machine");
     assert_eq!(full.run(13).exit, None);
@@ -365,16 +363,16 @@ fn smp_checkpoint_preserves_round_robin_cursor_and_continuation() {
 }
 
 #[test]
-fn x1_profile_checkpoint_preserves_stimecmp_stip_pmu_and_time() {
+fn sstc_profile_checkpoint_preserves_stimecmp_stip_pmu_and_time() {
     use isa::csr;
-    let x1 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+    let sstc = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
     // nop ; jal x0, 0 (spin without trapping)
     let code = [0x0000_0013u32, 0x0000_006fu32];
     let bytes: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let elf = tiny_elf(0x8000_0000, &bytes);
-    let mut board = BoardSpec::qemu_virt();
-    board.default_profile = x1;
-    let mut machine = Machine::new(&elf, &board).expect("load x1 board");
+    let mut board = BoardSpec::virt();
+    board.default_profile = sstc;
+    let mut machine = Machine::new(&elf, &board).expect("load sstc board");
     machine
         .hart_mut()
         .debug_csr_write(csr::MENVCFG, !0)
@@ -397,11 +395,11 @@ fn x1_profile_checkpoint_preserves_stimecmp_stip_pmu_and_time() {
         .debug_csr_write(csr::STIMECMP, sampled_time)
         .unwrap();
     assert_ne!(machine.state().csr_read(csr::MIP).unwrap() & (1 << 5), 0);
-    let snapshot = machine.save_checkpoint().expect("save x1 state");
-    let info = machine::verify_checkpoint(&snapshot).expect("verify x1 checkpoint");
+    let snapshot = machine.save_checkpoint().expect("save sstc state");
+    let info = machine::verify_checkpoint(&snapshot).expect("verify sstc checkpoint");
     assert_eq!(info.state_abi, 2);
 
-    // Mutate every x1-profile field plus the time counter, then restore.
+    // Mutate every sstc-profile field plus the time counter, then restore.
     machine
         .hart_mut()
         .debug_csr_write(csr::STIMECMP, 0xffff_ffff_ffff_ffff)
@@ -417,7 +415,9 @@ fn x1_profile_checkpoint_preserves_stimecmp_stip_pmu_and_time() {
     machine.hart_mut().debug_csr_write(csr::MENVCFG, 0).unwrap();
     assert_eq!(machine.step(), StepOutcome::Retired);
     let mut restored = Machine::new(&elf, &board).unwrap();
-    restored.restore_checkpoint(&snapshot).expect("restore x1");
+    restored
+        .restore_checkpoint(&snapshot)
+        .expect("restore sstc");
     assert_eq!(restored.save_checkpoint().unwrap(), snapshot);
     let state = restored.state();
     assert_eq!(state.csr_read(csr::STIMECMP).unwrap(), sampled_time);
@@ -427,7 +427,7 @@ fn x1_profile_checkpoint_preserves_stimecmp_stip_pmu_and_time() {
     assert_eq!(state.csr_read(csr::MHPMCOUNTER3).unwrap(), 0xabc);
     assert_eq!(state.csr_read(csr::HPMCOUNTER3).unwrap(), 0xabc);
     assert_eq!(state.csr_read(csr::MHPMEVENT3).unwrap(), 0x5);
-    // A frozen-profile hart on the same board must refuse the x1 checkpoint profile.
+    // A frozen-profile hart on the same board must refuse the sstc checkpoint profile.
     let frozen_profile = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
     let mut frozen = Machine::with_profile(&elf, frozen_profile, &board).unwrap();
     assert!(matches!(

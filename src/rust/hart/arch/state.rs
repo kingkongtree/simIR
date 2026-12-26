@@ -755,8 +755,8 @@ impl State {
             out.extend_from_slice(&self.hviprio);
         }
         // S-mode envcfg section (ADR 0022): the shared HS/VS `senvcfg` word appended for
-        // H profiles only (8 bytes) so frozen c5/x1/x2/aia payloads stay unchanged
-        // (h = 1451 bytes, h-virt = 1689 bytes).
+        // H profiles only (8 bytes) so frozen base/sstc/svadu/aia payloads stay unchanged
+        // (h = 1451 bytes, hypervisor-aia = 1689 bytes).
         if self.profile.contains(Extension::H) {
             put_u64(out, self.senvcfg);
         }
@@ -1070,30 +1070,33 @@ mod tests {
         assert_eq!(s.mode, Privilege::Machine);
     }
 
-    fn x1_profile() -> Profile {
+    fn sstc_profile() -> Profile {
         Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm()
     }
 
     #[test]
-    fn x2_svadu_profile_resets_menvcfg_adue_and_preserves_it_in_checkpoints() {
-        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
-        let mut s = State::with_hartid(0x8000_0000, x2, 0);
+    fn svadu_profile_resets_menvcfg_adue_and_preserves_it_in_checkpoints() {
+        let svadu = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let mut s = State::with_hartid(0x8000_0000, svadu, 0);
         assert_eq!(s.menvcfg, MENVCFG_ADUE);
-        assert_eq!(State::with_hartid(0x8000_0000, x1_profile(), 0).menvcfg, 0);
+        assert_eq!(
+            State::with_hartid(0x8000_0000, sstc_profile(), 0).menvcfg,
+            0
+        );
         let frozen = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
         assert_eq!(State::with_hartid(0x8000_0000, frozen, 0).menvcfg, 0);
         s.menvcfg = 0;
         let mut bytes = Vec::new();
         s.encode_checkpoint(&mut bytes);
-        let decoded = State::decode_checkpoint(&bytes, x2, 0).unwrap();
+        let decoded = State::decode_checkpoint(&bytes, svadu, 0).unwrap();
         assert_eq!(decoded, s);
         assert_eq!(decoded.menvcfg, 0);
     }
 
     #[test]
-    fn checkpoint_roundtrip_covers_x1_fields_pmu_storage_and_fails_closed() {
-        let x1 = x1_profile();
-        let mut s = State::with_hartid(0x8000_1234, x1, 3);
+    fn checkpoint_roundtrip_covers_sstc_fields_pmu_storage_and_fails_closed() {
+        let sstc = sstc_profile();
+        let mut s = State::with_hartid(0x8000_1234, sstc, 3);
         s.cycle = 0x1111;
         s.instret = 0x2222;
         s.time = 0x3333_4444_5555_6666;
@@ -1114,7 +1117,7 @@ mod tests {
         let expected = 8 + 31 * 8 + 32 * 8 + 4 + 1 + 25 * 8 + 4 + 16 + 16 * 8 + 1 + 16 * 8 + 29 * 8;
         assert_eq!(expected, 1226);
         assert_eq!(bytes.len(), expected);
-        let decoded = State::decode_checkpoint(&bytes, x1, 3).unwrap();
+        let decoded = State::decode_checkpoint(&bytes, sstc, 3).unwrap();
         assert_eq!(decoded, s);
         assert_eq!(decoded.time, 0x3333_4444_5555_6666);
         assert_eq!(decoded.stimecmp, 0x7777_8888_9999_aaaa);
@@ -1122,17 +1125,17 @@ mod tests {
         assert_eq!(decoded.mhpmevent[28], 0x21c);
         // Malformed payloads fail closed.
         assert_eq!(
-            State::decode_checkpoint(&bytes[..bytes.len() - 1], x1, 3),
+            State::decode_checkpoint(&bytes[..bytes.len() - 1], sstc, 3),
             Err(StateError::Truncated)
         );
         let mut extra = bytes.clone();
         extra.push(0);
         assert_eq!(
-            State::decode_checkpoint(&extra, x1, 3),
+            State::decode_checkpoint(&extra, sstc, 3),
             Err(StateError::TrailingBytes)
         );
         assert_eq!(
-            State::decode_checkpoint(&bytes, x1, 4),
+            State::decode_checkpoint(&bytes, sstc, 4),
             Err(StateError::HartIdMismatch {
                 expected: 4,
                 found: 3
@@ -1199,15 +1202,15 @@ mod tests {
             Err(StateError::InvalidAiaPriority("miprio external line"))
         );
         // An older profile rejects the AIA-extended payload (trailing bytes fail closed).
-        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let svadu = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
         assert_eq!(
-            State::decode_checkpoint(&bytes, x2, 2),
+            State::decode_checkpoint(&bytes, svadu, 2),
             Err(StateError::TrailingBytes)
         );
     }
 
     #[test]
-    fn h_checkpoint_appends_vbit_and_hypervisor_words_fail_closed() {
+    fn checkpoint_appends_vbit_and_hypervisor_words_fail_closed() {
         let h = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
         let mut s = State::with_hartid(0x8000_0000, h, 1);
         assert_eq!(s.mideleg, 0x1444);
@@ -1285,18 +1288,18 @@ mod tests {
             Err(StateError::InvalidSenvcfg(2))
         );
         // An older profile rejects the H-extended payload (trailing bytes fail closed).
-        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let svadu = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
         assert_eq!(
-            State::decode_checkpoint(&bytes, x2, 1),
+            State::decode_checkpoint(&bytes, svadu, 1),
             Err(StateError::TrailingBytes)
         );
     }
 
     #[test]
-    fn h_virt_checkpoint_appends_guest_interrupt_state_fail_closed() {
-        let h_virt =
+    fn hypervisor_aia_checkpoint_appends_guest_interrupt_state_fail_closed() {
+        let hypervisor_aia =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h();
-        let mut s = State::with_hartid(0x8000_0000, h_virt, 0);
+        let mut s = State::with_hartid(0x8000_0000, hypervisor_aia, 0);
         // Reset seeds hviprio from the M-level default table for the writable guest slots.
         assert_eq!(s.hviprio, default_hviprio());
         assert_eq!(s.hviprio[1], 20);
@@ -1321,26 +1324,26 @@ mod tests {
         // 1226 base + 132 AIA + 217 H + (2 + 5*8 + 64) H-AIA + 8 senvcfg (ADR 0022).
         assert_eq!(bytes.len(), 1226 + 132 + 217 + 106 + 8);
         assert_eq!(bytes.len(), 1689);
-        let decoded = State::decode_checkpoint(&bytes, h_virt, 0).unwrap();
+        let decoded = State::decode_checkpoint(&bytes, hypervisor_aia, 0).unwrap();
         assert_eq!(decoded, s);
         // geilen is platform-injected and never serialized: decoding starts at 0.
         assert_eq!(decoded.geilen, 0);
         // Truncation and trailing bytes fail closed at the H-AIA tail.
         assert_eq!(
-            State::decode_checkpoint(&bytes[..bytes.len() - 1], h_virt, 0),
+            State::decode_checkpoint(&bytes[..bytes.len() - 1], hypervisor_aia, 0),
             Err(StateError::Truncated)
         );
         let mut extra = bytes.clone();
         extra.push(0);
         assert_eq!(
-            State::decode_checkpoint(&extra, h_virt, 0),
+            State::decode_checkpoint(&extra, hypervisor_aia, 0),
             Err(StateError::TrailingBytes)
         );
         let tail = 1226 + 132 + 217;
         let mut bad = bytes.clone();
         bad[tail..tail + 2].copy_from_slice(&0x200u16.to_le_bytes());
         assert_eq!(
-            State::decode_checkpoint(&bad, h_virt, 0),
+            State::decode_checkpoint(&bad, hypervisor_aia, 0),
             Err(StateError::InvalidAiaSelect(0x200))
         );
         // Each reserved/mask violation fails closed with a named field.
@@ -1355,7 +1358,7 @@ mod tests {
             let cur = u64::from_le_bytes(bad[offset..offset + 8].try_into().unwrap());
             bad[offset..offset + 8].copy_from_slice(&(cur | bit).to_le_bytes());
             assert_eq!(
-                State::decode_checkpoint(&bad, h_virt, 0),
+                State::decode_checkpoint(&bad, hypervisor_aia, 0),
                 Err(StateError::InvalidHInterrupt(name)),
                 "{name}"
             );
@@ -1365,7 +1368,7 @@ mod tests {
             let mut bad = bytes.clone();
             bad[tail + 2 + 40 + slot] = 1;
             assert_eq!(
-                State::decode_checkpoint(&bad, h_virt, 0),
+                State::decode_checkpoint(&bad, hypervisor_aia, 0),
                 Err(StateError::InvalidAiaPriority("hviprio slot")),
                 "slot {slot}"
             );
@@ -1374,7 +1377,9 @@ mod tests {
         let mut ok = bytes.clone();
         ok[tail + 2 + 40 + 23] = 0x44;
         assert_eq!(
-            State::decode_checkpoint(&ok, h_virt, 0).unwrap().hviprio[23],
+            State::decode_checkpoint(&ok, hypervisor_aia, 0)
+                .unwrap()
+                .hviprio[23],
             0x44
         );
         // Older profiles whose sections are a prefix of H+Ssaia reject the appended bytes as

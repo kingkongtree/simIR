@@ -120,9 +120,9 @@ pub(crate) const SSTATUS_READ_MASK: u64 = MSTATUS_SIE
     | MSTATUS_UXL_MASK;
 
 const MCOUNTINHIBIT_MASK: u64 = 0b101; // CY + IR
-const MCOUNTINHIBIT_MASK_X1: u64 = 0x7fffd; // CY + IR + HPM3..18
+const MCOUNTINHIBIT_MASK_SSTC: u64 = 0x7fffd; // CY + IR + HPM3..18
 pub(crate) const MCOUNTEREN_MASK: u64 = 0x7; // CY | TM | IR (Zicntr/Zihpm off in oracle)
-pub(crate) const MCOUNTEREN_MASK_X1: u64 = 0x7ffff; // CY | TM | IR | HPM3..18
+pub(crate) const MCOUNTEREN_MASK_SSTC: u64 = 0x7ffff; // CY | TM | IR | HPM3..18
 /// Zihpm mhpmevent write mask: ~MHPMEVENT_FILTER_MASK | MINH | UINH | SINH
 /// (QEMU probe: write ~0 -> 0xf3ff_ffff_ffff_ffff).
 pub(crate) const MHPMEVENT_WRITE_MASK: u64 = 0xf3ff_ffff_ffff_ffff;
@@ -665,7 +665,7 @@ impl State {
             }
             csr::MCOUNTEREN => {
                 let mask = if self.profile.contains(Extension::Zihpm) {
-                    MCOUNTEREN_MASK_X1
+                    MCOUNTEREN_MASK_SSTC
                 } else {
                     MCOUNTEREN_MASK
                 };
@@ -673,7 +673,7 @@ impl State {
             }
             csr::SCOUNTEREN => {
                 let mask = if self.profile.contains(Extension::Zihpm) {
-                    MCOUNTEREN_MASK_X1
+                    MCOUNTEREN_MASK_SSTC
                 } else {
                     MCOUNTEREN_MASK
                 };
@@ -722,7 +722,7 @@ impl State {
             }
             csr::MCOUNTINHIBIT => {
                 let mask = if self.profile.contains(Extension::Zihpm) {
-                    MCOUNTINHIBIT_MASK_X1
+                    MCOUNTINHIBIT_MASK_SSTC
                 } else {
                     MCOUNTINHIBIT_MASK
                 };
@@ -1716,7 +1716,7 @@ impl State {
             csr::HTIMEDELTA => self.htimedelta = value,
             csr::HCOUNTEREN => {
                 let mask = if self.profile.contains(Extension::Zihpm) {
-                    MCOUNTEREN_MASK_X1
+                    MCOUNTEREN_MASK_SSTC
                 } else {
                     MCOUNTEREN_MASK
                 };
@@ -3316,9 +3316,9 @@ mod tests {
         assert_eq!(s.pending_interrupt(), Some(1));
     }
 
-    // ---- x1 profile: Sstc + Zicntr + Zihpm (ADR 0015) --------------------------------
+    // ---- sstc profile: Sstc + Zicntr + Zihpm (ADR 0015) --------------------------------
 
-    fn x1_state() -> State {
+    fn sstc_state() -> State {
         State::new(
             0x8000_0000,
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm(),
@@ -3326,7 +3326,7 @@ mod tests {
     }
 
     #[test]
-    fn frozen_profile_keeps_x1_csrs_unknown_and_masks_frozen() {
+    fn frozen_profile_keeps_sstc_csrs_unknown_and_masks_frozen() {
         let mut s = state();
         for addr in [
             csr::CYCLE,
@@ -3367,7 +3367,7 @@ mod tests {
         assert_eq!(s.mip_value() & MIP_STIP, 0);
     }
 
-    fn x2_state() -> State {
+    fn svadu_state() -> State {
         State::new(
             0x8000_0000,
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu(),
@@ -3375,9 +3375,9 @@ mod tests {
     }
 
     #[test]
-    fn x2_menvcfg_reset_and_adue_warl_match_qemu_probe() {
-        let mut s = x2_state();
-        // evidence/log/x2/qemu-x2-probe.log: svadu=true reset=0x2000_0000_0000_0000.
+    fn svadu_menvcfg_reset_and_adue_warl_match_qemu_probe() {
+        let mut s = svadu_state();
+        // evidence/log/svadu/qemu-svadu-probe.log: svadu=true reset=0x2000_0000_0000_0000.
         assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), MENVCFG_ADUE);
         s.csr_write(csr::MENVCFG, !0).unwrap();
         assert_eq!(
@@ -3388,32 +3388,32 @@ mod tests {
         assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), 0);
         s.csr_write(csr::MENVCFG, MENVCFG_ADUE).unwrap();
         assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), MENVCFG_ADUE);
-        // ADUE is x2-only: the x1 and base profiles reject it.
-        for mut other in [x1_state(), state()] {
+        // ADUE is svadu-only: the sstc and base profiles reject it.
+        for mut other in [sstc_state(), state()] {
             other.csr_write(csr::MENVCFG, !0).unwrap();
             assert_eq!(other.csr_read(csr::MENVCFG).unwrap() & MENVCFG_ADUE, 0);
         }
     }
 
     #[test]
-    fn x1_warl_masks_and_reset_values_match_qemu_probe() {
-        let mut s = x1_state();
-        // Reset values (evidence/log/x1/qemu-x1-probe.log).
+    fn sstc_warl_masks_and_reset_values_match_qemu_probe() {
+        let mut s = sstc_state();
+        // Reset values (evidence/log/sstc/qemu-sstc-probe.log).
         assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 0);
         assert_eq!(s.csr_read(csr::MHPMCOUNTER3).unwrap(), 0);
         assert_eq!(s.csr_read(csr::MHPMEVENT3).unwrap(), 0);
         assert_eq!(s.csr_read(csr::TIME).unwrap(), 0);
         assert_eq!(s.csr_read(csr::CYCLE).unwrap(), 0);
         s.csr_write(csr::MCOUNTEREN, !0).unwrap();
-        assert_eq!(s.csr_read(csr::MCOUNTEREN).unwrap(), MCOUNTEREN_MASK_X1);
+        assert_eq!(s.csr_read(csr::MCOUNTEREN).unwrap(), MCOUNTEREN_MASK_SSTC);
         s.mode = Privilege::Supervisor;
         s.csr_write(csr::SCOUNTEREN, !0).unwrap();
-        assert_eq!(s.csr_read(csr::SCOUNTEREN).unwrap(), MCOUNTEREN_MASK_X1);
+        assert_eq!(s.csr_read(csr::SCOUNTEREN).unwrap(), MCOUNTEREN_MASK_SSTC);
         s.mode = Privilege::Machine;
         s.csr_write(csr::MCOUNTINHIBIT, !0).unwrap();
         assert_eq!(
             s.csr_read(csr::MCOUNTINHIBIT).unwrap(),
-            MCOUNTINHIBIT_MASK_X1
+            MCOUNTINHIBIT_MASK_SSTC
         );
         s.csr_write(csr::MENVCFG, !0).unwrap();
         assert_eq!(
@@ -3423,8 +3423,8 @@ mod tests {
     }
 
     #[test]
-    fn x1_counters_follow_ctr_predicate_and_stay_read_only() {
-        let mut s = x1_state();
+    fn counters_follow_ctr_predicate_and_stay_read_only() {
+        let mut s = sstc_state();
         s.cycle = 0x11;
         s.instret = 0x22;
         s.time = 0x33;
@@ -3481,8 +3481,8 @@ mod tests {
     }
 
     #[test]
-    fn x1_pmu_storage_and_event_warl_mask() {
-        let mut s = x1_state();
+    fn sstc_pmu_storage_and_event_warl_mask() {
+        let mut s = sstc_state();
         s.csr_write(csr::MHPMCOUNTER3, 0x1111_2222).unwrap();
         assert_eq!(s.csr_read(csr::MHPMCOUNTER3).unwrap(), 0x1111_2222);
         assert_eq!(s.csr_read(csr::HPMCOUNTER3).unwrap(), 0x1111_2222);
@@ -3517,8 +3517,8 @@ mod tests {
     }
 
     #[test]
-    fn x1_sstc_stimecmp_predicate_and_stip_level() {
-        let mut s = x1_state();
+    fn sstc_stimecmp_predicate_and_stip_level() {
+        let mut s = sstc_state();
         // Reset stimecmp=0, STCE=0: no derived STIP even at time 0 >= 0.
         assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 0);
         assert_eq!(s.csr_read(csr::MIP).unwrap(), 0);
@@ -3617,9 +3617,9 @@ mod tests {
         assert_eq!(aia.miprio, m);
         assert_eq!(aia.siprio, s);
         // Frozen profiles keep zero priority storage (never consulted without AIA).
-        let x2 = x2_state();
-        assert_eq!(x2.miprio, [0; 64]);
-        assert_eq!(x2.siprio, [0; 64]);
+        let svadu = svadu_state();
+        assert_eq!(svadu.miprio, [0; 64]);
+        assert_eq!(svadu.siprio, [0; 64]);
     }
 
     #[test]
@@ -3772,13 +3772,13 @@ mod tests {
             s.aia_rmw(csr::SISELECT, 0, 0),
             Err(CsrError::Privilege(csr::SISELECT))
         );
-        let mut x2 = x2_state();
+        let mut svadu = svadu_state();
         assert_eq!(
-            x2.aia_rmw(csr::MISELECT, 0, 0),
+            svadu.aia_rmw(csr::MISELECT, 0, 0),
             Err(CsrError::Unknown(csr::MISELECT))
         );
         assert_eq!(
-            x2.csr_read(csr::MISELECT),
+            svadu.csr_read(csr::MISELECT),
             Err(CsrError::Unknown(csr::MISELECT))
         );
     }
@@ -3956,7 +3956,7 @@ mod tests {
         s.csr_write(csr::HEDELEG, !0).unwrap();
         assert_eq!(s.csr_read(csr::HEDELEG).unwrap(), HEDELEG_MASK);
         s.csr_write(csr::HCOUNTEREN, !0).unwrap();
-        assert_eq!(s.csr_read(csr::HCOUNTEREN).unwrap(), MCOUNTEREN_MASK_X1);
+        assert_eq!(s.csr_read(csr::HCOUNTEREN).unwrap(), MCOUNTEREN_MASK_SSTC);
         // hstatus: VSXL reads 2, VSBE reads 0, HUKTE/HUPMM read-only zero.
         assert_eq!(s.csr_read(csr::HSTATUS).unwrap(), 2u64 << 32);
         s.csr_write(csr::HSTATUS, !0).unwrap();
@@ -4815,20 +4815,20 @@ mod tests {
         assert_eq!(hart.tlb_stats().fence_drops, 3);
     }
 
-    fn h_virt_profile() -> Profile {
+    fn hypervisor_aia_profile() -> Profile {
         Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h()
     }
 
-    fn h_virt_state() -> State {
-        let mut s = State::new(0x8000_0000, h_virt_profile());
+    fn hypervisor_aia_state() -> State {
+        let mut s = State::new(0x8000_0000, hypervisor_aia_profile());
         s.geilen = 1;
         s
     }
 
     #[test]
-    fn h_virt_reset_warl_and_guest_file_lines() {
+    fn hypervisor_aia_reset_warl_and_guest_file_lines() {
         use crate::bus::IrqLines;
-        let mut s = h_virt_state();
+        let mut s = hypervisor_aia_state();
         // Reset: H-AIA CSRs exist and read zero; hviprio1/2 seed the writable slots from
         // the reset M-level table (rdzero positions stay zero).
         assert_eq!(s.csr_read(csr::HGEIE).unwrap(), 0);
@@ -4897,7 +4897,7 @@ mod tests {
         s.csr_write(csr::HSTATUS, 2 << 12).unwrap();
         assert_eq!(s.mip_value_h() & MIP_VSEIP, 0, "VGEIN=2 selects bit 2");
         // VSTIP is derived from the Sstc virtual timer when enabled at both levels.
-        let mut v = h_virt_state();
+        let mut v = hypervisor_aia_state();
         assert_eq!(v.mip_value_h() & MIP_VSTIP, 0);
         v.csr_write(csr::MENVCFG, 1 << 63).unwrap();
         v.csr_write(csr::HENVCFG, 1 << 63).unwrap();
@@ -4923,8 +4923,8 @@ mod tests {
     }
 
     #[test]
-    fn h_virt_raw_interrupt_csrs_and_views() {
-        let mut s = h_virt_state();
+    fn hypervisor_aia_raw_interrupt_csrs_and_views() {
+        let mut s = hypervisor_aia_state();
         // HVIEN: local-interrupt mask only; raw RMW returns the unmasked old value.
         assert_eq!(s.h_raw_op(csr::HVIEN, !0, u64::MAX).unwrap(), 0);
         assert_eq!(s.csr_read(csr::HVIEN).unwrap(), LOCAL_INTERRUPTS);
@@ -5049,8 +5049,8 @@ mod tests {
     }
 
     #[test]
-    fn h_virt_aia_select_iprio_and_topei_dispatch() {
-        let mut s = h_virt_state();
+    fn hypervisor_aia_aia_select_iprio_and_topei_dispatch() {
+        let mut s = hypervisor_aia_state();
         // VSISELECT RMW: 9-bit mask and old-value return.
         assert_eq!(s.csr_read(csr::VSISELECT).unwrap(), 0);
         assert_eq!(s.h_csr_op(csr::VSISELECT, !0, u64::MAX, true).unwrap(), 0);
@@ -5109,7 +5109,7 @@ mod tests {
             Err(CsrError::VirtualInstruction(csr::SIREG))
         );
         // IMSIC windows validate hstatus.VGEIN against GEILEN.
-        let mut v = h_virt_state();
+        let mut v = hypervisor_aia_state();
         v.mode = Privilege::Supervisor;
         v.vsiselect = 0x70;
         assert_eq!(v.csr_read(csr::VSIREG), Err(CsrError::Illegal(csr::VSIREG)));
@@ -5170,7 +5170,7 @@ mod tests {
             Err(CsrError::VirtualInstruction(csr::SIREG))
         );
         // TOPEI registers dispatch to the bus on the local path.
-        let mut t = h_virt_state();
+        let mut t = hypervisor_aia_state();
         t.hstatus = 1 << 12;
         assert_eq!(
             t.h_csr_rmw(csr::MTOPEI, 0, u64::MAX, true),
@@ -5246,7 +5246,7 @@ mod tests {
     }
 
     #[test]
-    fn h_virt_vstopi_priority_and_bus_dispatch() {
+    fn hypervisor_aia_vstopi_priority_and_bus_dispatch() {
         use crate::bus::{Bus, BusError, IrqLines};
         use crate::exec::Exec;
         use crate::hart::Hart;
@@ -5254,12 +5254,12 @@ mod tests {
         use isa::{Instruction, Op, RawInsn, Reg};
 
         // Highest-priority virtual supervisor interrupt selection (QEMU read_vstopi).
-        let s = h_virt_state();
+        let s = hypervisor_aia_state();
         assert_eq!(s.h_aia_vstopi_value(None), 0);
         assert_eq!(s.h_aia_vstopi_query_gein(), None);
 
         // Guest external file source: priority comes from TOPEI/2 when queried.
-        let mut s = h_virt_state();
+        let mut s = hypervisor_aia_state();
         s.hstatus = 1 << 12; // VGEIN=1
         s.sync_irq_lines(IrqLines {
             hgeip: 0x2,
@@ -5288,7 +5288,7 @@ mod tests {
         assert_eq!(s.h_aia_vstopi_query_gein(), None);
 
         // hvictl VTI injection (VGEIN=0): IID/priority honored once, IPRIOM rules apply.
-        let mut s = h_virt_state();
+        let mut s = hypervisor_aia_state();
         s.hvictl = HVICTL_VTI | (7 << 16) | 0x10;
         assert_eq!(s.h_aia_vstopi_value(None), 0x70001);
         s.hvictl |= HVICTL_IPRIOM;
@@ -5307,7 +5307,7 @@ mod tests {
         assert_eq!(s.h_aia_vstopi_value(None), 0, "non-VTI ignores hvictl");
 
         // Non-VTI pending VS interrupt from hvip/hvien/vsie and hviprio storage.
-        let mut s = h_virt_state();
+        let mut s = hypervisor_aia_state();
         s.hvien = 1 << 16;
         s.vsie = 1 << 16;
         s.hvip = 1 << 16;
@@ -5320,7 +5320,7 @@ mod tests {
         assert_eq!(s.h_aia_vstopi_value(None), 0x100002);
 
         // Non-VTI delegated VS interrupt (VSSIP -> cause 1) with reset hpvio slots.
-        let mut s = h_virt_state();
+        let mut s = hypervisor_aia_state();
         s.mideleg = 0x1666;
         s.hideleg = 0x444;
         s.mie = MIP_VSSIP;
@@ -5329,7 +5329,7 @@ mod tests {
         s.hvictl = HVICTL_IPRIOM;
         assert_eq!(s.h_aia_vstopi_value(None), 0x10014);
         // vsirq_pending resolving to external IRQ 9 is skipped by vstopi.
-        let mut s = h_virt_state();
+        let mut s = hypervisor_aia_state();
         s.mideleg = 0x1666;
         s.hideleg = 0x444;
         s.mie = MIP_VSEIP;
@@ -5394,7 +5394,7 @@ mod tests {
         };
 
         let t0 = Reg::x(5).unwrap();
-        let mut hart = Hart::new(0x8000_0000, h_virt_profile());
+        let mut hart = Hart::new(0x8000_0000, hypervisor_aia_profile());
         hart.state.geilen = 1;
         hart.state.mode = Privilege::Supervisor;
         hart.state.hstatus = 1 << 12; // VGEIN=1

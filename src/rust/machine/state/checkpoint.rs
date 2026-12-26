@@ -798,7 +798,7 @@ mod tests {
 
     fn fixture_sections() -> [Vec<u8>; 9] {
         [
-            encode_board(&BoardSpec::qemu_virt()),
+            encode_board(&BoardSpec::virt()),
             encode_boot_elf(),
             vec![0x11; 3],
             vec![0x22; 5],
@@ -856,43 +856,43 @@ mod tests {
 
     #[test]
     fn aia_board_identity_binds_controller_geometry() {
-        let plic = encode_board(&BoardSpec::qemu_virt());
-        let aia = encode_board(&BoardSpec::qemu_virt_aia());
+        let plic = encode_board(&BoardSpec::virt());
+        let aia = encode_board(&BoardSpec::virt_aia());
         assert_ne!(plic, aia);
-        let mut resized = BoardSpec::qemu_virt_aia();
+        let mut resized = BoardSpec::virt_aia();
         resized.devices[4] = devices::DeviceSpec::Imsic {
-            base: crate::board::QEMU_VIRT_IMSIC_M_BASE,
+            base: crate::board::VIRT_IMSIC_M_BASE,
             size: 0x2000,
-            num_ids: crate::board::QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: crate::board::VIRT_IMSIC_NUM_IDS,
             mmode: true,
             guests: 0,
         };
         assert_ne!(aia, encode_board(&resized));
         // Guest count is bound independently of the window size: three and seven guest
         // files (the legal 2^k - 1 geometries) differ in the encoded board identity.
-        let mut three_guests = BoardSpec::qemu_virt_h_virt();
+        let mut three_guests = BoardSpec::virt_hypervisor_aia();
         three_guests.devices[5] = devices::DeviceSpec::Imsic {
-            base: crate::board::QEMU_VIRT_IMSIC_S_BASE,
+            base: crate::board::VIRT_IMSIC_S_BASE,
             size: 0x4000,
-            num_ids: crate::board::QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: crate::board::VIRT_IMSIC_NUM_IDS,
             mmode: false,
             guests: 3,
         };
         let mut seven_guests = three_guests.clone();
         seven_guests.devices[5] = devices::DeviceSpec::Imsic {
-            base: crate::board::QEMU_VIRT_IMSIC_S_BASE,
+            base: crate::board::VIRT_IMSIC_S_BASE,
             size: 0x8000,
-            num_ids: crate::board::QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: crate::board::VIRT_IMSIC_NUM_IDS,
             mmode: false,
             guests: 7,
         };
         assert_ne!(encode_board(&three_guests), encode_board(&seven_guests));
-        let mut other_sources = BoardSpec::qemu_virt_aia();
+        let mut other_sources = BoardSpec::virt_aia();
         other_sources.devices[6] = devices::DeviceSpec::Aplic {
-            base: crate::board::QEMU_VIRT_APLIC_M_BASE,
-            size: crate::board::QEMU_VIRT_APLIC_SIZE,
+            base: crate::board::VIRT_APLIC_M_BASE,
+            size: crate::board::VIRT_APLIC_SIZE,
             num_sources: 64,
-            iprio_bits: crate::board::QEMU_VIRT_APLIC_PRIO_BITS,
+            iprio_bits: crate::board::VIRT_APLIC_PRIO_BITS,
             msimode: true,
             mmode: true,
             children: true,
@@ -1236,10 +1236,10 @@ mod tests {
             Err(CheckpointError::Corrupt(_))
         ));
 
-        let board = encode_board(&BoardSpec::qemu_virt());
-        assert_eq!(board, encode_board(&BoardSpec::qemu_virt()));
-        assert_ne!(board, encode_board(&BoardSpec::qemu_virt().with_harts(2)));
-        let mut changed = BoardSpec::qemu_virt();
+        let board = encode_board(&BoardSpec::virt());
+        assert_eq!(board, encode_board(&BoardSpec::virt()));
+        assert_ne!(board, encode_board(&BoardSpec::virt().with_harts(2)));
+        let mut changed = BoardSpec::virt();
         changed.irq_wires[0].source += 1;
         assert_ne!(board, encode_board(&changed));
 

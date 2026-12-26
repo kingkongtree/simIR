@@ -544,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn c4_sret_is_a_return_terminator_and_sfence_is_sequential() {
+    fn sret_is_a_return_terminator_and_sfence_is_sequential() {
         let program = vec![
             (0x3000, ins(Op::Sret, None, None, None, None)),
             (

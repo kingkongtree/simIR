@@ -6,14 +6,14 @@
 //! The default construction path stays native; IR is opt-in through `FrontendPlan` only.
 
 use hart::Bus;
-use machine::board::{BoardError, QEMU_VIRT_TEST_EXIT_BASE};
+use machine::board::{BoardError, VIRT_TEST_EXIT_BASE};
 use machine::memory::{FrontendPlan, TestExitFrontend};
 use machine::{BoardSpec, Memory};
 
-const TB: u64 = QEMU_VIRT_TEST_EXIT_BASE;
+const TB: u64 = VIRT_TEST_EXIT_BASE;
 
 fn pair() -> (Memory, Memory) {
-    let board = BoardSpec::qemu_virt().with_harts(2);
+    let board = BoardSpec::virt().with_harts(2);
     let native = Memory::new(&board).unwrap();
     let ir = Memory::with_frontends(
         &board,
@@ -113,7 +113,7 @@ fn ir_frontend_preserves_fetch_attributes_and_reservation_semantics() {
 
 #[test]
 fn invalid_ir_plans_fail_closed_at_construction() {
-    let board = BoardSpec::qemu_virt();
+    let board = BoardSpec::virt();
     let backends = fabric::BackendPlan::default();
     let mut wrong_window = devices::test_exit_ir();
     wrong_window.window_size = 0x2000;

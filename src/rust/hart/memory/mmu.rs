@@ -1,13 +1,13 @@
 //! Sv39/Sv48/Sv57 page-table walk with A/D updates and PMP checks.
 //!
-//! First-stage paging covers Sv39/Sv48/Sv57 (3/4/5 levels). The frozen c5 QEMU oracle has
+//! First-stage paging covers Sv39/Sv48/Sv57 (3/4/5 levels). The frozen base QEMU oracle has
 //! `svadu=false` and no `svade` extension, so QEMU's effective `ADUE` is true: hardware A/D
 //! updates write the PTE back (with a PMP S-mode store check), and invalid/misaligned/
 //! forbidden PTEs raise page faults. PMP/PMA failures during a walk or on the final
 //! physical access become access faults; translation failures become page faults, matching
 //! QEMU's `raise_mmu_exception` mapping. The effective privilege (MPRV) and SUM/MXR are
 //! applied here; paging is active only for S/U effective modes and a non-Bare `satp` mode.
-//! Page-table walks themselves run as S-mode physical accesses. The `x2` profile enables
+//! Page-table walks themselves run as S-mode physical accesses. The `svadu` profile enables
 //! Svadu (ADR 0017): `menvcfg.ADUE` then gates the hardware update and a missing A (or D on
 //! a store) raises a page fault without writing the PTE back.
 //!
@@ -1297,13 +1297,13 @@ mod tests {
         assert_eq!(pte & (PTE_A | PTE_D), PTE_A | PTE_D);
     }
 
-    fn x2_profile() -> Profile {
+    fn svadu_profile() -> Profile {
         Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu()
     }
 
     fn map_leaf_adue(ram: &mut Ram, flags: u64, adue: bool) -> State {
         let mut s = map_leaf(ram, flags);
-        s.profile = x2_profile();
+        s.profile = svadu_profile();
         s.menvcfg = if adue { MENVCFG_ADUE } else { 0 };
         s
     }

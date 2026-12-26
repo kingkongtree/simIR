@@ -937,7 +937,7 @@ mod tests {
             }],
             device_paths: Vec::new(),
             console_path: None,
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
@@ -951,9 +951,9 @@ mod tests {
     #[test]
     fn entry_or_segment_outside_ram_fails_closed() {
         let elf = tiny_elf(0x4000_0000, &[0u8; 4]);
-        // qemu-virt RAM starts at 0x8000_0000; the entry is outside.
+        // virt RAM starts at 0x8000_0000; the entry is outside.
         assert!(matches!(
-            Machine::new(&elf, &BoardSpec::qemu_virt()),
+            Machine::new(&elf, &BoardSpec::virt()),
             Err(MachineError::Board(BoardError::EntryOutsideRam(
                 0x4000_0000
             )))
@@ -966,7 +966,7 @@ mod tests {
             devices: Vec::new(),
             device_paths: Vec::new(),
             console_path: None,
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
@@ -983,7 +983,7 @@ mod tests {
             devices: Vec::new(),
             device_paths: Vec::new(),
             console_path: None,
-            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             default_profile: board.default_profile,
         };
@@ -995,9 +995,9 @@ mod tests {
 
     #[test]
     fn with_profile_overrides_the_board_default() {
-        // Minimal rv64im profile on qemu-virt: an addi still works; the board default stays c5.
+        // Minimal rv64im profile on virt: an addi still works; the board default stays base.
         let elf = tiny_elf(0x8000_0000, &0x0000_0513u32.to_le_bytes());
-        let board = BoardSpec::qemu_virt();
+        let board = BoardSpec::virt();
         let mut m = Machine::with_profile(&elf, isa::Profile::rv64im_zicsr_zifencei(), &board)
             .expect("load with C1 profile");
         assert_eq!(m.profile(), isa::Profile::rv64im_zicsr_zifencei());
@@ -1019,7 +1019,7 @@ mod tests {
     fn smp_harts_start_at_entry_with_hartid_in_a0() {
         // nop; each hart starts at the entry with a0 = hartid and its mhartid visible.
         let elf = tiny_elf(0x8000_0000, &0x0000_0013u32.to_le_bytes());
-        let board = BoardSpec::qemu_virt().with_harts(2);
+        let board = BoardSpec::virt().with_harts(2);
         let m = SmpMachine::new(&elf, &board).expect("load 2-hart machine");
         assert_eq!(m.hart_count(), 2);
         assert_eq!(m.memory().harts(), 2);
@@ -1039,7 +1039,7 @@ mod tests {
         let code = [0x0012_8293u32, 0xffdf_f06f];
         let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
         let elf = tiny_elf(0x8000_0000, &bytes);
-        let board = BoardSpec::qemu_virt().with_harts(2);
+        let board = BoardSpec::virt().with_harts(2);
         let mut m = SmpMachine::new(&elf, &board).expect("load 2-hart machine");
         let x5 = |m: &SmpMachine, hartid: u32| m.state(hartid).unwrap().read_x(isa::Reg::X(5));
         // Dispatch 1: hart 0 steps addi, then the cursor rotates to hart 1.
@@ -1082,7 +1082,7 @@ mod tests {
         ];
         let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
         let elf = tiny_elf(0x8000_0000, &bytes);
-        let board = BoardSpec::qemu_virt().with_harts(2);
+        let board = BoardSpec::virt().with_harts(2);
         let mut m = SmpMachine::new(&elf, &board).expect("load 2-hart machine");
         let r = m.run(100);
         assert_eq!(r.exit, Some(0), "hart 1 should write test-exit pass");
@@ -1096,7 +1096,7 @@ mod tests {
     fn smp_rejects_invalid_board_harts() {
         let elf = tiny_elf(0x8000_0000, &0x0000_0013u32.to_le_bytes());
         for bad in [0, crate::board::MAX_HARTS + 1] {
-            let board = BoardSpec::qemu_virt().with_harts(bad);
+            let board = BoardSpec::virt().with_harts(bad);
             assert!(matches!(
                 SmpMachine::new(&elf, &board),
                 Err(MachineError::Board(BoardError::InvalidHarts(_)))
@@ -1108,7 +1108,7 @@ mod tests {
     fn with_backends_binds_canonical_blk_on_the_full_board() {
         use hart::Bus;
         let elf = tiny_elf(0x8000_0000, &0x0000_0013u32.to_le_bytes());
-        let board = BoardSpec::qemu_virt_full();
+        let board = BoardSpec::virt_full();
         let plan = BackendPlan {
             bindings: vec![fabric::BackendBinding {
                 selector: fabric::RouteSelector::NodePath("/soc/virtio_mmio@10001000".into()),
@@ -1146,7 +1146,7 @@ mod tests {
     fn with_hosts_binds_loopback_blk_on_the_full_board() {
         use hart::Bus;
         let elf = tiny_elf(0x8000_0000, &0x0000_0013u32.to_le_bytes());
-        let board = BoardSpec::qemu_virt_full();
+        let board = BoardSpec::virt_full();
         let region = board.ram[0];
         let selector = fabric::RouteSelector::NodePath("/soc/virtio_mmio@10001000".into());
         let plan = BackendPlan {

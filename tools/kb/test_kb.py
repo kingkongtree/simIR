@@ -12,31 +12,37 @@ class KbTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         (self.root / "docs/architecture").mkdir(parents=True)
-        (self.root / "docs/track").mkdir(parents=True)
         (self.root / "tools/kb/eval").mkdir(parents=True)
-        (self.root / "docs/PLAN.md").write_text("# Plan\n\nBuild a typed simulator.\n", encoding="utf-8")
         (self.root / "docs/architecture/isa-ir.md").write_text(
+            "---\nkind: architecture\nupdated: 2026-01-01\n---\n"
             "# ISA and IR\n\n## Decoder\n\nWe write our own typed decoder. LLVM is an oracle only.\n\n"
             "## CSR model\n\nCSR privilege and read-only checks are typed.\n", encoding="utf-8")
         (self.root / "docs/architecture/timing.md").write_text(
+            "---\nkind: architecture\nupdated: 2026-01-01\n---\n"
             "# Timing\n\n## Pipeline\n\nFive stage in-order pipeline with cache and hazards.\n", encoding="utf-8")
-        (self.root / "docs/track/ISA.md").write_text(
-            "---\ntitle: ISA tracker\nkind: tracker\ntracks: [isa]\nstatus: active\n---\n"
-            "# ISA tracker\n\n## B extension\n\nB has no direct tests yet. PMP has no enforcement.\n", encoding="utf-8")
-        (self.root / "docs/REFERENCES.md").write_text("# Roadmap\n\nRead then build then explain back.\n", encoding="utf-8")
+        (self.root / "docs/ISA.md").write_text(
+            "---\ntitle: ISA contract\nkind: isa\naudience: user maintainer\nupdated: 2026-01-01\n---\n"
+            "# ISA contract\n\n## B extension and PMP\n\nB bit-manipulation has direct tests. PMP enforcement is typed.\n", encoding="utf-8")
+        (self.root / "docs/VERIFICATION.md").write_text(
+            "---\ntitle: Verification\nkind: doc\nupdated: 2026-01-01\n---\n"
+            "# Verification\n\n## Evidence\n\nGuest binaries and Rust unit tests provide evidence.\n", encoding="utf-8")
+        (self.root / "docs/REFERENCES.md").write_text(
+            "---\ntitle: References\nkind: doc\nupdated: 2026-01-01\n---\n"
+            "# References\n\nPrimary specifications and evidence sources.\n", encoding="utf-8")
         (self.root / "docs/notes").mkdir(parents=True)
         (self.root / "docs/notes/reading.md").write_text(
+            "---\nkind: note\nupdated: 2026-01-01\n---\n"
             "# Reading notes\n\nRead the decoder first; query code in the KB with citations.\n", encoding="utf-8")
         (self.root / "src/rust/demo").mkdir(parents=True)
         (self.root / "src/rust/demo/lib.rs").write_text(
-            "//! Demo crate.\n\n/// Decode a demo word.\npub fn decode_demo(word: u32) -> u32 {\n    word & 0xff\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn decodes() {\n        assert_eq!(decode_demo(0x123), 0x23);\n    }\n}\n",
+            "//! Demo crate.\n\n/// Decode a demo word.\npub fn decode_demo(word: u32) -> u32 {\n    word & 0xff\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn decodes() {\n        assert_eq!(decode_demo(0sstc23), 0svadu3);\n    }\n}\n",
             encoding="utf-8")
         (self.root / "tests/guest").mkdir(parents=True)
         (self.root / "tests/guest/demo.c").write_text(
             "#include \"test.h\"\n\nint test_main(void) {\n    return 0;\n}\n", encoding="utf-8")
         (self.root / "tools/kb/eval/questions.json").write_text(json.dumps({"questions": [
             {"id": "q1", "question": "own decoder LLVM oracle", "expect_paths": ["docs/architecture/isa-ir.md"], "top_k": 3},
-            {"id": "q2", "question": "PMP enforcement B extension", "filters": {"track": "isa"}, "expect_paths": ["docs/track/ISA.md"], "top_k": 3},
+            {"id": "q2", "question": "PMP enforcement B extension", "filters": {"kind": "isa"}, "expect_paths": ["docs/ISA.md"], "top_k": 3},
             {"id": "q3", "question": "decode demo word function", "filters": {"kind": "code", "lang": "rust", "crate": "demo"}, "expect_paths": ["src/rust/demo/lib.rs"], "top_k": 3},
             {"id": "q4", "question": "reading order decoder walkthrough notes", "filters": {"kind": "note"}, "expect_paths": ["docs/notes/reading.md"], "top_k": 3},
             {"id": "q5", "question": "zzzquantum zzzblockchain zzztensor", "expect_empty": True, "top_k": 3},
@@ -60,24 +66,24 @@ class KbTest(unittest.TestCase):
 
     def test_filters(self):
         self.run_kb("ingest")
-        r = self.run_kb("query", "PMP enforcement", "--track", "isa", "--json")
+        r = self.run_kb("query", "PMP enforcement", "--kind", "isa", "--json")
         hits = json.loads(r.stdout)
         self.assertTrue(hits)
-        self.assertTrue(all("isa" in h["tracks"] for h in hits))
+        self.assertTrue(all(h["kind"] == "isa" for h in hits))
         r = self.run_kb("query", "typed decoder", "--kind", "architecture", "--json")
         self.assertEqual(r.returncode, 0)
         hits = json.loads(r.stdout)
         self.assertTrue(hits)
-        self.assertFalse(any(h["kind"] == "tracker" for h in hits))
+        self.assertFalse(any(h["kind"] in ("tracker", "plan", "learning") for h in hits))
 
     def test_stats_and_list(self):
         self.run_kb("ingest")
         r = self.run_kb("stats")
         self.assertEqual(r.returncode, 0)
         self.assertIn("docs:", r.stdout)
-        self.assertIn("tracker", r.stdout)
+        self.assertIn("isa", r.stdout)
         r = self.run_kb("list")
-        self.assertIn("docs/track/ISA.md", r.stdout)
+        self.assertIn("docs/ISA.md", r.stdout)
 
     def test_eval(self):
         self.run_kb("ingest")
@@ -111,11 +117,11 @@ class KbTest(unittest.TestCase):
         r = self.run_kb("query", "zzzquantum zzzblockchain", "--json")
         self.assertEqual(r.returncode, 1)
         self.assertEqual(json.loads(r.stdout), [])
-        r = self.run_kb("query", "PMP enforcement", "--path", "docs/track", "--full", "--json")
+        r = self.run_kb("query", "PMP enforcement", "--path", "docs/ISA.md", "--full", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
         hits = json.loads(r.stdout)
         self.assertTrue(hits)
-        self.assertTrue(all(h["path"].startswith("docs/track/") for h in hits))
+        self.assertTrue(all(h["path"].startswith("docs/") for h in hits))
         self.assertTrue(all("text" in h and h["text"] for h in hits))
         r = self.run_kb("query", "typed decoder", "--status", "active", "--tag", "architecture", "--json")
         self.assertTrue(json.loads(r.stdout))
@@ -133,7 +139,7 @@ class KbTest(unittest.TestCase):
     def test_front_matter(self):
         self.run_kb("ingest")
         r = self.run_kb("list")
-        self.assertIn("docs/track/ISA.md\ttracker\tISA tracker", r.stdout)
+        self.assertIn("docs/ISA.md\tisa\tISA contract", r.stdout)
 
 
 if __name__ == "__main__":

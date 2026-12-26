@@ -29,10 +29,10 @@
 use fabric::{Device, FabricError, MAX_HARTS, Window};
 
 use crate::codec::{DeviceStateError, StateDecoder, put_bool, put_u8, put_u32};
-use crate::qemu_virt;
+use crate::virt;
 
 /// Number of interrupt sources exposed by QEMU `virt` (`riscv,num-sources`).
-pub const NUM_SOURCES: u32 = qemu_virt::APLIC_NUM_SOURCES;
+pub const NUM_SOURCES: u32 = virt::APLIC_NUM_SOURCES;
 /// Interrupt slots (`num_sources + 1`, slot 0 reserved).
 pub const NUM_IRQS: usize = NUM_SOURCES as usize + 1;
 /// Maximum number of sources accepted by QEMU (`APLIC_MAX_SOURCE - 1`).
@@ -222,7 +222,7 @@ impl Aplic {
             size,
             1,
             NUM_SOURCES,
-            qemu_virt::APLIC_PRIO_BITS,
+            virt::APLIC_PRIO_BITS,
             false,
             mmode,
             0,
@@ -230,13 +230,13 @@ impl Aplic {
     }
 
     /// QEMU `virt` M-level APLIC in MSI delivery mode with a single S-level child.
-    pub fn qemu_virt_m() -> Self {
+    pub fn virt_m() -> Self {
         Self::with_geometry(
-            qemu_virt::APLIC_M_BASE,
-            qemu_virt::APLIC_SIZE,
+            virt::APLIC_M_BASE,
+            virt::APLIC_SIZE,
             0,
             NUM_SOURCES,
-            qemu_virt::APLIC_PRIO_BITS,
+            virt::APLIC_PRIO_BITS,
             true,
             true,
             1,
@@ -244,13 +244,13 @@ impl Aplic {
     }
 
     /// QEMU `virt` S-level APLIC in MSI delivery mode (no child, no IDC).
-    pub fn qemu_virt_s() -> Self {
+    pub fn virt_s() -> Self {
         Self::with_geometry(
-            qemu_virt::APLIC_S_BASE,
-            qemu_virt::APLIC_SIZE,
+            virt::APLIC_S_BASE,
+            virt::APLIC_SIZE,
             0,
             NUM_SOURCES,
-            qemu_virt::APLIC_PRIO_BITS,
+            virt::APLIC_PRIO_BITS,
             true,
             false,
             0,
@@ -1225,17 +1225,17 @@ impl Device for Aplic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::qemu_virt;
+    use crate::virt;
 
     const WIRED_BASE: u64 = 0x0c00_0000;
 
     fn wired(harts: usize) -> Aplic {
         Aplic::with_geometry(
             WIRED_BASE,
-            qemu_virt::APLIC_SIZE,
+            virt::APLIC_SIZE,
             harts,
             NUM_SOURCES,
-            qemu_virt::APLIC_PRIO_BITS,
+            virt::APLIC_PRIO_BITS,
             false,
             true,
             0,
@@ -1244,11 +1244,11 @@ mod tests {
 
     fn msi_m() -> Aplic {
         Aplic::with_geometry(
-            qemu_virt::APLIC_M_BASE,
-            qemu_virt::APLIC_SIZE,
+            virt::APLIC_M_BASE,
+            virt::APLIC_SIZE,
             0,
             NUM_SOURCES,
-            qemu_virt::APLIC_PRIO_BITS,
+            virt::APLIC_PRIO_BITS,
             true,
             true,
             1,
@@ -1257,11 +1257,11 @@ mod tests {
 
     fn msi_s() -> Aplic {
         Aplic::with_geometry(
-            qemu_virt::APLIC_S_BASE,
-            qemu_virt::APLIC_SIZE,
+            virt::APLIC_S_BASE,
+            virt::APLIC_SIZE,
             0,
             NUM_SOURCES,
-            qemu_virt::APLIC_PRIO_BITS,
+            virt::APLIC_PRIO_BITS,
             true,
             false,
             0,
@@ -1287,10 +1287,10 @@ mod tests {
     }
 
     #[test]
-    fn geometry_and_reset_match_qemu_virt() {
+    fn geometry_and_reset_match_virt() {
         let mut d = msi_m();
-        assert_eq!(d.base(), qemu_virt::APLIC_M_BASE);
-        assert_eq!(d.size(), qemu_virt::APLIC_SIZE);
+        assert_eq!(d.base(), virt::APLIC_M_BASE);
+        assert_eq!(d.size(), virt::APLIC_SIZE);
         assert_eq!(d.num_sources(), 96);
         assert_eq!(d.num_irqs(), 97);
         assert_eq!(d.bitfield_words(), 4);

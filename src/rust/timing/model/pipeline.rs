@@ -1260,7 +1260,7 @@ mod tests {
     }
 
     #[test]
-    fn c4_sret_return_and_sfence_are_sequential_pipeline_steps() {
+    fn sret_return_and_sfence_are_sequential_pipeline_steps() {
         let mut trace = EventTrace::new();
         push_retired(
             &mut trace,

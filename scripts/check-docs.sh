@@ -3,7 +3,7 @@
 # docs/adr/ and evidence/; R3 front matter kind/updated; R4 size budgets; R5 current-state
 # style (STYLE_RE); R6 links and `file.md §N` pointers resolve; R7 architecture fenced blocks
 # carry a `Source:` line; R8 architecture docs link into the code; R9 repo-file paths in
-# architecture prose are relative links.
+# architecture prose are relative links; R10 legacy stage/phase codes in maintained docs.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -12,12 +12,14 @@ err() { echo "[check-docs] FAIL: $*"; fail=1; }
 
 # Checked set: the maintained truth surfaces. docs/adr/ is excluded (append-only history);
 # docs/REFERENCES.md is hash-exempt (it pins upstream project versions).
-CHECKED=(README.md docs/PLAN.md docs/README.md docs/DOCS.md docs/REFERENCES.md docs/GLOSSARY.md)
+CHECKED=(README.md TODO.md docs/README.md docs/DOCS.md docs/ISA.md docs/CLI.md docs/FEATURES.md docs/VERIFICATION.md docs/REFERENCES.md docs/GLOSSARY.md)
 HASH_EXEMPT=(docs/REFERENCES.md)
-while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/architecture/*.md docs/track/*.md 2>/dev/null)
+while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/architecture/*.md 2>/dev/null)
+while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/performance/*.md 2>/dev/null)
+while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/dev/*.md 2>/dev/null)
 
 # R1: no status document
-[ -e STATUS.md ] && err "STATUS.md exists: stage state belongs in the docs/PLAN.md stage table (docs/DOCS.md rule 4)"
+[ -e STATUS.md ] && err "STATUS.md exists: release docs state current behavior and limitations only (docs/DOCS.md)"
 
 for f in "${CHECKED[@]}"; do
   [ -f "$f" ] || { err "missing $f"; continue; }
@@ -33,8 +35,8 @@ for f in "${CHECKED[@]}"; do
   kind=$(echo "$fm" | sed -n 's/^kind:[[:space:]]*//p' | head -1)
   updated=$(echo "$fm" | sed -n 's/^updated:[[:space:]]*//p' | head -1)
   case "$kind" in
-    plan|tracker|architecture|learning|note|adr|feature|isa|doc) ;;
-    *) err "$f: front matter kind '$kind' missing or not in the KB enum";;
+    doc|isa|feature|architecture|adr|note) ;;
+    *) err "$f: front matter kind '$kind' missing or not allowed (doc|isa|feature|architecture|adr|note)";;
   esac
   [ -n "$updated" ] || err "$f: front matter missing 'updated:'"
 done
@@ -42,23 +44,38 @@ done
 # R4: size budgets
 budget() { local f=$1 n=$2; local l; l=$(wc -l < "$f"); [ "$l" -le "$n" ] || err "$f: $l lines > budget $n"; }
 budget README.md 110
-budget docs/PLAN.md 340
-budget docs/README.md 90
-budget docs/DOCS.md 190
+budget TODO.md 900
+budget docs/README.md 100
+budget docs/DOCS.md 180
 budget docs/REFERENCES.md 260
-budget docs/GLOSSARY.md 120
+budget docs/GLOSSARY.md 130
+budget docs/ISA.md 300
+budget docs/CLI.md 280
+budget docs/FEATURES.md 420
+budget docs/VERIFICATION.md 360
 for f in docs/architecture/*.md; do budget "$f" 520; done
-for f in docs/track/*.md; do budget "$f" 420; done
+for f in docs/dev/*.md; do budget "$f" 460; done
+for f in docs/performance/*.md; do budget "$f" 200; done
 
-# R5: current-state style in class-3 docs (docs/DOCS.md: no phasing vocabulary, no status
-# words). docs/DOCS.md is exempt because it states the rules; trackers/PLAN may name stages.
-STYLE_RE='\bC[1-6]\b|\bC[1-6]-[A-Z0-9]+|\bD0\b|\bX[12]\b|X-AIA|[Hh]-[Ss][Tt][Aa][Gg][Ee]2|H-VIRT-IRQ|H-KVM-BOOT|\bdelivered\b|\bdeferred\b|\bplanned\b|previous milestone|earlier additions|formerly|landed with|probe phase'
-CLASS3=(README.md docs/README.md)
-while IFS= read -r f; do CLASS3+=("$f"); done < <(ls docs/architecture/*.md 2>/dev/null)
+# R5: release current-state style (docs/DOCS.md: no phasing/status/tracking vocabulary).
+# docs/DOCS.md is exempt because it states the rules.
+STYLE_RE='\bdelivered\b|\bdeferred\b|\bplanned\b|previous milestone|earlier additions|formerly|landed with|probe phase|stage table|tracker|pending owner|open issue'
+CLASS3=()
+for f in "${CHECKED[@]}"; do
+  case "$f" in docs/DOCS.md|TODO.md) ;; *) CLASS3+=("$f");; esac
+done
 for f in "${CLASS3[@]}"; do
   [ -f "$f" ] || continue
   hits=$(grep -nE "$STYLE_RE" "$f" || true)
   [ -z "$hits" ] || err "$f: phasing/status wording (docs/DOCS.md current-state style):\n$(echo "$hits" | sed 's/^/    /')"
+done
+
+# R10: legacy phase/stage codes, flat feature IDs, and issue IDs outside ADRs/history.
+LEGACY_RE='\bC[1-6]\b|C[1-6]-[A-Z0-9]+|\bD0\b|X-TIME|X-SVADU|X-AIA|H-STAGE2|H-VIRT-IRQ|H-KVM-BOOT|A-CORAL|A-GPU|T-(VLITE|UART-PARITY|RVFI-TRACE|TIMING-TEXT|TRACE-GOLDEN|MC-XCHECK|CONFIG-DOCTOR|VERIFY-TOOLING|ISA-EDGE-FIDELITY|COSIM-BRIDGE|DEVICES-EXT|FFI|RTL-LOCKSTEP)|\bF-[A-Z0-9-]+\b|\bI-[0-9]+\b|V-lite|\bc5\b|\bx1\b|\bx2\b|\bh-virt\b|qemu-virt|qemu_virt|\bvlite\b'
+for f in "${CHECKED[@]}"; do
+  [ -f "$f" ] || continue
+  hits=$(grep -nE "$LEGACY_RE" "$f" || true)
+  [ -z "$hits" ] || err "$f: legacy phase/stage/feature/issue code (docs/DOCS.md naming rules):\n$(echo "$hits" | sed 's/^/    /')"
 done
 
 # R6/R7/R8/R9: code-walk links resolve to real files; every fenced block in an architecture doc
@@ -76,9 +93,7 @@ realfiles = set(p.replace(os.sep, "/") for p in realfiles)
 CODE_TOKEN = re.compile(r'(?<![\w./-])((?:[\w.-]+/)+[\w.-]+|\b[a-zA-Z][\w.-]*\.(?:rs|c|py|sh|md))(?=\b)(?!\()')
 LINKED = re.compile(r'\[[^\]]*\]\([^)]*\)')
 TODOPT = re.compile(r'todo:\s*[\w./-]+(?:\s+[\w-]+)?')
-files = ["README.md", "docs/PLAN.md", "docs/README.md", "docs/DOCS.md",
-         "docs/REFERENCES.md", "docs/GLOSSARY.md"]
-files += sorted(glob.glob("docs/architecture/*.md")) + sorted(glob.glob("docs/track/*.md"))
+files = ["README.md", "TODO.md"] + sorted(glob.glob("docs/*.md")) + sorted(glob.glob("docs/architecture/*.md")) + sorted(glob.glob("docs/performance/*.md")) + sorted(glob.glob("docs/dev/*.md"))
 LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)\)')
 SEC = re.compile(r'^##+\s*(\d+)[.\s]', re.M)
 bad, code_refs = [], 0
@@ -108,7 +123,7 @@ for f in files:
             continue
         if num not in SEC.findall(open(tgt, encoding="utf-8").read()):
             bad.append(f"{f}: {name} has no section §{num}")
-    if f.startswith("docs/architecture/"):
+    if f.startswith(("docs/architecture/", "docs/dev/")):
         lines = txt.splitlines()
         blocks = [i for i, l in enumerate(lines) if l.startswith("```")]
         for i in blocks[::2]:
@@ -120,7 +135,7 @@ for f in files:
         if not re.search(r'\]\(\.\./\.\./(src|tests|scripts|tools)/', txt):
             bad.append(f"{f}: no link into the code")
             code_refs += 1
-    if f.startswith("docs/architecture/"):
+    if f.startswith(("docs/architecture/", "docs/dev/")):
         body = re.sub(r'```.*?```', '', txt, flags=re.S)
         body = LINKED.sub('', body)
         body = TODOPT.sub('', body)

@@ -12,7 +12,7 @@ use std::fmt;
 use hart::Hart;
 use isa::{Extension, Profile};
 
-use crate::board::{BoardSpec, DeviceSpec, MemRegion, PAGE_SIZE, QEMU_VIRT_RAM_BASE};
+use crate::board::{BoardSpec, DeviceSpec, MemRegion, PAGE_SIZE, VIRT_RAM_BASE};
 use crate::checkpoint::CheckpointError;
 use crate::dtb::{
     AiaConfig, ClintConfig, DtbConfig, InitrdRange, PlicConfig, RtcConfig, SerialConfig,
@@ -120,7 +120,7 @@ impl BootLayout {
     /// fw_dynamic_info gets the page immediately below the kernel. Fails closed unless
     /// every region is inside RAM, non-overlapping, and the firmware/kernel fit before
     /// their successors.
-    pub fn qemu_virt(
+    pub fn virt(
         board: &BoardSpec,
         fw_size: u64,
         kernel_size: u64,
@@ -136,9 +136,9 @@ impl BootLayout {
         let ram_end = ram
             .end()
             .ok_or_else(|| BootError::Layout("RAM region overflows".into()))?;
-        if ram.base != QEMU_VIRT_RAM_BASE {
+        if ram.base != VIRT_RAM_BASE {
             return Err(BootError::Layout(format!(
-                "boot layout expects RAM at 0x{QEMU_VIRT_RAM_BASE:x}, got 0x{:x}",
+                "boot layout expects RAM at 0x{VIRT_RAM_BASE:x}, got 0x{:x}",
                 ram.base
             )));
         }
@@ -308,7 +308,7 @@ pub fn dtb_for_layout(
             size: aclint_size,
             ..ClintConfig::default()
         },
-        ..DtbConfig::qemu_virt_1g()
+        ..DtbConfig::virt_1g()
     };
     if has_aia {
         cfg.aia = Some(aia_config_from_board(board)?);
@@ -321,7 +321,7 @@ pub fn dtb_for_layout(
         };
     }
     // Profile-selected extensions beyond the base set are advertised in the CPU node; the
-    // frozen c5 profile emits the default list byte-for-byte unchanged
+    // frozen base profile emits the default list byte-for-byte unchanged
     // (ADR 0015, ADR 0017, ADR 0019, ADR 0020).
     for ext in [
         (Extension::Sstc, "sstc"),
@@ -446,9 +446,9 @@ pub fn prepare_boot_from_sizes(
     initrd_size: u64,
     bootargs: &str,
 ) -> Result<(BootLayout, Vec<u8>), BootError> {
-    let provisional = BootLayout::qemu_virt(board, fw_size, kernel_size, initrd_size, DTB_ALIGN)?;
+    let provisional = BootLayout::virt(board, fw_size, kernel_size, initrd_size, DTB_ALIGN)?;
     let dtb = dtb_for_layout(board, &provisional, bootargs)?;
-    let layout = BootLayout::qemu_virt(board, fw_size, kernel_size, initrd_size, dtb.len() as u64)?;
+    let layout = BootLayout::virt(board, fw_size, kernel_size, initrd_size, dtb.len() as u64)?;
     if layout.dtb.base != provisional.dtb.base {
         return Err(BootError::Layout(format!(
             "DTB placement moved from 0x{:x} to 0x{:x} after generation",
@@ -866,19 +866,19 @@ pub fn boot_hart(entry: u64, profile: Profile) -> Hart {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{BoardSpec, QEMU_VIRT_1G_RAM_SIZE, QEMU_VIRT_UART_BASE};
+    use crate::board::{BoardSpec, VIRT_1G_RAM_SIZE, VIRT_UART_BASE};
     use hart::Bus;
 
     #[test]
-    fn qemu_virt_layout_matches_qemu_placements() {
-        let b1g = BoardSpec::qemu_virt_1g();
-        let layout = BootLayout::qemu_virt(&b1g, 277_880, 13_765_120, 9_705_400, 2_218).unwrap();
+    fn virt_layout_matches_qemu_placements() {
+        let b1g = BoardSpec::virt_1g();
+        let layout = BootLayout::virt(&b1g, 277_880, 13_765_120, 9_705_400, 2_218).unwrap();
         assert_eq!(layout.firmware.base, 0x8000_0000);
         assert_eq!(layout.info.base, 0x801f_f000);
         assert_eq!(layout.kernel.base, 0x8020_0000);
         assert_eq!(layout.initrd.base, 0xa020_0000);
         assert_eq!(layout.dtb.base, 0xbfe0_0000);
-        assert_eq!(layout.ram.size, QEMU_VIRT_1G_RAM_SIZE);
+        assert_eq!(layout.ram.size, VIRT_1G_RAM_SIZE);
         // All regions fit and do not overlap (constructor enforces this).
         let mut ranges: Vec<(u64, u64)> = layout
             .regions()
@@ -891,8 +891,8 @@ mod tests {
         }
 
         // 128 MiB board: same assets fit with QEMU's min(ram/2, 512 MiB) initrd offset.
-        let b128 = BoardSpec::qemu_virt();
-        let layout = BootLayout::qemu_virt(&b128, 277_880, 13_765_120, 9_705_400, 2_218).unwrap();
+        let b128 = BoardSpec::virt();
+        let layout = BootLayout::virt(&b128, 277_880, 13_765_120, 9_705_400, 2_218).unwrap();
         assert_eq!(layout.initrd.base, 0x8420_0000);
         assert_eq!(layout.dtb.base, 0x87e0_0000);
         assert!(layout.dtb.end().unwrap() <= b128.ram[0].end().unwrap());
@@ -900,20 +900,20 @@ mod tests {
 
     #[test]
     fn boot_layout_fails_closed_on_bad_fits() {
-        let b1g = BoardSpec::qemu_virt_1g();
+        let b1g = BoardSpec::virt_1g();
         // Firmware overlapping the info page/kernel.
-        assert!(BootLayout::qemu_virt(&b1g, 0x0020_0000, 0x1000, 0x1000, 0x1000).is_err());
+        assert!(BootLayout::virt(&b1g, 0x0020_0000, 0x1000, 0x1000, 0x1000).is_err());
         // Kernel overlapping initrd (kernel > 512 MiB is too large for this placement).
-        assert!(BootLayout::qemu_virt(&b1g, 0x1000, 0x2100_0000, 0x1000, 0x1000).is_err());
+        assert!(BootLayout::virt(&b1g, 0x1000, 0x2100_0000, 0x1000, 0x1000).is_err());
         // DTB larger than the 2 MiB alignment window.
-        assert!(BootLayout::qemu_virt(&b1g, 0x1000, 0x1000, 0x1000, DTB_ALIGN + 1).is_err());
+        assert!(BootLayout::virt(&b1g, 0x1000, 0x1000, 0x1000, DTB_ALIGN + 1).is_err());
         // Empty images are rejected.
-        assert!(BootLayout::qemu_virt(&b1g, 0, 0x1000, 0x1000, 0x1000).is_err());
-        assert!(BootLayout::qemu_virt(&b1g, 0x1000, 0, 0x1000, 0x1000).is_err());
+        assert!(BootLayout::virt(&b1g, 0, 0x1000, 0x1000, 0x1000).is_err());
+        assert!(BootLayout::virt(&b1g, 0x1000, 0, 0x1000, 0x1000).is_err());
         // Two RAM regions are not supported by this placement.
-        let mut multi = BoardSpec::qemu_virt_1g();
+        let mut multi = BoardSpec::virt_1g();
         multi.ram.push(MemRegion::new(0xc000_0000, 0x1000));
-        assert!(BootLayout::qemu_virt(&multi, 0x1000, 0x1000, 0x1000, 0x1000).is_err());
+        assert!(BootLayout::virt(&multi, 0x1000, 0x1000, 0x1000, 0x1000).is_err());
     }
 
     #[test]
@@ -934,7 +934,7 @@ mod tests {
 
     #[test]
     fn prepare_boot_generates_dtb_and_keeps_placement() {
-        let board = BoardSpec::qemu_virt();
+        let board = BoardSpec::virt();
         let fw = vec![0u8; 0x4_0000];
         let kernel = vec![0u8; 0x10_0000];
         let initrd = vec![0u8; 0x1000];
@@ -953,7 +953,7 @@ mod tests {
     }
 
     fn tiny_boot_machine() -> BootMachine {
-        let board = BoardSpec::qemu_virt();
+        let board = BoardSpec::virt();
         let fw = vec![0u8; 0x1000];
         let kernel = vec![0u8; 0x1000];
         let initrd = vec![0u8; 0x1000];
@@ -971,7 +971,7 @@ mod tests {
         for &byte in bytes {
             machine
                 .memory_mut()
-                .write(QEMU_VIRT_UART_BASE, 1, u64::from(byte))
+                .write(VIRT_UART_BASE, 1, u64::from(byte))
                 .unwrap();
         }
     }
@@ -1022,7 +1022,7 @@ mod tests {
         let fw = vec![0u8; 0x1000];
         let kernel = vec![0u8; 0x1000];
         let initrd = vec![0u8; 0x1000];
-        let up = BoardSpec::qemu_virt();
+        let up = BoardSpec::virt();
         let (_, up_dtb) = prepare_boot(&up, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
         let two = up.clone().with_harts(2);
         let (_, two_dtb) = prepare_boot(&two, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
@@ -1032,11 +1032,11 @@ mod tests {
     }
 
     #[test]
-    fn dtb_advertises_x1_and_x2_extensions_only_for_their_profiles() {
+    fn dtb_advertises_sstc_and_svadu_extensions_only_for_their_profiles() {
         let fw = vec![0u8; 0x1000];
         let kernel = vec![0u8; 0x1000];
         let initrd = vec![0u8; 0x1000];
-        let frozen = BoardSpec::qemu_virt();
+        let frozen = BoardSpec::virt();
         let (_, frozen_dtb) = prepare_boot(&frozen, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
         // Frozen profile emits the unchanged extension list and riscv,isa string.
         let frozen_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs\0";
@@ -1056,32 +1056,34 @@ mod tests {
                 "frozen dtb must not advertise {ext:?}"
             );
         }
-        // The x1 profile appends sstc/zicntr/zihpm to both riscv,isa-extensions and riscv,isa.
-        let mut x1_board = BoardSpec::qemu_virt();
-        x1_board.default_profile =
+        // The sstc profile appends sstc/zicntr/zihpm to both riscv,isa-extensions and riscv,isa.
+        let mut sstc_board = BoardSpec::virt();
+        sstc_board.default_profile =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
-        let (_, x1_dtb) = prepare_boot(&x1_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
-        let x1_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm\0";
-        assert!(x1_dtb.windows(x1_isa.len()).any(|w| w == x1_isa));
+        let (_, sstc_dtb) =
+            prepare_boot(&sstc_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let sstc_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm\0";
+        assert!(sstc_dtb.windows(sstc_isa.len()).any(|w| w == sstc_isa));
         for ext in [
             b"sstc\0".as_slice(),
             b"zicntr\0".as_slice(),
             b"zihpm\0".as_slice(),
         ] {
             assert!(
-                x1_dtb.windows(ext.len()).any(|w| w == ext),
-                "x1 dtb missing {ext:?}"
+                sstc_dtb.windows(ext.len()).any(|w| w == ext),
+                "sstc dtb missing {ext:?}"
             );
         }
-        assert!(x1_dtb.windows(6).all(|w| w != b"svadu\0"));
-        assert!(x1_dtb.len() > frozen_dtb.len());
-        // The x2 profile adds svadu after the x1 extension string (ADR 0017).
-        let mut x2_board = BoardSpec::qemu_virt();
-        x2_board.default_profile =
+        assert!(sstc_dtb.windows(6).all(|w| w != b"svadu\0"));
+        assert!(sstc_dtb.len() > frozen_dtb.len());
+        // The svadu profile adds svadu after the sstc extension string (ADR 0017).
+        let mut svadu_board = BoardSpec::virt();
+        svadu_board.default_profile =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
-        let (_, x2_dtb) = prepare_boot(&x2_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
-        let x2_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu\0";
-        assert!(x2_dtb.windows(x2_isa.len()).any(|w| w == x2_isa));
+        let (_, svadu_dtb) =
+            prepare_boot(&svadu_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let svadu_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu\0";
+        assert!(svadu_dtb.windows(svadu_isa.len()).any(|w| w == svadu_isa));
         for ext in [
             b"sstc\0".as_slice(),
             b"zicntr\0".as_slice(),
@@ -1089,11 +1091,11 @@ mod tests {
             b"svadu\0".as_slice(),
         ] {
             assert!(
-                x2_dtb.windows(ext.len()).any(|w| w == ext),
-                "x2 dtb missing {ext:?}"
+                svadu_dtb.windows(ext.len()).any(|w| w == ext),
+                "svadu dtb missing {ext:?}"
             );
         }
-        assert!(x2_dtb.len() > x1_dtb.len());
+        assert!(svadu_dtb.len() > sstc_dtb.len());
     }
 
     #[test]
@@ -1101,14 +1103,15 @@ mod tests {
         let fw = vec![0u8; 0x1000];
         let kernel = vec![0u8; 0x1000];
         let initrd = vec![0u8; 0x1000];
-        let mut x2_board = BoardSpec::qemu_virt();
-        x2_board.default_profile =
+        let mut svadu_board = BoardSpec::virt();
+        svadu_board.default_profile =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
-        let (_, x2_dtb) = prepare_boot(&x2_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
-        // The extension string list ends at "svadu" on x2; H appends "h" right after it.
-        assert!(x2_dtb.windows(7).all(|w| w != b"svadu\0h"));
-        assert!(x2_dtb.windows(3).all(|w| w != b"\0h\0"));
-        let mut h_board = BoardSpec::qemu_virt();
+        let (_, svadu_dtb) =
+            prepare_boot(&svadu_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        // The extension string list ends at "svadu" on svadu; H appends "h" right after it.
+        assert!(svadu_dtb.windows(7).all(|w| w != b"svadu\0h"));
+        assert!(svadu_dtb.windows(3).all(|w| w != b"\0h\0"));
+        let mut h_board = BoardSpec::virt();
         h_board.default_profile =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
         let (_, h_dtb) = prepare_boot(&h_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
@@ -1128,7 +1131,7 @@ mod tests {
         }
         assert!(h_dtb.windows(7).any(|w| w == b"svadu\0h"));
         assert!(h_dtb.windows(7).all(|w| w != b"smaia\0"));
-        assert!(h_dtb.len() > x2_dtb.len());
+        assert!(h_dtb.len() > svadu_dtb.len());
     }
 
     #[test]
@@ -1136,7 +1139,7 @@ mod tests {
         let fw = vec![0u8; 0x1000];
         let kernel = vec![0u8; 0x1000];
         let initrd = vec![0u8; 0x1000];
-        let board = BoardSpec::qemu_virt_aia();
+        let board = BoardSpec::virt_aia();
         let (layout, dtb) = prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
         assert_eq!(layout.dtb.size, dtb.len() as u64);
         for marker in [
@@ -1168,20 +1171,20 @@ mod tests {
     }
 
     #[test]
-    fn h_virt_dtb_encodes_guest_index_bits_and_round_trips() {
+    fn hypervisor_aia_dtb_encodes_guest_index_bits_and_round_trips() {
         let fw = vec![0u8; 0x1000];
         let kernel = vec![0u8; 0x1000];
         let initrd = vec![0u8; 0x1000];
-        let board = BoardSpec::qemu_virt_h_virt();
+        let board = BoardSpec::virt_hypervisor_aia();
         let (_, dtb) = prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
         assert!(dtb.windows(23).any(|w| w == b"riscv,guest-index-bits\0"));
         for marker in [b"smaia\0".as_slice(), b"ssaia\0h\0".as_slice()] {
             assert!(
                 dtb.windows(marker.len()).any(|w| w == marker),
-                "h-virt dtb missing {marker:?}"
+                "hypervisor-aia dtb missing {marker:?}"
             );
         }
-        let parsed = BoardSpec::from_dtb(&dtb).expect("h-virt dtb parses");
+        let parsed = BoardSpec::from_dtb(&dtb).expect("hypervisor-aia dtb parses");
         parsed.validate().unwrap();
         assert_eq!(parsed.devices, board.devices);
         assert_eq!(parsed.default_profile, board.default_profile);
@@ -1189,7 +1192,7 @@ mod tests {
         // Two harts grow the S IMSIC window to two pages per hart (0x4000).
         let two = board.clone().with_harts(2);
         let (_, two_dtb) = prepare_boot(&two, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
-        let parsed_two = BoardSpec::from_dtb(&two_dtb).expect("2-hart h-virt dtb parses");
+        let parsed_two = BoardSpec::from_dtb(&two_dtb).expect("2-hart hypervisor-aia dtb parses");
         assert_eq!(parsed_two.devices, two.devices);
         assert_eq!(parsed_two.default_profile, two.default_profile);
         for device in parsed_two.devices {
@@ -1210,9 +1213,9 @@ mod tests {
         // A legal three-guest geometry (guest-index-bits = 2) round-trips its exact count.
         let mut three_guests = board.clone();
         three_guests.devices[5] = DeviceSpec::Imsic {
-            base: crate::board::QEMU_VIRT_IMSIC_S_BASE,
+            base: crate::board::VIRT_IMSIC_S_BASE,
             size: 0x4000,
-            num_ids: crate::board::QEMU_VIRT_IMSIC_NUM_IDS,
+            num_ids: crate::board::VIRT_IMSIC_NUM_IDS,
             mmode: false,
             guests: 3,
         };
@@ -1230,7 +1233,7 @@ mod tests {
         let fw = vec![0u8; 0x1000];
         let kernel = vec![0u8; 0x1000];
         let initrd = vec![0u8; 0x1000];
-        let board = BoardSpec::qemu_virt().with_harts(2);
+        let board = BoardSpec::virt().with_harts(2);
         let (layout, dtb) = prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
         let (fw_base, dtb_base, info_base) =
             (layout.firmware.base, layout.dtb.base, layout.info.base);

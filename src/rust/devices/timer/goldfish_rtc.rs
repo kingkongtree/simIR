@@ -40,7 +40,7 @@
 use fabric::{Device, FabricError, Window};
 
 use crate::codec::{DeviceStateError, StateDecoder, put_bool, put_u32, put_u64};
-use crate::qemu_virt;
+use crate::virt;
 
 /// TIME_LOW register offset: low 32 bits of the ns counter, and high-word latch on read.
 pub const TIME_LOW: u64 = 0x00;
@@ -76,9 +76,9 @@ impl GoldfishRtc {
     /// Build a Goldfish RTC in `[base, base + size)` with the counter and alarm cleared.
     ///
     /// The standard QEMU-virt device is `GoldfishRtc::new(0x0010_1000, 0x1000)`, or
-    /// [`GoldfishRtc::qemu_virt`].
+    /// [`GoldfishRtc::virt`].
     pub const fn new(base: u64, size: u64) -> Self {
-        Self::with_timebase(base, size, qemu_virt::TIMEBASE_HZ)
+        Self::with_timebase(base, size, virt::TIMEBASE_HZ)
     }
 
     /// Build an RTC whose tick input uses the board's `timebase-frequency`.
@@ -97,8 +97,8 @@ impl GoldfishRtc {
     }
 
     /// QEMU `virt` Goldfish RTC: base `0x0010_1000`, size `0x1000`, PLIC source 11.
-    pub const fn qemu_virt() -> Self {
-        Self::new(qemu_virt::RTC_BASE, qemu_virt::RTC_SIZE)
+    pub const fn virt() -> Self {
+        Self::new(virt::RTC_BASE, virt::RTC_SIZE)
     }
 
     /// Absolute base address of the device window.
@@ -315,12 +315,12 @@ impl Device for GoldfishRtc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::qemu_virt;
+    use crate::virt;
 
-    const BASE: u64 = qemu_virt::RTC_BASE;
+    const BASE: u64 = virt::RTC_BASE;
 
     fn dev() -> GoldfishRtc {
-        GoldfishRtc::qemu_virt()
+        GoldfishRtc::virt()
     }
 
     fn wr(d: &mut GoldfishRtc, offset: u64, value: u32) {
@@ -343,7 +343,7 @@ mod tests {
     fn reset_state_is_zero_and_quiet() {
         let mut d = dev();
         assert_eq!(d.base(), BASE);
-        assert_eq!(d.size(), qemu_virt::RTC_SIZE);
+        assert_eq!(d.size(), virt::RTC_SIZE);
         assert_eq!(d.time_ns(), 0);
         assert_eq!(d.alarm_ns(), 0);
         assert!(!d.irq());
@@ -356,8 +356,8 @@ mod tests {
         assert_eq!(rd(&mut d, CLEAR_ALARM), 0);
         assert_eq!(rd(&mut d, CLEAR_INTERRUPT), 0);
         assert!(d.contains(BASE));
-        assert!(d.contains(BASE + qemu_virt::RTC_SIZE - 1));
-        assert!(!d.contains(BASE + qemu_virt::RTC_SIZE));
+        assert!(d.contains(BASE + virt::RTC_SIZE - 1));
+        assert!(!d.contains(BASE + virt::RTC_SIZE));
         assert_eq!(d.offset_of(BASE + ALARM_STATUS), Some(ALARM_STATUS));
     }
 
@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn tick_ticks_uses_the_10mhz_timebase() {
-        assert_eq!(qemu_virt::NS_PER_TICK, 100);
+        assert_eq!(virt::NS_PER_TICK, 100);
         let mut d = dev();
         d.tick(0);
         assert_eq!(d.time_ns(), 0);
@@ -733,7 +733,7 @@ mod tests {
         assert_eq!(rd(&mut d, IRQ_ENABLED), 0);
         assert_eq!(rd(&mut d, ALARM_STATUS), 0);
         assert_eq!(d.base(), BASE);
-        assert_eq!(d.size(), qemu_virt::RTC_SIZE);
+        assert_eq!(d.size(), virt::RTC_SIZE);
         // The device works normally after reset.
         d.tick(10);
         wr(&mut d, IRQ_ENABLED, 1);
@@ -747,7 +747,7 @@ mod tests {
         let mut d = dev();
         let dev: &mut dyn Device = &mut d;
         assert_eq!(dev.base(), BASE);
-        assert_eq!(dev.size(), qemu_virt::RTC_SIZE);
+        assert_eq!(dev.size(), virt::RTC_SIZE);
         assert!(dev.contains(BASE + TIME_LOW));
         assert_eq!(dev.offset_of(BASE + CLEAR_INTERRUPT), Some(CLEAR_INTERRUPT));
         dev.write(IRQ_ENABLED, 4, 1).unwrap();

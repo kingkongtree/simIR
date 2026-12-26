@@ -8,7 +8,7 @@ index is derived and gitignored.
 
 Usage:
   python3 tools/kb/kb.py ingest
-  python3 tools/kb/kb.py query "typed decoder" --track isa --kind architecture --limit 5
+  python3 tools/kb/kb.py query "typed decoder" --kind architecture --limit 5
   python3 tools/kb/kb.py query "decode_imm" --kind code --lang rust --limit 5
   python3 tools/kb/kb.py query "test exit code" --crate machine
   python3 tools/kb/kb.py stats
@@ -31,8 +31,7 @@ from pathlib import Path
 from codeindex import chunk_code, code_crate, code_lang, iter_code
 
 ROOT_DEFAULT = Path(__file__).resolve().parents[2]
-CORPUS_ROOTS = ["README.md", "src/rust/README.md", "tests/guest/README.md", "tools/kb/README.md", "docs"]
-TOP_MD = {"docs/PLAN.md", "README.md"}
+CORPUS_ROOTS = ["README.md", "TODO.md", "src/rust/README.md", "tests/guest/README.md", "tools/kb/README.md", "docs"]
 EXCLUDE_RE = re.compile(r"(^|/)(\.git|target|temps|toolchain|logs|evidence|assets|vendor|__pycache__)(/|$)")
 SKIP_NAMES = {"index.sqlite", "index.sqlite-journal", "index.sqlite-wal", "index.sqlite-shm"}
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -87,32 +86,19 @@ def parse_front_matter(text: str):
 
 def infer_kind(path: str) -> str:
     p = path.replace("\\", "/")
-    if p.startswith("docs/track/"):
-        return "tracker"
     if p.startswith("docs/architecture/"):
         return "architecture"
     if p.startswith("docs/adr/"):
         return "adr"
-    if p.startswith("docs/features/"):
-        return "feature"
-    if p.startswith("docs/isa/"):
-        return "isa"
     if p.startswith("docs/notes/"):
         return "note"
-    if p in ("docs/REFERENCES.md", "docs/GLOSSARY.md"):
-        return "learning"
-    if p == "docs/PLAN.md":
-        return "plan"
     return "doc"
 
 
 def infer_audience(path: str, kind: str):
-    p = path.replace("\\", "/")
-    if p.startswith("docs/architecture/"):
-        return ["owner", "agent", "maintainer"]
-    if p.startswith("docs/track/") or p == "docs/PLAN.md":
-        return ["owner", "agent", "maintainer"]
-    return ["owner", "agent", "maintainer", "user"]
+    if kind == "code":
+        return ["maintainer"]
+    return ["user", "maintainer"]
 
 
 def infer_tracks(path: str, text: str, meta: dict):

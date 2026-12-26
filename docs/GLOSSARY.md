@@ -1,6 +1,6 @@
 ---
-kind: learning
-audience: owner agent maintainer user
+kind: doc
+audience: user maintainer
 updated: 2026-12-26
 ---
 # Glossary (plain language)
@@ -10,6 +10,16 @@ the standing track labels (A-track / H-track / T-track) defined below.
 
 | Term | Meaning in this project |
 |---|---|
+| ISA extension | Modular architectural contract named by RISC-V (M, A, F, D, C, Zba/Zbb/Zbs, Zicsr, Zifencei, Zicntr, Zihpm, Sstc, Svadu, Smaia/Ssaia, H). Only official-stage Ratified specs can become release contracts; contracts are defined in [ISA.md](ISA.md) and gaps in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages). |
+| Official specification stage | RISC-V International specification lifecycle label: Draft and Development, Stable, Frozen, or Ratified; source pinned in [REFERENCES.md](REFERENCES.md). Only Ratified is eligible for a simIR contract. |
+| Draft and Development | Official stage where structure and content remain subject to change; monitored in TODO `PROC-01`, never claimed by a release contract. |
+| Stable | Official stage where core structure is settled and changes are limited in scope; monitored only. |
+| Frozen | Official stage where changes need a high threshold and normally require a follow-on extension; not eligible for a release claim. |
+| Ratified | Official stage where no changes are allowed without a follow-on extension; the only stage eligible for an ISA contract, profile bit, checkpoint ABI, or oracle claim. |
+| ISA completeness matrix | Official-manual-to-release status map (`Base`, `Profile-gated`, `Partial`, `Excluded`) with gap owners in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages); future tracking lives only in [TODO.md](../TODO.md). |
+| ISA adoption gates | Five review gates in [ISA.md §7.2](ISA.md#72-release-contract-status-and-adoption-gates): official stage/version sync, scoped ADR, decode/CSR slice, execution/evidence, matrix/release sync. |
+| Runtime profile | Named ISA composition (`base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`) selected by `--profile`. Membership is defined in [ISA.md §5](ISA.md#5-runtime-profiles). |
+| Feature ID | Hierarchical implementation identifier written as `domain.feature` or `domain.feature.subfeature` in [FEATURES.md](FEATURES.md). |
 | A-track / H-track / T-track | Standing workstream labels: accelerators/AI (A), hypervisor/security (H), tools/verification/cosim (T); not phases. |
 | ISA | Instruction Set Architecture: the architectural contract (instructions, registers, privileged behaviour). |
 | Extension | A named add-on to the base ISA (M multiply, A atomics, F/D floating point, C compressed, B bitmanip, ...). |
@@ -67,7 +77,7 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | MLIR | Multi-level IR framework; possible export/dialect for timing/AI, not the CPU execution IR. |
 | LLVM ORC / Cranelift | Optional host JIT backends for a later jit crate; preserve exact traps/checkpoint. |
 | H / AIA | RISC-V hypervisor extension (HS/VS, two-stage, HFENCE, virtual interrupts) + Advanced Interrupt Architecture (IMSIC/APLIC); RISC-V's counterpart to ARM EL2, not EL2. |
-| AIA profile / Smaia / Ssaia | Opt-in `aia` profile enabling AIA CSRs: `miselect`/`mireg`, `siselect`/`sireg`, `mtopi`/`stopi`, `mireg`/`sireg` indirect state, external-interrupt identity registers; not in the default `c5` profile. |
+| AIA profile / Smaia / Ssaia | Opt-in `aia` profile enabling AIA CSRs: `miselect`/`mireg`, `siselect`/`sireg`, `mtopi`/`stopi`, `mireg`/`sireg` indirect state, external-interrupt identity registers; not in the default `base` profile. |
 | IMSIC | Incoming Message-Signaled Interrupt Controller: per-hart set of interrupt files (M + S) selecting/eoi registers; APLIC forwards wired interrupts as MSIs to `SETIP`/`SETIE`. |
 | APLIC | Advanced Platform-Level Interrupt Controller: wired interrupt sources, per-domain (M/S) control, delegation/forwarding to IMSIC MSI or direct delivery; replaces PLIC on the `aia` board. |
 | HS / VS mode | Hypervisor-extended supervisor mode (runs the host/guest OS) and virtual supervisor mode (runs the guest OS); the H extension adds `hstatus`, `hedeleg`/`hideleg`/`hie`/`hip`/`hvip`, `vs*` CSRs and bank switching between HS and VS views. |
@@ -75,9 +85,11 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | `hgatp` / `vsatp` | Hypervisor guest address translation and protection register (VMID + G-stage root PPN + mode) and virtual supervisor `satp` (active VS-stage root under V=1). |
 | `henvcfg.ADUE` / `menvcfg.ADUE` | Hardware A/D update enable bits: `henvcfg.ADUE` gates VS-stage A/D updates (needs `menvcfg.ADUE` too), `menvcfg.ADUE` gates G-stage A/D updates; ADUE=0 faults without write-back. |
 | HFENCE.VVMA / HFENCE.GVMA | Hypervisor fences: invalidate VS-stage TLB entries for the current VMID (optionally by GVA/ASID), or G-stage entries by GPA/VMID (rs2=x0 all VMIDs); `SFENCE.VMA` under V=1 targets VS entries. |
-| H profile | Opt-in `--profile h` (`Extension::H` bit 17, profile bits `0x27fff`, non-AIA PLIC board) delivering HS/VS CSRs and traps, two-stage translation, HFENCE, G-stage A/D and H checkpoints (ADR 0020); at GEILEN=0, so no guest interrupt files (those live on `h-virt`). |
-| H-VIRT / `h-virt` profile | Opt-in `--profile h-virt` = AIA + H (bits `0x3ffff`, ADR 0021): H-AIA CSRs (`hvien`/`hvictl`/`hviprio1/2`/`vsiselect`/`vsireg`/`vstopei`/`vstopi`), `hstatus.VGEIN`, `hgeie`/`hgeip`, derived VSEIP/VSTIP, `qemu-virt-h-virt` boards and S-level IMSIC guest interrupt files. |
-| VGEIN / guest interrupt file | Virtual guest external interrupt number (6-bit `hstatus.VGEIN`, `hgeie`/`hgeip` GEILEN-bounded) selecting an S-level IMSIC guest interrupt file (pages 1..=guests per hart, stride `0x1000 << guest-index-bits`, up to 7 guests) for VS-level external interrupts (`h-virt`, ADR 0021). |
+| ROB local timing model | Deterministic analytic timing-only extension for decoupled vector/matrix queueing and ROB latency (ADR 0026). The functional hart stays synchronous and precise (ADR 0025). |
+| `RvvCoreMini` / `CoreMini` / `VmeCoreMini` | Coral NPU configuration variants. The accelerator direction targets `RvvCoreMini` first with stable RVV 1.0. `CoreMini` is the fallback and experimental `VmeCoreMini`/`Zvt` is later. |
+| `hypervisor` profile | Opt-in `--profile hypervisor` (`Extension::H` bit 17, profile bits `0x27fff`, non-AIA PLIC board) delivering HS/VS CSRs and traps, two-stage translation, HFENCE, G-stage A/D and H checkpoints (ADR 0020); at GEILEN=0, so no guest interrupt files (those live on `hypervisor-aia`). |
+| `hypervisor-aia` profile | Opt-in `--profile hypervisor-aia` = AIA + H (bits `0x3ffff`, ADR 0021): H+AIA CSRs (`hvien`/`hvictl`/`hviprio1/2`/`vsiselect`/`vsireg`/`vstopei`/`vstopi`), `hstatus.VGEIN`, `hgeie`/`hgeip`, derived VSEIP/VSTIP, `virt-hypervisor-aia` boards and S-level IMSIC guest interrupt files. |
+| VGEIN / guest interrupt file | Virtual guest external interrupt number (6-bit `hstatus.VGEIN`, `hgeie`/`hgeip` GEILEN-bounded) selecting an S-level IMSIC guest interrupt file (pages 1..=guests per hart, stride `0x1000 << guest-index-bits`, up to 7 guests) for VS-level external interrupts (`hypervisor-aia`, ADR 0021). |
 | KVM host boot gate | Ignored/cached Linux 7.3 LTS `CONFIG_KVM=y` gate (ADR 0022): a raw-syscall PID 1 init drives `/dev/kvm` (`KVM_CREATE_VM`/`KVM_CREATE_VCPU`/`KVM_SET_USER_MEMORY_REGION`/`KVM_SET_ONE_REG`/`KVM_RUN`) and enters a flat VS guest whose UART byte stores return as `KVM_EXIT_MMIO`; marker level only (no guest OS/SBI/interrupts). |
 | ARMv9 / EL2 / CCA / RME | ARM architecture references: hypervisor, Confidential Computing Architecture/Realm Management Extension, TEE; used for concepts only. |
 | CMO | RISC-V cache-management operations (Zicbom/Zicboz/Zicbop); explicit, unlike implicit hardware coherence. |

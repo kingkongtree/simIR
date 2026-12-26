@@ -1,93 +1,83 @@
 ---
 kind: doc
-audience: owner agent maintainer user
+audience: user maintainer
 updated: 2026-12-26
 ---
-# simIR — learning-first RISC-V simulator
+# simIR — RISC-V simulator
 
-- A RISC-V simulator used as a teaching vehicle: ISA, IR, pipeline/timing, security and
-  heterogeneous/accelerator engineering.
-- Correctness first, typed design, guest-binary evidence, few docs, no release pressure.
-- Not a beta: no release, tag or external kit; treat it as an open learning project under
-  construction. If a beta ever opens, this file becomes its single entry point.
+simIR is a typed, deterministic RISC-V simulator for ISA, platform, timing, hypervisor,
+and IR work. It is designed as a teaching vehicle and as an executable specification of
+its boundaries.
 
-## Principles
+## Highlights
 
-- **Evidence, not claims:**
-  - every capability is locked by self-checking guest binaries, differentially tested
-    against a frozen QEMU 11.1.3 oracle (`testkit::ORACLE_CPU` + per-profile `ORACLE_*`);
-  - Linux boot gates are ignored/cached/background runs; L0 placement fit is the only
-    default boot check; a QEMU boot is never reported as a simIR Linux claim.
-- **One vertical capability at a time** on a frozen oracle:
-  - new capability = new opt-in profile + new test files (+ an ADR for the decision);
-  - frozen gates are never modified to make a check pass.
-- **Docs state the current truth only** — rules in [docs/DOCS.md](docs/DOCS.md);
-  history lives in git and [docs/adr/](docs/adr/README.md).
+- RV64IMAFDC with Zicsr, Zifencei, and Zba/Zbb/Zbs.
+- M/S/U privilege, Sv39/Sv48/Sv57, PMP, and deterministic SMP.
+- Profile-selected Sstc, Zicntr, Zihpm, Svadu, AIA, H, and H+AIA virtual interrupts.
+- Virt-compatible platform (golden-gated against QEMU 11.1.3), ACLINT, PLIC, IMSIC/APLIC,
+  UART8250, RTC, fw_cfg, virtio-mmio, and virtio-blk.
+- Deterministic timing model, typed event/IR layer, checkpoints, GDB RSP leaf, RVFI-style
+  trace export, and an indexed knowledge base.
+- Guest-binary differential evidence against frozen QEMU profiles, plus Linux boot and
+  KVM-host gates.
+- Extension seams for device IR, vhost-user-blk, co-simulation protocol, and future
+  accelerator and host-backend work.
 
 ## Quick start
 
-~~~
+```text
 source scripts/env.sh          # toolchain locations only (cargo, clang, lld, qemu)
 scripts/build.sh --release     # -> target/release/simctl
-scripts/test.sh                # Rust UTs + guest/QEMU differential + integration
-scripts/check.sh               # fmt + clippy -D warnings + docs gate + tests + KB eval
-scripts/kb.sh ingest           # rebuild code+doc index (index.sqlite gitignored)
+scripts/test.sh                # Rust unit tests, guests, integration tests
+scripts/check.sh               # fmt, clippy, docs gate, tests, KB ingest and eval
+scripts/kb.sh ingest           # rebuild code and documentation index
 scripts/kb.sh query "how does trap entry update mstatus" --limit 5
-target/release/simctl --help   # run, timing, boot, inspect, ckpt, debug gdb, doctor, version
-~~~
+target/release/simctl --help
+```
 
-- Profiles (`--profile c5|x1|x2|aia|h|h-virt`, default `c5`): each later profile only appends
-  extensions onto the frozen base (Sstc/Zicntr/Zihpm; Svadu; Smaia/Ssaia; H; AIA×H).
-- Global `--config FILE` (flat `key=value`) and `--print-config`; `simctl doctor` checks
-  build/config/tool paths (env-located tools unset = SKIP).
-- Boards: `qemu-virt`, `qemu-virt-1g`, `bare`, `qemu-virt-aia`/`-1g`,
-  `qemu-virt-h-virt`/`-1g`, `qemu-virt-full`.
+## Interfaces
 
-## Start here (by reader)
+- Profiles: `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia`, default `base`. Composition and extension
+  dependencies are defined in [docs/ISA.md](docs/ISA.md#5-runtime-profiles).
+- Boards: `virt`, `virt-1g`, `virt-full`, `virt-aia`,
+  `virt-aia-1g`, `virt-hypervisor-aia`, `virt-hypervisor-aia-1g`, and `bare`.
+- Performance tiers: `--perf-tier default|semantic|fast` reserves L1 default, L2
+  semantic-equivalent, and L3 speed-over-determinism acceleration; only `default` is available
+  in this release (see [docs/performance/README.md](docs/performance/README.md)).
+- Configuration: global `--config FILE` in flat `key=value` form, `--print-config`, and
+  read-only `simctl doctor`. Tool lookup uses environment variables; there are no runtime
+  environment switches.
+- Full command reference: [docs/CLI.md](docs/CLI.md).
 
-- **Owner (you decide scope, rhythm, direction-changing designs):**
-  - progress = the [docs/PLAN.md](docs/PLAN.md) stage table + a 10-line summary each session;
-  - open issues/risks = [docs/track/ISSUES.md](docs/track/ISSUES.md);
-  - reading path = [docs/REFERENCES.md](docs/REFERENCES.md) (what to read per area, upstream
-    pins, borrowing register) + [docs/GLOSSARY.md](docs/GLOSSARY.md);
-  - you never review every file; decisions that constrain future work get an ADR.
-- **AI agent / maintainer / contributor:**
-  - work protocol, review checklist and hard boundaries =
-    [docs/DOCS.md](docs/DOCS.md) ("Work protocol");
-  - build/test/doc mechanics = quick start above +
-    [docs/architecture/cli-config-testing.md](docs/architecture/cli-config-testing.md);
-  - design + how to read/modify the code = [docs/architecture/](docs/architecture/README.md)
-    (crate map, end-to-end flow, per-area read/modify guides).
-- **Third-party developer (peripheral, IR frontend, host backend, co-sim adapter):**
-  - [docs/architecture/extension-seams.md](docs/architecture/extension-seams.md) —
-    source-level integration, evidence gates, dependency tiers; no plugin ABI or
-    API-stability promise.
+## Documentation
 
-## Document map
-
-- [docs/PLAN.md](docs/PLAN.md) — requirements, stage table (the one status home), hard rules, roles.
-- [docs/README.md](docs/README.md) — full document map.
-- [docs/architecture/](docs/architecture/README.md) — design + code walkthrough per
-  subsystem; [extension-seams.md](docs/architecture/extension-seams.md);
-  [future-tracks.md](docs/architecture/future-tracks.md).
-- [docs/adr/](docs/adr/README.md) — append-only decision records (the history interface).
-- [docs/track/](docs/track/) — FEATURES / ISA / COVERAGE matrices, PERF data, HOST-ACCEL gates,
-  ISSUES (open work, risks, decisions awaiting the owner).
-- [docs/REFERENCES.md](docs/REFERENCES.md) — external reading, upstream version pins (the
-  single home for external SHAs), borrowing register (ADR 0010/0018).
-- [docs/GLOSSARY.md](docs/GLOSSARY.md) — plain-language terms; every new doc term lands here.
-- [tools/kb/README.md](tools/kb/README.md) — the knowledge base (docs + code retrieval, eval
-  gate); query it with `scripts/kb.sh query "..."`.
+- [docs/README.md](docs/README.md) — documentation map.
+- [docs/ISA.md](docs/ISA.md) — ISA and extension contracts, profiles, official stages, and
+  completeness matrix.
+- [docs/CLI.md](docs/CLI.md) — commands, options, boards, config, scripts, exit codes.
+- [docs/FEATURES.md](docs/FEATURES.md) — hierarchical implementation feature catalog with
+  code homes.
+- [docs/VERIFICATION.md](docs/VERIFICATION.md) — evidence, test inventory, coverage,
+  Linux gates, known limitations, and release exclusions.
+- [docs/performance/README.md](docs/performance/README.md) — performance baseline (cost KPIs,
+  boot gates, host profiles, timing rows), acceleration tiers, and baseline-capture schema.
+- [docs/dev/README.md](docs/dev/README.md) — third-party developer guide: code organization,
+  control/data flow, data structures, interfaces, IR, and dialects with diagrams.
+- [docs/architecture/](docs/architecture/README.md) — architecture and code walkthroughs.
+- [docs/adr/](docs/adr/README.md) — append-only decision records.
+- [docs/REFERENCES.md](docs/REFERENCES.md) and [docs/GLOSSARY.md](docs/GLOSSARY.md) —
+  external reading, upstream pins, and terms.
+- [docs/DOCS.md](docs/DOCS.md) — documentation standards.
+- [TODO.md](TODO.md) — single planning and tracking document for future capabilities.
 
 ## Layout
 
-- `src/rust` workspace: isa, ir, hart, fabric, devices, timing, machine, platform-ir,
-  devir, dialect, vhost, cosim-proto, testkit, simctl (+ optional jit/future accel/ffi).
-  Each crate keeps `.rs` files in a layered module tree directly under the crate directory.
-- `tests/guest*/` self-checking guests (base, x1, x2, aia, h, h-virt, uart-parity) driven by
-  `src/rust/simctl/tests/`; `tests/linux/` boot-gate assets (minimal init; KVM host init +
-  flat VS guest payload).
-- `docs/` — every document except this one: `PLAN.md` (requirements + stage table),
-  `architecture/`, `track/`, `adr/`, `REFERENCES.md`, `GLOSSARY.md`, `DOCS.md` (rules +
-  work protocol).
-- Scratch goes to gitignored `.stage/`; run evidence to gitignored `evidence/log/`.
+- `src/rust` — workspace crates: `isa`, `ir`, `hart`, `fabric`, `devices`, `timing`,
+  `machine`, `platform-ir`, `devir`, `dialect`, `vhost`, `cosim-proto`, `testkit`, and
+  `simctl`.
+- `tests/guest*/` — self-checking guest binaries for the base and per-profile harnesses.
+- `tests/linux/` — Linux boot-gate assets, including the KVM host init and flat VS guest.
+- `docs/` — release references, architecture, ADRs, and design appendices.
+- `tools/kb/` — knowledge-base indexing, query, and evaluation.
+- Scratch files are written to gitignored `.stage/`. Run evidence is written to gitignored
+  `evidence/log/`.

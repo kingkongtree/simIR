@@ -68,7 +68,7 @@
 use fabric::{ByteBackend, BytePort, CaptureHandle, Device, FabricError, NullBackend, Window};
 
 use crate::codec::{DeviceStateError, StateDecoder};
-use crate::qemu_virt;
+use crate::virt;
 pub use fabric::{MAX_RX_QUEUE, MAX_TX_CAPTURE};
 
 /// Receive Buffer Register (read, DLAB=0); offset 0.
@@ -180,7 +180,7 @@ impl Uart8250 {
     /// Build a UART8250 in `[base, base + size)` with QEMU reset values.
     ///
     /// The standard QEMU-virt device is `Uart8250::new(0x1000_0000, 0x100)`, or
-    /// [`Uart8250::qemu_virt`].
+    /// [`Uart8250::virt`].
     pub fn new(base: u64, size: u64) -> Self {
         Self::with_backend(base, size, BytePort::default())
     }
@@ -203,8 +203,8 @@ impl Uart8250 {
     }
 
     /// QEMU `virt` UART8250: base `0x1000_0000`, size `0x100`, PLIC source 10.
-    pub fn qemu_virt() -> Self {
-        Self::new(qemu_virt::UART_BASE, qemu_virt::UART_SIZE)
+    pub fn virt() -> Self {
+        Self::new(virt::UART_BASE, virt::UART_SIZE)
     }
 
     /// Absolute base address of the device window.
@@ -609,12 +609,12 @@ impl Device for Uart8250 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::qemu_virt;
+    use crate::virt;
 
-    const BASE: u64 = qemu_virt::UART_BASE;
+    const BASE: u64 = virt::UART_BASE;
 
     fn dev() -> Uart8250 {
-        Uart8250::qemu_virt()
+        Uart8250::virt()
     }
 
     fn wr(d: &mut Uart8250, offset: u64, value: u8) {
@@ -650,7 +650,7 @@ mod tests {
     fn reset_state_matches_qemu_16550a() {
         let mut d = dev();
         assert_eq!(d.base(), BASE);
-        assert_eq!(d.size(), qemu_virt::UART_SIZE);
+        assert_eq!(d.size(), virt::UART_SIZE);
         assert_eq!(d.output(), b"");
         assert_eq!(d.rx_len(), 0);
         assert!(!d.irq());
@@ -668,8 +668,8 @@ mod tests {
         assert_eq!(rd(&mut d, DLM), 0);
         set_dlab(&mut d, false);
         assert!(d.contains(BASE));
-        assert!(d.contains(BASE + qemu_virt::UART_SIZE - 1));
-        assert!(!d.contains(BASE + qemu_virt::UART_SIZE));
+        assert!(d.contains(BASE + virt::UART_SIZE - 1));
+        assert!(!d.contains(BASE + virt::UART_SIZE));
         assert_eq!(d.offset_of(BASE + SCR), Some(SCR));
     }
 
@@ -1117,7 +1117,7 @@ mod tests {
         set_dlab(&mut d, false);
         // Window and behaviour after reset are intact.
         assert_eq!(d.base(), BASE);
-        assert_eq!(d.size(), qemu_virt::UART_SIZE);
+        assert_eq!(d.size(), virt::UART_SIZE);
         wr(&mut d, THR, b'z');
         assert_eq!(d.output(), b"z");
     }
@@ -1159,7 +1159,7 @@ mod tests {
         let mut d = dev();
         let dev: &mut dyn Device = &mut d;
         assert_eq!(dev.base(), BASE);
-        assert_eq!(dev.size(), qemu_virt::UART_SIZE);
+        assert_eq!(dev.size(), virt::UART_SIZE);
         assert!(dev.contains(BASE + THR));
         assert_eq!(dev.offset_of(BASE + SCR), Some(SCR));
         dev.write(THR, 1, u64::from(b'Q')).unwrap();

@@ -5,7 +5,7 @@
 //!
 //! The table covers S-mode CSRs, `medeleg`, `mcounteren`/`scounteren`/`senvcfg`, `satp`, and the
 //! 16-entry PMP CSRs (pmpcfg0/pmpcfg2 + pmpaddr0..15 on RV64). `cycle`/`time`/`instret` are
-//! absent from the base profile: the frozen c5 QEMU oracle has `zicntr=false`, so
+//! absent from the base profile: the frozen base QEMU oracle has `zicntr=false`, so
 //! unprivileged counter reads are illegal instructions; M-mode `mcycle`/`minstret` remain
 //! (as in QEMU).
 //!
@@ -893,7 +893,7 @@ static H_SPECS: &[CsrSpec] = &[
 /// - `Ssaia`: `siselect`/`sireg`/`stopei` (0x150/0x151/0x15c) and `stopi` (0xdb0).
 /// - `H` + `Ssaia`: `hvien`/`hvictl`/`hviprio1`/`hviprio2`/`vstopei`/`vstopi`
 ///   (0x608/0x609/0x646/0x647/0x25c/0xeb0); `H` + (`Smaia` or `Ssaia`):
-///   `vsiselect`/`vsireg` (0x250/0x251). The `h` profile has no AIA, so these are absent
+///   `vsiselect`/`vsireg` (0x250/0x251). The `hypervisor` profile has no AIA, so these are absent
 ///   there (ADR 0021).
 pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpec> {
     if let Some(spec) = lookup(addr) {
@@ -998,7 +998,7 @@ mod tests {
 
     #[test]
     fn zicntr_off_means_unprivileged_counters_are_not_implemented() {
-        // The frozen c5 oracle has zicntr=false; M-mode mcycle/minstret remain.
+        // The frozen base oracle has zicntr=false; M-mode mcycle/minstret remain.
         assert!(lookup(CsrAddr(0xc00)).is_none());
         assert!(lookup(CsrAddr(0xc01)).is_none());
         assert!(lookup(CsrAddr(0xc02)).is_none());
@@ -1009,9 +1009,9 @@ mod tests {
     }
 
     #[test]
-    fn profile_lookup_adds_x1_csrs_only_for_x1() {
+    fn profile_lookup_adds_sstc_csrs_only_for_sstc() {
         let frozen = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
-        let x1 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+        let sstc = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
         // Frozen view is unchanged even through lookup_profile.
         for addr in [
             CYCLE,
@@ -1025,42 +1025,48 @@ mod tests {
             assert!(lookup_profile(addr, frozen).is_none(), "{addr:?}");
             assert_eq!(lookup(addr), None);
         }
-        assert_eq!(lookup_profile(CYCLE, x1).map(|s| s.name), Some("cycle"));
-        assert_eq!(lookup_profile(TIME, x1).map(|s| s.name), Some("time"));
-        assert_eq!(lookup_profile(INSTRET, x1).map(|s| s.name), Some("instret"));
-        assert!(lookup_profile(CYCLE, x1).unwrap().read_only);
-        assert_eq!(lookup_profile(TIME, x1).unwrap().min_priv, Privilege::User);
+        assert_eq!(lookup_profile(CYCLE, sstc).map(|s| s.name), Some("cycle"));
+        assert_eq!(lookup_profile(TIME, sstc).map(|s| s.name), Some("time"));
         assert_eq!(
-            lookup_profile(STIMECMP, x1).map(|s| s.name),
+            lookup_profile(INSTRET, sstc).map(|s| s.name),
+            Some("instret")
+        );
+        assert!(lookup_profile(CYCLE, sstc).unwrap().read_only);
+        assert_eq!(
+            lookup_profile(TIME, sstc).unwrap().min_priv,
+            Privilege::User
+        );
+        assert_eq!(
+            lookup_profile(STIMECMP, sstc).map(|s| s.name),
             Some("stimecmp")
         );
         assert_eq!(
-            lookup_profile(HPMCOUNTER3, x1).map(|s| s.name),
+            lookup_profile(HPMCOUNTER3, sstc).map(|s| s.name),
             Some("hpmcounter3")
         );
         assert_eq!(
-            lookup_profile(CsrAddr(0xc12), x1).map(|s| s.name),
+            lookup_profile(CsrAddr(0xc12), sstc).map(|s| s.name),
             Some("hpmcounter18")
         );
-        assert!(lookup_profile(CsrAddr(0xc13), x1).is_none());
+        assert!(lookup_profile(CsrAddr(0xc13), sstc).is_none());
         assert_eq!(
-            lookup_profile(MHPMCOUNTER3, x1).map(|s| s.name),
+            lookup_profile(MHPMCOUNTER3, sstc).map(|s| s.name),
             Some("mhpmcounter3")
         );
         assert_eq!(
-            lookup_profile(CsrAddr(0xb12), x1).map(|s| s.name),
+            lookup_profile(CsrAddr(0xb12), sstc).map(|s| s.name),
             Some("mhpmcounter18")
         );
-        assert!(lookup_profile(CsrAddr(0xb13), x1).is_none());
+        assert!(lookup_profile(CsrAddr(0xb13), sstc).is_none());
         assert_eq!(
-            lookup_profile(MHPMEVENT3, x1).map(|s| s.name),
+            lookup_profile(MHPMEVENT3, sstc).map(|s| s.name),
             Some("mhpmevent3")
         );
         assert_eq!(
-            lookup_profile(CsrAddr(0x33f), x1).map(|s| s.name),
+            lookup_profile(CsrAddr(0x33f), sstc).map(|s| s.name),
             Some("mhpmevent31")
         );
-        assert!(lookup_profile(CsrAddr(0x340), x1).map(|s| s.name) == Some("mscratch"));
+        assert!(lookup_profile(CsrAddr(0x340), sstc).map(|s| s.name) == Some("mscratch"));
         assert_eq!(lookup(MSCRATCH).map(|s| s.name), Some("mscratch"));
     }
 
@@ -1068,7 +1074,7 @@ mod tests {
     fn aia_csrs_exist_only_with_smaia_ssaia() {
         let aia =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
-        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let svadu = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
         for addr in [
             MISELECT, MIREG, MTOPEI, MTOPI, SISELECT, SIREG, STOPEI, STOPI,
         ] {
@@ -1077,8 +1083,8 @@ mod tests {
                 "frozen lookup must stay closed: {addr:?}"
             );
             assert!(
-                lookup_profile(addr, x2).is_none(),
-                "x2 must not gain: {addr:?}"
+                lookup_profile(addr, svadu).is_none(),
+                "svadu must not gain: {addr:?}"
             );
             assert!(
                 lookup_profile(addr, aia).is_some(),
@@ -1114,7 +1120,7 @@ mod tests {
         let h = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
         let aia =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
-        let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let svadu = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
         let h_addrs = [
             VSSTATUS, VSIE, VSTVEC, VSSCRATCH, VSEPC, VSCAUSE, VSTVAL, VSIP, VSTIMECMP, VSATP,
             HSTATUS, HEDELEG, HIDELEG, HIE, HTIMEDELTA, HCOUNTEREN, HGEIE, HENVCFG, HTVAL, HIP,
@@ -1126,8 +1132,8 @@ mod tests {
                 "frozen lookup must stay closed: {addr:?}"
             );
             assert!(
-                lookup_profile(addr, x2).is_none(),
-                "x2 must not gain: {addr:?}"
+                lookup_profile(addr, svadu).is_none(),
+                "svadu must not gain: {addr:?}"
             );
             assert!(
                 lookup_profile(addr, aia).is_none(),
@@ -1156,11 +1162,11 @@ mod tests {
     }
 
     #[test]
-    fn h_virt_csrs_require_h_and_aia() {
+    fn hypervisor_aia_csrs_require_h_and_aia() {
         let h = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
         let aia =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
-        let h_virt =
+        let hypervisor_aia =
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h();
         let ssaia_addrs = [HVIEN, HVICTL, HVIPRIO1, HVIPRIO2, VSTOPEI, VSTOPI];
         for addr in ssaia_addrs {
@@ -1168,27 +1174,48 @@ mod tests {
             assert!(lookup_profile(addr, aia).is_none(), "aia no H: {addr:?}");
             assert!(lookup_profile(addr, h).is_none(), "h no AIA: {addr:?}");
             assert!(
-                lookup_profile(addr, h_virt).is_some(),
-                "h-virt exposes: {addr:?}"
+                lookup_profile(addr, hypervisor_aia).is_some(),
+                "hypervisor-aia exposes: {addr:?}"
             );
         }
         for addr in [VSISELECT, VSIREG] {
             assert!(lookup_profile(addr, aia).is_none());
             assert!(lookup_profile(addr, h).is_none());
-            assert!(lookup_profile(addr, h_virt).is_some());
+            assert!(lookup_profile(addr, hypervisor_aia).is_some());
         }
-        assert_eq!(lookup_profile(HVIEN, h_virt).unwrap().name, "hvien");
-        assert_eq!(lookup_profile(HVICTL, h_virt).unwrap().name, "hvictl");
-        assert_eq!(lookup_profile(HVIPRIO1, h_virt).unwrap().name, "hviprio1");
-        assert_eq!(lookup_profile(HVIPRIO2, h_virt).unwrap().name, "hviprio2");
-        assert_eq!(lookup_profile(VSISELECT, h_virt).unwrap().name, "vsiselect");
-        assert_eq!(lookup_profile(VSIREG, h_virt).unwrap().name, "vsireg");
-        assert_eq!(lookup_profile(VSTOPEI, h_virt).unwrap().name, "vstopei");
-        assert_eq!(lookup_profile(VSTOPI, h_virt).unwrap().name, "vstopi");
-        assert!(lookup_profile(VSTOPI, h_virt).unwrap().read_only);
-        assert!(!lookup_profile(VSTOPEI, h_virt).unwrap().read_only);
+        assert_eq!(lookup_profile(HVIEN, hypervisor_aia).unwrap().name, "hvien");
         assert_eq!(
-            lookup_profile(HVIEN, h_virt).unwrap().min_priv,
+            lookup_profile(HVICTL, hypervisor_aia).unwrap().name,
+            "hvictl"
+        );
+        assert_eq!(
+            lookup_profile(HVIPRIO1, hypervisor_aia).unwrap().name,
+            "hviprio1"
+        );
+        assert_eq!(
+            lookup_profile(HVIPRIO2, hypervisor_aia).unwrap().name,
+            "hviprio2"
+        );
+        assert_eq!(
+            lookup_profile(VSISELECT, hypervisor_aia).unwrap().name,
+            "vsiselect"
+        );
+        assert_eq!(
+            lookup_profile(VSIREG, hypervisor_aia).unwrap().name,
+            "vsireg"
+        );
+        assert_eq!(
+            lookup_profile(VSTOPEI, hypervisor_aia).unwrap().name,
+            "vstopei"
+        );
+        assert_eq!(
+            lookup_profile(VSTOPI, hypervisor_aia).unwrap().name,
+            "vstopi"
+        );
+        assert!(lookup_profile(VSTOPI, hypervisor_aia).unwrap().read_only);
+        assert!(!lookup_profile(VSTOPEI, hypervisor_aia).unwrap().read_only);
+        assert_eq!(
+            lookup_profile(HVIEN, hypervisor_aia).unwrap().min_priv,
             Privilege::Supervisor
         );
         // H + Smaia only exposes vsiselect/vsireg (csrind_or_aia_hmode). Bit 15 is Smaia,

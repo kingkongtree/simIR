@@ -19,8 +19,8 @@ pub use state::checkpoint;
 pub(crate) use state::{identity, sha256};
 
 pub use board::{
-    BoardError, BoardSpec, DeviceSpec, MAX_HARTS, MemRegion, PAGE_SIZE, QEMU_VIRT_1G_RAM_SIZE,
-    QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE, QEMU_VIRT_TEST_EXIT_BASE, QEMU_VIRT_TEST_EXIT_SIZE,
+    BoardError, BoardSpec, DeviceSpec, MAX_HARTS, MemRegion, PAGE_SIZE, VIRT_1G_RAM_SIZE,
+    VIRT_RAM_BASE, VIRT_RAM_SIZE, VIRT_TEST_EXIT_BASE, VIRT_TEST_EXIT_SIZE,
 };
 pub use boot::{
     BOOT_DESCRIPTOR_LEN, BootError, BootIdentity, BootImage, BootLayout, BootMachine, BootResult,
