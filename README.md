@@ -83,7 +83,8 @@ target/release/simctl --help   # run, timing, boot, inspect, ckpt, debug gdb, ve
   devir, dialect, vhost, cosim-proto, testkit, simctl (+ optional jit/future accel/ffi).
   Each crate keeps `.rs` files in a layered module tree directly under the crate directory.
 - `tests/guest*/` self-checking guests (base, x1, x2, aia, h, h-virt, uart-parity) driven by
-  `src/rust/simctl/tests/`; `tests/linux/` boot-gate assets.
+  `src/rust/simctl/tests/`; `tests/linux/` boot-gate assets (minimal init; KVM host init +
+  flat VS guest payload).
 - `docs/` — every document except this one: `PLAN.md` (requirements + stage table),
   `architecture/`, `track/`, `adr/`, `REFERENCES.md`, `GLOSSARY.md`, `DOCS.md` (rules +
   work protocol).

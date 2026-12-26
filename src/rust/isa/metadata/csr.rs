@@ -3,7 +3,7 @@
 //! Numeric addresses are truth. Metadata drives privilege/read-only legality in the core;
 //! unknown CSRs are illegal instructions (never a silent zero read).
 //!
-//! The table covers S-mode CSRs, `medeleg`, `mcounteren`/`scounteren`, `satp`, and the
+//! The table covers S-mode CSRs, `medeleg`, `mcounteren`/`scounteren`/`senvcfg`, `satp`, and the
 //! 16-entry PMP CSRs (pmpcfg0/pmpcfg2 + pmpaddr0..15 on RV64). `cycle`/`time`/`instret` are
 //! absent from the base profile: the frozen c5 QEMU oracle has `zicntr=false`, so
 //! unprivileged counter reads are illegal instructions; M-mode `mcycle`/`minstret` remain
@@ -71,6 +71,7 @@ pub const SSTATUS: CsrAddr = CsrAddr(0x100);
 pub const SIE: CsrAddr = CsrAddr(0x104);
 pub const STVEC: CsrAddr = CsrAddr(0x105);
 pub const SCOUNTEREN: CsrAddr = CsrAddr(0x106);
+pub const SENVCFG: CsrAddr = CsrAddr(0x10a);
 pub const STIMECMP: CsrAddr = CsrAddr(0x14d);
 pub const SSCRATCH: CsrAddr = CsrAddr(0x140);
 pub const SEPC: CsrAddr = CsrAddr(0x141);
@@ -196,6 +197,12 @@ pub const CSRS: &[CsrSpec] = &[
     CsrSpec {
         addr: 0x106,
         name: "scounteren",
+        min_priv: Privilege::Supervisor,
+        read_only: false,
+    },
+    CsrSpec {
+        addr: 0x10a,
+        name: "senvcfg",
         min_priv: Privilege::Supervisor,
         read_only: false,
     },
@@ -969,6 +976,9 @@ mod tests {
     fn lookup_finds_known_and_rejects_unknown() {
         assert_eq!(lookup(MSCRATCH).map(|s| s.name), Some("mscratch"));
         assert_eq!(lookup(SSTATUS).map(|s| s.name), Some("sstatus"));
+        assert_eq!(lookup(SENVCFG).map(|s| s.name), Some("senvcfg"));
+        assert_eq!(lookup(SENVCFG).unwrap().min_priv, Privilege::Supervisor);
+        assert!(!lookup(SENVCFG).unwrap().read_only);
         assert_eq!(lookup(PMPADDR0).map(|s| s.name), Some("pmpaddr0"));
         assert_eq!(lookup(pmpaddr(15)).map(|s| s.name), Some("pmpaddr15"));
         assert_eq!(lookup(SATP).map(|s| s.name), Some("satp"));

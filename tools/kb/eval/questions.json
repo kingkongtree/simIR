@@ -851,7 +851,7 @@
     },
     {
       "id": "q-h-guest-checkpoint",
-      "question": "How are the H-STAGE2 guests (tests/guest-h/ h_priv/h_walk/h_hfence/h_checkpoint) checked against QEMU ORACLE_H_CPU, and how does the 1443-byte H checkpoint split/resume and cross-profile restore rejection work?",
+      "question": "How are the H-STAGE2 guests (tests/guest-h/ h_priv/h_walk/h_hfence/h_checkpoint) checked against QEMU ORACLE_H_CPU, and how does the H-profile checkpoint split/resume (1451-byte payload incl. the senvcfg section from ADR 0022) and cross-profile restore rejection work?",
       "expect_paths": [
         "docs/adr/0020-h-stage2-profile-hs-vs-two-stage-hfence-gstage-ad.md",
         "docs/architecture/cli-config-testing.md",
@@ -959,6 +959,56 @@
       "expect_paths": [
         "src/rust/hart/arch/csr.rs",
         "src/rust/hart/execution/exec.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-h-kvm-boot-gate",
+      "question": "How does the H-KVM-BOOT Linux 7.3 LTS CONFIG_KVM=y host boot gate work: /dev/kvm ioctls in tests/linux/kvm_init.c (KVM_CREATE_VM, KVM_CREATE_VCPU, KVM_SET_USER_MEMORY_REGION, KVM_SET_ONE_REG PC, KVM_RUN -> KVM_EXIT_MMIO), the flat VS guest kvm_guest.S, and the markers/forbidden strings asserted by simctl/tests/h_kvm_boot.rs?",
+      "expect_paths": [
+        "docs/adr/0022-h-kvm-boot-linux-config-kvm-vs-guest-boot-gate.md",
+        "docs/architecture/board-machine.md",
+        "docs/track/COVERAGE.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-h-kvm-senvcfg-checkpoint",
+      "question": "Why did the H-KVM-BOOT gate need the S-mode senvcfg CSR (0x10a), what QEMU write mask (0xf1) and HS/VS sharing rules does it follow, and how is its 8-byte H-profile checkpoint section appended while frozen c5/x1/x2/aia payloads stay unchanged (InvalidSenvcfg)?",
+      "expect_paths": [
+        "docs/adr/0022-h-kvm-boot-linux-config-kvm-vs-guest-boot-gate.md",
+        "docs/architecture/board-machine.md",
+        "docs/track/ISA.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-h-kvm-boot-gate",
+      "question": "Where is the ignored Linux 7.3 LTS CONFIG_KVM=y host gate implemented: guest ELF to flat image extraction, KVM initramfs builder, oracle_hvirt_cpu copy, required and forbidden markers, and the KVM_RUN / KVM_EXIT_MMIO loop?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "simctl"
+      },
+      "expect_paths": [
+        "src/rust/simctl/tests/h_kvm_boot.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-senvcfg-csr-checkpoint",
+      "question": "Where are the senvcfg CSR read/write mask, HS/VS shared storage and its checkpoint encode/decode section with InvalidSenvcfg mask validation implemented?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "hart"
+      },
+      "expect_paths": [
+        "src/rust/hart/arch/csr.rs",
+        "src/rust/hart/arch/state.rs",
+        "src/rust/isa/metadata/csr.rs"
       ],
       "top_k": 5
     }

@@ -8,7 +8,7 @@ use isa::{Extension, Privilege, Profile, Reg};
 use crate::csr::{
     HVICTL_VALID_MASK, HVIEN_WRITABLE_MASK, HVIP_WRITABLE_MASK, HVIPRIO_WRITABLE_IRQS,
     LOCAL_INTERRUPTS, MENVCFG_ADUE, MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_MPV,
-    MSTATUS_RESET, default_hviprio, default_iprio_m, default_iprio_s,
+    MSTATUS_RESET, SENVCFG_MASK, default_hviprio, default_iprio_m, default_iprio_s,
 };
 use crate::hooks::TranslationContext;
 use crate::mmu;
@@ -40,6 +40,7 @@ pub enum StateError {
     InvalidAiaSelect(u16),
     InvalidAiaPriority(&'static str),
     InvalidHInterrupt(&'static str),
+    InvalidSenvcfg(u64),
     InvalidVirtualEnabled(u8),
     InvalidXatp(&'static str),
     VirtualInMachineMode,
@@ -62,6 +63,7 @@ impl std::fmt::Display for StateError {
             Self::InvalidAiaSelect(select) => write!(f, "invalid AIA select 0x{select:x}"),
             Self::InvalidAiaPriority(field) => write!(f, "invalid AIA priority {field}"),
             Self::InvalidHInterrupt(name) => write!(f, "invalid H interrupt state {name}"),
+            Self::InvalidSenvcfg(value) => write!(f, "invalid senvcfg 0x{value:x}"),
             Self::InvalidVirtualEnabled(tag) => {
                 write!(f, "invalid virtual_enabled tag {tag}")
             }
@@ -156,6 +158,8 @@ pub struct State {
     // Supervisor CSRs.
     pub(crate) stvec: u64,
     pub(crate) scounteren: u64,
+    /// S-mode environment configuration (shared by HS and VS; no banked `vsenvcfg`).
+    pub(crate) senvcfg: u64,
     pub(crate) sscratch: u64,
     pub(crate) sepc: u64,
     pub(crate) scause: u64,
@@ -268,6 +272,7 @@ impl PartialEq for State {
             && self.mcountinhibit == other.mcountinhibit
             && self.stvec == other.stvec
             && self.scounteren == other.scounteren
+            && self.senvcfg == other.senvcfg
             && self.sscratch == other.sscratch
             && self.sepc == other.sepc
             && self.scause == other.scause
@@ -403,6 +408,7 @@ impl State {
             mcountinhibit: 0,
             stvec: 0,
             scounteren: 0,
+            senvcfg: 0,
             sscratch: 0,
             sepc: 0,
             scause: 0,
@@ -633,7 +639,8 @@ impl State {
     /// Derived fields (`misa`, `epc_mask`) are recomputed from the profile on decode and
     /// never serialized; `x0` is implicit zero. The payload carries the 25 architectural
     /// u64 words (adding `stimecmp`/`time` over ABI 1), then the 16 `mhpmcounter` and 29
-    /// `mhpmevent` storage words (Zihpm, ADR 0015).
+    /// `mhpmevent` storage words (Zihpm, ADR 0015); capability sections append after
+    /// them (Smaia/Ssaia ADR 0019, H ADR 0020, H-AIA ADR 0021, senvcfg ADR 0022).
     pub fn encode_checkpoint(&self, out: &mut Vec<u8>) {
         put_u64(out, self.pc);
         for value in &self.x[1..] {
@@ -738,14 +745,20 @@ impl State {
                 put_u64(out, value);
             }
         }
-        // H-AIA section (ADR 0021): profiles without H+Ssaia keep the exact payload size
-        // (base 1226, aia 1358, h 1443 bytes); H+Ssaia appends 106 bytes.
+        // H-AIA section (ADR 0021): profiles without H+Ssaia skip it (base 1226, aia
+        // 1358, h 1451 bytes including the senvcfg section below); H+Ssaia appends 106 bytes.
         if self.profile.contains(Extension::H) && self.profile.contains(Extension::Ssaia) {
             put_u16(out, self.vsiselect);
             for value in [self.hvictl, self.hvien, self.hvip, self.vsie, self.hgeip] {
                 put_u64(out, value);
             }
             out.extend_from_slice(&self.hviprio);
+        }
+        // S-mode envcfg section (ADR 0022): the shared HS/VS `senvcfg` word appended for
+        // H profiles only (8 bytes) so frozen c5/x1/x2/aia payloads stay unchanged
+        // (h = 1451 bytes, h-virt = 1689 bytes).
+        if self.profile.contains(Extension::H) {
+            put_u64(out, self.senvcfg);
         }
     }
 
@@ -902,6 +915,13 @@ impl State {
                 }
             }
         }
+        let mut senvcfg = 0u64;
+        if profile.contains(Extension::H) {
+            senvcfg = cur.u64()?;
+            if senvcfg & !SENVCFG_MASK != 0 {
+                return Err(StateError::InvalidSenvcfg(senvcfg));
+            }
+        }
         if cur.pos != bytes.len() {
             return Err(StateError::TrailingBytes);
         }
@@ -987,6 +1007,7 @@ impl State {
             state.hgeip = hgeip;
             state.hviprio = hviprio;
         }
+        state.senvcfg = senvcfg;
         Ok(state)
     }
 
@@ -1210,12 +1231,15 @@ mod tests {
         s.htinst = 0x9abc;
         s.mtval2 = 0xdef0;
         s.mtinst = 0x1111;
+        s.senvcfg = 0xf1;
         let mut bytes = Vec::new();
         s.encode_checkpoint(&mut bytes);
-        // 1226 + (1 + 27 * 8) for the hypervisor section.
-        assert_eq!(bytes.len(), 1226 + 217);
+        // 1226 + (1 + 27 * 8) hypervisor section + 8-byte senvcfg section (ADR 0022).
+        assert_eq!(bytes.len(), 1226 + 217 + 8);
+        assert_eq!(bytes.len(), 1451);
         let decoded = State::decode_checkpoint(&bytes, h, 1).unwrap();
         assert_eq!(decoded, s);
+        assert_eq!(decoded.senvcfg, 0xf1);
         // Truncation and trailing bytes fail closed at the H tail.
         assert_eq!(
             State::decode_checkpoint(&bytes[..bytes.len() - 1], h, 1),
@@ -1253,6 +1277,13 @@ mod tests {
                 Err(StateError::InvalidXatp(name))
             );
         }
+        // Reserved senvcfg bits fail closed at the appended section.
+        let mut bad_cfg = bytes.clone();
+        bad_cfg[1226 + 217] = 0x02;
+        assert_eq!(
+            State::decode_checkpoint(&bad_cfg, h, 1),
+            Err(StateError::InvalidSenvcfg(2))
+        );
         // An older profile rejects the H-extended payload (trailing bytes fail closed).
         let x2 = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
         assert_eq!(
@@ -1284,11 +1315,12 @@ mod tests {
         s.hviprio[1] = 0x11;
         s.hviprio[5] = 0x22;
         s.hviprio[20] = 0x33;
+        s.senvcfg = 0x50;
         let mut bytes = Vec::new();
         s.encode_checkpoint(&mut bytes);
-        // 1226 base + 132 AIA + 217 H + (2 + 5*8 + 64) H-AIA.
-        assert_eq!(bytes.len(), 1226 + 132 + 217 + 106);
-        assert_eq!(bytes.len(), 1681);
+        // 1226 base + 132 AIA + 217 H + (2 + 5*8 + 64) H-AIA + 8 senvcfg (ADR 0022).
+        assert_eq!(bytes.len(), 1226 + 132 + 217 + 106 + 8);
+        assert_eq!(bytes.len(), 1689);
         let decoded = State::decode_checkpoint(&bytes, h_virt, 0).unwrap();
         assert_eq!(decoded, s);
         // geilen is platform-injected and never serialized: decoding starts at 0.
@@ -1355,15 +1387,16 @@ mod tests {
             Err(StateError::TrailingBytes)
         );
         assert!(State::decode_checkpoint(&bytes, h, 0).is_err());
-        // H without Ssaia and Ssaia without H keep their exact payload sizes.
+        // H without Ssaia and Ssaia without H keep their exact payload sizes (H profiles
+        // append the 8-byte senvcfg word; frozen non-H profiles stay unchanged).
         let mut h_only = State::with_hartid(0x8000_0000, h, 0);
         assert_eq!(h_only.hviprio, [0; 64], "H without Ssaia has no hviprio");
         h_only.virtual_enabled = true;
         h_only.mode = Privilege::Supervisor;
         let mut hb = Vec::new();
         h_only.encode_checkpoint(&mut hb);
-        assert_eq!(hb.len(), 1226 + 217);
-        assert_eq!(hb.len(), 1443);
+        assert_eq!(hb.len(), 1226 + 217 + 8);
+        assert_eq!(hb.len(), 1451);
         let a = State::with_hartid(0x8000_0000, aia, 0);
         let mut ab = Vec::new();
         a.encode_checkpoint(&mut ab);

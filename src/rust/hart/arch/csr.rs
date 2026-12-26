@@ -139,6 +139,9 @@ pub(crate) const MIE_WRITE_MASK: u64 = 0xffff_ffff_ffff_0aaa;
 const MIP_SW_MASK: u64 = 0x666;
 const S_INTERRUPT_MASK: u64 = (1 << 1) | (1 << 5) | (1 << 9);
 const MENVCFG_MASK: u64 = 0xf1;
+/// QEMU 11.1.3 `write_senvcfg`: FIOM|CBIE|CBCFE|CBZE only (no extension-gated bits in
+/// this profile surface); `senvcfg` is shared by HS and VS (no banked `vsenvcfg`).
+pub(crate) const SENVCFG_MASK: u64 = 0xf1;
 pub(crate) const MENVCFG_ADUE: u64 = 1 << 61;
 const MENVCFG_STCE: u64 = 1 << 63;
 const MIP_STIP: u64 = 1 << 5;
@@ -517,6 +520,7 @@ impl State {
             csr::SIP => self.mip_value() & self.mideleg,
             csr::STVEC => self.stvec,
             csr::SCOUNTEREN => self.scounteren,
+            csr::SENVCFG => self.senvcfg,
             csr::SSCRATCH => self.sscratch,
             csr::SEPC => self.sepc,
             csr::SCAUSE => self.scause,
@@ -675,6 +679,7 @@ impl State {
                 };
                 self.scounteren = value & mask;
             }
+            csr::SENVCFG => self.senvcfg = value & SENVCFG_MASK,
             csr::MTVEC => {
                 if (value & 0b11) < 2 {
                     self.mtvec = value;
@@ -2952,6 +2957,20 @@ mod tests {
         s.mode = Privilege::Supervisor;
         s.csr_write(csr::SCOUNTEREN, !0).unwrap();
         assert_eq!(s.csr_read(csr::SCOUNTEREN).unwrap(), 0x7);
+        // senvcfg: QEMU 11.1.3 write mask FIOM|CBIE|CBCFE|CBZE; U-mode raises privilege.
+        assert_eq!(s.csr_read(csr::SENVCFG).unwrap(), 0);
+        s.csr_write(csr::SENVCFG, !0).unwrap();
+        assert_eq!(s.csr_read(csr::SENVCFG).unwrap(), SENVCFG_MASK);
+        s.mode = Privilege::User;
+        assert_eq!(
+            s.csr_read(csr::SENVCFG),
+            Err(CsrError::Privilege(csr::SENVCFG))
+        );
+        assert_eq!(
+            s.csr_write(csr::SENVCFG, 0),
+            Err(CsrError::Privilege(csr::SENVCFG))
+        );
+        s.mode = Privilege::Supervisor;
         assert_eq!(s.csr_read(csr::SIE).unwrap(), 0);
         assert_eq!(s.csr_read(csr::SIP).unwrap(), 0);
         s.csr_write(csr::SIE, !0).unwrap();
@@ -4107,6 +4126,38 @@ mod tests {
         c.virtual_enabled = false;
         c.mode = Privilege::Supervisor;
         assert!(c.csr_read(csr::TIME).is_ok());
+    }
+
+    #[test]
+    fn h_senvcfg_is_shared_between_hs_and_vs() {
+        let mut s = h_state();
+        // QEMU 11.1.3 `[CSR_SENVCFG]` is an S-mode CSR with no banked vsenvcfg: HS (V=0)
+        // and VS (V=1) swap one shared word (the Linux KVM host path).
+        assert_eq!(s.csr_read(csr::SENVCFG).unwrap(), 0);
+        s.mode = Privilege::Supervisor;
+        s.csr_write(csr::SENVCFG, !0).unwrap();
+        assert_eq!(s.csr_read(csr::SENVCFG).unwrap(), SENVCFG_MASK);
+        s.virtual_enabled = true;
+        assert_eq!(s.csr_read(csr::SENVCFG).unwrap(), SENVCFG_MASK);
+        s.csr_write(csr::SENVCFG, 0x50).unwrap();
+        s.virtual_enabled = false;
+        assert_eq!(s.csr_read(csr::SENVCFG).unwrap(), 0x50);
+        assert_eq!(s.senvcfg, 0x50);
+        // M-mode accesses the same storage word.
+        s.mode = Privilege::Machine;
+        s.csr_write(csr::SENVCFG, 0x31).unwrap();
+        assert_eq!(s.csr_read(csr::SENVCFG).unwrap(), 0x31);
+        // U-mode: illegal without V, virtual instruction under V=1.
+        s.mode = Privilege::User;
+        assert_eq!(
+            s.csr_read(csr::SENVCFG),
+            Err(CsrError::Illegal(csr::SENVCFG))
+        );
+        s.virtual_enabled = true;
+        assert_eq!(
+            s.csr_read(csr::SENVCFG),
+            Err(CsrError::VirtualInstruction(csr::SENVCFG))
+        );
     }
 
     #[test]
