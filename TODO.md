@@ -74,6 +74,7 @@ at a release cut without changing capability IDs.
 | R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Proposed | VEC-01 |
 | R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Scoped | VEC-01, R1 contract |
 | R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Proposed | ACC-01 |
+| R1 | [PERF-06 O3b two-stage TLB/permission cache (plan only)](#perf-06--o3b-two-stage-tlbpermission-cache-plan-only) | P3 | Proposed | PERF-02, PERF-03, ADR 0013 |
 | R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Proposed | PERF-03, VEC-01 |
 | R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Proposed | ACC-01, ACC-02 |
 | R3 | [TIM-01 ROB and decoupled queue local timing](#tim-01--rob-and-decoupled-queue-local-timing) | P1 | Scoped | ADR 0026; R2 event vocabulary |
@@ -637,6 +638,42 @@ strings do not change.
 | K1 | Evaluation extension | Hybrid eval set with expected paths and citation checks | Deterministic lexical baseline stays green; hybrid mode reports per-question evidence |
 | K2 | Optional index backend | Opt-in embedding index stored outside the core KB database | Missing backend falls back to lexical mode; no core dependency added |
 | K3 | Retrieval quality gate | Compare lexical versus hybrid on pinned questions | Hybrid enabled only if it improves declared metrics without breaking citation accuracy |
+
+### PERF-06 — O3b two-stage TLB/permission cache (plan only)
+
+- Priority: P3
+- Lane: R1
+- Status: Proposed (plan only; O3b remains rejected until the gates below pass)
+- Risk: a combined VS-stage + G-stage cache can serve stale permissions across
+  `HFENCE.VVMA`/`HFENCE.GVMA`, VMID/ASID reuse, `Svadu` A/D updates, PTE writes, or
+  two-stage fault reporting; a host-side cache also risks changing timing/trace and
+  checkpoint behaviour if it leaks into canonical state.
+- Benefit: the VS microbenchmark shows two-stage translation adds ~18% cycles/step on a
+  hit and ~25% on a walk; a combined leaf/permission cache targets 10-20% on VS-heavy
+  workloads only. Success is measured by paired VS-heavy rows and an unchanged canonical
+  path, not by a whole-boot claim.
+- Impact: `hart/memory/tlb.rs`, `hart/memory/mmu.rs`, `hart/arch/csr.rs` fence/AD hooks,
+  `machine` perf tier wiring, focused tests and docs; no checkpoint section (cache is
+  derived host state); no default/L1 path change.
+- Entry gates (must all hold before implementation):
+  1. A VS-heavy gate exists with a pinned guest (or the existing hypervisor guest plus a
+     dedicated VS-heavy payload) and paired release rows showing TLB+MMU share and delta.
+  2. O3a paired rows are stable; the VS-heavy slice is not dominated by platform/PMP work.
+  3. The design is L2 `semantic` only (explicit opt-in, canonical fallback); L1/L3 claims
+     are out of scope.
+- Phased plan:
+
+| Phase | Module boundary | Deliverable | Measurable exit |
+|---|---|---|---|
+| P1 | Gate and matrix | VS-heavy profile row, canonical-vs-candidate benchmark harness, and full fence/VMID/ADUE test matrix | Pinned baseline and candidate commands; every matrix cell has a failing test before code |
+| P2 | Cache contract | Typed combined leaf/permission cache keyed by regime, ASID/VMID, VA page, access kind and translation context; fail-closed tags and invalidation hooks | Design review records preserved invariants; unit tests cover tag aliasing and fallback |
+| P3 | MMU integration | L2-only lookup/insert path in `mmu` with canonical fallback; wire `HFENCE.VVMA`/`HFENCE.GVMA`, `SFENCE.VMA`, PTE writes, `ADUE` A/D write-back and VMID/ASID switches | Full matrix passes; two-stage fault classes, `guest_phys_fault_addr`, indirect faults and A/D bits match canonical bit for bit |
+| P4 | Evidence and decision | Paired VS-heavy and regression rows, event/trace/timing/checkpoint equivalence, full `scripts/check.sh`; update ADR/TODO | L1 regression within noise; L2 trace/event/checkpoint bytes identical; accept only with a measured VS-heavy win, otherwise close as rejected |
+
+- Rejected conditions: no VS-heavy gate or below-threshold win; any permission/A-D/fault
+  divergence; any L1/default cost or checkpoint/ABI change; any unsafe/global-lock design;
+  or an invalidation matrix that cannot be fully tested. If any condition holds, record the
+  kill decision and keep O3b rejected; do not add a partial cache to the default path.
 
 ## Completed items (archive)
 

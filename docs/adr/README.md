@@ -42,4 +42,5 @@ consequences; one page each; add only when a decision is actually made.
 
 Architecture drafts live in docs/architecture/. Proposed but not accepted design notes stay
 in ignored .stage/ or evidence/log until the owner decides. Host acceleration is tracked as
-tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029).
+tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029), and O3b two-stage TLB/
+permission cache remains plan-only under TODO PERF-06 with explicit reject gates.

@@ -71,7 +71,8 @@ the reproducible commands in [kpis.md](kpis.md) and [timing.md](timing.md).
   scheduling across independent `Machine` instances via `machine::run_parallel` (ADR 0027,
   ADR 0033); single-machine SMP harts remain cooperative. It preserves per-machine
   executed-instruction ISA state, memory, synchronous traps, device registers and test-exit
-  results, and timing/trace/checkpoint/debug surfaces reject it.
+  results, and timing/trace/checkpoint/debug surfaces reject it. O3b two-stage TLB/permission
+  cache is evaluated against the gates in TODO PERF-06 and is not present in any tier.
 - Optimization changes record baseline versus candidate measurements in
   [baseline.md](baseline.md) before they become CLI defaults, using the measured rows in
   this directory as the baseline.
