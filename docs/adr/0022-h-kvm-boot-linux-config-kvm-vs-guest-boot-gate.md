@@ -3,7 +3,7 @@
 Date: 2026-12-26 (H-track marker-level end of [0014](0014-h-aia-x-t-phasing.md), re-phased by
 [0018](0018-community-follow-strategy-and-rephasing.md); follows H-VIRT-IRQ ADR 0021 and
 reuses its `h-virt` profile and boards).
-Status: accepted and implemented in this change. Frozen `c5`/`x1`/`x2`/`aia`/`h`/`h-virt`
+Status: accepted and implemented in `d7ce9f29` on top of `5b194c88`. Frozen `c5`/`x1`/`x2`/`aia`/`h`/`h-virt`
 profile bitmasks, `testkit::ORACLE_CPU`, `testkit/lib.rs`, `tests/guest*`,
 `simctl/tests/linux_boot.rs`, `simctl/tests/h_virt_linux_boot.rs` and all existing gate
 semantics stay untouched; frozen `c5`/`x1`/`x2`/`aia` checkpoint payloads (1226/1358 B)
