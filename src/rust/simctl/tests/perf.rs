@@ -17,7 +17,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use fabric::{
-    BackendBinding, BackendError, BackendPlan, BackendSpec, RouteSelector, VirtioBackend,
+    BackendBinding, BackendError, BackendPlan, BackendSpec, Device, RouteSelector, VirtioBackend,
     VirtioDeviceInfo, VirtioQueue,
 };
 use machine::boot::{
@@ -1115,6 +1115,266 @@ fn checkpoint_kpis() {
             );
         }
     }
+}
+
+/// ACC-03 host-SIMD rows: selected RVV integer ops and accel vector/matrix kernels with the
+/// scalar L1 path vs the L2 semantic backend (runtime feature probe + scalar fallback).
+const RVV_SIMD_LOOP: &[u32] = &[
+    0x6000_0293, // li t0, 0x600 (mstatus.VS Initial)
+    0x3002_a073, // csrs mstatus, t0
+    0xcd02_7057, // vsetivli zero, 4, e32, m1, ta, ma
+    0x0211_01d7, // vadd.vv v3, v1, v2
+    0x9611_2257, // vmul.vv v4, v1, v2
+    0xb620_a2d7, // vmacc.vv v5, v1, v2
+    0xff5f_f06f, // jal zero, -12
+];
+
+fn measure_rvv_simd(workload: &'static str, tier: machine::PerfTier, dispatches: u64) -> Kpi {
+    let elf = tiny_elf(0x8000_0000, RVV_SIMD_LOOP);
+    let profile =
+        isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x();
+    let mut m = Machine::with_profile(&elf, profile, &board(1)).expect("load rvv simd guest");
+    m.set_perf_tier(tier);
+    let ticks = m.memory().clock_ticks();
+    let start = Instant::now();
+    let r = m.run(dispatches);
+    let wall_ns = start.elapsed().as_nanos() as u64;
+    assert_eq!((r.exit, r.steps, r.traps), (None, dispatches, 0));
+    Kpi {
+        workload,
+        harts: 1,
+        steps: r.steps,
+        traps: r.traps,
+        ticks_per_step: ticks,
+        wall_ns,
+    }
+}
+
+fn accel_service_step(device: &mut accel::NpuDevice, shared: &mut [u8], base: u64) {
+    device.step_quantum();
+    if let Some(request) = device.take_dma() {
+        let start = (request.addr - base) as usize;
+        let len = request.bytes.len();
+        let data = if request.write {
+            shared[start..start + len].copy_from_slice(&request.bytes);
+            request.bytes.clone()
+        } else {
+            shared[start..start + len].to_vec()
+        };
+        device.complete_dma(request, data).expect("complete dma");
+    }
+    device.drain_events(None);
+}
+
+fn measure_accel_vec_mac(workload: &'static str, simd: bool, commands: u64) -> (Kpi, u64) {
+    const BASE: u64 = 0x8000_0000;
+    let mut device = accel::NpuDevice::new(0x102000, 0x1000, 4096).expect("accel device");
+    device.set_simd_enabled(simd);
+    let mut shared = vec![0u8; 0x4000];
+    for lane in 0..8usize {
+        shared[0x1000 + lane * 4..0x1000 + lane * 4 + 4]
+            .copy_from_slice(&(lane as u32 + 1).to_le_bytes());
+        shared[0x2000 + lane * 4..0x2000 + lane * 4 + 4]
+            .copy_from_slice(&(lane as u32 + 9).to_le_bytes());
+    }
+    device
+        .push_command(accel::Command::DmaIn {
+            shared: BASE + 0x1000,
+            tcm: accel::TcmId::Itcm,
+            tcm_offset: 0,
+            len: 32,
+        })
+        .expect("dma in a");
+    device
+        .push_command(accel::Command::DmaIn {
+            shared: BASE + 0x2000,
+            tcm: accel::TcmId::Itcm,
+            tcm_offset: 32,
+            len: 32,
+        })
+        .expect("dma in b");
+    for _ in 0..2 {
+        accel_service_step(&mut device, &mut shared, BASE);
+    }
+    let command = accel::Command::VecMac {
+        a_tcm_offset: 0,
+        b_tcm_offset: 32,
+        out_tcm_offset: 0,
+        op: accel::AluOp::Mac,
+        lanes: 8,
+    };
+    let start = Instant::now();
+    let mut issued = 0u64;
+    while issued < commands {
+        let batch = (commands - issued).min(accel::QUEUE_DEPTH as u64);
+        for _ in 0..batch {
+            device.push_command(command.clone()).expect("vec mac");
+        }
+        for _ in 0..batch {
+            device.step_quantum();
+            device.drain_events(None);
+        }
+        issued += batch;
+    }
+    let wall_ns = start.elapsed().as_nanos() as u64;
+    assert_eq!(device.error(), None);
+    let out = device
+        .dtcm()
+        .read_accel(0, 32)
+        .expect("read vec mac output");
+    assert_eq!(out.len(), 32);
+    let checksum = accel::fnv1a64(&out);
+    (
+        Kpi {
+            workload,
+            harts: 1,
+            steps: commands,
+            traps: 0,
+            ticks_per_step: 1,
+            wall_ns,
+        },
+        checksum,
+    )
+}
+
+fn measure_accel_matmul_i8(workload: &'static str, simd: bool, reps: u64) -> (Kpi, u64) {
+    const BASE: u64 = 0x8000_0000;
+    const N: u32 = 32;
+    const BYTES: usize = (N * N) as usize;
+    let mut device = accel::NpuDevice::new(0x102000, 0x1000, 4096).expect("accel device");
+    device.set_simd_enabled(simd);
+    let mut shared = vec![0u8; 0x8000];
+    for i in 0..BYTES {
+        shared[0x1000 + i] = (i as i8).wrapping_mul(3) as u8;
+        shared[0x2000 + i] = (i as i8).wrapping_mul(5).wrapping_add(1) as u8;
+    }
+    for tile in 0..3u32 {
+        device
+            .write(accel::REG_MATRIX_TILE, 4, u64::from(tile))
+            .unwrap();
+        device.write(accel::REG_MATRIX_MTYPE, 4, 0).unwrap();
+        device
+            .write(accel::REG_MATRIX_ROWS, 4, u64::from(N))
+            .unwrap();
+        device
+            .write(accel::REG_MATRIX_COLS, 4, u64::from(N))
+            .unwrap();
+    }
+    // Load A (DTCM 0..1024) and B (DTCM 1024..2048) in 256-byte DMA chunks.
+    for (chunk, (shared_base, tcm_base)) in [(BASE + 0x1000, 0u32), (BASE + 0x2000, 1024u32)]
+        .into_iter()
+        .enumerate()
+    {
+        for part in 0..4u32 {
+            let offset = part * 256;
+            device
+                .push_command(accel::Command::DmaIn {
+                    shared: shared_base + u64::from(offset),
+                    tcm: accel::TcmId::Dtcm,
+                    tcm_offset: tcm_base + offset,
+                    len: 256,
+                })
+                .unwrap_or_else(|e| panic!("dma chunk {chunk}/{part}: {e}"));
+        }
+    }
+    for _ in 0..8 {
+        accel_service_step(&mut device, &mut shared, BASE);
+    }
+    device
+        .push_command(accel::Command::MatLoad {
+            tile: 0,
+            dtcm_offset: 0,
+            stride: N,
+        })
+        .unwrap();
+    device
+        .push_command(accel::Command::MatLoad {
+            tile: 1,
+            dtcm_offset: 1024,
+            stride: N,
+        })
+        .unwrap();
+    for _ in 0..2 {
+        device.step_quantum();
+        device.drain_events(None);
+    }
+    assert_eq!(device.error(), None);
+    let command = accel::Command::MatMul {
+        a: 0,
+        b: 1,
+        c: 2,
+        flags: 0,
+    };
+    let start = Instant::now();
+    let mut issued = 0u64;
+    while issued < reps {
+        let batch = (reps - issued).min(accel::QUEUE_DEPTH as u64);
+        for _ in 0..batch {
+            device.push_command(command.clone()).expect("matmul");
+        }
+        for _ in 0..batch {
+            device.step_quantum();
+            device.drain_events(None);
+        }
+        issued += batch;
+    }
+    let wall_ns = start.elapsed().as_nanos() as u64;
+    assert_eq!(device.error(), None);
+    let tile = device.tile(2).expect("tile 2");
+    assert_eq!(tile.bytes().len(), BYTES);
+    let checksum = accel::fnv1a64(tile.bytes());
+    (
+        Kpi {
+            workload,
+            harts: 1,
+            steps: reps,
+            traps: 0,
+            ticks_per_step: 1,
+            wall_ns,
+        },
+        checksum,
+    )
+}
+
+#[test]
+#[ignore = "wall-time measurement; prints ACC-03 host-SIMD PERF_ROW rows"]
+fn host_simd_kpis() {
+    warm_up();
+    for (workload, tier) in [
+        ("rvv_simd_loop_l1", machine::PerfTier::Default),
+        ("rvv_simd_loop_l2", machine::PerfTier::Semantic),
+    ] {
+        for _ in 0..2 {
+            println!("{}", measure_rvv_simd(workload, tier, 2_000_000).row());
+        }
+    }
+    let mut vec_checksums = Vec::new();
+    for (workload, simd) in [("accel_vec_mac_l1", false), ("accel_vec_mac_l2", true)] {
+        for _ in 0..2 {
+            let (row, checksum) = measure_accel_vec_mac(workload, simd, 500_000);
+            println!("{}", row.row());
+            vec_checksums.push(checksum);
+        }
+    }
+    assert!(
+        vec_checksums.windows(2).all(|pair| pair[0] == pair[1]),
+        "vec mac SIMD output must match scalar"
+    );
+    let mut matmul_checksums = Vec::new();
+    for (workload, simd) in [
+        ("accel_matmul_i8_32_l1", false),
+        ("accel_matmul_i8_32_l2", true),
+    ] {
+        for _ in 0..2 {
+            let (row, checksum) = measure_accel_matmul_i8(workload, simd, 2_000);
+            println!("{}", row.row());
+            matmul_checksums.push(checksum);
+        }
+    }
+    assert!(
+        matmul_checksums.windows(2).all(|pair| pair[0] == pair[1]),
+        "INT8 matmul SIMD output must match scalar"
+    );
 }
 
 /// Full Linux boot on 1 hart: firmware, kernel, init phase rows (cold; minutes).

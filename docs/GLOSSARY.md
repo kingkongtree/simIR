@@ -113,4 +113,4 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | EQueue / timing IR | Scheduling/timing graph idea (ops, deps, resources, latency); separate typed timing IR/dialect, not functional IR. |
 | SMT / hyperthreading | Microarchitectural sharing of one pipeline by multiple threads; timing-only, not guest-visible harts. |
 | Cosim | Co-simulation with external RTL/fast models via TLM/socket/RVFI adapters; tests/evidence, not core dependency. |
-| Host acceleration / JIT | Optional translation of typed blocks to host code; interpreter remains canonical; exact traps/checkpoint required. |
+| Host acceleration / JIT / host SIMD | Optional translation or runtime-probed bit-exact integer SIMD kernels (L2 `semantic` `hostsimd`, scalar fallback); interpreter canonical; exact traps/checkpoint/events required. |

@@ -30,11 +30,13 @@ fast paths: the BootMachine UART length growth gate and single-allocation checkp
 serialization with unrolled SHA-256 compression ([ADR 0034](../adr/0034-l1-console-scan-and-checkpoint-fast-paths.md)).
 `semantic` (L2) is accepted because verified semantic-equivalent leaves exist in
 [machine/platform/accel.rs](../../src/rust/machine/platform/accel.rs),
-[ir/fusion.rs](../../src/rust/ir/fusion.rs) and
-[machine/platform/direct.rs](../../src/rust/machine/platform/direct.rs): RAM page/IRQ caches,
-the derived IR/dialect effects fusion cache for observed commits (ADR 0031), and direct
-shared-RAM scalar/bulk access plus read-only page views with canonical fallback (ADR 0028,
-ADR 0032). `fast` (L3) is an explicit opt-in through the isolated WFI/idle fast-forward leaf
+[ir/fusion.rs](../../src/rust/ir/fusion.rs),
+[machine/platform/direct.rs](../../src/rust/machine/platform/direct.rs) and the isolated
+[hostsimd](../../src/rust/hostsimd/lib.rs) integer-kernel leaf: RAM page/IRQ caches, the
+derived IR/dialect effects fusion cache for observed commits (ADR 0031), direct shared-RAM
+scalar/bulk access plus read-only page views (ADR 0028, ADR 0032), and runtime-probed
+bit-exact integer vector/matrix kernels for accel and unmasked SEW=32 RVV ops with scalar
+fallback (ADR 0038). `fast` (L3) is an explicit opt-in through the isolated WFI/idle fast-forward leaf
 in [machine/runtime/fast.rs](../../src/rust/machine/runtime/fast.rs) and the independent-
 machine batch leaf in [machine/runtime/parallel.rs](../../src/rust/machine/runtime/parallel.rs)
 (ADR 0033): it relaxes platform tick sampling cadence, tight `wfi; j wfi` idle-loop dispatch
@@ -61,10 +63,12 @@ the reproducible commands in [kpis.md](kpis.md) and [timing.md](timing.md).
   point for checkpoint split/resume equivalence and trace digests.
 - L2 preserves deterministic observations and checkpoint/trace identity, changing only host
   cost. Its derived leaves (RAM/IRQ caches, IR/dialect fusion cache, direct-memory bulk/page
-  adapter) must pass the functional differential gates in [VERIFICATION.md](../VERIFICATION.md)
-  and the checkpoint and trace contracts in [ISA.md](../ISA.md). JIT code generation was
-  evaluated outside core and killed (ADR 0029); the only stable C boundary is the separate
-  versioned embedding leaf `ffi` (ADR 0030), not a performance tier.
+  adapter, host-SIMD integer kernels) must pass the functional differential gates in
+  [VERIFICATION.md](../VERIFICATION.md) and the checkpoint and trace contracts in
+  [ISA.md](../ISA.md); host-SIMD is runtime-probed with scalar fallback and excludes vector
+  floating point (ADR 0038). JIT code generation was evaluated outside core and killed
+  (ADR 0029); the only stable C boundary is the separate versioned embedding leaf `ffi`
+  (ADR 0030), not a performance tier.
 - L3 must state which determinism property it relaxes and is never the default. Its results
   remain comparable on guest-visible output, not on cycle-for-cycle timing. L3 relaxes
   batched platform tick sampling, recognized tight WFI/idle-loop dispatch cadence, and host

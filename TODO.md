@@ -75,7 +75,7 @@ at a release cut without changing capability IDs.
 | R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Done | VEC-01, R1 contract |
 | R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Done | ACC-01 |
 | R1 | [PERF-06 O3b two-stage TLB/permission cache (plan only)](#perf-06--o3b-two-stage-tlbpermission-cache-plan-only) | P3 | Proposed | PERF-02, PERF-03, ADR 0013 |
-| R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Proposed | PERF-03, VEC-01 |
+| R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Done | PERF-03, VEC-01 |
 | R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Proposed | ACC-01, ACC-02 |
 | R3 | [TIM-01 ROB and decoupled queue local timing](#tim-01--rob-and-decoupled-queue-local-timing) | P1 | Scoped | ADR 0026; R2 event vocabulary |
 | R3 | [TIM-02 GEM5 pipeline reference harness](#tim-02--gem5-pipeline-reference-harness) | P1 | Scoped | TIM-01 trace/config schema |
@@ -239,7 +239,7 @@ patterns. These are references and gates only, never vendored code.
 
 - Priority: P2
 - Lane: R2
-- Status: Proposed
+- Status: Done
 - Risk: host SIMD bugs, non-bit-exact floating point, or `unsafe` intrinsics spread into
   core crates; performance claims outrun evidence.
 - Benefit: optional bit-exact integer kernels for selected RVV/matrix operations with
@@ -254,6 +254,16 @@ patterns. These are references and gates only, never vendored code.
 | H1 | Kernel leaf and capability dispatch | Runtime feature probe with scalar fallback and no core dependency | Missing host feature falls back cleanly; default tests pass on hosts without SIMD |
 | H2 | Integer vector/matrix kernels | Bit-exact kernels for a bounded op list | Differential against scalar reference over generators and all relevant guests |
 | H3 | Performance and safety gates | Before/after baseline rows and equivalence evidence | Meets PERF-03 evidence rules; no semantic or trace divergence |
+
+- Result: `hostsimd` leaf crate (zero project deps, `#![deny(unsafe_code)]`, unsafe only in
+  `x86.rs`) provides runtime `Backend::{Scalar,Sse2,Avx2}` probe and bit-exact `vec_u32`
+  (Add/Mul/Madd) and INT8 GEMM row kernels with scalar fallback; L2 `semantic` enables the
+  detected backend in `accel` (`VecMac`, INT8 `MatMul`) and `hart` (unmasked SEW=32 LMUL=1
+  `vadd/vmul/vmacc`), L1/default stays scalar. Differential generators, 32x32/transpose
+  INT8 GEMM, device event/state, machine Default-vs-Semantic checkpoint and RVV QEMU guest
+  L2 checks pass; paired `host_simd_kpis` rows record ~18.9x INT8 32x32 GEMM and ~14% RVV
+  loop host speedup with identical outputs (8-lane `VecMac` neutral). Decision:
+  [ADR 0038](docs/adr/0038-host-simd-vector-matrix-kernels.md).
 
 ### ACC-04 — GPU SIMT domain
 

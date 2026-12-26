@@ -370,6 +370,32 @@ fn shared_trace_events_replay_identically_and_keep_cpu_events_unchanged() {
 }
 
 #[test]
+fn semantic_tier_accel_kernels_match_default_events_and_checkpoint() {
+    let elf = spin_elf();
+    let run = |tier: machine::PerfTier| {
+        let board = BoardSpec::virt_accel();
+        let mut machine = Machine::new(&elf, &board).unwrap();
+        machine.set_perf_tier(tier);
+        load_inputs(machine.memory_mut());
+        queue_workload(machine.memory_mut());
+        let mut trace = ir::EventTrace::new();
+        let result = machine.run_observed(8, &mut trace);
+        assert_eq!(result.steps, 8);
+        (
+            read_output(machine.memory()),
+            trace.into_events(),
+            machine.save_checkpoint().unwrap(),
+        )
+    };
+    let (out_default, events_default, ckpt_default) = run(machine::PerfTier::Default);
+    let (out_semantic, events_semantic, ckpt_semantic) = run(machine::PerfTier::Semantic);
+    assert_eq!(out_default, WORKLOAD_OUT);
+    assert_eq!(out_semantic, out_default);
+    assert_eq!(events_semantic, events_default);
+    assert_eq!(ckpt_semantic, ckpt_default);
+}
+
+#[test]
 fn checkpoint_split_resume_matches_uninterrupted_and_rejects_cross_board() {
     let elf = spin_elf();
     let board = BoardSpec::virt_accel();

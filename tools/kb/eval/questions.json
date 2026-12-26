@@ -1266,6 +1266,19 @@
         "docs/VERIFICATION.md"
       ],
       "top_k": 10
+    },
+    {
+      "id": "q-accel-simd",
+      "question": "What does the ACC-03 host-SIMD integer kernel leaf do, which bounded RVV/matrix operations use it under the L2 semantic tier, how is scalar fallback selected and what equivalence and perf evidence exists?",
+      "expect_paths": [
+        "docs/adr/0038-host-simd-vector-matrix-kernels.md",
+        "TODO.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md",
+        "docs/performance/kpis.md",
+        "docs/dev/architecture.md"
+      ],
+      "top_k": 10
     }
   ]
 }

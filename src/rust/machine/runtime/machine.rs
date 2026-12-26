@@ -211,6 +211,7 @@ impl Machine {
         self.memory.set_perf_tier(tier);
         self.hart.set_idle_detect(tier.is_fast());
         self.hart.set_effects_fusion(tier.uses_caches());
+        self.hart.set_simd_kernels(tier.uses_caches());
     }
 
     pub fn steps(&self) -> u64 {
@@ -770,6 +771,7 @@ impl SmpMachine {
         for hart in &mut self.harts {
             hart.set_idle_detect(tier.is_fast());
             hart.set_effects_fusion(tier.uses_caches());
+            hart.set_simd_kernels(tier.uses_caches());
         }
     }
 

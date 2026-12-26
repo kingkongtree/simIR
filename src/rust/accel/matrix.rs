@@ -355,13 +355,26 @@ fn write_elem_bits(tile: &mut Tile, row: u32, col: u32, bits: u32) -> Result<(),
     }
 }
 
-/// Deterministic GEMM accumulate: `C += A * B` with optional transpose of A/B.
+/// Deterministic scalar GEMM accumulate: `C += A * B` with optional transpose of A/B.
 pub fn gemm_accumulate(
     a: &Tile,
     b: &Tile,
     c: &Tile,
     transpose_a: bool,
     transpose_b: bool,
+) -> Result<Tile, AccelError> {
+    gemm_accumulate_with_backend(a, b, c, transpose_a, transpose_b, hostsimd::Backend::Scalar)
+}
+
+/// GEMM accumulate with a host-SIMD backend for the INT8 path; BF16/FP32 and the scalar
+/// backend keep the canonical integer/soft-float loop unchanged.
+pub fn gemm_accumulate_with_backend(
+    a: &Tile,
+    b: &Tile,
+    c: &Tile,
+    transpose_a: bool,
+    transpose_b: bool,
+    backend: hostsimd::Backend,
 ) -> Result<Tile, AccelError> {
     a.require_configured()?;
     b.require_configured()?;
@@ -386,6 +399,48 @@ pub fn gemm_accumulate(
         return Err(AccelError::TileShape);
     }
     let mut out = c.clone();
+    if a.config.elem == ElemType::I8 && !backend.is_scalar() {
+        let mut a_logical = vec![0i8; (a_rows * a_cols) as usize];
+        for i in 0..a_rows {
+            for k in 0..a_cols {
+                let value = if transpose_a {
+                    a.i8_at(k, i)?
+                } else {
+                    a.i8_at(i, k)?
+                };
+                a_logical[(i * a_cols + k) as usize] = value;
+            }
+        }
+        let mut b_logical = vec![0i8; (b_rows * b_cols) as usize];
+        for k in 0..b_rows {
+            for j in 0..b_cols {
+                let value = if transpose_b {
+                    b.i8_at(j, k)?
+                } else {
+                    b.i8_at(k, j)?
+                };
+                b_logical[(k * b_cols + j) as usize] = value;
+            }
+        }
+        let mut acc_row = vec![0i32; b_cols as usize];
+        let mut fast_ok = true;
+        for i in 0..a_rows {
+            for (j, slot) in acc_row.iter_mut().enumerate() {
+                *slot = i32::from(c.i8_at(i, j as u32)?);
+            }
+            let a_row = &a_logical[(i * a_cols) as usize..((i + 1) * a_cols) as usize];
+            if !hostsimd::i8_row_mac(a_row, &b_logical, b_cols as usize, &mut acc_row, backend) {
+                fast_ok = false;
+                break;
+            }
+            for (j, slot) in acc_row.iter().enumerate() {
+                out.set_i8(i, j as u32, (*slot).clamp(-128, 127) as i8)?;
+            }
+        }
+        if fast_ok {
+            return Ok(out);
+        }
+    }
     for i in 0..a_rows {
         for j in 0..b_cols {
             match a.config.elem {
@@ -817,5 +872,71 @@ mod tests {
             gemm_accumulate(&a, &b, &Tile::from_i8(3, 2, &[0; 6]).unwrap(), false, false),
             Err(AccelError::TileShape)
         );
+    }
+
+    #[test]
+    fn int8_gemm_host_simd_backends_match_scalar_reference() {
+        let mut backends = vec![hostsimd::Backend::Scalar];
+        for backend in [hostsimd::Backend::Sse2, hostsimd::Backend::Avx2] {
+            if backend.is_available() {
+                backends.push(backend);
+            }
+        }
+        let mut state = 0x1357_9bdf_2468_ace0u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 32) as i8
+        };
+        let shapes = [
+            (1, 1, 1),
+            (1, 4, 1),
+            (4, 1, 4),
+            (2, 3, 4),
+            (7, 5, 9),
+            (16, 17, 18),
+            (32, 32, 32),
+        ];
+        for (rows, inner, cols) in shapes {
+            for transpose_a in [false, true] {
+                for transpose_b in [false, true] {
+                    let a_dims = if transpose_a {
+                        (inner, rows)
+                    } else {
+                        (rows, inner)
+                    };
+                    let b_dims = if transpose_b {
+                        (cols, inner)
+                    } else {
+                        (inner, cols)
+                    };
+                    let a_vals: Vec<i8> = (0..a_dims.0 * a_dims.1).map(|_| next()).collect();
+                    let b_vals: Vec<i8> = (0..b_dims.0 * b_dims.1).map(|_| next()).collect();
+                    let c_vals: Vec<i8> = (0..rows * cols).map(|_| next()).collect();
+                    let a = Tile::from_i8(a_dims.0, a_dims.1, &a_vals).unwrap();
+                    let b = Tile::from_i8(b_dims.0, b_dims.1, &b_vals).unwrap();
+                    let c = Tile::from_i8(rows, cols, &c_vals).unwrap();
+                    let want = gemm_accumulate(&a, &b, &c, transpose_a, transpose_b).unwrap();
+                    for &backend in &backends {
+                        let got = gemm_accumulate_with_backend(
+                            &a,
+                            &b,
+                            &c,
+                            transpose_a,
+                            transpose_b,
+                            backend,
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            got,
+                            want,
+                            "backend {} shape {rows}x{inner}x{cols} ta={transpose_a} tb={transpose_b}",
+                            backend.name()
+                        );
+                    }
+                }
+            }
+        }
     }
 }

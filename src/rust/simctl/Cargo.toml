@@ -14,6 +14,7 @@ timing = { path = "../timing" }
 vhost = { path = "../vhost" }
 
 [dev-dependencies]
+accel = { path = "../accel" }
 testkit = { path = "../testkit" }
 
 [[bin]]

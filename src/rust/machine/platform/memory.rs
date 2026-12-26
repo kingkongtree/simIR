@@ -726,6 +726,9 @@ impl Memory {
             self.ram_cache = None;
             self.irq_cache = None;
         }
+        if let Some(slot) = &mut self.accel {
+            slot.device.set_simd_enabled(tier.uses_caches());
+        }
     }
 
     #[inline]
@@ -1888,6 +1891,7 @@ impl Memory {
         }
         if let (Some(slot), Some(device)) = (&mut self.accel, prepared.accel) {
             slot.device = device;
+            slot.device.set_simd_enabled(self.perf_tier.uses_caches());
         }
         if let Some(index) = self.aclint {
             self.time = self.slots[index].device.mtime().unwrap_or(0);

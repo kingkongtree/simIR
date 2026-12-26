@@ -41,6 +41,9 @@ pub struct Hart {
     pub(crate) idle_detect: bool,
     /// Derived L2 IR/dialect fusion cache for observed commit effects; never serialized.
     effects_fusion: Option<ir::EffectsFusionCache>,
+    /// Derived L2 host-SIMD backend for selected integer vector ops; never serialized.
+    /// Defaults to scalar so L1 and hosts without SIMD keep the canonical path.
+    pub(crate) simd: hostsimd::Backend,
 }
 
 impl Hart {
@@ -61,7 +64,22 @@ impl Hart {
             wfi_loop_hit: false,
             idle_detect: false,
             effects_fusion: None,
+            simd: hostsimd::Backend::Scalar,
         }
+    }
+
+    /// Enable/disable the derived L2 host-SIMD integer vector kernels. Disabled or
+    /// unsupported hosts keep the canonical scalar path; never enters checkpoint state.
+    pub fn set_simd_kernels(&mut self, enabled: bool) {
+        self.simd = if enabled {
+            hostsimd::Backend::detect()
+        } else {
+            hostsimd::Backend::Scalar
+        };
+    }
+
+    pub const fn simd_backend(&self) -> hostsimd::Backend {
+        self.simd
     }
 
     /// Enable/disable the derived L3 WFI idle-loop detector. Disabling clears all detector

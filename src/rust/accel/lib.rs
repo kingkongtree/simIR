@@ -711,6 +711,9 @@ pub struct NpuDevice {
     pending_request: Option<DmaRequest>,
     active: Option<ActiveDma>,
     events: Vec<Event>,
+    /// Derived host-SIMD backend selected through the PERF-03 L2 tier + runtime probe;
+    /// never serialized, default scalar keeps the L1 path unchanged.
+    simd: hostsimd::Backend,
 }
 
 impl NpuDevice {
@@ -737,11 +740,26 @@ impl NpuDevice {
             pending_request: None,
             active: None,
             events: Vec::new(),
+            simd: hostsimd::Backend::Scalar,
         })
     }
 
     pub const fn tcm_bytes(&self) -> u64 {
         self.tcm_bytes
+    }
+
+    /// Enable/disable the derived host-SIMD integer kernels (L2 tier + runtime probe).
+    /// Disabled or unsupported hosts keep the canonical scalar path.
+    pub fn set_simd_enabled(&mut self, enabled: bool) {
+        self.simd = if enabled {
+            hostsimd::Backend::detect()
+        } else {
+            hostsimd::Backend::Scalar
+        };
+    }
+
+    pub const fn simd_backend(&self) -> hostsimd::Backend {
+        self.simd
     }
 
     pub fn queue(&self) -> &CommandQueue {
@@ -1065,19 +1083,29 @@ impl NpuDevice {
                         .read_accel(u64::from(*b_tcm_offset), byte_len)
                         .map_err(map_tcm)?;
                     let mut out = vec![0u8; byte_len as usize];
-                    for lane in 0..*lanes as usize {
-                        let av = u32::from_le_bytes(
-                            a[lane * 4..lane * 4 + 4]
-                                .try_into()
-                                .map_err(|_| AccelError::StateCorrupt)?,
-                        );
-                        let bv = u32::from_le_bytes(
-                            b[lane * 4..lane * 4 + 4]
-                                .try_into()
-                                .map_err(|_| AccelError::StateCorrupt)?,
-                        );
-                        out[lane * 4..lane * 4 + 4]
-                            .copy_from_slice(&op.apply(av, bv).to_le_bytes());
+                    let simd_op = match op {
+                        AluOp::Add => hostsimd::VecOp::Add,
+                        AluOp::Mul => hostsimd::VecOp::Mul,
+                        AluOp::Mac => hostsimd::VecOp::Madd,
+                    };
+                    // AluOp::Mac is a * b + a, i.e. Madd with the accumulator aliasing `a`.
+                    let handled = !self.simd.is_scalar()
+                        && hostsimd::vec_u32(simd_op, &a, &b, &a, &mut out, self.simd);
+                    if !handled {
+                        for lane in 0..*lanes as usize {
+                            let av = u32::from_le_bytes(
+                                a[lane * 4..lane * 4 + 4]
+                                    .try_into()
+                                    .map_err(|_| AccelError::StateCorrupt)?,
+                            );
+                            let bv = u32::from_le_bytes(
+                                b[lane * 4..lane * 4 + 4]
+                                    .try_into()
+                                    .map_err(|_| AccelError::StateCorrupt)?,
+                            );
+                            out[lane * 4..lane * 4 + 4]
+                                .copy_from_slice(&op.apply(av, bv).to_le_bytes());
+                        }
                     }
                     self.dtcm
                         .write_accel(u64::from(*out_tcm_offset), &out)
@@ -1199,7 +1227,14 @@ impl NpuDevice {
                         self.fault(AccelError::InvalidTile);
                         return;
                     };
-                    matrix::gemm_accumulate(ta, tb, tc, flags & 1 != 0, flags & 2 != 0)
+                    matrix::gemm_accumulate_with_backend(
+                        ta,
+                        tb,
+                        tc,
+                        flags & 1 != 0,
+                        flags & 2 != 0,
+                        self.simd,
+                    )
                 };
                 match result {
                     Ok(out) => {
@@ -2583,5 +2618,147 @@ mod tests {
         bad.push(0);
         assert_eq!(device.restore_state(&bad), Err(AccelError::StateCorrupt));
         assert!(device.restore_state(&state).is_ok());
+    }
+
+    #[test]
+    fn host_simd_matches_scalar_workload_events_and_state() {
+        fn run_once(simd: bool) -> (Vec<Event>, Vec<u8>, Vec<u8>) {
+            let mut device = NpuDevice::new(0x102000, 0x1000, 4096).unwrap();
+            device.set_simd_enabled(simd);
+            let a_addr = 0x8000_1000u64;
+            let b_addr = 0x8000_2000u64;
+            let out_addr = 0x8000_3000u64;
+            let mut shared = vec![0u8; 0x4000];
+            let a_off = (a_addr - 0x8000_0000) as usize;
+            let b_off = (b_addr - 0x8000_0000) as usize;
+            for lane in 0..8 {
+                shared[a_off + lane * 4..a_off + lane * 4 + 4]
+                    .copy_from_slice(&WORKLOAD_A[lane].to_le_bytes());
+                shared[b_off + lane * 4..b_off + lane * 4 + 4]
+                    .copy_from_slice(&WORKLOAD_B[lane].to_le_bytes());
+            }
+            push_all(&mut device, &workload_commands(a_addr, b_addr, out_addr));
+            let mut trace = ir::EventTrace::new();
+            for _ in 0..8 {
+                device.step_quantum();
+                if let Some(request) = device.take_dma() {
+                    let start = (request.addr - 0x8000_0000) as usize;
+                    let len = request.bytes.len();
+                    let data = if request.write {
+                        shared[start..start + len].copy_from_slice(&request.bytes);
+                        request.bytes.clone()
+                    } else {
+                        shared[start..start + len].to_vec()
+                    };
+                    device.complete_dma(request, data).unwrap();
+                }
+                device.drain_events(Some(&mut trace));
+            }
+            let mut state = Vec::new();
+            device.encode_state(&mut state).unwrap();
+            let out_off = (out_addr - 0x8000_0000) as usize;
+            (
+                trace.into_events(),
+                state,
+                shared[out_off..out_off + 32].to_vec(),
+            )
+        }
+        let (events_scalar, state_scalar, out_scalar) = run_once(false);
+        let (events_simd, state_simd, out_simd) = run_once(true);
+        assert_eq!(events_simd, events_scalar);
+        assert_eq!(state_simd, state_scalar);
+        assert_eq!(out_simd, out_scalar);
+        assert_eq!(out_simd, WORKLOAD_OUT.map(|v| v.to_le_bytes()).concat());
+    }
+
+    #[test]
+    fn host_simd_matrix_gemm_matches_scalar_events_and_state() {
+        fn run_once(simd: bool) -> (Vec<Event>, Vec<u8>, Vec<u8>) {
+            let mut device = NpuDevice::new(0x102000, 0x1000, 4096).unwrap();
+            device.set_simd_enabled(simd);
+            configure_tile(&mut device, 0, 0, 2, 2);
+            configure_tile(&mut device, 1, 0, 2, 2);
+            configure_tile(&mut device, 2, 0, 2, 2);
+            let a_addr = 0x8000_1000u64;
+            let b_addr = 0x8000_2000u64;
+            let out_addr = 0x8000_3000u64;
+            let mut shared = vec![0u8; 0x4000];
+            let a_off = (a_addr - 0x8000_0000) as usize;
+            let b_off = (b_addr - 0x8000_0000) as usize;
+            shared[a_off..a_off + 8].copy_from_slice(&[1, 2, 0, 0, 3, 4, 0, 0]);
+            shared[b_off..b_off + 8].copy_from_slice(&[5, 6, 0, 0, 7, 8, 0, 0]);
+            let commands = [
+                Command::DmaIn {
+                    shared: a_addr,
+                    tcm: TcmId::Dtcm,
+                    tcm_offset: 0,
+                    len: 8,
+                },
+                Command::DmaIn {
+                    shared: b_addr,
+                    tcm: TcmId::Dtcm,
+                    tcm_offset: 16,
+                    len: 8,
+                },
+                Command::MatLoad {
+                    tile: 0,
+                    dtcm_offset: 0,
+                    stride: 4,
+                },
+                Command::MatLoad {
+                    tile: 1,
+                    dtcm_offset: 16,
+                    stride: 4,
+                },
+                Command::MatMul {
+                    a: 0,
+                    b: 1,
+                    c: 2,
+                    flags: 0,
+                },
+                Command::MatStore {
+                    tile: 2,
+                    dtcm_offset: 32,
+                    stride: 4,
+                },
+                Command::DmaOut {
+                    tcm: TcmId::Dtcm,
+                    tcm_offset: 32,
+                    shared: out_addr,
+                    len: 8,
+                },
+            ];
+            push_all(&mut device, &commands);
+            let mut trace = ir::EventTrace::new();
+            for _ in 0..12 {
+                device.step_quantum();
+                if let Some(request) = device.take_dma() {
+                    let start = (request.addr - 0x8000_0000) as usize;
+                    let len = request.bytes.len();
+                    let data = if request.write {
+                        shared[start..start + len].copy_from_slice(&request.bytes);
+                        request.bytes.clone()
+                    } else {
+                        shared[start..start + len].to_vec()
+                    };
+                    device.complete_dma(request, data).unwrap();
+                }
+                device.drain_events(Some(&mut trace));
+            }
+            let mut state = Vec::new();
+            device.encode_state(&mut state).unwrap();
+            let out_off = (out_addr - 0x8000_0000) as usize;
+            (
+                trace.into_events(),
+                state,
+                shared[out_off..out_off + 8].to_vec(),
+            )
+        }
+        let (events_scalar, state_scalar, out_scalar) = run_once(false);
+        let (events_simd, state_simd, out_simd) = run_once(true);
+        assert_eq!(events_simd, events_scalar);
+        assert_eq!(state_simd, state_scalar);
+        assert_eq!(out_simd, out_scalar);
+        assert_eq!(out_simd, vec![19, 22, 0, 0, 43, 50, 0, 0]);
     }
 }
