@@ -221,21 +221,98 @@ pub const ROWS: &[Row] = rows![
     (0x3d, 6, VmRule::Any, VectorOp::Vwmacc),
     (0x3e, 6, VmRule::Any, VectorOp::Vwmaccus),
     (0x3f, 6, VmRule::Any, VectorOp::Vwmaccsu),
+    // OPFVV (funct3 = 001) single-width / widening / FMA / compare / reduction.
+    (0x00, 1, VmRule::Any, VectorOp::Vfadd),
+    (0x01, 1, VmRule::Any, VectorOp::Vfredusum),
+    (0x02, 1, VmRule::Any, VectorOp::Vfsub),
+    (0x03, 1, VmRule::Any, VectorOp::Vfredosum),
+    (0x04, 1, VmRule::Any, VectorOp::Vfmin),
+    (0x05, 1, VmRule::Any, VectorOp::Vfredmin),
+    (0x06, 1, VmRule::Any, VectorOp::Vfmax),
+    (0x07, 1, VmRule::Any, VectorOp::Vfredmax),
+    (0x08, 1, VmRule::Any, VectorOp::Vfsgnj),
+    (0x09, 1, VmRule::Any, VectorOp::Vfsgnjn),
+    (0x0a, 1, VmRule::Any, VectorOp::Vfsgnjx),
+    (0x18, 1, VmRule::Any, VectorOp::Vmfeq),
+    (0x19, 1, VmRule::Any, VectorOp::Vmfle),
+    (0x1b, 1, VmRule::Any, VectorOp::Vmflt),
+    (0x1c, 1, VmRule::Any, VectorOp::Vmfne),
+    (0x20, 1, VmRule::Any, VectorOp::Vfdiv),
+    (0x24, 1, VmRule::Any, VectorOp::Vfmul),
+    (0x28, 1, VmRule::Any, VectorOp::Vfmadd),
+    (0x29, 1, VmRule::Any, VectorOp::Vfnmadd),
+    (0x2a, 1, VmRule::Any, VectorOp::Vfmsub),
+    (0x2b, 1, VmRule::Any, VectorOp::Vfnmsub),
+    (0x2c, 1, VmRule::Any, VectorOp::Vfmacc),
+    (0x2d, 1, VmRule::Any, VectorOp::Vfnmacc),
+    (0x2e, 1, VmRule::Any, VectorOp::Vfmsac),
+    (0x2f, 1, VmRule::Any, VectorOp::Vfnmsac),
+    (0x30, 1, VmRule::Any, VectorOp::Vfwadd),
+    (0x31, 1, VmRule::Any, VectorOp::Vfwredusum),
+    (0x32, 1, VmRule::Any, VectorOp::Vfwsub),
+    (0x33, 1, VmRule::Any, VectorOp::Vfwredosum),
+    (0x34, 1, VmRule::Any, VectorOp::VfwaddW),
+    (0x36, 1, VmRule::Any, VectorOp::VfwsubW),
+    (0x38, 1, VmRule::Any, VectorOp::Vfwmul),
+    (0x3c, 1, VmRule::Any, VectorOp::Vfwmacc),
+    (0x3d, 1, VmRule::Any, VectorOp::Vfwnmacc),
+    (0x3e, 1, VmRule::Any, VectorOp::Vfwmsac),
+    (0x3f, 1, VmRule::Any, VectorOp::Vfwnmsac),
+    // OPFVF (funct3 = 101) scalar FP source forms.
+    (0x00, 5, VmRule::Any, VectorOp::Vfadd),
+    (0x02, 5, VmRule::Any, VectorOp::Vfsub),
+    (0x04, 5, VmRule::Any, VectorOp::Vfmin),
+    (0x06, 5, VmRule::Any, VectorOp::Vfmax),
+    (0x08, 5, VmRule::Any, VectorOp::Vfsgnj),
+    (0x09, 5, VmRule::Any, VectorOp::Vfsgnjn),
+    (0x0a, 5, VmRule::Any, VectorOp::Vfsgnjx),
+    (0x0e, 5, VmRule::Any, VectorOp::Vfslide1up),
+    (0x0f, 5, VmRule::Any, VectorOp::Vfslide1down),
+    (0x18, 5, VmRule::Any, VectorOp::Vmfeq),
+    (0x19, 5, VmRule::Any, VectorOp::Vmfle),
+    (0x1b, 5, VmRule::Any, VectorOp::Vmflt),
+    (0x1c, 5, VmRule::Any, VectorOp::Vmfne),
+    (0x1d, 5, VmRule::Any, VectorOp::Vmfgt),
+    (0x1f, 5, VmRule::Any, VectorOp::Vmfge),
+    (0x20, 5, VmRule::Any, VectorOp::Vfdiv),
+    (0x21, 5, VmRule::Any, VectorOp::Vfrdiv),
+    (0x24, 5, VmRule::Any, VectorOp::Vfmul),
+    (0x27, 5, VmRule::Any, VectorOp::Vfrsub),
+    (0x28, 5, VmRule::Any, VectorOp::Vfmadd),
+    (0x29, 5, VmRule::Any, VectorOp::Vfnmadd),
+    (0x2a, 5, VmRule::Any, VectorOp::Vfmsub),
+    (0x2b, 5, VmRule::Any, VectorOp::Vfnmsub),
+    (0x2c, 5, VmRule::Any, VectorOp::Vfmacc),
+    (0x2d, 5, VmRule::Any, VectorOp::Vfnmacc),
+    (0x2e, 5, VmRule::Any, VectorOp::Vfmsac),
+    (0x2f, 5, VmRule::Any, VectorOp::Vfnmsac),
+    (0x30, 5, VmRule::Any, VectorOp::Vfwadd),
+    (0x32, 5, VmRule::Any, VectorOp::Vfwsub),
+    (0x34, 5, VmRule::Any, VectorOp::VfwaddW),
+    (0x36, 5, VmRule::Any, VectorOp::VfwsubW),
+    (0x38, 5, VmRule::Any, VectorOp::Vfwmul),
+    (0x3c, 5, VmRule::Any, VectorOp::Vfwmacc),
+    (0x3d, 5, VmRule::Any, VectorOp::Vfwnmacc),
+    (0x3e, 5, VmRule::Any, VectorOp::Vfwmsac),
+    (0x3f, 5, VmRule::Any, VectorOp::Vfwnmsac),
 ];
 
-/// Source form implied by a funct3 encoding (0/2 vector, 4/6 scalar, 3 immediate).
+/// Source form implied by a funct3 encoding (0/1/2 vector, 4/6 integer scalar,
+/// 5 FP scalar, 3 immediate).
 pub fn src_kind_matches(f3: u8, src: VecSrc) -> bool {
     match src {
-        VecSrc::Vs(_) => f3 == 0 || f3 == 2,
+        VecSrc::Vs(_) => f3 == 0 || f3 == 1 || f3 == 2,
         VecSrc::X(_) => f3 == 4 || f3 == 6,
+        VecSrc::F(_) => f3 == 5,
         VecSrc::Imm(_) => f3 == 3,
     }
 }
 
 pub fn src_from_fields(f3: u8, vs1: u8) -> Option<VecSrc> {
     match f3 {
-        0 | 2 => Some(VecSrc::Vs(vs1)),
+        0..=2 => Some(VecSrc::Vs(vs1)),
         4 | 6 => Some(VecSrc::X(vs1)),
+        5 => Some(VecSrc::F(vs1)),
         3 => Some(VecSrc::Imm(vs1)),
         _ => None,
     }
@@ -273,6 +350,72 @@ pub fn op_from_fixed_vs1(f6: u8, vs1: u8) -> Option<VectorOp> {
         (0x14, 0x02) => Some(VectorOp::Vmsof),
         (0x14, 0x10) => Some(VectorOp::Viota),
         (0x14, 0x11) => Some(VectorOp::Vid),
+        _ => None,
+    }
+}
+
+/// Fixed `vs1` selector for full-V floating-point conversion and unary ops.
+/// Returns `(funct6, selector)`; all use OPFVV (funct3=001) with the selector in
+/// the `vs1` field and the vector source in `vs2`.
+pub fn fp_fixed_vs1(op: VectorOp) -> Option<(u8, u8)> {
+    match op {
+        VectorOp::VfcvtXuF => Some((0x12, 0x00)),
+        VectorOp::VfcvtXF => Some((0x12, 0x01)),
+        VectorOp::VfcvtFXu => Some((0x12, 0x02)),
+        VectorOp::VfcvtFX => Some((0x12, 0x03)),
+        VectorOp::VfcvtRtzXuF => Some((0x12, 0x06)),
+        VectorOp::VfcvtRtzXF => Some((0x12, 0x07)),
+        VectorOp::VfwcvtXuF => Some((0x12, 0x08)),
+        VectorOp::VfwcvtXF => Some((0x12, 0x09)),
+        VectorOp::VfwcvtFXu => Some((0x12, 0x0a)),
+        VectorOp::VfwcvtFX => Some((0x12, 0x0b)),
+        VectorOp::VfwcvtFF => Some((0x12, 0x0c)),
+        VectorOp::VfwcvtRtzXuF => Some((0x12, 0x0e)),
+        VectorOp::VfwcvtRtzXF => Some((0x12, 0x0f)),
+        VectorOp::VfncvtXuF => Some((0x12, 0x10)),
+        VectorOp::VfncvtXF => Some((0x12, 0x11)),
+        VectorOp::VfncvtFXu => Some((0x12, 0x12)),
+        VectorOp::VfncvtFX => Some((0x12, 0x13)),
+        VectorOp::VfncvtFF => Some((0x12, 0x14)),
+        VectorOp::VfncvtRodFF => Some((0x12, 0x15)),
+        VectorOp::VfncvtRtzXuF => Some((0x12, 0x16)),
+        VectorOp::VfncvtRtzXF => Some((0x12, 0x17)),
+        VectorOp::Vfsqrt => Some((0x13, 0x00)),
+        VectorOp::Vfrsqrt7 => Some((0x13, 0x04)),
+        VectorOp::Vfrec7 => Some((0x13, 0x05)),
+        VectorOp::Vfclass => Some((0x13, 0x10)),
+        _ => None,
+    }
+}
+
+/// Inverse of `fp_fixed_vs1` for decode.
+pub fn op_from_fp_fixed_vs1(f6: u8, vs1: u8) -> Option<VectorOp> {
+    match (f6, vs1) {
+        (0x12, 0x00) => Some(VectorOp::VfcvtXuF),
+        (0x12, 0x01) => Some(VectorOp::VfcvtXF),
+        (0x12, 0x02) => Some(VectorOp::VfcvtFXu),
+        (0x12, 0x03) => Some(VectorOp::VfcvtFX),
+        (0x12, 0x06) => Some(VectorOp::VfcvtRtzXuF),
+        (0x12, 0x07) => Some(VectorOp::VfcvtRtzXF),
+        (0x12, 0x08) => Some(VectorOp::VfwcvtXuF),
+        (0x12, 0x09) => Some(VectorOp::VfwcvtXF),
+        (0x12, 0x0a) => Some(VectorOp::VfwcvtFXu),
+        (0x12, 0x0b) => Some(VectorOp::VfwcvtFX),
+        (0x12, 0x0c) => Some(VectorOp::VfwcvtFF),
+        (0x12, 0x0e) => Some(VectorOp::VfwcvtRtzXuF),
+        (0x12, 0x0f) => Some(VectorOp::VfwcvtRtzXF),
+        (0x12, 0x10) => Some(VectorOp::VfncvtXuF),
+        (0x12, 0x11) => Some(VectorOp::VfncvtXF),
+        (0x12, 0x12) => Some(VectorOp::VfncvtFXu),
+        (0x12, 0x13) => Some(VectorOp::VfncvtFX),
+        (0x12, 0x14) => Some(VectorOp::VfncvtFF),
+        (0x12, 0x15) => Some(VectorOp::VfncvtRodFF),
+        (0x12, 0x16) => Some(VectorOp::VfncvtRtzXuF),
+        (0x12, 0x17) => Some(VectorOp::VfncvtRtzXF),
+        (0x13, 0x00) => Some(VectorOp::Vfsqrt),
+        (0x13, 0x04) => Some(VectorOp::Vfrsqrt7),
+        (0x13, 0x05) => Some(VectorOp::Vfrec7),
+        (0x13, 0x10) => Some(VectorOp::Vfclass),
         _ => None,
     }
 }
@@ -324,5 +467,11 @@ pub fn is_mask_dest(op: VectorOp) -> bool {
             | VectorOp::Vmsbf
             | VectorOp::Vmsif
             | VectorOp::Vmsof
+            | VectorOp::Vmfeq
+            | VectorOp::Vmfne
+            | VectorOp::Vmflt
+            | VectorOp::Vmfle
+            | VectorOp::Vmfgt
+            | VectorOp::Vmfge
     )
 }

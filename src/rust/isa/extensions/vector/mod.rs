@@ -9,7 +9,8 @@ pub mod format;
 pub mod table;
 
 use table::{
-    ROWS, Row, VmRule, nf_code, nf_from_code, op_from_fixed_vs1, src_from_fields, src_kind_matches,
+    ROWS, Row, VmRule, fp_fixed_vs1, nf_code, nf_from_code, op_from_fixed_vs1,
+    op_from_fp_fixed_vs1, src_from_fields, src_kind_matches,
 };
 
 use crate::encode::EncodeError;
@@ -54,9 +55,6 @@ fn decode_opv(word: u32) -> Result<VectorInsn, &'static str> {
     if f3 == 7 {
         return decode_vset(word);
     }
-    if f3 == 1 || f3 == 5 {
-        return Err("vector floating-point unsupported by zve64x");
-    }
     let f3u = f3 as u8;
     let vd = ((word >> 7) & 0x1f) as u8;
     let vs1 = ((word >> 15) & 0x1f) as u8;
@@ -68,6 +66,30 @@ fn decode_opv(word: u32) -> Result<VectorInsn, &'static str> {
     // vmv.v.* (vm=1, vs2=0) and vmerge.* (vm=0) share funct6 010111 with vcompress.vm.
     if f6 == 0x17 && f3u != 2 {
         let src = src()?;
+        if f3u == 1 {
+            return Err("reserved vector mask/move encoding");
+        }
+        if f3u == 5 {
+            if vm {
+                if vs2 != 0 {
+                    return Err("vfmv.v.f requires vs2=0");
+                }
+                return Ok(VectorInsn::Arith {
+                    op: VectorOp::Vfmv,
+                    vd,
+                    vs2: 0,
+                    src,
+                    vm: true,
+                });
+            }
+            return Ok(VectorInsn::Arith {
+                op: VectorOp::Vfmerge,
+                vd,
+                vs2,
+                src,
+                vm: false,
+            });
+        }
         if vm {
             if vs2 != 0 {
                 return Err("vmv.v requires vs2=0");
@@ -90,6 +112,18 @@ fn decode_opv(word: u32) -> Result<VectorInsn, &'static str> {
     }
     if f6 == 0x10 {
         match f3u {
+            1 => {
+                if !vm || vs1 != 0 {
+                    return Err("vfmv.f.s requires vm=1 and vs1=0");
+                }
+                return Ok(VectorInsn::ToF { rd: vd, vs2 });
+            }
+            5 => {
+                if !vm || vs2 != 0 {
+                    return Err("vfmv.s.f requires vm=1 and vs2=0");
+                }
+                return Ok(VectorInsn::FromF { vd, rs1: vs1 });
+            }
             2 => {
                 if vs1 == 0 && vm {
                     return Ok(VectorInsn::ToX {
@@ -131,6 +165,16 @@ fn decode_opv(word: u32) -> Result<VectorInsn, &'static str> {
         if op == VectorOp::Vid && vs2 != 0 {
             return Err("vid.v requires vs2=0");
         }
+        return Ok(VectorInsn::Arith {
+            op,
+            vd,
+            vs2,
+            src: VecSrc::Vs(0),
+            vm,
+        });
+    }
+    if (f6 == 0x12 || f6 == 0x13) && f3u == 1 {
+        let op = op_from_fp_fixed_vs1(f6, vs1).ok_or("reserved vector fp conversion encoding")?;
         return Ok(VectorInsn::Arith {
             op,
             vd,
@@ -272,6 +316,7 @@ fn src_f3(src: VecSrc) -> Result<(u32, u32), EncodeError> {
     match src {
         VecSrc::Vs(n) => Ok((reg5(n, "vs1")?, 0)),
         VecSrc::X(n) => Ok((reg5(n, "rs1")?, 4)),
+        VecSrc::F(n) => Ok((reg5(n, "fs1")?, 5)),
         VecSrc::Imm(v) => {
             if v > 31 {
                 Err(EncodeError::BadOperand("vector uimm (0..=31)"))
@@ -322,6 +367,42 @@ fn encode_arith(op: VectorOp, vd: u8, vs2: u8, src: VecSrc, vm: bool) -> Result<
         }
         let (vs1, f3) = src_f3(src)?;
         return Ok((0x17 << 26) | (vs2_5 << 20) | (vs1 << 15) | (f3 << 12) | (vd5 << 7) | opcode);
+    }
+    if op == VectorOp::Vfmv {
+        if vs2 != 0 {
+            return Err(EncodeError::BadOperand("vfmv.v.f requires vs2=0"));
+        }
+        if !vm {
+            return Err(EncodeError::BadOperand("vfmv.v.f requires vm=1"));
+        }
+        let fs1 = match src {
+            VecSrc::F(n) => reg5(n, "fs1")?,
+            _ => return Err(EncodeError::BadOperand("vfmv.v.f requires fs1")),
+        };
+        return Ok((0x17 << 26) | (1 << 25) | (fs1 << 15) | (5 << 12) | (vd5 << 7) | opcode);
+    }
+    if op == VectorOp::Vfmerge {
+        if vm {
+            return Err(EncodeError::BadOperand("vfmerge requires vm=0"));
+        }
+        let fs1 = match src {
+            VecSrc::F(n) => reg5(n, "fs1")?,
+            _ => return Err(EncodeError::BadOperand("vfmerge requires fs1")),
+        };
+        return Ok((0x17 << 26) | (vs2_5 << 20) | (fs1 << 15) | (5 << 12) | (vd5 << 7) | opcode);
+    }
+    if let Some((f6, selector)) = fp_fixed_vs1(op) {
+        if src != VecSrc::Vs(0) {
+            return Err(EncodeError::BadOperand("fixed-form vector fp source"));
+        }
+        let vm_bit = if vm { 1 } else { 0 };
+        return Ok((u32::from(f6) << 26)
+            | (vm_bit << 25)
+            | (vs2_5 << 20)
+            | (u32::from(selector) << 15)
+            | (1 << 12)
+            | (vd5 << 7)
+            | opcode);
     }
     if let Some(selector) = table::fixed_vs1(op) {
         if src != VecSrc::Vs(0) {
@@ -430,6 +511,16 @@ pub fn encode_insn(insn: &VectorInsn) -> Result<u32, EncodeError> {
             let vd5 = reg5(vd, "vd")?;
             let rs1_5 = reg5(rs1, "rs1")?;
             Ok((0x10 << 26) | (1 << 25) | (rs1_5 << 15) | (6 << 12) | (vd5 << 7) | 0x57)
+        }
+        VectorInsn::ToF { rd, vs2 } => {
+            let rd5 = reg5(rd, "fd")?;
+            let vs2_5 = reg5(vs2, "vs2")?;
+            Ok((0x10 << 26) | (1 << 25) | (vs2_5 << 20) | (1 << 12) | (rd5 << 7) | 0x57)
+        }
+        VectorInsn::FromF { vd, rs1 } => {
+            let vd5 = reg5(vd, "vd")?;
+            let rs1_5 = reg5(rs1, "fs1")?;
+            Ok((0x10 << 26) | (1 << 25) | (rs1_5 << 15) | (5 << 12) | (vd5 << 7) | 0x57)
         }
         VectorInsn::MoveWhole { vd, vs2, nf } => {
             let vd5 = reg5(vd, "vd")?;
@@ -607,9 +698,24 @@ mod tests {
             vm: true,
         })
         .unwrap();
-        // OPFVV/OPFVF funct3 (vector floating point) is not part of Zve64x.
-        assert!(decode((vadd & !(7 << 12)) | (1 << 12)).is_err());
-        assert!(decode((vadd & !(7 << 12)) | (5 << 12)).is_err());
+        // OPFVV/OPFVF now decode (profile gating requires V), but reserved
+        // conversion selectors and malformed FP move encodings must still fail closed.
+        assert!(decode((vadd & !(7 << 12)) | (1 << 12)).is_ok());
+        assert!(decode((vadd & !(7 << 12)) | (5 << 12)).is_ok());
+        let conv =
+            (0x12u32 << 26) | (1 << 25) | (2 << 20) | (0x04 << 15) | (1 << 12) | (1 << 7) | 0x57;
+        assert!(decode(conv).is_err());
+        let unary =
+            (0x13u32 << 26) | (1 << 25) | (2 << 20) | (0x01 << 15) | (1 << 12) | (1 << 7) | 0x57;
+        assert!(decode(unary).is_err());
+        let tof = (0x10u32 << 26) | (1 << 25) | (2 << 20) | (1 << 12) | (1 << 7) | 0x57;
+        assert!(decode(tof).is_ok());
+        assert!(decode(tof & !(1 << 25)).is_err());
+        assert!(decode(tof | (1 << 15)).is_err());
+        let fromf = (0x10u32 << 26) | (1 << 25) | (10 << 15) | (5 << 12) | (1 << 7) | 0x57;
+        assert!(decode(fromf).is_ok());
+        assert!(decode(fromf & !(1 << 25)).is_err());
+        assert!(decode(fromf | (2 << 20)).is_err());
         // vmv.v with vm=1 requires vs2=0.
         let vmv = encode_insn(&VectorInsn::Arith {
             op: VectorOp::Vmv,
@@ -682,8 +788,9 @@ mod tests {
                 VmRule::One => true,
             };
             let src = match row.f3 {
-                0 | 2 => VecSrc::Vs(3),
+                0..=2 => VecSrc::Vs(3),
                 4 | 6 => VecSrc::X(5),
+                5 => VecSrc::F(4),
                 _ => VecSrc::Imm(7),
             };
             let insn = VectorInsn::Arith {

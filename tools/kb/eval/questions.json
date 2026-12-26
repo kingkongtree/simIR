@@ -1241,6 +1241,17 @@
         "docs/VERIFICATION.md"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-rvv-fp-profile",
+      "question": "Which profile enables full V vector floating point, what are its profile bits and SEW limits, what is the softfloat determinism contract for rounding, NaN, flags, ROD and rec7, and how are the rvv-fp guests verified against QEMU?",
+      "expect_paths": [
+        "docs/ISA.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md",
+        "docs/adr/0035-vector-fp-full-v-softfloat-determinism.md"
+      ],
+      "top_k": 5
     }
   ]
 }

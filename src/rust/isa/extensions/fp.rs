@@ -162,9 +162,15 @@ const F64: Fmt = Fmt {
     qnan: 0x7ff8_0000_0000_0000,
 };
 
+/// Internal round-to-odd encoding used only by vector narrowing conversions
+/// (`vfncvt.rod.f.f.w`).  It is deliberately outside the 0..=4 architectural
+/// rounding-mode space so existing reserved-mode fallback behaviour stays
+/// unchanged for the scalar FP API.
+const RM_ROD_INTERNAL: u8 = 0x80;
+
 #[inline]
 fn norm_rm(rm: u8) -> u8 {
-    if rm <= RM_RMM {
+    if rm <= RM_RMM || rm == RM_ROD_INTERNAL {
         rm
     } else {
         // Reserved encodings are rejected by the decoder; RNE is a safe,
@@ -283,6 +289,7 @@ fn round_up(rm: u8, sign: bool, q: u128, guard: bool, lower: bool) -> bool {
         RM_RDN => sign && (guard || lower),
         RM_RUP => !sign && (guard || lower),
         RM_RMM => guard,
+        RM_ROD_INTERNAL => (guard || lower) && (q & 1) == 0,
         _ => guard && (lower || (q & 1) != 0), // RNE and reserved fallback
     }
 }
@@ -355,7 +362,7 @@ fn round_pack(f: &Fmt, sign: bool, exp: i32, sig: u128, sticky: bool, rm: u8) ->
         // Overflow: the unbounded rounded result exceeds the largest finite.
         let to_inf = match rm {
             RM_RNE | RM_RMM => true,
-            RM_RTZ => false,
+            RM_RTZ | RM_ROD_INTERNAL => false,
             RM_RDN => sign,
             RM_RUP => !sign,
             _ => true,
@@ -1320,6 +1327,13 @@ pub fn f32_to_f64(a: u32) -> Fp<u64> {
 /// Binary64 -> binary32 conversion with rounding and IEEE flags.
 pub fn f64_to_f32(a: u64, rm: u8) -> Fp<u32> {
     narrow_f64_to_f32(a, rm)
+}
+
+/// Binary64 -> binary32 conversion with round-to-odd (`vfncvt.rod.f.f.w`).
+/// Inexact results force the truncated significand LSB to one; overflow
+/// saturates to the largest finite value with OF|NX.
+pub fn f64_to_f32_rod(a: u64) -> Fp<u32> {
+    narrow_f64_to_f32(a, RM_ROD_INTERNAL)
 }
 
 /// Binary32 -> signed 32-bit integer, rounding with rm; saturates with NV.

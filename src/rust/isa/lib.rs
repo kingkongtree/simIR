@@ -13,7 +13,7 @@ mod extensions;
 mod metadata;
 mod syntax;
 
-pub use extensions::{fp, rvc, vector};
+pub use extensions::{fp, rvc, vector, vector_fp};
 pub use metadata::csr;
 pub(crate) use metadata::profile;
 pub(crate) use syntax::{decode, encode, fields, format, types};
