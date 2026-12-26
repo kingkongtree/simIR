@@ -3,7 +3,7 @@
 Date: 2026-12-26 (H-track stage of [0014](0014-h-aia-x-t-phasing.md), re-phased by
 [0018](0018-community-follow-strategy-and-rephasing.md); follows H-STAGE2 ADR 0020 and
 reuses the X-AIA IMSIC/APLIC devices of ADR 0019).
-Status: accepted and implemented in this change. Frozen `c5`/`x1`/`x2`/`aia`/`h` profile
+Status: accepted and implemented in `1a4208ea` on top of `fb5ad189`. Frozen `c5`/`x1`/`x2`/`aia`/`h` profile
 bitmasks, `testkit::ORACLE_CPU`, `testkit/lib.rs`, `tests/guest`, `simctl/tests/linux_boot.rs`
 and all existing gate semantics and payload lengths stay untouched.
 
