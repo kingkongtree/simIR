@@ -83,7 +83,8 @@ presentation projection and is never parsed back.
 | `Window` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Half-open MMIO window `[base, base + size)`. |
 | `DmaRequest` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Typed DMA request issued by a device to the bus/machine. |
 | `Tcm` / `TcmOwner` / `TcmSnapshot` | [tcm.rs](../../src/rust/fabric/memory/tcm.rs) | Device-local accelerator TCM (ITCM/DTCM) backed by sparse fabric RAM, 4-byte aligned and range-checked with explicit accelerator/DMA ownership and versioned snapshots. |
-| `NpuDevice` / `CommandQueue` / `Command` | [accel/lib.rs](../../src/rust/accel/lib.rs) | Deterministic accelerator device: bounded command FIFO, dispatch/executable descriptors, timeline/fence counters, ITCM/DTCM, two-phase DMA, MMIO mailbox and versioned state codec. |
+| `NpuDevice` / `CommandQueue` / `Command` | [accel/lib.rs](../../src/rust/accel/lib.rs) | Deterministic accelerator device: bounded command FIFO, dispatch/executable descriptors, timeline/fence counters, ITCM/DTCM, two-phase DMA, MMIO mailbox (including matrix registers 0x48..0x64), matrix tile execution and versioned state codec (`ACCEL_STATE_VERSION=2`). |
+| `ElemType` / `TileConfig` / `Tile` | [accel/matrix.rs](../../src/rust/accel/matrix.rs) | Matrix tile reference model: INT8/BF16/FP32 element types, 1..=32 shape config, raw tile bytes, soft-float GEMM accumulate, transpose and 2D DTCM load/store streaming. |
 | `FabricError` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Typed access/route/protocol errors; never panics on guest accesses. |
 | RAM stores | [ram.rs](../../src/rust/fabric/memory/ram.rs) | Sparse/shared RAM stores and reservation/PTE watch hooks used by machine memory. |
 | Routes and backends | [route.rs](../../src/rust/fabric/device/route.rs), [backend.rs](../../src/rust/fabric/device/backend.rs) | Typed backend selection and fail-closed external route decisions. |
@@ -102,7 +103,7 @@ Invariant: a device window is data on the board. The hart sees only `Bus`; no cr
 | `SectionInfo` | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Section key, offset, length, checksum metadata used for validation and diagnostics. |
 | `CheckpointError` | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Typed rejection reasons for format, identity, section, codec, or validation failures. |
 | Identity | [identity.rs](../../src/rust/machine/state/identity.rs) | Artifact/boot-asset identity bound into checkpoints; validates source compatibility. |
-| Device sections | [devices/model/codec.rs](../../src/rust/devices/model/codec.rs) | Versioned device state codecs; each device section names its ABI and validates before restore. Boards with an accelerator append a versioned `accel` payload inside the devices section. |
+| Device sections | [devices/model/codec.rs](../../src/rust/devices/model/codec.rs) | Versioned device state codecs; each device section names its ABI and validates before restore. Boards with an accelerator append a versioned `accel` payload (v2 includes matrix tiles) inside the devices section. |
 
 Invariants:
 

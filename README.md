@@ -21,7 +21,8 @@ its boundaries.
   trace export, and an indexed knowledge base.
 - Opt-in deterministic NPU accelerator domain (`virt-accel`, ADR 0036): mailbox/command
   queue, ITCM/DTCM, two-phase DMA, shared-domain events, checkpoint split/resume, and
-  golden/guest/probe evidence.
+  golden/guest/probe evidence; additive matrix tile submodule (`mt0..mt15`,
+  INT8/BF16/FP32 GEMM, ADR 0037).
 - Guest-binary differential evidence against frozen QEMU profiles, plus Linux boot and
   KVM-host gates.
 - Extension seams for device IR, vhost-user-blk, co-simulation protocol, the accelerator

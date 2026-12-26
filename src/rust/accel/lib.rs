@@ -1,11 +1,13 @@
-//! Deterministic NPU accelerator execution domain (ACC-01, ADR 0036).
+//! Deterministic NPU accelerator execution domain (ACC-01, ADR 0036; ACC-02 matrix tile
+//! submodule, ADR 0037).
 //!
 //! This leaf crate owns the typed accelerator contract and the concrete CoreMini-style
 //! vertical slice used by the `virt-accel` board: a bounded command queue with mailbox
 //! registers, an executable/dispatch descriptor, two device-local TCM regions (ITCM/DTCM)
 //! with explicit ownership, a two-phase DMA engine using fabric's `DmaRequest` hooks, an
-//! integer vector MAC unit, and timeline/fence counters. It never spawns host threads,
-//! reads wall-clock time, or uses host floating point.
+//! integer vector MAC unit, timeline/fence counters, and an additive matrix tile submodule
+//! (`matrix`, 16 `mt` tiles, INT8/BF16/FP32 integer soft-float GEMM/transpose/streaming).
+//! It never spawns host threads, reads wall-clock time, or uses host floating point.
 //!
 //! Determinism contract: the machine scheduler calls [`NpuDevice::tick`] once per machine
 //! dispatch (one deterministic quantum). A quantum advances at most one queued command;
@@ -23,8 +25,14 @@ use ir::Effects;
 use ir::event::{AccessEvent, AccessKind, CommitEvent, DomainTag, Event, EventSink, MemoryAttrs};
 use isa::{Instruction, Op, RawInsn};
 
+pub mod matrix;
+pub use matrix::{
+    ElemType, MATRIX_ABI_VERSION, MATRIX_TILES, MAX_MATRIX_DIM, Tile, TileConfig, transpose_tile,
+};
+
 /// Version of the accelerator state payload carried inside the checkpoint devices section.
-pub const ACCEL_STATE_VERSION: u32 = 1;
+/// Version 2 appends the ACC-02 matrix tile state; version 1 payloads fail closed.
+pub const ACCEL_STATE_VERSION: u32 = 2;
 /// Stable accelerator ABI reported by the mailbox and bound to the board identity.
 pub const ACCEL_ABI_VERSION: u32 = 1;
 /// Stable DMA/instance id used in accelerator `DomainTag`s.
@@ -61,6 +69,17 @@ pub const REG_ERR_CODE: u64 = 0x38;
 pub const REG_TCM_SIZE: u64 = 0x3c;
 pub const REG_MAX_LANES: u64 = 0x40;
 pub const REG_ABI_VERSION: u64 = 0x44;
+/// ACC-02 matrix submodule registers (selected-tile configuration and capabilities).
+pub const REG_MATRIX_TILES: u64 = 0x48;
+pub const REG_MATRIX_MAX_DIM: u64 = 0x4c;
+pub const REG_MATRIX_TILE: u64 = 0x50;
+pub const REG_MATRIX_MTYPE: u64 = 0x54;
+pub const REG_MATRIX_ROWS: u64 = 0x58;
+pub const REG_MATRIX_COLS: u64 = 0x5c;
+pub const REG_MATRIX_CONFIGURED: u64 = 0x60;
+pub const REG_MATRIX_ABI_VERSION: u64 = 0x64;
+/// Minimum accelerator MMIO window covering the ACC-01 mailbox and ACC-02 matrix registers.
+pub const MIN_WINDOW_SIZE: u64 = 0x68;
 
 /// `CTRL` write bit: reset queue/timeline/TCM/staging/error state.
 pub const CTRL_RESET: u32 = 1;
@@ -74,6 +93,10 @@ pub const KIND_DMA_IN: u32 = 1;
 pub const KIND_DMA_OUT: u32 = 2;
 pub const KIND_VEC_MAC: u32 = 3;
 pub const KIND_FENCE: u32 = 4;
+pub const KIND_MAT_LOAD: u32 = 5;
+pub const KIND_MAT_STORE: u32 = 6;
+pub const KIND_MAT_MUL: u32 = 7;
+pub const KIND_MAT_TRANSPOSE: u32 = 8;
 
 /// Typed accelerator errors with stable status/checkpoint codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +113,13 @@ pub enum AccelError {
     InvalidTcm,
     StateVersion,
     StateCorrupt,
+    InvalidTile,
+    TileShape,
+    TileUnconfigured,
+    TileTypeMismatch,
+    MatrixRange,
+    InvalidStride,
+    TileOverlap,
 }
 
 impl AccelError {
@@ -107,6 +137,13 @@ impl AccelError {
             Self::InvalidTcm => 10,
             Self::StateVersion => 11,
             Self::StateCorrupt => 12,
+            Self::InvalidTile => 13,
+            Self::TileShape => 14,
+            Self::TileUnconfigured => 15,
+            Self::TileTypeMismatch => 16,
+            Self::MatrixRange => 17,
+            Self::InvalidStride => 18,
+            Self::TileOverlap => 19,
         }
     }
 
@@ -124,6 +161,13 @@ impl AccelError {
             10 => Self::InvalidTcm,
             11 => Self::StateVersion,
             12 => Self::StateCorrupt,
+            13 => Self::InvalidTile,
+            14 => Self::TileShape,
+            15 => Self::TileUnconfigured,
+            16 => Self::TileTypeMismatch,
+            17 => Self::MatrixRange,
+            18 => Self::InvalidStride,
+            19 => Self::TileOverlap,
             _ => return None,
         })
     }
@@ -228,6 +272,26 @@ pub enum Command {
         op: AluOp,
         lanes: u32,
     },
+    MatLoad {
+        tile: u32,
+        dtcm_offset: u32,
+        stride: u32,
+    },
+    MatStore {
+        tile: u32,
+        dtcm_offset: u32,
+        stride: u32,
+    },
+    MatMul {
+        a: u32,
+        b: u32,
+        c: u32,
+        flags: u32,
+    },
+    MatTranspose {
+        src: u32,
+        dst: u32,
+    },
     Fence {
         target: u64,
     },
@@ -239,6 +303,10 @@ impl Command {
             Self::DmaIn { .. } => KIND_DMA_IN,
             Self::DmaOut { .. } => KIND_DMA_OUT,
             Self::VecMac { .. } => KIND_VEC_MAC,
+            Self::MatLoad { .. } => KIND_MAT_LOAD,
+            Self::MatStore { .. } => KIND_MAT_STORE,
+            Self::MatMul { .. } => KIND_MAT_MUL,
+            Self::MatTranspose { .. } => KIND_MAT_TRANSPOSE,
             Self::Fence { .. } => KIND_FENCE,
         }
     }
@@ -292,6 +360,54 @@ impl Command {
                     if u64::from(*offset) + bytes > tcm_bytes {
                         return Err(AccelError::TcmOutOfRange);
                     }
+                }
+                Ok(())
+            }
+            Self::MatLoad {
+                tile,
+                dtcm_offset,
+                stride,
+            }
+            | Self::MatStore {
+                tile,
+                dtcm_offset,
+                stride,
+            } => {
+                if *tile as usize >= MATRIX_TILES {
+                    return Err(AccelError::InvalidTile);
+                }
+                if !dtcm_offset.is_multiple_of(4) {
+                    return Err(AccelError::Misaligned);
+                }
+                if *stride == 0 || !stride.is_multiple_of(4) {
+                    return Err(AccelError::InvalidStride);
+                }
+                if u64::from(*dtcm_offset) >= tcm_bytes {
+                    return Err(AccelError::MatrixRange);
+                }
+                Ok(())
+            }
+            Self::MatMul { a, b, c, flags } => {
+                if *a as usize >= MATRIX_TILES
+                    || *b as usize >= MATRIX_TILES
+                    || *c as usize >= MATRIX_TILES
+                {
+                    return Err(AccelError::InvalidTile);
+                }
+                if *c == *a || *c == *b {
+                    return Err(AccelError::TileOverlap);
+                }
+                if *flags & !3 != 0 {
+                    return Err(AccelError::InvalidCommand);
+                }
+                Ok(())
+            }
+            Self::MatTranspose { src, dst } => {
+                if *src as usize >= MATRIX_TILES || *dst as usize >= MATRIX_TILES {
+                    return Err(AccelError::InvalidTile);
+                }
+                if src == dst {
+                    return Err(AccelError::TileOverlap);
                 }
                 Ok(())
             }
@@ -584,6 +700,8 @@ pub struct NpuDevice {
     queue: CommandQueue,
     itcm: Tcm,
     dtcm: Tcm,
+    tiles: [Tile; MATRIX_TILES],
+    mat_tile: u32,
     /// Staged mailbox fields: `[kind, arg0, arg1, arg2, arg3, arg4]`.
     stage: [u32; 6],
     done_pending: bool,
@@ -597,7 +715,7 @@ pub struct NpuDevice {
 
 impl NpuDevice {
     pub fn new(base: u64, size: u64, tcm_bytes: u64) -> Result<Self, AccelError> {
-        if size < 0x48 || !size.is_multiple_of(4) || !base.is_multiple_of(4) {
+        if size < MIN_WINDOW_SIZE || !size.is_multiple_of(4) || !base.is_multiple_of(4) {
             return Err(AccelError::InvalidCommand);
         }
         let itcm = Tcm::new(tcm_bytes).map_err(map_tcm)?;
@@ -609,6 +727,8 @@ impl NpuDevice {
             queue: CommandQueue::default(),
             itcm,
             dtcm,
+            tiles: std::array::from_fn(|_| Tile::empty()),
+            mat_tile: 0,
             stage: [0; 6],
             done_pending: false,
             error: None,
@@ -646,6 +766,14 @@ impl NpuDevice {
 
     pub fn dtcm(&self) -> &Tcm {
         &self.dtcm
+    }
+
+    pub fn tile(&self, index: usize) -> Option<&Tile> {
+        self.tiles.get(index)
+    }
+
+    pub const fn selected_tile(&self) -> u32 {
+        self.mat_tile
     }
 
     fn tcm(&self, id: TcmId) -> &Tcm {
@@ -702,6 +830,26 @@ impl NpuDevice {
                 op: AluOp::from_u32(arg3).ok_or(AccelError::UnsupportedOp)?,
                 lanes: arg4,
             }),
+            KIND_MAT_LOAD => Ok(Command::MatLoad {
+                tile: arg0,
+                dtcm_offset: arg1,
+                stride: arg2,
+            }),
+            KIND_MAT_STORE => Ok(Command::MatStore {
+                tile: arg0,
+                dtcm_offset: arg1,
+                stride: arg2,
+            }),
+            KIND_MAT_MUL => Ok(Command::MatMul {
+                a: arg0,
+                b: arg1,
+                c: arg2,
+                flags: arg3,
+            }),
+            KIND_MAT_TRANSPOSE => Ok(Command::MatTranspose {
+                src: arg0,
+                dst: arg1,
+            }),
             KIND_FENCE => Ok(Command::Fence { target: wide }),
             _ => Err(AccelError::InvalidCommand),
         }
@@ -743,6 +891,8 @@ impl NpuDevice {
             }
             let _ = tcm.zero();
         }
+        self.tiles = std::array::from_fn(|_| Tile::empty());
+        self.mat_tile = 0;
         self.stage = [0; 6];
         self.done_pending = false;
         self.error = None;
@@ -771,6 +921,28 @@ impl NpuDevice {
             width,
             value,
             attrs: MemoryAttrs::ram(),
+            domain: DomainTag::accelerator(ACCEL_DMA_ID),
+        }));
+    }
+
+    fn emit_tcm_access(
+        &mut self,
+        id: u64,
+        kind: AccessKind,
+        offset: u32,
+        width: u32,
+        value: Option<u64>,
+    ) {
+        let seq = self.event_seq;
+        self.event_seq = self.event_seq.wrapping_add(1);
+        self.events.push(Event::Access(AccessEvent {
+            seq,
+            pc: id,
+            kind,
+            addr: u64::from(offset),
+            width,
+            value,
+            attrs: MemoryAttrs::device(),
             domain: DomainTag::accelerator(ACCEL_DMA_ID),
         }));
     }
@@ -922,6 +1094,151 @@ impl NpuDevice {
                 self.emit_commit(id, &command);
                 self.done_pending = true;
             }
+            Command::MatLoad {
+                tile,
+                dtcm_offset,
+                stride,
+            } => {
+                let result = (|| -> Result<(u32, u64), AccelError> {
+                    let index = *tile as usize;
+                    let tile_ref = self.tiles.get(index).ok_or(AccelError::InvalidTile)?;
+                    if !tile_ref.is_configured() {
+                        return Err(AccelError::TileUnconfigured);
+                    }
+                    let cfg = tile_ref.config();
+                    let row_bytes = u64::from(cfg.row_bytes());
+                    if u64::from(*stride) < row_bytes || !stride.is_multiple_of(4) {
+                        return Err(AccelError::InvalidStride);
+                    }
+                    let last = (u64::from(cfg.rows) - 1) * u64::from(*stride) + row_bytes;
+                    let read_len = (last + 3) & !3;
+                    let offset = u64::from(*dtcm_offset);
+                    let end = offset
+                        .checked_add(read_len)
+                        .ok_or(AccelError::MatrixRange)?;
+                    if end > self.tcm_bytes {
+                        return Err(AccelError::MatrixRange);
+                    }
+                    let bytes = self.dtcm.read_accel(offset, read_len).map_err(map_tcm)?;
+                    self.tiles[index].load_from_bytes(&bytes, 0, *stride as usize)?;
+                    Ok((read_len as u32, Self::first_u64(&bytes)))
+                })();
+                match result {
+                    Ok((width, value)) => {
+                        if let Err(error) = self.queue.complete() {
+                            self.fault(error);
+                            return;
+                        }
+                        self.emit_tcm_access(
+                            id,
+                            AccessKind::Load,
+                            *dtcm_offset,
+                            width,
+                            Some(value),
+                        );
+                        self.emit_commit(id, &command);
+                        self.done_pending = true;
+                    }
+                    Err(error) => {
+                        self.fault(error);
+                    }
+                }
+            }
+            Command::MatStore {
+                tile,
+                dtcm_offset,
+                stride,
+            } => {
+                let result = (|| -> Result<u32, AccelError> {
+                    let index = *tile as usize;
+                    let tile_ref = self.tiles.get(index).ok_or(AccelError::InvalidTile)?;
+                    if !tile_ref.is_configured() {
+                        return Err(AccelError::TileUnconfigured);
+                    }
+                    let cfg = tile_ref.config();
+                    let row_bytes = u64::from(cfg.row_bytes());
+                    if u64::from(*stride) < row_bytes || !stride.is_multiple_of(4) {
+                        return Err(AccelError::InvalidStride);
+                    }
+                    let last = (u64::from(cfg.rows) - 1) * u64::from(*stride) + row_bytes;
+                    let write_len = (last + 3) & !3;
+                    let offset = u64::from(*dtcm_offset);
+                    let end = offset
+                        .checked_add(write_len)
+                        .ok_or(AccelError::MatrixRange)?;
+                    if end > self.tcm_bytes {
+                        return Err(AccelError::MatrixRange);
+                    }
+                    let mut bytes = self.dtcm.read_accel(offset, write_len).map_err(map_tcm)?;
+                    self.tiles[index].store_to_bytes(&mut bytes, 0, *stride as usize)?;
+                    self.dtcm.write_accel(offset, &bytes).map_err(map_tcm)?;
+                    Ok(write_len as u32)
+                })();
+                match result {
+                    Ok(width) => {
+                        if let Err(error) = self.queue.complete() {
+                            self.fault(error);
+                            return;
+                        }
+                        self.emit_tcm_access(id, AccessKind::Store, *dtcm_offset, width, None);
+                        self.emit_commit(id, &command);
+                        self.done_pending = true;
+                    }
+                    Err(error) => {
+                        self.fault(error);
+                    }
+                }
+            }
+            Command::MatMul { a, b, c, flags } => {
+                let result = {
+                    let (Some(ta), Some(tb), Some(tc)) = (
+                        self.tiles.get(*a as usize),
+                        self.tiles.get(*b as usize),
+                        self.tiles.get(*c as usize),
+                    ) else {
+                        self.fault(AccelError::InvalidTile);
+                        return;
+                    };
+                    matrix::gemm_accumulate(ta, tb, tc, flags & 1 != 0, flags & 2 != 0)
+                };
+                match result {
+                    Ok(out) => {
+                        self.tiles[*c as usize] = out;
+                        if let Err(error) = self.queue.complete() {
+                            self.fault(error);
+                            return;
+                        }
+                        self.emit_commit(id, &command);
+                        self.done_pending = true;
+                    }
+                    Err(error) => {
+                        self.fault(error);
+                    }
+                }
+            }
+            Command::MatTranspose { src, dst } => {
+                let result = {
+                    let Some(ts) = self.tiles.get(*src as usize) else {
+                        self.fault(AccelError::InvalidTile);
+                        return;
+                    };
+                    transpose_tile(ts)
+                };
+                match result {
+                    Ok(out) => {
+                        self.tiles[*dst as usize] = out;
+                        if let Err(error) = self.queue.complete() {
+                            self.fault(error);
+                            return;
+                        }
+                        self.emit_commit(id, &command);
+                        self.done_pending = true;
+                    }
+                    Err(error) => {
+                        self.fault(error);
+                    }
+                }
+            }
             Command::Fence { target } => {
                 if let Err(error) = self.queue.note_fence(*target) {
                     self.fault(error);
@@ -1055,6 +1372,17 @@ impl NpuDevice {
             out.extend_from_slice(&snap.size.to_le_bytes());
             out.extend_from_slice(&snap.bytes);
         }
+        out.extend_from_slice(&self.mat_tile.to_le_bytes());
+        for tile in &self.tiles {
+            let cfg = tile.config();
+            out.extend_from_slice(&cfg.elem.tag().to_le_bytes());
+            out.extend_from_slice(&cfg.rows.to_le_bytes());
+            out.extend_from_slice(&cfg.cols.to_le_bytes());
+            out.push(u8::from(tile.is_configured()));
+            if tile.is_configured() {
+                out.extend_from_slice(tile.bytes());
+            }
+        }
         Ok(())
     }
 
@@ -1139,11 +1467,38 @@ impl NpuDevice {
             let tcm = Tcm::from_snapshot(&snapshot).map_err(|_| AccelError::StateCorrupt)?;
             tcms.push(tcm);
         }
+        let mat_tile = r.u32()?;
+        if mat_tile as usize >= MATRIX_TILES {
+            return Err(AccelError::StateCorrupt);
+        }
+        let mut tiles = Vec::with_capacity(MATRIX_TILES);
+        for _ in 0..MATRIX_TILES {
+            let elem = ElemType::from_u32(r.u32()?).ok_or(AccelError::StateCorrupt)?;
+            let rows = r.u32()?;
+            let cols = r.u32()?;
+            let cfg = TileConfig::new(elem, rows, cols).map_err(|_| AccelError::StateCorrupt)?;
+            let configured = match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(AccelError::StateCorrupt),
+            };
+            let data = if configured {
+                r.take(cfg.byte_len())?.to_vec()
+            } else {
+                vec![0; cfg.byte_len()]
+            };
+            tiles.push(
+                Tile::from_state_parts(cfg, configured, data)
+                    .map_err(|_| AccelError::StateCorrupt)?,
+            );
+        }
         r.finish()?;
         let queue = CommandQueue::restore(entries, timeline, capacity)?;
         self.queue = queue;
         self.itcm = tcms.remove(0);
         self.dtcm = tcms.remove(0);
+        self.tiles = tiles.try_into().map_err(|_| AccelError::StateCorrupt)?;
+        self.mat_tile = mat_tile;
         self.stage = stage;
         self.error = error;
         self.done_pending = done_pending;
@@ -1192,6 +1547,14 @@ impl Device for NpuDevice {
             REG_TCM_SIZE => self.tcm_bytes as u32,
             REG_MAX_LANES => MAX_LANES,
             REG_ABI_VERSION => ACCEL_ABI_VERSION,
+            REG_MATRIX_TILES => MATRIX_TILES as u32,
+            REG_MATRIX_MAX_DIM => MAX_MATRIX_DIM,
+            REG_MATRIX_TILE => self.mat_tile,
+            REG_MATRIX_MTYPE => self.tiles[self.mat_tile as usize].config().elem.tag(),
+            REG_MATRIX_ROWS => self.tiles[self.mat_tile as usize].config().rows,
+            REG_MATRIX_COLS => self.tiles[self.mat_tile as usize].config().cols,
+            REG_MATRIX_CONFIGURED => u32::from(self.tiles[self.mat_tile as usize].is_configured()),
+            REG_MATRIX_ABI_VERSION => MATRIX_ABI_VERSION,
             _ => {
                 return Err(FabricError::BadAccess {
                     addr: self.base.saturating_add(offset),
@@ -1260,6 +1623,45 @@ impl Device for NpuDevice {
                     }
                     Err(error) => self.fault(error),
                 }
+            }
+            REG_MATRIX_TILE => {
+                if value as usize >= MATRIX_TILES {
+                    return Err(FabricError::BadAccess {
+                        addr: self.base.saturating_add(offset),
+                        width,
+                        write: true,
+                    });
+                }
+                self.mat_tile = value;
+            }
+            REG_MATRIX_MTYPE | REG_MATRIX_ROWS | REG_MATRIX_COLS => {
+                let index = self.mat_tile as usize;
+                let current = self.tiles[index].config();
+                let next = match offset {
+                    REG_MATRIX_MTYPE => TileConfig::new(
+                        ElemType::from_u32(value).ok_or(FabricError::BadAccess {
+                            addr: self.base.saturating_add(offset),
+                            width,
+                            write: true,
+                        })?,
+                        current.rows,
+                        current.cols,
+                    ),
+                    REG_MATRIX_ROWS => TileConfig::new(current.elem, value, current.cols),
+                    _ => TileConfig::new(current.elem, current.rows, value),
+                }
+                .map_err(|_| FabricError::BadAccess {
+                    addr: self.base.saturating_add(offset),
+                    width,
+                    write: true,
+                })?;
+                self.tiles[index]
+                    .configure(next)
+                    .map_err(|_| FabricError::BadAccess {
+                        addr: self.base.saturating_add(offset),
+                        width,
+                        write: true,
+                    })?;
             }
             _ => {
                 return Err(FabricError::BadAccess {
@@ -1332,6 +1734,30 @@ fn encode_command(out: &mut Vec<u8>, command: &Command) {
             out.extend_from_slice(&out_tcm_offset.to_le_bytes());
             out.extend_from_slice(&op.tag().to_le_bytes());
             out.extend_from_slice(&lanes.to_le_bytes());
+        }
+        Command::MatLoad {
+            tile,
+            dtcm_offset,
+            stride,
+        }
+        | Command::MatStore {
+            tile,
+            dtcm_offset,
+            stride,
+        } => {
+            out.extend_from_slice(&tile.to_le_bytes());
+            out.extend_from_slice(&dtcm_offset.to_le_bytes());
+            out.extend_from_slice(&stride.to_le_bytes());
+        }
+        Command::MatMul { a, b, c, flags } => {
+            out.extend_from_slice(&a.to_le_bytes());
+            out.extend_from_slice(&b.to_le_bytes());
+            out.extend_from_slice(&c.to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
+        }
+        Command::MatTranspose { src, dst } => {
+            out.extend_from_slice(&src.to_le_bytes());
+            out.extend_from_slice(&dst.to_le_bytes());
         }
         Command::Fence { target } => out.extend_from_slice(&target.to_le_bytes()),
     }
@@ -1415,6 +1841,26 @@ fn decode_command(r: &mut StateReader<'_>) -> Result<Command, AccelError> {
             out_tcm_offset: r.u32()?,
             op: AluOp::from_u32(r.u32()?).ok_or(AccelError::StateCorrupt)?,
             lanes: r.u32()?,
+        }),
+        KIND_MAT_LOAD => Ok(Command::MatLoad {
+            tile: r.u32()?,
+            dtcm_offset: r.u32()?,
+            stride: r.u32()?,
+        }),
+        KIND_MAT_STORE => Ok(Command::MatStore {
+            tile: r.u32()?,
+            dtcm_offset: r.u32()?,
+            stride: r.u32()?,
+        }),
+        KIND_MAT_MUL => Ok(Command::MatMul {
+            a: r.u32()?,
+            b: r.u32()?,
+            c: r.u32()?,
+            flags: r.u32()?,
+        }),
+        KIND_MAT_TRANSPOSE => Ok(Command::MatTranspose {
+            src: r.u32()?,
+            dst: r.u32()?,
         }),
         KIND_FENCE => Ok(Command::Fence { target: r.u64()? }),
         _ => Err(AccelError::StateCorrupt),
@@ -1812,6 +2258,314 @@ mod tests {
         );
         let expected = format!("{} 0x{:016x}", WORKLOAD_NAME, WORKLOAD_EXPECTED_CHECKSUM);
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+    }
+
+    fn configure_tile(device: &mut NpuDevice, tile: u32, elem: u32, rows: u32, cols: u32) {
+        device.write(REG_MATRIX_TILE, 4, u64::from(tile)).unwrap();
+        device.write(REG_MATRIX_MTYPE, 4, u64::from(elem)).unwrap();
+        device.write(REG_MATRIX_ROWS, 4, u64::from(rows)).unwrap();
+        device.write(REG_MATRIX_COLS, 4, u64::from(cols)).unwrap();
+    }
+
+    fn service_matrix_step(device: &mut NpuDevice, shared: &mut [u8], base: u64) {
+        device.step_quantum();
+        if let Some(request) = device.take_dma() {
+            let start = (request.addr - base) as usize;
+            let len = request.bytes.len();
+            let data = if request.write {
+                shared[start..start + len].copy_from_slice(&request.bytes);
+                request.bytes.clone()
+            } else {
+                shared[start..start + len].to_vec()
+            };
+            device.complete_dma(request, data).unwrap();
+        }
+    }
+
+    #[test]
+    fn matrix_tile_workload_streams_through_dtcm_and_replays() {
+        struct Case {
+            elem: u32,
+            stride: u32,
+            a: Vec<u8>,
+            b: Vec<u8>,
+            expected: Vec<u8>,
+        }
+        let i8_case = Case {
+            elem: 0,
+            stride: 4,
+            a: vec![1, 2, 0, 0, 3, 4, 0, 0],
+            b: vec![5, 6, 0, 0, 7, 8, 0, 0],
+            expected: vec![19, 22, 0, 0, 43, 50, 0, 0],
+        };
+        let fp32_bits = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        let fp32_case = Case {
+            elem: 2,
+            stride: 8,
+            a: fp32_bits[..4]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect(),
+            b: fp32_bits[4..]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect(),
+            expected: [19.0f32, 22.0, 43.0, 50.0]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect(),
+        };
+        for case in [i8_case, fp32_case] {
+            let base = 0x102000;
+            let shared_base = 0x8000_0000u64;
+            let a_addr = 0x8000_1000u64;
+            let b_addr = 0x8000_2000u64;
+            let out_addr = 0x8000_3000u64;
+            let run_once = |record: bool| -> (Vec<Event>, Vec<u8>, Vec<u8>) {
+                let mut device = NpuDevice::new(base, DEFAULT_WINDOW_SIZE, 4096).unwrap();
+                assert_eq!(
+                    device.read(REG_MATRIX_TILES, 4).unwrap(),
+                    MATRIX_TILES as u64
+                );
+                assert_eq!(
+                    device.read(REG_MATRIX_ABI_VERSION, 4).unwrap(),
+                    u64::from(MATRIX_ABI_VERSION)
+                );
+                configure_tile(&mut device, 0, case.elem, 2, 2);
+                configure_tile(&mut device, 1, case.elem, 2, 2);
+                configure_tile(&mut device, 2, case.elem, 2, 2);
+                let mut shared = vec![0u8; 0x4000];
+                let a_off = (a_addr - shared_base) as usize;
+                let b_off = (b_addr - shared_base) as usize;
+                shared[a_off..a_off + case.a.len()].copy_from_slice(&case.a);
+                shared[b_off..b_off + case.b.len()].copy_from_slice(&case.b);
+                for command in [
+                    Command::DmaIn {
+                        shared: a_addr,
+                        tcm: TcmId::Dtcm,
+                        tcm_offset: 0,
+                        len: case.a.len() as u32,
+                    },
+                    Command::DmaIn {
+                        shared: b_addr,
+                        tcm: TcmId::Dtcm,
+                        tcm_offset: 16,
+                        len: case.b.len() as u32,
+                    },
+                    Command::MatLoad {
+                        tile: 0,
+                        dtcm_offset: 0,
+                        stride: case.stride,
+                    },
+                    Command::MatLoad {
+                        tile: 1,
+                        dtcm_offset: 16,
+                        stride: case.stride,
+                    },
+                    Command::MatMul {
+                        a: 0,
+                        b: 1,
+                        c: 2,
+                        flags: 0,
+                    },
+                    Command::MatStore {
+                        tile: 2,
+                        dtcm_offset: 32,
+                        stride: case.stride,
+                    },
+                    Command::DmaOut {
+                        tcm: TcmId::Dtcm,
+                        tcm_offset: 32,
+                        shared: out_addr,
+                        len: case.expected.len() as u32,
+                    },
+                    Command::Fence { target: 7 },
+                ] {
+                    device.push_command(command).unwrap();
+                }
+                let mut trace = ir::EventTrace::new();
+                for _ in 0..16 {
+                    service_matrix_step(&mut device, &mut shared, shared_base);
+                    if record {
+                        device.drain_events(Some(&mut trace));
+                    } else {
+                        device.drain_events(None);
+                    }
+                }
+                assert_eq!(device.error(), None);
+                assert_eq!(device.timeline().issued(), 8);
+                assert_eq!(device.timeline().completed(), 8);
+                assert_eq!(device.timeline().fences(), 1);
+                let out_off = (out_addr - shared_base) as usize;
+                let got = shared[out_off..out_off + case.expected.len()].to_vec();
+                assert_eq!(got, case.expected);
+                let mut state = Vec::new();
+                device.encode_state(&mut state).unwrap();
+                (trace.into_events(), state, got)
+            };
+            let (events_a, state_a, out_a) = run_once(true);
+            let (events_b, state_b, out_b) = run_once(true);
+            assert_eq!(events_a, events_b);
+            assert_eq!(state_a, state_b);
+            assert_eq!(out_a, out_b);
+            assert!(events_a.iter().any(
+                |event| matches!(event, Event::Access(a) if a.kind == AccessKind::Load && a.attrs.device)
+            ));
+            assert!(events_a.iter().any(
+                |event| matches!(event, Event::Access(a) if a.kind == AccessKind::Store && a.attrs.device)
+            ));
+            assert!(events_a.iter().any(|event| matches!(
+                event,
+                Event::Commit(c) if c.instruction.raw.bits >> 8 & 0xf == KIND_MAT_MUL
+            )));
+            assert!(
+                events_a
+                    .iter()
+                    .all(|event| event.domain().kind == ir::DomainKind::Accelerator)
+            );
+            // Split/resume after the two DMA commands reproduces the uninterrupted state.
+            let mut split = NpuDevice::new(base, DEFAULT_WINDOW_SIZE, 4096).unwrap();
+            configure_tile(&mut split, 0, case.elem, 2, 2);
+            configure_tile(&mut split, 1, case.elem, 2, 2);
+            configure_tile(&mut split, 2, case.elem, 2, 2);
+            let mut shared = vec![0u8; 0x4000];
+            let a_off = (a_addr - shared_base) as usize;
+            let b_off = (b_addr - shared_base) as usize;
+            shared[a_off..a_off + case.a.len()].copy_from_slice(&case.a);
+            shared[b_off..b_off + case.b.len()].copy_from_slice(&case.b);
+            for command in [
+                Command::DmaIn {
+                    shared: a_addr,
+                    tcm: TcmId::Dtcm,
+                    tcm_offset: 0,
+                    len: case.a.len() as u32,
+                },
+                Command::DmaIn {
+                    shared: b_addr,
+                    tcm: TcmId::Dtcm,
+                    tcm_offset: 16,
+                    len: case.b.len() as u32,
+                },
+                Command::MatLoad {
+                    tile: 0,
+                    dtcm_offset: 0,
+                    stride: case.stride,
+                },
+                Command::MatLoad {
+                    tile: 1,
+                    dtcm_offset: 16,
+                    stride: case.stride,
+                },
+                Command::MatMul {
+                    a: 0,
+                    b: 1,
+                    c: 2,
+                    flags: 0,
+                },
+                Command::MatStore {
+                    tile: 2,
+                    dtcm_offset: 32,
+                    stride: case.stride,
+                },
+                Command::DmaOut {
+                    tcm: TcmId::Dtcm,
+                    tcm_offset: 32,
+                    shared: out_addr,
+                    len: case.expected.len() as u32,
+                },
+                Command::Fence { target: 7 },
+            ] {
+                split.push_command(command).unwrap();
+            }
+            for _ in 0..2 {
+                service_matrix_step(&mut split, &mut shared, shared_base);
+                split.drain_events(None);
+            }
+            let mid = {
+                let mut state = Vec::new();
+                split.encode_state(&mut state).unwrap();
+                state
+            };
+            let mut restored = NpuDevice::new(base, DEFAULT_WINDOW_SIZE, 4096).unwrap();
+            restored.restore_state(&mid).unwrap();
+            for _ in 0..14 {
+                service_matrix_step(&mut restored, &mut shared, shared_base);
+                restored.drain_events(None);
+            }
+            let mut restored_state = Vec::new();
+            restored.encode_state(&mut restored_state).unwrap();
+            assert_eq!(restored_state, state_a);
+        }
+    }
+
+    #[test]
+    fn matrix_mmio_configuration_and_faults_fail_closed() {
+        let mut device = NpuDevice::new(0x102000, DEFAULT_WINDOW_SIZE, 4096).unwrap();
+        configure_tile(&mut device, 0, 0, 2, 2);
+        assert_eq!(device.read(REG_MATRIX_TILE, 4).unwrap(), 0);
+        assert_eq!(device.read(REG_MATRIX_MTYPE, 4).unwrap(), 0);
+        assert_eq!(device.read(REG_MATRIX_ROWS, 4).unwrap(), 2);
+        assert_eq!(device.read(REG_MATRIX_COLS, 4).unwrap(), 2);
+        assert_eq!(device.read(REG_MATRIX_CONFIGURED, 4).unwrap(), 1);
+        assert!(device.write(REG_MATRIX_TILE, 4, 16).is_err());
+        assert!(device.write(REG_MATRIX_ROWS, 4, 0).is_err());
+        assert!(device.write(REG_MATRIX_COLS, 4, 33).is_err());
+        assert!(device.write(REG_MATRIX_MTYPE, 4, 3).is_err());
+        assert_eq!(device.read(REG_MATRIX_ROWS, 4).unwrap(), 2);
+        // Matrix validation failures are static.
+        assert_eq!(
+            Command::MatMul {
+                a: 0,
+                b: 1,
+                c: 0,
+                flags: 0
+            }
+            .validate(0, 4096),
+            Err(AccelError::TileOverlap)
+        );
+        assert_eq!(
+            Command::MatTranspose { src: 0, dst: 0 }.validate(0, 4096),
+            Err(AccelError::TileOverlap)
+        );
+        assert_eq!(
+            Command::MatLoad {
+                tile: 16,
+                dtcm_offset: 0,
+                stride: 4
+            }
+            .validate(0, 4096),
+            Err(AccelError::InvalidTile)
+        );
+        // Unconfigured tile load faults at execution.
+        device
+            .push_command(Command::MatLoad {
+                tile: 1,
+                dtcm_offset: 0,
+                stride: 4,
+            })
+            .unwrap();
+        device.step_quantum();
+        assert_eq!(device.error(), Some(AccelError::TileUnconfigured));
+        device.write(REG_CTRL, 4, u64::from(CTRL_RESET)).unwrap();
+        assert_eq!(device.error(), None);
+        assert_eq!(device.read(REG_MATRIX_CONFIGURED, 4).unwrap(), 0);
+        // Shape mismatch faults at execution and reset recovers.
+        configure_tile(&mut device, 0, 0, 2, 2);
+        configure_tile(&mut device, 1, 0, 2, 2);
+        configure_tile(&mut device, 2, 0, 2, 3);
+        device
+            .push_command(Command::MatMul {
+                a: 0,
+                b: 1,
+                c: 2,
+                flags: 0,
+            })
+            .unwrap();
+        device.step_quantum();
+        assert_eq!(device.error(), Some(AccelError::TileShape));
+        device.write(REG_CTRL, 4, u64::from(CTRL_RESET)).unwrap();
+        assert_eq!(device.error(), None);
+        assert_eq!(device.read(REG_MATRIX_CONFIGURED, 4).unwrap(), 0);
     }
 
     #[test]

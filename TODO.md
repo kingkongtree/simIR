@@ -73,7 +73,7 @@ at a release cut without changing capability IDs.
 | R2 | [VEC-01 CPU vector profile rvv](#vec-01--cpu-vector-profile-rvv-zve64x-integer-first) | P1 | Done | R1 evidence; ADR 0025 |
 | R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Proposed | VEC-01 |
 | R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Done | VEC-01, R1 contract |
-| R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Proposed | ACC-01 |
+| R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Done | ACC-01 |
 | R1 | [PERF-06 O3b two-stage TLB/permission cache (plan only)](#perf-06--o3b-two-stage-tlbpermission-cache-plan-only) | P3 | Proposed | PERF-02, PERF-03, ADR 0013 |
 | R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Proposed | PERF-03, VEC-01 |
 | R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Proposed | ACC-01, ACC-02 |
@@ -207,7 +207,7 @@ patterns. These are references and gates only, never vendored code.
 
 - Priority: P3
 - Lane: R2
-- Status: Proposed
+- Status: Done (ADR 0037)
 - Official status: Coral NPU experimental `Zvt`; not a ratified RISC-V ISA contract.
 - Risk: the matrix extension is experimental and evolving; mixing it into the CPU RVV
   profile would create unstable ISA surface.
@@ -222,6 +222,18 @@ patterns. These are references and gates only, never vendored code.
 | M1 | Reference pin and contract | Pinned upstream matrix spec/reference snapshot, tile/config/accumulator type model, non-goals | Contract review with reference version recorded in [REFERENCES.md](docs/REFERENCES.md) |
 | M2 | Reference model | Pure software tile load/store, GEMM accumulate, transpose, and configuration registers | Golden-vector tests for INT8/FP32/BF16 and boundary shapes |
 | M3 | Integration | Event and timing annotations through ACC-01 domain, local memory streaming | Deterministic replay and event consistency; CPU regression suite unchanged |
+
+- Result (2026-12-26, ADR 0037): implemented the additive matrix tile submodule in the
+  `accel` crate: `accel::matrix` pure reference model with 16 `mt0..mt15` tiles
+  (`1..=32` rows/cols), `ElemType::{I8,Bf16,Fp32}`, integer soft-float RNE (no host FP),
+  INT8 saturating accumulation, BF16/FP32 accumulate, `C += A * B` with transpose flags,
+  transpose and 2D DTCM load/store streaming with padding preservation; additive
+  `virt-accel` matrix registers `0x48..0x64` and command kinds 5–8 through the ACC-01
+  queue/scheduler; device-attributed DTCM `AccessEvent`s and commit tags; checkpoint
+  `ACCEL_STATE_VERSION=2` with fail-closed v1/corrupt/cross-board/profile handling;
+  golden-vector tests for INT8/FP32/BF16 and boundary shapes, deterministic replay and
+  split/resume tests, MMIO/fault tests and machine register-surface assertions. CPU ISA,
+  profiles, boards, ACC-01 guest/probe and CPU traces remain unchanged.
 
 ### ACC-03 — Host-SIMD vector and matrix kernels
 

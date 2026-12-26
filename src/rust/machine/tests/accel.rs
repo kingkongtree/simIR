@@ -1,6 +1,7 @@
-//! ACC-01 accelerator-domain integration: board/CLI geometry, shared-RAM DMA through the
-//! two-phase pump, deterministic event trace/replay, CPU trace invariance, TCM faults and
-//! versioned checkpoint split/restore with cross-board rejection.
+//! ACC-01/ACC-02 accelerator-domain integration: board/CLI geometry, shared-RAM DMA
+//! through the two-phase pump, deterministic event trace/replay, CPU trace invariance,
+//! TCM faults, matrix register surface and versioned checkpoint split/restore with
+//! cross-board rejection.
 
 use accel::{
     ACCEL_DMA_ID, AluOp, Command, MAX_LANES, QUEUE_DEPTH, REG_ABI_VERSION, REG_COMPLETED,
@@ -120,10 +121,53 @@ fn push_command(memory: &mut Memory, command: &Command) {
             set!(REG_Q_ARG3, op.tag());
             set!(REG_Q_ARG4, *lanes);
         }
+        Command::MatLoad {
+            tile,
+            dtcm_offset,
+            stride,
+        } => {
+            set!(REG_Q_KIND, accel::KIND_MAT_LOAD);
+            set!(REG_Q_ARG0, *tile);
+            set!(REG_Q_ARG1, *dtcm_offset);
+            set!(REG_Q_ARG2, *stride);
+            set!(REG_Q_ARG3, 0);
+            set!(REG_Q_ARG4, 0);
+        }
+        Command::MatStore {
+            tile,
+            dtcm_offset,
+            stride,
+        } => {
+            set!(REG_Q_KIND, accel::KIND_MAT_STORE);
+            set!(REG_Q_ARG0, *tile);
+            set!(REG_Q_ARG1, *dtcm_offset);
+            set!(REG_Q_ARG2, *stride);
+            set!(REG_Q_ARG3, 0);
+            set!(REG_Q_ARG4, 0);
+        }
+        Command::MatMul { a, b, c, flags } => {
+            set!(REG_Q_KIND, accel::KIND_MAT_MUL);
+            set!(REG_Q_ARG0, *a);
+            set!(REG_Q_ARG1, *b);
+            set!(REG_Q_ARG2, *c);
+            set!(REG_Q_ARG3, *flags);
+            set!(REG_Q_ARG4, 0);
+        }
+        Command::MatTranspose { src, dst } => {
+            set!(REG_Q_KIND, accel::KIND_MAT_TRANSPOSE);
+            set!(REG_Q_ARG0, *src);
+            set!(REG_Q_ARG1, *dst);
+            set!(REG_Q_ARG2, 0);
+            set!(REG_Q_ARG3, 0);
+            set!(REG_Q_ARG4, 0);
+        }
         Command::Fence { target } => {
             set!(REG_Q_KIND, 4);
             set!(REG_Q_ARG0, *target as u32);
             set!(REG_Q_ARG1, (*target >> 32) as u32);
+            set!(REG_Q_ARG2, 0);
+            set!(REG_Q_ARG3, 0);
+            set!(REG_Q_ARG4, 0);
         }
     }
     write_reg(memory, REG_Q_PUSH, 1);
@@ -189,6 +233,19 @@ fn board_and_memory_surface_bind_accel_geometry_and_mmio() {
     assert_eq!(read_reg(&mut memory, REG_TCM_SIZE), 4096);
     assert_eq!(read_reg(&mut memory, REG_MAX_LANES), MAX_LANES);
     assert_eq!(read_reg(&mut memory, REG_Q_DEPTH), 0);
+    assert_eq!(
+        read_reg(&mut memory, accel::REG_MATRIX_TILES),
+        accel::MATRIX_TILES as u32
+    );
+    assert_eq!(
+        read_reg(&mut memory, accel::REG_MATRIX_MAX_DIM),
+        accel::MAX_MATRIX_DIM
+    );
+    assert_eq!(
+        read_reg(&mut memory, accel::REG_MATRIX_ABI_VERSION),
+        accel::MATRIX_ABI_VERSION
+    );
+    assert_eq!(read_reg(&mut memory, accel::REG_MATRIX_CONFIGURED), 0);
     // Wrong width/offset fail closed as BadAccess.
     assert!(memory.read(VIRT_ACCEL_BASE, 8).is_err());
     assert!(memory.read(VIRT_ACCEL_BASE + 3, 4).is_err());

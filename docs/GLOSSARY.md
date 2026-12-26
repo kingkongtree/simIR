@@ -43,6 +43,8 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | `virt-accel` | Opt-in board preset adding the NPU mailbox window at `0x0010_2000` to `virt`; selected with `--board virt-accel` or config `board = virt-accel`. |
 | TCM (ITCM/DTCM) | Device-local accelerator memory (`fabric::Tcm`) backed by sparse fabric RAM with explicit accelerator/DMA ownership; not CPU-addressable system RAM. |
 | Command queue / timeline-fence | Bounded accelerator command FIFO with issued/completed/fence counters and deterministic fence targets. |
+| Matrix tile (`Tile`/`TileConfig`) | One of 16 accelerator tile registers (`mt0..mt15`) with `ElemType::{I8,Bf16,Fp32}`, `1..=32` rows/cols and raw little-endian storage; supports 2D DTCM streaming, GEMM accumulate and transpose. |
+| Soft-float RNE | Integer-only IEEE round-to-nearest-even implementation used for deterministic FP32/BF16 accelerator arithmetic (no host floating point). |
 | ExecutionDomain | Trait pre-embedding execution-domain identity (hart now, accelerators later) for event producers. |
 | CFG | Control-flow graph: basic blocks and their branch edges. |
 | Step | One fetch + decode + execute + commit/trap unit in the core. |

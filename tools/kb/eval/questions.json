@@ -1253,6 +1253,19 @@
         "docs/CLI.md"
       ],
       "top_k": 10
+    },
+    {
+      "id": "q-accel-matrix",
+      "question": "What does the ACC-02 matrix tile accelerator submodule on virt-accel support, how are INT8/BF16/FP32 tiles verified and how is matrix state checkpointed?",
+      "expect_paths": [
+        "docs/adr/0037-matrix-tile-accelerator-domain.md",
+        "TODO.md",
+        "docs/architecture/board-machine.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md"
+      ],
+      "top_k": 10
     }
   ]
 }

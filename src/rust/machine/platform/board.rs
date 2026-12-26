@@ -942,14 +942,14 @@ impl BoardSpec {
         }
         if let Some(accel) = self.accel {
             let index = self.devices.len();
-            if accel.size < 0x48
+            if accel.size < ::accel::MIN_WINDOW_SIZE
                 || !accel.size.is_multiple_of(4)
                 || !accel.base.is_multiple_of(4)
                 || accel.base.checked_add(accel.size).is_none()
             {
                 return Err(BoardError::InvalidDeviceGeometry {
                     index,
-                    detail: "accelerator window must be 4-byte aligned, >= 0x48 bytes and not overflow",
+                    detail: "accelerator window must be 4-byte aligned, >= 0x68 bytes and not overflow",
                 });
             }
             if accel.tcm_bytes == 0
