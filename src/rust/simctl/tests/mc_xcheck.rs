@@ -1,0 +1,528 @@
+//! T-MC-XCHECK: LLVM MC assemble/decode cross-check (Tier-1 binary, env-gated).
+//! For every curated instruction: llvm-mc assemble -> simIR decode -> simIR encode == bytes
+//! (32-bit) and simIR format -> llvm-mc reassemble == original bytes. Compressed cases
+//! round-trip through the canonical expanded form (llvm-mc re-compresses when +c is on).
+//! Skipped (passes) when SIM_LLVM_MC is unset or not executable.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use isa::{Imm, Instruction, Op, RawInsn};
+
+const MATTR_32: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h";
+const MATTR_RVC: &str = "+m,+a,+f,+d,+c,+zba,+zbb,+zbs,+zicsr,+zifencei,+h";
+
+const CORPUS_32: &[&str] = &[
+    "lui a0, 0x12345",
+    "auipc a1, 0x1",
+    "jal ra, 16",
+    "jalr ra, 0(a0)",
+    "beq a0, a1, 8",
+    "bne a0, a1, -8",
+    "blt a0, a1, 8",
+    "bge a0, a1, 8",
+    "bltu a0, a1, 8",
+    "bgeu a0, a1, 8",
+    "lb a0, 16(a1)",
+    "lh a0, 16(a1)",
+    "lw a0, 16(a1)",
+    "ld a0, 16(a1)",
+    "lbu a0, 16(a1)",
+    "lhu a0, 16(a1)",
+    "lwu a0, 16(a1)",
+    "sb a0, 16(a1)",
+    "sh a0, 16(a1)",
+    "sw a0, 16(a1)",
+    "sd a0, 16(a1)",
+    "addi a0, a1, 7",
+    "slti a0, a1, -7",
+    "sltiu a0, a1, 7",
+    "xori a0, a1, 7",
+    "ori a0, a1, 7",
+    "andi a0, a1, 7",
+    "slli a0, a1, 3",
+    "srli a0, a1, 3",
+    "srai a0, a1, 3",
+    "add a0, a1, a2",
+    "sub a0, a1, a2",
+    "sll a0, a1, a2",
+    "slt a0, a1, a2",
+    "sltu a0, a1, a2",
+    "xor a0, a1, a2",
+    "srl a0, a1, a2",
+    "sra a0, a1, a2",
+    "or a0, a1, a2",
+    "and a0, a1, a2",
+    "addiw a0, a1, -7",
+    "slliw a0, a1, 3",
+    "srliw a0, a1, 3",
+    "sraiw a0, a1, 3",
+    "addw a0, a1, a2",
+    "subw a0, a1, a2",
+    "sllw a0, a1, a2",
+    "srlw a0, a1, a2",
+    "sraw a0, a1, a2",
+    // `fence` is excluded: simIR's typed Instruction does not retain pred/succ/fm, and
+    // encode canonicalizes to 0x0000_000f (pinned in fence_pred_succ_bits_are_not_modeled).
+    "fence.i",
+    "ecall",
+    "ebreak",
+    "mret",
+    "sret",
+    "wfi",
+    "sfence.vma a0, a1",
+    "hfence.vvma a0, a1",
+    "hfence.gvma a0, a1",
+    "csrrw a0, mstatus, a1",
+    "csrrs a0, mstatus, a1",
+    "csrrc a0, mstatus, a1",
+    "csrrwi a0, mstatus, 5",
+    "csrrsi a0, mstatus, 5",
+    "csrrci a0, mstatus, 5",
+    "mul a0, a1, a2",
+    "mulh a0, a1, a2",
+    "mulhsu a0, a1, a2",
+    "mulhu a0, a1, a2",
+    "div a0, a1, a2",
+    "divu a0, a1, a2",
+    "rem a0, a1, a2",
+    "remu a0, a1, a2",
+    "mulw a0, a1, a2",
+    "divw a0, a1, a2",
+    "divuw a0, a1, a2",
+    "remw a0, a1, a2",
+    "remuw a0, a1, a2",
+    "lr.w a0, (a1)",
+    "lr.d a0, (a1)",
+    "sc.w a0, a1, (a2)",
+    "sc.d a0, a1, (a2)",
+    "amoswap.w a0, a1, (a2)",
+    "amoadd.w a0, a1, (a2)",
+    "amoxor.w a0, a1, (a2)",
+    "amoand.w a0, a1, (a2)",
+    "amoor.w a0, a1, (a2)",
+    "amomin.w a0, a1, (a2)",
+    "amomax.w a0, a1, (a2)",
+    "amominu.w a0, a1, (a2)",
+    "amomaxu.w a0, a1, (a2)",
+    "amoswap.d a0, a1, (a2)",
+    "amoadd.d a0, a1, (a2)",
+    "amoxor.d a0, a1, (a2)",
+    "amoand.d a0, a1, (a2)",
+    "amoor.d a0, a1, (a2)",
+    "amomin.d a0, a1, (a2)",
+    "amomax.d a0, a1, (a2)",
+    "amominu.d a0, a1, (a2)",
+    "amomaxu.d a0, a1, (a2)",
+    "sh1add a0, a1, a2",
+    "sh2add a0, a1, a2",
+    "sh3add a0, a1, a2",
+    "sh1add.uw a0, a1, a2",
+    "sh2add.uw a0, a1, a2",
+    "sh3add.uw a0, a1, a2",
+    "add.uw a0, a1, a2",
+    "slli.uw a0, a1, 5",
+    "andn a0, a1, a2",
+    "orn a0, a1, a2",
+    "xnor a0, a1, a2",
+    "clz a0, a1",
+    "ctz a0, a1",
+    "cpop a0, a1",
+    "max a0, a1, a2",
+    "maxu a0, a1, a2",
+    "min a0, a1, a2",
+    "minu a0, a1, a2",
+    "sext.b a0, a1",
+    "sext.h a0, a1",
+    "zext.h a0, a1",
+    "rol a0, a1, a2",
+    "ror a0, a1, a2",
+    "rori a0, a1, 5",
+    "orc.b a0, a1",
+    "rev8 a0, a1",
+    "bclr a0, a1, a2",
+    "bclri a0, a1, 5",
+    "bext a0, a1, a2",
+    "bexti a0, a1, 5",
+    "binv a0, a1, a2",
+    "binvi a0, a1, 5",
+    "bset a0, a1, a2",
+    "bseti a0, a1, 5",
+    "rolw a0, a1, a2",
+    "rorw a0, a1, a2",
+    "roriw a0, a1, 5",
+    "clzw a0, a1",
+    "ctzw a0, a1",
+    "cpopw a0, a1",
+    "flw fa0, 16(a1)",
+    "fsw fa0, 16(a1)",
+    "fadd.s fa0, fa1, fa2",
+    "fsub.s fa0, fa1, fa2",
+    "fmul.s fa0, fa1, fa2",
+    "fdiv.s fa0, fa1, fa2",
+    "fsqrt.s fa0, fa1",
+    "fsgnj.s fa0, fa1, fa2",
+    "fsgnjn.s fa0, fa1, fa2",
+    "fsgnjx.s fa0, fa1, fa2",
+    "fmin.s fa0, fa1, fa2",
+    "fmax.s fa0, fa1, fa2",
+    "fmadd.s fa0, fa1, fa2, fa3",
+    "fmsub.s fa0, fa1, fa2, fa3",
+    "fnmsub.s fa0, fa1, fa2, fa3",
+    "fnmadd.s fa0, fa1, fa2, fa3",
+    "feq.s a0, fa1, fa2",
+    "flt.s a0, fa1, fa2",
+    "fle.s a0, fa1, fa2",
+    "fclass.s a0, fa1",
+    "fmv.x.w a0, fa1",
+    "fmv.w.x fa0, a1",
+    "fcvt.w.s a0, fa1",
+    "fcvt.wu.s a0, fa1",
+    "fcvt.l.s a0, fa1",
+    "fcvt.lu.s a0, fa1",
+    "fcvt.s.w fa0, a1",
+    "fcvt.s.wu fa0, a1",
+    "fcvt.s.l fa0, a1",
+    "fcvt.s.lu fa0, a1",
+    "fadd.s fa0, fa1, fa2, rtz",
+    "fld fa0, 16(a1)",
+    "fsd fa0, 16(a1)",
+    "fadd.d fa0, fa1, fa2",
+    "fsub.d fa0, fa1, fa2",
+    "fmul.d fa0, fa1, fa2",
+    "fdiv.d fa0, fa1, fa2",
+    "fsqrt.d fa0, fa1",
+    "fsgnj.d fa0, fa1, fa2",
+    "fsgnjn.d fa0, fa1, fa2",
+    "fsgnjx.d fa0, fa1, fa2",
+    "fmin.d fa0, fa1, fa2",
+    "fmax.d fa0, fa1, fa2",
+    "fmadd.d fa0, fa1, fa2, fa3",
+    "fmsub.d fa0, fa1, fa2, fa3",
+    "fnmsub.d fa0, fa1, fa2, fa3",
+    "fnmadd.d fa0, fa1, fa2, fa3",
+    "feq.d a0, fa1, fa2",
+    "flt.d a0, fa1, fa2",
+    "fle.d a0, fa1, fa2",
+    "fclass.d a0, fa1",
+    "fmv.x.d a0, fa1",
+    "fmv.d.x fa0, a1",
+    "fcvt.w.d a0, fa1",
+    "fcvt.wu.d a0, fa1",
+    "fcvt.l.d a0, fa1",
+    "fcvt.lu.d a0, fa1",
+    "fcvt.d.w fa0, a1",
+    "fcvt.d.wu fa0, a1",
+    "fcvt.d.l fa0, a1",
+    "fcvt.d.lu fa0, a1",
+    "fcvt.s.d fa0, fa1",
+    "fcvt.d.s fa0, fa1",
+];
+
+const CORPUS_RVC: &[&str] = &[
+    "c.addi a0, 1",
+    "c.addi sp, -16",
+    "c.addi4spn a0, sp, 16",
+    "c.addi16sp sp, 32",
+    "c.li a0, 5",
+    "c.lui a0, 0x10",
+    "c.srli a0, 3",
+    "c.srai a0, 3",
+    "c.andi a0, 5",
+    "c.sub a0, a1",
+    "c.xor a0, a1",
+    "c.or a0, a1",
+    "c.and a0, a1",
+    "c.subw a0, a1",
+    "c.addw a0, a1",
+    "c.j 8",
+    "c.beqz a0, 8",
+    "c.bnez a0, 8",
+    "c.slli a0, 3",
+    "c.fld fa0, 8(a1)",
+    "c.lw a0, 4(a1)",
+    "c.ld a0, 8(a1)",
+    "c.fsd fa0, 8(a1)",
+    "c.sw a0, 4(a1)",
+    "c.sd a0, 8(a1)",
+    "c.jr ra",
+    "c.jalr a0",
+    "c.mv a0, a1",
+    "c.add a0, a1",
+    "c.ebreak",
+    "c.nop",
+    "c.addiw a0, 3",
+    "c.fldsp fa0, 8(sp)",
+    "c.lwsp a0, 8(sp)",
+    "c.ldsp a0, 8(sp)",
+    "c.fsdsp fa0, 8(sp)",
+    "c.swsp a0, 8(sp)",
+    "c.sdsp a0, 8(sp)",
+];
+
+const ILLEGAL_WORDS: &[u32] = &[0x0000_0000, 0xffff_ffff, 0x0000_000b];
+
+fn out_dir(name: &str) -> PathBuf {
+    let dir = match std::env::var_os("CARGO_TARGET_TMPDIR") {
+        Some(path) => PathBuf::from(path).join("mc_xcheck").join(name),
+        None => std::env::temp_dir()
+            .join("simir-mc-xcheck-tests")
+            .join(name),
+    };
+    fs::create_dir_all(&dir).expect("create out dir");
+    dir
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn mc_path() -> Option<String> {
+    let value = std::env::var("SIM_LLVM_MC").ok()?;
+    if value.is_empty() || !is_executable(Path::new(&value)) {
+        return None;
+    }
+    Some(value)
+}
+
+struct Encoded {
+    text: String,
+    mnemonic: String,
+    bytes: Vec<u8>,
+}
+
+/// Assemble one instruction per line with `llvm-mc -show-encoding` and parse the encodings.
+fn assemble(mc: &str, mattr: &str, lines: &[String], file: &Path) -> Vec<Encoded> {
+    let mut source = String::new();
+    for line in lines {
+        source.push_str(line);
+        source.push('\n');
+    }
+    fs::write(file, source).expect("write asm file");
+    let output = Command::new(mc)
+        .args([
+            "-triple=riscv64",
+            &format!("-mattr={mattr}"),
+            "-show-encoding",
+            "-M",
+            "no-aliases",
+        ])
+        .arg(file)
+        .output()
+        .expect("run llvm-mc");
+    assert!(
+        output.status.success(),
+        "llvm-mc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut encoded = Vec::new();
+    for line in stdout.lines() {
+        let Some((asm, encoding)) = line.split_once("# encoding: [") else {
+            continue;
+        };
+        let hex = encoding.split(']').next().expect("encoding close bracket");
+        let bytes: Vec<u8> = hex
+            .split(',')
+            .map(|part| {
+                u8::from_str_radix(part.trim().trim_start_matches("0x"), 16)
+                    .unwrap_or_else(|_| panic!("bad encoding byte {part:?} in line {line:?}"))
+            })
+            .collect();
+        let text = asm.trim().to_string();
+        let mnemonic = text
+            .split_whitespace()
+            .next()
+            .expect("mnemonic in canonical asm")
+            .to_string();
+        encoded.push(Encoded {
+            text,
+            mnemonic,
+            bytes,
+        });
+    }
+    assert_eq!(
+        encoded.len(),
+        lines.len(),
+        "expected one encoding per input line; stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    encoded
+}
+
+/// Render simIR canonical assembly for llvm-mc: U-type immediates are printed as shifted
+/// 32-bit values (`lui a0, 0x12345000`) while llvm-mc expects the unshifted 20-bit field.
+fn sim_text_for_llvm(ins: &Instruction) -> String {
+    let text = isa::format_instruction(ins);
+    if matches!(ins.op, Op::Lui | Op::Auipc)
+        && let Some(Imm::U(value)) = ins.imm
+    {
+        let imm20 = ((value as u32) >> 12) & 0x000f_ffff;
+        let (mnemonic, rest) = text.split_once(' ').expect("U-type has operands");
+        let (rd, _) = rest.split_once(',').expect("U-type has two operands");
+        return format!("{mnemonic} {}, 0x{imm20:x}", rd.trim());
+    }
+    text
+}
+
+fn check_32bit_case(case: &str, index: usize, original: &Encoded) -> String {
+    assert_eq!(
+        original.bytes.len(),
+        4,
+        "32-bit case {index} {case:?} assembled to {} bytes",
+        original.bytes.len()
+    );
+    let word = u32::from_le_bytes(original.bytes.as_slice().try_into().unwrap());
+    let ins = isa::decode(word)
+        .unwrap_or_else(|error| panic!("simIR decode failed for {case:?} ({word:#010x}): {error}"));
+    assert_eq!(ins.raw, RawInsn::word(word), "raw bits for {case:?}");
+    assert_eq!(
+        ins.op.mnemonic(),
+        original.mnemonic,
+        "mnemonic mismatch for {case:?} (llvm canonical: {:?})",
+        original.text
+    );
+    let encoded = isa::encode(&ins)
+        .unwrap_or_else(|error| panic!("simIR encode failed for {case:?}: {error:?}"));
+    assert_eq!(
+        encoded, word,
+        "simIR re-encode mismatch for {case:?} (llvm canonical: {:?})",
+        original.text
+    );
+    sim_text_for_llvm(&ins)
+}
+
+fn check_rvc_case(case: &str, index: usize, original: &Encoded) -> String {
+    assert_eq!(
+        original.bytes.len(),
+        2,
+        "RVC case {index} {case:?} assembled to {} bytes",
+        original.bytes.len()
+    );
+    let half = u16::from_le_bytes(original.bytes.as_slice().try_into().unwrap());
+    let ins = isa::decode_compressed(half).unwrap_or_else(|error| {
+        panic!("simIR decode_compressed failed for {case:?} ({half:#06x}): {error}")
+    });
+    assert_eq!(ins.raw, RawInsn::half(half), "raw bits for {case:?}");
+    sim_text_for_llvm(&ins)
+}
+
+fn assert_roundtrip(
+    cases: &[&str],
+    originals: &[Encoded],
+    reassembled: &[Encoded],
+    sim_texts: &[String],
+) {
+    assert_eq!(reassembled.len(), originals.len());
+    for (index, (case, original)) in cases.iter().zip(originals.iter()).enumerate() {
+        assert_eq!(
+            reassembled[index].bytes, original.bytes,
+            "llvm-mc reassembly mismatch for {case:?}: simIR text {:?} (llvm canonical: {:?})",
+            sim_texts[index], original.text
+        );
+    }
+}
+
+#[test]
+fn llvm_mc_assembles_simir_decodes_and_reassembles_identically() {
+    let Some(mc) = mc_path() else {
+        println!("mc_xcheck: SKIP (SIM_LLVM_MC unset or not executable)");
+        return;
+    };
+    let out = out_dir("roundtrip");
+    let lines32: Vec<String> = CORPUS_32.iter().map(|line| line.to_string()).collect();
+    let encoded32 = assemble(&mc, MATTR_32, &lines32, &out.join("corpus32.s"));
+    let sim_texts32: Vec<String> = CORPUS_32
+        .iter()
+        .zip(encoded32.iter())
+        .enumerate()
+        .map(|(index, (case, original))| check_32bit_case(case, index, original))
+        .collect();
+    let reassembled32 = assemble(&mc, MATTR_32, &sim_texts32, &out.join("sim32.s"));
+    assert_roundtrip(CORPUS_32, &encoded32, &reassembled32, &sim_texts32);
+
+    let lines16: Vec<String> = CORPUS_RVC.iter().map(|line| line.to_string()).collect();
+    let encoded16 = assemble(&mc, MATTR_RVC, &lines16, &out.join("corpus16.s"));
+    let sim_texts16: Vec<String> = CORPUS_RVC
+        .iter()
+        .zip(encoded16.iter())
+        .enumerate()
+        .map(|(index, (case, original))| check_rvc_case(case, index, original))
+        .collect();
+    let reassembled16 = assemble(&mc, MATTR_RVC, &sim_texts16, &out.join("sim16.s"));
+    assert_roundtrip(CORPUS_RVC, &encoded16, &reassembled16, &sim_texts16);
+}
+
+#[test]
+fn fence_pred_succ_bits_are_not_modeled() {
+    // simIR's typed Instruction does not retain fence pred/succ/fm; decode accepts any
+    // fence word as Op::Fence and encode emits the canonical 0x0000_000f. This pins the
+    // limitation (also why `fence` is absent from the MC roundtrip corpus).
+    let ins = isa::decode(0x0ff0_000f).expect("decode fence");
+    assert_eq!(ins.op, Op::Fence);
+    assert_eq!(isa::encode(&ins).unwrap(), 0x0000_000f);
+}
+
+#[test]
+fn llvm_mc_and_simir_agree_on_illegal_encodings() {
+    let Some(mc) = mc_path() else {
+        println!("mc_xcheck: SKIP (SIM_LLVM_MC unset or not executable)");
+        return;
+    };
+    let out = out_dir("illegal");
+    let mut bytes_file = String::new();
+    for word in ILLEGAL_WORDS {
+        let rejected = if word & 0x3 == 0x3 {
+            isa::decode(*word).is_err()
+        } else {
+            isa::decode_compressed(*word as u16).is_err()
+        };
+        assert!(rejected, "simIR accepted illegal encoding {word:#010x}");
+        bytes_file.push_str(&format!(
+            "0x{:02x} 0x{:02x} 0x{:02x} 0x{:02x}\n",
+            word & 0xff,
+            (word >> 8) & 0xff,
+            (word >> 16) & 0xff,
+            (word >> 24) & 0xff
+        ));
+    }
+    let file = out.join("illegal.bin");
+    fs::write(&file, bytes_file).expect("write illegal bytes");
+    let output = Command::new(&mc)
+        .args([
+            "-disassemble",
+            "-triple=riscv64",
+            &format!("-mattr={MATTR_RVC}"),
+            "-M",
+            "no-aliases",
+        ])
+        .arg(&file)
+        .output()
+        .expect("run llvm-mc -disassemble");
+    assert!(output.status.success(), "llvm-mc -disassemble failed");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains("c.unimp"),
+        "llvm-mc should report c.unimp for zero word: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.contains("invalid instruction encoding"),
+        "llvm-mc should warn on illegal words: {stderr:?}"
+    );
+}

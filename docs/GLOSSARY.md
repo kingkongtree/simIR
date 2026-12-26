@@ -58,7 +58,7 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | PLIC / CLINT / UART / RTC | QEMU-virt interrupt controller, timer/IPI block, serial port, real-time clock devices. |
 | FDT/DTB | Flattened Device Tree (binary): hardware description passed to Linux. |
 | Artifact ID | Deterministic identity of a simulator build (source digest + version + profile). |
-| Config | Typed runtime configuration; precedence CLI > file > defaults; not environment variables. |
+| Config | Typed runtime configuration from one flat `key=value` `--config FILE`; precedence CLI > file > defaults; not environment variables. |
 | KB / RAG | Knowledge base / retrieval-augmented generation over our docs and notes. |
 | Raw bytes / RawInsn | Fetched instruction encoding kept inside Instruction for identity, trap tval, RVC length and future binary IR/checkpoint. |
 | Typed binary IR | Internal compact representation of decoded instructions/IR (no text): typed Instruction plus IR/CFG/events. |

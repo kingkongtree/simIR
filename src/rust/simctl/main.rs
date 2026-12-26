@@ -22,8 +22,9 @@ use machine::{Machine, RunResult, SmpMachine, StepOutcome};
 use timing::{CacheStats, TimingReport, simulate};
 
 use crate::frontend::cli::{
-    BackendArg, BackendArgBinding, BootArgs, CkptArgs, CkptMode, Command, DebugArgs, InspectArgs,
-    PKG_VERSION, PROFILE_NAME, RunArgs, TimingArgs, parse, usage,
+    BackendArg, BackendArgBinding, BootArgs, CkptArgs, CkptMode, Command, Config, DebugArgs,
+    InspectArgs, PKG_VERSION, PROFILE_NAME, RunArgs, TimingArgs, parse_config, parse_with_config,
+    split_globals, usage,
 };
 
 fn read_elf(path: &PathBuf) -> Result<Vec<u8>, ExitCode> {
@@ -835,9 +836,139 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
     }
 }
 
+struct DoctorCheck {
+    status: &'static str,
+    name: &'static str,
+    detail: String,
+}
+
+fn is_executable(path: &PathBuf) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// `simctl doctor`: host/toolchain/config self-diagnostics. Missing optional tools are
+/// SKIP; a configured-but-unusable tool or config is FAIL (exit 2). Read-only, no files
+/// written.
+fn cmd_doctor(config_path: Option<&PathBuf>) -> ExitCode {
+    let mut checks = vec![DoctorCheck {
+        status: "OK",
+        name: "build",
+        detail: format!(
+            "simctl {PKG_VERSION} profile={PROFILE_NAME} artifact={} source={}",
+            machine::artifact_hex(),
+            machine::SOURCE_DIGEST_HEX
+        ),
+    }];
+    match config_path {
+        Some(path) => checks.push(DoctorCheck {
+            status: "OK",
+            name: "config",
+            detail: format!("{}", path.display()),
+        }),
+        None => checks.push(DoctorCheck {
+            status: "SKIP",
+            name: "config",
+            detail: "--config not given".into(),
+        }),
+    }
+    for (name, env_key) in [
+        ("tool qemu", "SIM_QEMU"),
+        ("tool clang", "SIM_CC"),
+        ("tool ld.lld", "SIM_LLD"),
+        ("tool llvm-mc", "SIM_LLVM_MC"),
+        ("tool llvm-objdump", "SIM_OBJDUMP"),
+    ] {
+        match std::env::var_os(env_key) {
+            None => checks.push(DoctorCheck {
+                status: "SKIP",
+                name,
+                detail: format!("{env_key} unset"),
+            }),
+            Some(value) if value.is_empty() => checks.push(DoctorCheck {
+                status: "SKIP",
+                name,
+                detail: format!("{env_key} empty"),
+            }),
+            Some(value) => {
+                let path = PathBuf::from(&value);
+                if is_executable(&path) {
+                    checks.push(DoctorCheck {
+                        status: "OK",
+                        name,
+                        detail: path.display().to_string(),
+                    });
+                } else {
+                    checks.push(DoctorCheck {
+                        status: "FAIL",
+                        name,
+                        detail: format!(
+                            "{} not found or not executable ({env_key})",
+                            path.display()
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    let ok = checks.iter().filter(|c| c.status == "OK").count();
+    let skip = checks.iter().filter(|c| c.status == "SKIP").count();
+    let fail = checks.iter().filter(|c| c.status == "FAIL").count();
+    println!("simctl doctor: {ok} ok, {skip} skip, {fail} fail");
+    for check in &checks {
+        println!("[{}] {}: {}", check.status, check.name, check.detail);
+    }
+    if fail == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    }
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match parse(&args) {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let (globals, args) = match split_globals(&raw) {
+        Ok(split) => split,
+        Err(error) => {
+            eprintln!("simctl: {error}");
+            eprintln!("Try: simctl --help");
+            return ExitCode::from(2);
+        }
+    };
+    let loaded_config: Option<(PathBuf, Config)> = match &globals.config {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => match parse_config(&text) {
+                Ok(config) => Some((path.clone(), config)),
+                Err(error) => {
+                    eprintln!("simctl: config {}: {error}", path.display());
+                    return ExitCode::from(2);
+                }
+            },
+            Err(error) => {
+                eprintln!("simctl: cannot read config {}: {error}", path.display());
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
+    let config = loaded_config
+        .as_ref()
+        .map(|(_, config)| config.clone())
+        .unwrap_or_default();
+    match parse_with_config(&args, &config, globals.print_config) {
         Ok(Command::Help) => {
             print!("{}", usage());
             ExitCode::SUCCESS
@@ -850,6 +981,13 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+        Ok(Command::PrintConfig(entries)) => {
+            for (key, value) in entries {
+                println!("{key}={value}");
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Doctor) => cmd_doctor(loaded_config.as_ref().map(|(path, _)| path)),
         Ok(Command::Run(run)) => cmd_run(run),
         Ok(Command::Timing(timing)) => cmd_timing(timing),
         Ok(Command::Boot(boot)) => cmd_boot(boot),

@@ -24,7 +24,7 @@ pub(crate) enum ProfileArg {
     HVirt,
 }
 
-fn parse_profile(value: &str) -> Result<ProfileArg, String> {
+fn parse_profile_value(value: &str) -> Result<ProfileArg, String> {
     match value {
         "c5" => Ok(ProfileArg::C5),
         "x1" => Ok(ProfileArg::X1),
@@ -33,12 +33,27 @@ fn parse_profile(value: &str) -> Result<ProfileArg, String> {
         "h" => Ok(ProfileArg::H),
         "h-virt" => Ok(ProfileArg::HVirt),
         other => Err(format!(
-            "--profile: expected c5, x1, x2, aia, h or h-virt, got '{other}'"
+            "expected c5, x1, x2, aia, h or h-virt, got '{other}'"
         )),
     }
 }
 
+fn parse_profile(value: &str) -> Result<ProfileArg, String> {
+    parse_profile_value(value).map_err(|error| format!("--profile: {error}"))
+}
+
 impl ProfileArg {
+    fn name(self) -> &'static str {
+        match self {
+            ProfileArg::C5 => "c5",
+            ProfileArg::X1 => "x1",
+            ProfileArg::X2 => "x2",
+            ProfileArg::Aia => "aia",
+            ProfileArg::H => "h",
+            ProfileArg::HVirt => "h-virt",
+        }
+    }
+
     fn profile(self) -> isa::Profile {
         match self {
             ProfileArg::C5 => isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
@@ -65,8 +80,172 @@ pub(crate) enum Command {
     Inspect(InspectArgs),
     Ckpt(CkptArgs),
     Debug(DebugArgs),
+    Doctor,
+    /// Resolved key=value settings printed by the global `--print-config` flag.
+    PrintConfig(Vec<(&'static str, String)>),
     Version,
     Help,
+}
+
+/// Flat `key=value` config file values (global `--config FILE`). Every field is optional;
+/// CLI flags override config values, which override built-in defaults.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Config {
+    pub board: Option<BoardSpec>,
+    pub profile: Option<ProfileArg>,
+    pub harts: Option<u32>,
+    pub max_steps: Option<u64>,
+    pub stop_marker: Option<String>,
+    pub append: Option<String>,
+}
+
+/// Global flags accepted before the subcommand: `--config FILE` and `--print-config`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct GlobalArgs {
+    pub config: Option<PathBuf>,
+    pub print_config: bool,
+}
+
+/// Split leading global flags from the subcommand arguments. Global flags are only
+/// recognized before the subcommand; anything after belongs to the subcommand parser.
+pub(crate) fn split_globals(args: &[String]) -> Result<(GlobalArgs, Vec<String>), String> {
+    let mut globals = GlobalArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--config" => {
+                if globals.config.is_some() {
+                    return Err("--config may only be given once".into());
+                }
+                let value = args
+                    .get(i + 1)
+                    .ok_or_else(|| "--config: missing <file>".to_string())?;
+                globals.config = Some(PathBuf::from(value));
+                i += 2;
+            }
+            "--print-config" => {
+                if globals.print_config {
+                    return Err("--print-config may only be given once".into());
+                }
+                globals.print_config = true;
+                i += 1;
+            }
+            _ => break,
+        }
+    }
+    Ok((globals, args[i..].to_vec()))
+}
+
+fn config_entries(config: &Config) -> Vec<(&'static str, String)> {
+    let mut entries = Vec::new();
+    if let Some(board) = &config.board {
+        entries.push(("board", board.name.to_string()));
+    }
+    if let Some(profile) = config.profile {
+        entries.push(("profile", profile.name().to_string()));
+    }
+    if let Some(harts) = config.harts {
+        entries.push(("harts", harts.to_string()));
+    }
+    if let Some(max_steps) = config.max_steps {
+        entries.push(("max_steps", max_steps.to_string()));
+    }
+    if let Some(stop_marker) = &config.stop_marker {
+        entries.push(("stop_marker", stop_marker.clone()));
+    }
+    if let Some(append) = &config.append {
+        entries.push(("append", append.clone()));
+    }
+    entries
+}
+
+/// Parse a flat `key=value` config file. Blank lines and full-line `#` comments are
+/// ignored; inline comments are not supported. Unknown, duplicate or empty fields fail
+/// closed with the 1-based line number.
+pub(crate) fn parse_config(text: &str) -> Result<Config, String> {
+    let mut config = Config::default();
+    for (index, raw) in text.lines().enumerate() {
+        let line = index + 1;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once('=') else {
+            return Err(format!("config line {line}: expected key=value"));
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if key.is_empty() {
+            return Err(format!("config line {line}: empty key"));
+        }
+        if value.is_empty() {
+            return Err(format!("config line {line}: empty value for '{key}'"));
+        }
+        match key {
+            "board" => {
+                if config.board.is_some() {
+                    return Err(format!("config line {line}: duplicate key 'board'"));
+                }
+                let board = BoardSpec::by_name(value)
+                    .ok_or_else(|| format!("config line {line}: board: unknown board '{value}'"))?;
+                config.board = Some(board);
+            }
+            "profile" => {
+                if config.profile.is_some() {
+                    return Err(format!("config line {line}: duplicate key 'profile'"));
+                }
+                let profile = parse_profile_value(value)
+                    .map_err(|error| format!("config line {line}: profile: {error}"))?;
+                config.profile = Some(profile);
+            }
+            "harts" => {
+                if config.harts.is_some() {
+                    return Err(format!("config line {line}: duplicate key 'harts'"));
+                }
+                let harts = value
+                    .parse::<u32>()
+                    .map_err(|_| format!("config line {line}: harts: bad number: {value}"))?;
+                if !(1..=machine::MAX_HARTS).contains(&harts) {
+                    return Err(format!(
+                        "config line {line}: harts: must be in 1..={} (got {harts})",
+                        machine::MAX_HARTS
+                    ));
+                }
+                config.harts = Some(harts);
+            }
+            "max_steps" => {
+                if config.max_steps.is_some() {
+                    return Err(format!("config line {line}: duplicate key 'max_steps'"));
+                }
+                let max_steps = value
+                    .parse::<u64>()
+                    .map_err(|_| format!("config line {line}: max_steps: bad number: {value}"))?;
+                if max_steps == 0 {
+                    return Err(format!("config line {line}: max_steps: must be > 0"));
+                }
+                config.max_steps = Some(max_steps);
+            }
+            "stop_marker" => {
+                if config.stop_marker.is_some() {
+                    return Err(format!("config line {line}: duplicate key 'stop_marker'"));
+                }
+                config.stop_marker = Some(value.to_string());
+            }
+            "append" => {
+                if config.append.is_some() {
+                    return Err(format!("config line {line}: duplicate key 'append'"));
+                }
+                config.append = Some(value.to_string());
+            }
+            other => {
+                return Err(format!(
+                    "config line {line}: unknown key '{other}' (known: board, profile, harts, \
+                     max_steps, stop_marker, append)"
+                ));
+            }
+        }
+    }
+    Ok(config)
 }
 
 /// Linux boot command: external firmware/kernel/initrd, generated DTB.
@@ -164,20 +343,76 @@ pub(crate) struct TimingArgs {
     pub events_out: Option<PathBuf>,
 }
 
+#[cfg(test)]
 pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
+    parse_with_config(args, &Config::default(), false)
+}
+
+/// Parse subcommand arguments with config-file defaults, optionally returning the resolved
+/// `--print-config` entries instead of the executable command.
+pub(crate) fn parse_with_config(
+    args: &[String],
+    config: &Config,
+    print_config: bool,
+) -> Result<Command, String> {
     let Some(first) = args.first() else {
+        if print_config {
+            return Ok(Command::PrintConfig(config_entries(config)));
+        }
         return Ok(Command::Help);
     };
     match first.as_str() {
-        "-h" | "--help" | "help" => Ok(Command::Help),
-        "-V" | "--version" => Ok(Command::Version),
-        "run" => parse_run(&args[1..]),
-        "timing" => parse_timing(&args[1..]),
-        "boot" => parse_boot(&args[1..]),
-        "inspect" => parse_inspect(&args[1..]),
-        "ckpt" => parse_ckpt(&args[1..]),
-        "debug" => parse_debug(&args[1..]),
+        "-h" | "--help" | "help" => {
+            if print_config {
+                return Err("--print-config cannot be combined with help".into());
+            }
+            Ok(Command::Help)
+        }
+        "-V" | "--version" => {
+            if print_config {
+                return Err("--print-config cannot be combined with --version".into());
+            }
+            Ok(Command::Version)
+        }
+        "run" => parse_run(&args[1..], config, print_config),
+        "timing" => parse_timing(&args[1..], config, print_config),
+        "boot" => parse_boot(&args[1..], config, print_config),
+        "debug" => parse_debug(&args[1..], config, print_config),
+        "doctor" => {
+            if print_config {
+                return Err("--print-config does not apply to doctor".into());
+            }
+            parse_doctor(&args[1..])
+        }
+        "inspect" => {
+            if print_config {
+                return Err("--print-config does not apply to inspect".into());
+            }
+            parse_inspect(&args[1..])
+        }
+        "ckpt" => {
+            if print_config {
+                return Err("--print-config does not apply to ckpt".into());
+            }
+            parse_ckpt(&args[1..])
+        }
         other => Err(format!("unknown command: {other} (try --help)")),
+    }
+}
+
+fn sub_help(print_config: bool) -> Result<Command, String> {
+    if print_config {
+        Err("--print-config cannot be combined with help".into())
+    } else {
+        Ok(Command::Help)
+    }
+}
+
+fn parse_doctor(args: &[String]) -> Result<Command, String> {
+    match args.first().map(String::as_str) {
+        None => Ok(Command::Doctor),
+        Some("-h") | Some("--help") => Ok(Command::Help),
+        Some(other) => Err(format!("unknown option for doctor: {other}")),
     }
 }
 
@@ -289,23 +524,23 @@ fn parse_ckpt(args: &[String]) -> Result<Command, String> {
     }
 }
 
-fn parse_debug(args: &[String]) -> Result<Command, String> {
+fn parse_debug(args: &[String], config: &Config, print_config: bool) -> Result<Command, String> {
     let Some(mode) = args.first() else {
         return Err("debug: missing mode (expected: gdb <elf>)".into());
     };
     match mode.as_str() {
-        "-h" | "--help" => return Ok(Command::Help),
+        "-h" | "--help" => return sub_help(print_config),
         "gdb" => {}
         other => {
             return Err(format!("debug: unknown mode '{other}' (expected: gdb)"));
         }
     }
     let mut elf: Option<PathBuf> = None;
-    let mut board = BoardSpec::qemu_virt();
+    let mut board = config.board.clone().unwrap_or_else(BoardSpec::qemu_virt);
     let mut board_set = false;
-    let mut harts: Option<u32> = None;
+    let mut harts_cli: Option<u32> = None;
     let mut port: u16 = 1234;
-    let mut profile = ProfileArg::C5;
+    let mut profile = config.profile.unwrap_or(ProfileArg::C5);
     let mut symbols: Vec<PathBuf> = Vec::new();
     let mut checkpoint_in: Option<PathBuf> = None;
     let mut checkpoint_out: Option<PathBuf> = None;
@@ -313,14 +548,14 @@ fn parse_debug(args: &[String]) -> Result<Command, String> {
     while i < args.len() {
         let a = &args[i];
         if a == "-h" || a == "--help" {
-            return Ok(Command::Help);
+            return sub_help(print_config);
         }
         match a.as_str() {
             "--board" => {
                 board = parse_board(&next_value(args, &mut i, "--board")?)?;
                 board_set = true;
             }
-            "--harts" => harts = Some(parse_harts(&next_value(args, &mut i, "--harts")?)?),
+            "--harts" => harts_cli = Some(parse_harts(&next_value(args, &mut i, "--harts")?)?),
             "--profile" => profile = parse_profile(&next_value(args, &mut i, "--profile")?)?,
             "--symbols" => {
                 symbols.push(PathBuf::from(next_value(args, &mut i, "--symbols")?));
@@ -358,18 +593,25 @@ fn parse_debug(args: &[String]) -> Result<Command, String> {
         }
     }
     let elf = elf.ok_or_else(|| "debug gdb: missing <elf>".to_string())?;
-    if !board_set {
+    if !board_set && config.board.is_none() {
         match profile {
             ProfileArg::Aia => board = BoardSpec::qemu_virt_aia(),
             ProfileArg::HVirt => board = BoardSpec::qemu_virt_h_virt(),
             _ => {}
         }
     }
-    if let Some(harts) = harts {
+    if let Some(harts) = harts_cli.or(config.harts) {
         board = board.with_harts(harts);
     }
     board.default_profile = profile.profile();
     board.validate().map_err(|error| error.to_string())?;
+    if print_config {
+        return Ok(Command::PrintConfig(vec![
+            ("board", board.name.to_string()),
+            ("profile", profile.name().to_string()),
+            ("harts", board.harts.to_string()),
+        ]));
+    }
     Ok(Command::Debug(DebugArgs {
         elf,
         board,
@@ -380,26 +622,26 @@ fn parse_debug(args: &[String]) -> Result<Command, String> {
     }))
 }
 
-fn parse_run(args: &[String]) -> Result<Command, String> {
+fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Command, String> {
     let mut elf: Option<PathBuf> = None;
-    let mut max_steps = 1_000_000u64;
-    let mut board = BoardSpec::qemu_virt();
+    let mut max_steps = config.max_steps.unwrap_or(1_000_000u64);
+    let mut board = config.board.clone().unwrap_or_else(BoardSpec::qemu_virt);
     let mut board_set = false;
-    let mut harts: Option<u32> = None;
+    let mut harts_cli: Option<u32> = None;
     let mut dtb: Option<PathBuf> = None;
     let mut backends: Vec<BackendArgBinding> = Vec::new();
     let mut serial_in: Option<PathBuf> = None;
     let mut checkpoint_in: Option<PathBuf> = None;
     let mut checkpoint_out: Option<PathBuf> = None;
     let mut checkpoint_at: Option<u64> = None;
-    let mut profile = ProfileArg::C5;
+    let mut profile = config.profile.unwrap_or(ProfileArg::C5);
     let mut rvfi_out: Option<PathBuf> = None;
     let mut events_out: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
         if a == "-h" || a == "--help" {
-            return Ok(Command::Help);
+            return sub_help(print_config);
         }
         if a == "--profile" {
             let value = next_value(args, &mut i, "--profile")?;
@@ -422,7 +664,7 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
         }
         if a == "--harts" {
             let value = next_value(args, &mut i, "--harts")?;
-            harts = Some(parse_harts(&value)?);
+            harts_cli = Some(parse_harts(&value)?);
             continue;
         }
         if a == "--dtb" {
@@ -500,17 +742,22 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
         i += 1;
     }
     let elf = elf.ok_or_else(|| "run: missing <elf>".to_string())?;
-    if dtb.is_some() && (board_set || harts.is_some()) {
+    if dtb.is_some() && (board_set || harts_cli.is_some()) {
         return Err("--dtb cannot be combined with --board or --harts".into());
     }
-    if !board_set {
+    if print_config && dtb.is_some() {
+        return Err(
+            "--print-config cannot be combined with --dtb (board/harts come from the DTB)".into(),
+        );
+    }
+    if !board_set && config.board.is_none() {
         match profile {
             ProfileArg::Aia => board = BoardSpec::qemu_virt_aia(),
             ProfileArg::HVirt => board = BoardSpec::qemu_virt_h_virt(),
             _ => {}
         }
     }
-    if let Some(harts) = harts {
+    if let Some(harts) = harts_cli.or(config.harts) {
         board = board.with_harts(harts);
     }
     board.default_profile = profile.profile();
@@ -524,6 +771,14 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
         if checkpoint_out.is_none() {
             return Err("--checkpoint-at requires --checkpoint-out".into());
         }
+    }
+    if print_config {
+        return Ok(Command::PrintConfig(vec![
+            ("board", board.name.to_string()),
+            ("profile", profile.name().to_string()),
+            ("harts", board.harts.to_string()),
+            ("max_steps", max_steps.to_string()),
+        ]));
     }
     Ok(Command::Run(RunArgs {
         elf,
@@ -569,12 +824,12 @@ fn cache_from_kib(
     Ok(CacheConfig::new(sets, ways, line_bytes, latency_cycles))
 }
 
-fn parse_timing(args: &[String]) -> Result<Command, String> {
+fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<Command, String> {
     let mut elf: Option<PathBuf> = None;
-    let mut max_steps = 1_000_000u64;
+    let mut max_steps = config.max_steps.unwrap_or(1_000_000u64);
     let mut forwarding = true;
     let mut branch_resolution = BranchResolution::Ex;
-    let mut board = BoardSpec::qemu_virt();
+    let mut board = config.board.clone().unwrap_or_else(BoardSpec::qemu_virt);
     let mut board_set = false;
     let mut line_bytes = 64u32;
     let mut l1i_kib = 32u64;
@@ -585,14 +840,14 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
     let mut l2_latency = 8u32;
     let mut l3_latency = 20u32;
     let mut memory_latency = 100u32;
-    let mut profile = ProfileArg::C5;
+    let mut profile = config.profile.unwrap_or(ProfileArg::C5);
     let mut events_out: Option<PathBuf> = None;
 
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
         match a.as_str() {
-            "-h" | "--help" => return Ok(Command::Help),
+            "-h" | "--help" => return sub_help(print_config),
             "--no-forwarding" => {
                 forwarding = false;
                 i += 1;
@@ -697,7 +952,7 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
     if memory_latency == 0 {
         return Err("--memory-latency: must be > 0".into());
     }
-    let config = TimingConfig {
+    let timing_config = TimingConfig {
         pipeline: PipelineConfig {
             forwarding,
             branch_resolution,
@@ -710,8 +965,8 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
             memory_latency_cycles: memory_latency,
         },
     };
-    config.validate().map_err(|e| e.to_string())?;
-    if !board_set {
+    timing_config.validate().map_err(|e| e.to_string())?;
+    if !board_set && config.board.is_none() {
         match profile {
             ProfileArg::Aia => board = BoardSpec::qemu_virt_aia(),
             ProfileArg::HVirt => board = BoardSpec::qemu_virt_h_virt(),
@@ -720,21 +975,28 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
     }
     board.default_profile = profile.profile();
     board.validate().map_err(|error| error.to_string())?;
+    if print_config {
+        return Ok(Command::PrintConfig(vec![
+            ("board", board.name.to_string()),
+            ("profile", profile.name().to_string()),
+            ("max_steps", max_steps.to_string()),
+        ]));
+    }
     Ok(Command::Timing(TimingArgs {
         elf,
         max_steps,
         board,
-        config,
+        config: timing_config,
         events_out,
     }))
 }
 
-fn parse_boot(args: &[String]) -> Result<Command, String> {
+fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Command, String> {
     let Some(mode) = args.first() else {
         return Err("boot: missing mode (expected: linux or smp)".into());
     };
     let default_harts = match mode.as_str() {
-        "-h" | "--help" => return Ok(Command::Help),
+        "-h" | "--help" => return sub_help(print_config),
         // linux defaults to one hart; smp defaults to two. Both accept an explicit
         // --harts 1..=8 override.
         "linux" => 1,
@@ -748,21 +1010,27 @@ fn parse_boot(args: &[String]) -> Result<Command, String> {
     let mut bios: Option<PathBuf> = None;
     let mut kernel: Option<PathBuf> = None;
     let mut initrd: Option<PathBuf> = None;
-    let mut append = LINUX_BOOTARGS.to_string();
-    let mut board = BoardSpec::qemu_virt_1g();
+    let mut append = config
+        .append
+        .clone()
+        .unwrap_or_else(|| LINUX_BOOTARGS.to_string());
+    let mut board = config.board.clone().unwrap_or_else(BoardSpec::qemu_virt_1g);
     let mut board_set = false;
-    let mut max_steps = 200_000_000u64;
-    let mut stop_marker = RUN_INIT_MARKER.to_string();
-    let mut harts: Option<u32> = None;
+    let mut max_steps = config.max_steps.unwrap_or(200_000_000u64);
+    let mut stop_marker = config
+        .stop_marker
+        .clone()
+        .unwrap_or_else(|| RUN_INIT_MARKER.to_string());
+    let mut harts_cli: Option<u32> = None;
     let mut checkpoint_in: Option<PathBuf> = None;
     let mut checkpoint_out: Option<PathBuf> = None;
     let mut checkpoint_at: Option<u64> = None;
-    let mut profile = ProfileArg::C5;
+    let mut profile = config.profile.unwrap_or(ProfileArg::C5);
     let mut i = 1;
     while i < args.len() {
         let a = &args[i];
         if a == "-h" || a == "--help" {
-            return Ok(Command::Help);
+            return sub_help(print_config);
         }
         match a.as_str() {
             "--bios" => {
@@ -788,7 +1056,7 @@ fn parse_boot(args: &[String]) -> Result<Command, String> {
                 }
             }
             "--stop-marker" => stop_marker = next_value(args, &mut i, "--stop-marker")?,
-            "--harts" => harts = Some(parse_harts(&next_value(args, &mut i, "--harts")?)?),
+            "--harts" => harts_cli = Some(parse_harts(&next_value(args, &mut i, "--harts")?)?),
             "--checkpoint-in" => {
                 let value = next_value(args, &mut i, "--checkpoint-in")?;
                 if checkpoint_in.is_some() {
@@ -836,16 +1104,27 @@ fn parse_boot(args: &[String]) -> Result<Command, String> {
             return Err("--checkpoint-at requires --checkpoint-out".into());
         }
     }
-    if !board_set {
+    if !board_set && config.board.is_none() {
         match profile {
             ProfileArg::Aia => board = BoardSpec::qemu_virt_aia_1g(),
             ProfileArg::HVirt => board = BoardSpec::qemu_virt_h_virt_1g(),
             _ => {}
         }
     }
-    let mut board = board.with_harts(harts.unwrap_or(default_harts));
+    let harts = harts_cli.or(config.harts).unwrap_or(default_harts);
+    let mut board = board.with_harts(harts);
     board.default_profile = profile.profile();
     board.validate().map_err(|error| error.to_string())?;
+    if print_config {
+        return Ok(Command::PrintConfig(vec![
+            ("board", board.name.to_string()),
+            ("profile", profile.name().to_string()),
+            ("harts", board.harts.to_string()),
+            ("max_steps", max_steps.to_string()),
+            ("stop_marker", stop_marker.clone()),
+            ("append", append.clone()),
+        ]));
+    }
     Ok(Command::Boot(BootArgs {
         bios,
         kernel,
@@ -865,6 +1144,14 @@ pub(crate) fn usage() -> String {
     format!(
         "simctl {PKG_VERSION} - simIR CLI ({PROFILE_NAME}; board slice)
 
+Global options (before the command):
+  --config FILE                      key=value config defaults (see Config keys below)
+  --print-config                     print resolved key=value settings and exit 0
+
+Config keys (flat key=value, full-line # comments, no inline comments, no duplicates):
+  board NAME, profile c5|x1|x2|aia|h|h-virt, harts N, max_steps N,
+  stop_marker S, append S   (CLI flags override config; config overrides defaults)
+
 Usage:
   simctl run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
@@ -878,6 +1165,7 @@ Usage:
                   [--checkpoint-at N]
   simctl inspect dtb <file>                         verify + discovery summary (no execution)
   simctl ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
+  simctl doctor                                     host/toolchain/config diagnostics
   simctl debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
                  [--profile c5|x1|x2|aia|h|h-virt] [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
@@ -952,8 +1240,9 @@ Boot options (defaults in parentheses):
   --checkpoint-at N                 pause once cumulative steps reach N and save (requires
                                     --checkpoint-out, 1<=N<=--max-steps)
 
-Exit codes: 0 guest pass, 1 guest fail, 2 usage/ELF/no-exit/checkpoint failure, 5 timing
-internal error; boot: 0 stop marker reached, 1 forbidden marker/failed exit, 2 budget/usage.
+Exit codes: 0 guest pass, 1 guest fail, 2 usage/ELF/no-exit/checkpoint/config/doctor failure,
+5 timing internal error; boot: 0 stop marker reached, 1 forbidden marker/failed exit,
+2 budget/usage. `--print-config` exits 0 with `key=value` lines on stdout.
 checkpoint save/restore failures are fail-closed and exit 2; a --checkpoint-at pause
 without guest exit is a clean stop (exit 0).
 The guest signals completion through the board's TestExit device (qemu-virt: 0x00100000;
@@ -2071,5 +2360,214 @@ mod tests {
         assert_eq!(parse(&args(&["--version"])).unwrap(), Command::Version);
         assert_eq!(parse(&args(&[])).unwrap(), Command::Help);
         assert_eq!(parse(&args(&["timing", "--help"])).unwrap(), Command::Help);
+    }
+
+    #[test]
+    fn doctor_command_parsing() {
+        assert_eq!(parse(&args(&["doctor"])).unwrap(), Command::Doctor);
+        assert_eq!(parse(&args(&["doctor", "--help"])).unwrap(), Command::Help);
+        assert!(parse(&args(&["doctor", "--json"])).is_err());
+    }
+
+    #[test]
+    fn split_globals_only_consumes_leading_flags() {
+        let (globals, sub) = split_globals(&args(&[
+            "--config",
+            "a.conf",
+            "--print-config",
+            "run",
+            "g.elf",
+        ]))
+        .unwrap();
+        assert_eq!(globals.config, Some(PathBuf::from("a.conf")));
+        assert!(globals.print_config);
+        assert_eq!(sub, args(&["run", "g.elf"]));
+
+        let (globals, sub) = split_globals(&args(&["run", "g.elf", "--config", "a.conf"])).unwrap();
+        assert!(globals.config.is_none());
+        assert!(!globals.print_config);
+        assert_eq!(sub, args(&["run", "g.elf", "--config", "a.conf"]));
+
+        assert!(split_globals(&args(&["--config"])).is_err());
+        assert!(split_globals(&args(&["--config", "a", "--config", "b"])).is_err());
+        assert!(split_globals(&args(&["--print-config", "--print-config"])).is_err());
+    }
+
+    #[test]
+    fn parse_config_accepts_flat_key_value_and_comments() {
+        let cfg = parse_config(
+            "# defaults\n\nboard = qemu-virt-1g\nprofile=x1\nharts = 3\nmax_steps=123\n\
+             stop_marker=READY\nappend = console=ttyS0 debug\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.board, Some(BoardSpec::qemu_virt_1g()));
+        assert_eq!(cfg.profile, Some(ProfileArg::X1));
+        assert_eq!(cfg.harts, Some(3));
+        assert_eq!(cfg.max_steps, Some(123));
+        assert_eq!(cfg.stop_marker.as_deref(), Some("READY"));
+        assert_eq!(cfg.append.as_deref(), Some("console=ttyS0 debug"));
+        assert_eq!(parse_config("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn parse_config_fails_closed() {
+        for (text, needle) in [
+            ("board", "line 1: expected key=value"),
+            ("=x", "line 1: empty key"),
+            ("board =", "line 1: empty value for 'board'"),
+            ("board nope", "line 1: expected key=value"),
+            ("board = nope", "line 1: board: unknown board 'nope'"),
+            ("profile = nope", "line 1: profile: expected c5"),
+            ("harts = 0", "line 1: harts: must be in 1..=8"),
+            ("harts = nine", "line 1: harts: bad number"),
+            ("max_steps = 0", "line 1: max_steps: must be > 0"),
+            ("max_steps = -1", "line 1: max_steps: bad number"),
+            (
+                "board = qemu-virt\nboard = qemu-virt-1g",
+                "line 2: duplicate key 'board'",
+            ),
+            (
+                "profile = x1\nprofile = x2",
+                "line 2: duplicate key 'profile'",
+            ),
+            ("harts = 1\nharts = 2", "line 2: duplicate key 'harts'"),
+            (
+                "max_steps = 1\nmax_steps = 2",
+                "line 2: duplicate key 'max_steps'",
+            ),
+            (
+                "stop_marker = a\nstop_marker = b",
+                "line 2: duplicate key 'stop_marker'",
+            ),
+            ("append = a\nappend = b", "line 2: duplicate key 'append'"),
+            ("unknown = 1", "unknown key 'unknown'"),
+        ] {
+            let error = parse_config(text).unwrap_err();
+            assert!(error.contains(needle), "{text:?} -> {error}");
+        }
+    }
+
+    #[test]
+    fn config_defaults_apply_and_cli_overrides() {
+        let cfg = parse_config("board = qemu-virt-1g\nprofile = x1\nharts = 3\nmax_steps = 123\n")
+            .unwrap();
+        let Command::Run(run) =
+            parse_with_config(&args(&["run", "guest.elf"]), &cfg, false).unwrap()
+        else {
+            panic!("expected run");
+        };
+        assert_eq!(run.board.name, "qemu-virt-1g");
+        assert_eq!(run.board.harts, 3);
+        assert_eq!(run.max_steps, 123);
+        assert_eq!(run.board.default_profile, ProfileArg::X1.profile());
+
+        let Command::Run(run) = parse_with_config(
+            &args(&[
+                "run",
+                "guest.elf",
+                "--board",
+                "qemu-virt",
+                "--harts",
+                "2",
+                "--max-steps",
+                "9",
+                "--profile",
+                "c5",
+            ]),
+            &cfg,
+            false,
+        )
+        .unwrap() else {
+            panic!("expected run");
+        };
+        assert_eq!(run.board.name, "qemu-virt");
+        assert_eq!(run.board.harts, 2);
+        assert_eq!(run.max_steps, 9);
+        assert_eq!(run.board.default_profile, ProfileArg::C5.profile());
+
+        // --dtb (CLI) overrides config board/harts; only explicit CLI --board/--harts conflict.
+        let Command::Run(run) =
+            parse_with_config(&args(&["run", "guest.elf", "--dtb", "b.dtb"]), &cfg, false).unwrap()
+        else {
+            panic!("expected run");
+        };
+        assert_eq!(run.dtb, Some(PathBuf::from("b.dtb")));
+
+        // Config profile selects the matching default board when config sets no board.
+        let cfg = parse_config("profile = aia\n").unwrap();
+        let Command::Run(run) =
+            parse_with_config(&args(&["run", "guest.elf"]), &cfg, false).unwrap()
+        else {
+            panic!("expected run");
+        };
+        assert_eq!(run.board.name, "qemu-virt-aia");
+        assert_eq!(run.board.default_profile, ProfileArg::Aia.profile());
+    }
+
+    #[test]
+    fn print_config_reports_resolved_entries() {
+        let cfg = parse_config(
+            "board = qemu-virt-1g\nprofile = x1\nharts = 3\nmax_steps = 123\n\
+             stop_marker = READY\nappend = console=ttyS0\n",
+        )
+        .unwrap();
+        assert_eq!(
+            parse_with_config(&args(&["run", "guest.elf", "--max-steps", "9"]), &cfg, true)
+                .unwrap(),
+            Command::PrintConfig(vec![
+                ("board", "qemu-virt-1g".into()),
+                ("profile", "x1".into()),
+                ("harts", "3".into()),
+                ("max_steps", "9".into()),
+            ])
+        );
+        assert_eq!(
+            parse_with_config(
+                &args(&[
+                    "boot", "linux", "--bios", "b", "--kernel", "k", "--initrd", "i"
+                ]),
+                &cfg,
+                true
+            )
+            .unwrap(),
+            Command::PrintConfig(vec![
+                ("board", "qemu-virt-1g".into()),
+                ("profile", "x1".into()),
+                ("harts", "3".into()),
+                ("max_steps", "123".into()),
+                ("stop_marker", "READY".into()),
+                ("append", "console=ttyS0".into()),
+            ])
+        );
+        assert_eq!(
+            parse_with_config(&args(&["debug", "gdb", "guest.elf"]), &cfg, true).unwrap(),
+            Command::PrintConfig(vec![
+                ("board", "qemu-virt-1g".into()),
+                ("profile", "x1".into()),
+                ("harts", "3".into()),
+            ])
+        );
+        assert_eq!(
+            parse_with_config(&args(&["timing", "guest.elf"]), &cfg, true).unwrap(),
+            Command::PrintConfig(vec![
+                ("board", "qemu-virt-1g".into()),
+                ("profile", "x1".into()),
+                ("max_steps", "123".into()),
+            ])
+        );
+        assert_eq!(
+            parse_with_config(&args(&[]), &cfg, true).unwrap(),
+            Command::PrintConfig(vec![
+                ("board", "qemu-virt-1g".into()),
+                ("profile", "x1".into()),
+                ("harts", "3".into()),
+                ("max_steps", "123".into()),
+                ("stop_marker", "READY".into()),
+                ("append", "console=ttyS0".into()),
+            ])
+        );
+        assert!(parse_with_config(&args(&["doctor"]), &cfg, true).is_err());
+        assert!(parse_with_config(&args(&["inspect", "dtb", "x"]), &cfg, true).is_err());
+        assert!(parse_with_config(&args(&["--help"]), &cfg, true).is_err());
     }
 }

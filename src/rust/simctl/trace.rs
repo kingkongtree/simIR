@@ -558,4 +558,106 @@ mod tests {
         assert_eq!(byte_mask(8), 0xff);
         assert_eq!(byte_mask(0), 0);
     }
+
+    fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
+    /// Deterministic FNV-1a 64-bit digest over the canonical event dump plus a separator and
+    /// typed debug encoding of every event, so all typed fields (including operand values,
+    /// effects, domains and attributes) contribute. The event dump is hashed, never parsed
+    /// back; it is a compact golden fingerprint for tests and comparators.
+    fn trace_digest(trace: &EventTrace) -> String {
+        let mut hash = fnv1a_update(0xcbf2_9ce4_8422_2325, render_events(trace).as_bytes());
+        for event in trace.events() {
+            hash = fnv1a_update(hash, &[0x1e]);
+            hash = fnv1a_update(hash, format!("{event:?}").as_bytes());
+        }
+        format!("{hash:016x}")
+    }
+
+    /// Compare two traces at the typed `Event` level and describe the first mismatch, if
+    /// any; the rendered text is never parsed back.
+    fn first_trace_diff(expected: &EventTrace, actual: &EventTrace) -> Option<String> {
+        let expected_events = expected.events();
+        let actual_events = actual.events();
+        for (index, (expected_event, actual_event)) in
+            expected_events.iter().zip(actual_events.iter()).enumerate()
+        {
+            if expected_event != actual_event {
+                return Some(format!(
+                    "first trace mismatch at event {index} (seq {} vs {}): expected \
+                     {expected_event:?}, got {actual_event:?}",
+                    expected_event.seq(),
+                    actual_event.seq()
+                ));
+            }
+        }
+        if expected_events.len() != actual_events.len() {
+            return Some(format!(
+                "trace length mismatch: expected {} events, got {}",
+                expected_events.len(),
+                actual_events.len()
+            ));
+        }
+        None
+    }
+
+    fn golden_trace(rd_wdata: u64) -> EventTrace {
+        let mut trace = EventTrace::new();
+        trace.on_event(fetch(0, 0x1000));
+        trace.on_event(commit(0, 0x1000, 0x0073_0293, 0x1004, 0x10, 0, 0, rd_wdata));
+        trace
+    }
+
+    const GOLDEN_EVENTS: &str = "; simIR event trace v1 (render only; never parsed)\n\
+seq=0 fetch pc=0x1000 addr=0x1000 width=4 value=0x13\n\
+seq=0 commit pc=0x1000 next=0x1004 insn=0x00730293\n";
+
+    const GOLDEN_RVFI: &str = "; simIR rvfi-style trace v1 (render only; rvfi_* fields; ;-lines are simIR notes)\n\
+rvfi_valid=1 rvfi_order=0 rvfi_insn=0x00730293 rvfi_trap=0 rvfi_halt=0 rvfi_intr=0 \
+rvfi_mode=3 rvfi_ixl=2 rvfi_pc_rdata=0x1000 rvfi_pc_wdata=0x1004 \
+rvfi_rs1_addr=6 rvfi_rs1_rdata=0x10 rvfi_rs2_addr=0 rvfi_rs2_rdata=0x0 \
+rvfi_rd_addr=5 rvfi_rd_wdata=0x17 \
+rvfi_mem_addr=0x0 rvfi_mem_rmask=0x0 rvfi_mem_wmask=0x0 \
+rvfi_mem_rdata=0x0 rvfi_mem_wdata=0x0 \
+rvfi_frs1_addr=0 rvfi_frs1_rvalid=0 rvfi_frs1_rdata=0x0 \
+rvfi_frs2_addr=0 rvfi_frs2_rvalid=0 rvfi_frs2_rdata=0x0 \
+rvfi_frs3_addr=0 rvfi_frs3_rvalid=0 rvfi_frs3_rdata=0x0 \
+rvfi_frd_addr=0 rvfi_frd_wvalid=0 rvfi_frd_wdata=0x0\n";
+
+    #[test]
+    fn golden_render_text_and_digest_are_stable() {
+        let trace = golden_trace(0x17);
+        assert_eq!(render_events(&trace), GOLDEN_EVENTS);
+        assert_eq!(render_rvfi(&trace), GOLDEN_RVFI);
+        assert_eq!(trace_digest(&trace), "1eb6778889a5c082");
+        assert_eq!(trace_digest(&trace), trace_digest(&trace));
+        assert_ne!(
+            trace_digest(&trace),
+            trace_digest(&golden_trace(0x18)),
+            "digest must change when a committed value changes"
+        );
+    }
+
+    #[test]
+    fn first_trace_diff_compares_typed_events() {
+        let base = golden_trace(0x17);
+        assert_eq!(first_trace_diff(&base, &base), None);
+
+        let changed = golden_trace(0x18);
+        let diff = first_trace_diff(&base, &changed).expect("expected mismatch");
+        assert!(diff.contains("first trace mismatch at event 1 (seq 0 vs 0)"));
+        assert!(diff.contains("rd_wdata: 23"));
+        assert!(diff.contains("rd_wdata: 24"));
+
+        let mut shorter = EventTrace::new();
+        shorter.on_event(fetch(0, 0x1000));
+        let diff = first_trace_diff(&base, &shorter).expect("expected length mismatch");
+        assert_eq!(diff, "trace length mismatch: expected 2 events, got 1");
+    }
 }

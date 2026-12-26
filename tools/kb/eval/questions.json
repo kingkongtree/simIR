@@ -1039,6 +1039,53 @@
         "src/rust/hart/execution/observe.rs"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-t-verify-tooling-config-doctor",
+      "question": "What does T-VERIFY-TOOLING decide for the flat key=value config format and precedence, --config and --print-config behavior, simctl doctor checks and exit codes, and the env-gated LLVM MC cross-check?",
+      "expect_paths": [
+        "docs/adr/0023-t-verify-tooling-mc-xcheck-trace-golden-config-doctor.md",
+        "docs/architecture/cli-config-testing.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-trace-golden-digest-diff",
+      "question": "Where are the typed trace digest and first-difference comparator unit gates and the checkpoint-split, profile-isolation and timing-versus-run trace equivalence integration tests implemented?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "simctl"
+      },
+      "expect_paths": [
+        "src/rust/simctl/trace.rs",
+        "src/rust/simctl/tests/trace_golden.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-config-doctor",
+      "question": "Where are flat key=value config parsing, global --config and --print-config handling, and the read-only simctl doctor tool checks implemented and integration-tested?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "simctl"
+      },
+      "expect_paths": [
+        "src/rust/simctl/frontend/cli.rs",
+        "src/rust/simctl/main.rs",
+        "src/rust/simctl/tests/config_doctor.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-mc-xcheck",
+      "question": "Where is the env-gated LLVM MC instruction corpus cross-check with simIR decode, encode and format roundtrip plus illegal-word agreement, and where is SIM_LLVM_MC declared?",
+      "expect_paths": [
+        "src/rust/simctl/tests/mc_xcheck.rs",
+        "scripts/env.sh"
+      ],
+      "top_k": 5
     }
   ]
 }

@@ -33,11 +33,13 @@ scripts/test.sh                # Rust UTs + guest/QEMU differential + integratio
 scripts/check.sh               # fmt + clippy -D warnings + docs gate + tests + KB eval
 scripts/kb.sh ingest           # rebuild code+doc index (index.sqlite gitignored)
 scripts/kb.sh query "how does trap entry update mstatus" --limit 5
-target/release/simctl --help   # run, timing, boot, inspect, ckpt, debug gdb, version
+target/release/simctl --help   # run, timing, boot, inspect, ckpt, debug gdb, doctor, version
 ~~~
 
 - Profiles (`--profile c5|x1|x2|aia|h|h-virt`, default `c5`): each later profile only appends
   extensions onto the frozen base (Sstc/Zicntr/Zihpm; Svadu; Smaia/Ssaia; H; AIA×H).
+- Global `--config FILE` (flat `key=value`) and `--print-config`; `simctl doctor` checks
+  build/config/tool paths (env-located tools unset = SKIP).
 - Boards: `qemu-virt`, `qemu-virt-1g`, `bare`, `qemu-virt-aia`/`-1g`,
   `qemu-virt-h-virt`/`-1g`, `qemu-virt-full`.
 
