@@ -1,26 +1,34 @@
 //! RISC-V IMSIC (Incoming Message Signaled Interrupt Controller) at QEMU `virt` AIA
-//! addresses, one 4 KiB MMIO page per hart per privilege level (M at `0x2400_0000`, S at
-//! `0x2800_0000`), 256 interrupt identities (`num-ids = 0xff`).
+//! addresses. An M-level IMSIC has one 4 KiB MMIO page per hart (`0x2400_0000`); an
+//! S-level IMSIC (`0x2800_0000`) has `1 + guests` pages per hart (page 0 for the host,
+//! pages 1..=guests for guest interrupt files), laid out with a `0x1000 << guest-index-bits`
+//! stride and 256 interrupt identities (`num-ids = 0xff`).
 //!
-//! Semantics follow QEMU `hw/intc/riscv_imsic.c` (AIA profile, no virtualization):
+//! Semantics follow QEMU `hw/intc/riscv_imsic.c`:
 //!
-//! * CSRs (`mireg`/`sireg` via the indirect `*iselect` file, and `mtopei`/`stopei`) are
-//!   served by [`Imsic::rmw`], which implements the AIA read-modify-write contract exactly:
-//!   the returned value is the pre-write view, and only bits set in `wr_mask` change.
+//! * CSRs (`mireg`/`sireg`/`vsireg` via the indirect `*iselect` file, and
+//!   `mtopei`/`stopei`/`vstopei`) are served by [`Imsic::rmw_with`], which implements the AIA
+//!   read-modify-write contract exactly: the returned value is the pre-write view, and only
+//!   bits set in `wr_mask` change. An M-level IMSIC accepts only M-mode accesses; an S-level
+//!   IMSIC accepts S-mode (and, while `virt` is set, the guest page `vgein`).
 //! * MMIO reads always return zero. An aligned 4-byte write to page `p` offset 0 delivers
-//!   MSI identity `value` (1..=255) as pending to page `p`.
+//!   MSI identity `value` (1..=255) as pending to page `p`; stride pages beyond the guest
+//!   files (`guest-index-bits` holes) are unmapped (bad access).
 //! * `eidelivery` (bit 0), `eithreshold` (11 bits, QEMU `IMSIC_TOPEI_IID_MASK`),
 //!   `eip0..63`/`eie0..63` (64-bit lanes at
 //!   even `iselect` offsets for RV64; bit 0 of word 0 is read-only zero) and `topei`
 //!   (highest-priority enabled+pending identity, lowest identity wins) match the reference.
 //! * The external interrupt line of page `p` is high while `eidelivery` is enabled and
-//!   `topei` is nonzero. M-level IMSIC drives `meip`, S-level IMSIC drives `seip`.
+//!   `topei` is nonzero. M-level IMSIC drives `meip`, S-level host page drives `seip`, and
+//!   S-level guest pages drive `hgeip` bits 1..=guests.
 //!
 //! # State
 //!
 //! Product state is `eidelivery[pages]`, `eithreshold[pages]` and `eistate[pages][1..num_irqs]`.
 //! Slot 0 of each page holds the derived `ENPEND` line cache in QEMU and is never serialized;
-//! restore recomputes every line (and the cache) from the decoded registers.
+//! restore recomputes every line (and the cache) from the decoded registers. The guest
+//! geometry byte is serialized only when guest files exist, so boards without them keep
+//! their original state bytes.
 
 use fabric::{Device, FabricError, MAX_HARTS, Window};
 
@@ -29,6 +37,8 @@ use crate::qemu_virt;
 
 /// MMIO page size per hart (`IMSIC_HART_SIZE(0)` with no supervisor guests).
 pub const MMIO_PAGE_SIZE: u64 = qemu_virt::IMSIC_HART_SIZE;
+/// Maximum number of supervisor guest interrupt files (QEMU `VIRT_IRQCHIP_MAX_GUESTS`).
+pub const MAX_GUESTS: u8 = 7;
 /// Default `riscv,num-ids` advertised by QEMU `virt`.
 pub const DEFAULT_NUM_IDS: u32 = qemu_virt::IMSIC_NUM_IDS;
 /// Minimum legal `num-ids` (low 7 bits all ones, at least 127).
@@ -37,6 +47,21 @@ pub const MIN_NUM_IDS: u32 = 0x7f;
 pub const MAX_NUM_IDS: u32 = 0x7ff;
 /// Maximum number of interrupt identities (`num_irqs = num_ids + 1`).
 pub const MAX_NUM_IRQS: usize = MAX_NUM_IDS as usize + 1;
+
+/// Number of `guest-index-bits` for `guests` supervisor guest files:
+/// `ceil(log2(guests + 1))` (QEMU `imsic_num_bits(aia_guests + 1)`).
+pub const fn guest_bits(guests: u8) -> u32 {
+    let mut bits = 0u32;
+    while (1usize << bits) < guests as usize + 1 {
+        bits += 1;
+    }
+    bits
+}
+
+/// Byte stride between consecutive harts: `0x1000 << guest_bits(guests)`.
+pub const fn stride_bytes(guests: u8) -> u64 {
+    MMIO_PAGE_SIZE << guest_bits(guests)
+}
 
 /// `iselect` value of `eidelivery`.
 pub const ISELECT_EIDELIVERY: u16 = 0x70;
@@ -65,13 +90,14 @@ const EIDELIVERY_MASK: u64 = 0x1;
 const EITHRESHOLD_MASK: u64 = 0x7ff;
 const TOPEI_IID_SHIFT: u32 = 16;
 
-/// Multi-hart IMSIC with one 4 KiB page per hart, 256 identities per page.
+/// Multi-hart IMSIC with one host page plus `guests` guest pages per hart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Imsic {
     window: Window,
     harts: usize,
     num_irqs: usize,
     mmode: bool,
+    guests: u8,
     eidelivery: Vec<u32>,
     eithreshold: Vec<u32>,
     eistate: Vec<u8>,
@@ -79,25 +105,35 @@ pub struct Imsic {
 }
 
 impl Imsic {
-    /// Build a one-hart IMSIC with default geometry (`num-ids = 0xff`).
+    /// Build a one-hart IMSIC with default geometry (`num-ids = 0xff`, no guests).
     pub fn new(base: u64, size: u64, mmode: bool) -> Self {
-        Self::with_geometry(base, size, 1, DEFAULT_NUM_IDS, mmode)
+        Self::with_geometry(base, size, 1, DEFAULT_NUM_IDS, mmode, 0)
     }
 
     /// Build an IMSIC with the geometry advertised by its devicetree node.
     ///
-    /// `size` must be `harts * 0x1000`; QEMU requires `num-ids` in `0x7f..=0x7ff` with the
+    /// `size` must be `harts * stride_bytes(guests)` with `stride_bytes(guests) =
+    /// 0x1000 << guest_bits(guests)`; QEMU requires `num-ids` in `0x7f..=0x7ff` with the
     /// low seven bits set (`(num_ids & 0x7f) == 0x7f`), so `num_irqs = num_ids + 1` is a
-    /// multiple of 64.
-    pub fn with_geometry(base: u64, size: u64, harts: usize, num_ids: u32, mmode: bool) -> Self {
+    /// multiple of 64. M-level IMSICs have no guest files (`mmode` requires `guests == 0`).
+    pub fn with_geometry(
+        base: u64,
+        size: u64,
+        harts: usize,
+        num_ids: u32,
+        mmode: bool,
+        guests: u8,
+    ) -> Self {
         assert!(
             (1..=MAX_HARTS).contains(&harts),
             "IMSIC harts must be 1..=MAX_HARTS"
         );
+        assert!(guests <= MAX_GUESTS, "IMSIC guests must be 0..=MAX_GUESTS");
+        assert!(!(mmode && guests != 0), "M-level IMSIC has no guest files");
         assert_eq!(
             size,
-            harts as u64 * MMIO_PAGE_SIZE,
-            "IMSIC window must cover one 4 KiB page per hart"
+            harts as u64 * stride_bytes(guests),
+            "IMSIC window must cover the per-hart stride (0x1000 << guest-index-bits)"
         );
         assert!(
             (MIN_NUM_IDS..=MAX_NUM_IDS).contains(&num_ids)
@@ -105,15 +141,17 @@ impl Imsic {
             "invalid IMSIC num-ids"
         );
         let num_irqs = num_ids as usize + 1;
+        let pages = harts * (guests as usize + 1);
         Self {
             window: Window::new(base, size),
             harts,
             num_irqs,
             mmode,
-            eidelivery: vec![0; harts],
-            eithreshold: vec![0; harts],
-            eistate: vec![0; harts * num_irqs],
-            line: vec![false; harts],
+            guests,
+            eidelivery: vec![0; pages],
+            eithreshold: vec![0; pages],
+            eistate: vec![0; pages * num_irqs],
+            line: vec![false; pages],
         }
     }
 
@@ -122,12 +160,12 @@ impl Imsic {
         self.window.base()
     }
 
-    /// Size in bytes of the device window (`harts * 0x1000`).
+    /// Size in bytes of the device window (`harts * stride_bytes(guests)`).
     pub const fn size(&self) -> u64 {
         self.window.size()
     }
 
-    /// Number of harts (pages) covered by this controller.
+    /// Number of harts (strides) covered by this controller.
     pub const fn harts(&self) -> usize {
         self.harts
     }
@@ -147,9 +185,60 @@ impl Imsic {
         self.mmode
     }
 
-    /// Current external interrupt line of `hart`, false for out-of-range harts.
+    /// Number of supervisor guest interrupt files per hart (0 for M-level IMSICs).
+    pub const fn guests(&self) -> u8 {
+        self.guests
+    }
+
+    /// Advertised `riscv,guest-index-bits` (`ceil(log2(guests + 1))`).
+    pub const fn guest_bits(&self) -> u32 {
+        guest_bits(self.guests)
+    }
+
+    /// Byte stride between consecutive harts (`0x1000 << guest-index-bits`).
+    pub const fn stride(&self) -> u64 {
+        stride_bytes(self.guests)
+    }
+
+    /// Pages (host + guest files) per hart.
+    pub fn pages_per_hart(&self) -> usize {
+        self.guests as usize + 1
+    }
+
+    fn pages(&self) -> usize {
+        self.harts * self.pages_per_hart()
+    }
+
+    fn page(&self, hart: usize, guest: usize) -> usize {
+        hart * self.pages_per_hart() + guest
+    }
+
+    /// Current host external interrupt line of `hart`, false for out-of-range harts.
     pub fn line(&self, hart: usize) -> bool {
-        self.line.get(hart).copied().unwrap_or(false)
+        self.page_line(hart, 0)
+    }
+
+    /// External interrupt line of page `guest` (0 = host page) for `hart`.
+    pub fn page_line(&self, hart: usize, guest: usize) -> bool {
+        if hart >= self.harts || guest >= self.pages_per_hart() {
+            return false;
+        }
+        self.line[self.page(hart, guest)]
+    }
+
+    /// Guest external interrupt lines of `hart` as an `hgeip` mask: bit `g` is set while
+    /// guest page `g` (1..=guests) has its line high; bit 0 is always zero.
+    pub fn guest_lines(&self, hart: usize) -> u64 {
+        if hart >= self.harts {
+            return 0;
+        }
+        let mut mask = 0u64;
+        for guest in 1..=usize::from(self.guests) {
+            if self.line[self.page(hart, guest)] {
+                mask |= 1u64 << guest;
+            }
+        }
+        mask
     }
 
     /// Reset: clear `eidelivery`/`eithreshold` and every `ENABLED` bit, lower all lines
@@ -161,7 +250,7 @@ impl Imsic {
             *state &= !EISTATE_ENABLED;
         }
         // Slot 0 is the reserved EI 0 / derived ENPEND cache; never keep stale cache bits.
-        for page in 0..self.harts {
+        for page in 0..self.pages() {
             self.eistate[page * self.num_irqs] = 0;
         }
         self.line.fill(false);
@@ -303,25 +392,53 @@ impl Imsic {
         new_val: u64,
         wr_mask: u64,
     ) -> Result<u64, FabricError> {
+        self.rmw_with(hart, priv_bits, false, 0, isel, new_val, wr_mask)
+    }
+
+    /// [`Imsic::rmw`] with the virtualization context: an S-level IMSIC while `virt` is set
+    /// serves guest interrupt file `vgein` (1..=guests) instead of the host page, matching
+    /// QEMU's `vgein && vgein < num_pages` check. M-level IMSICs reject `virt`.
+    #[allow(clippy::too_many_arguments)] // QEMU raw RMW interface: identity + `(new_val, wr_mask)`
+    pub fn rmw_with(
+        &mut self,
+        hart: usize,
+        priv_bits: u8,
+        virt: bool,
+        vgein: u32,
+        isel: u16,
+        new_val: u64,
+        wr_mask: u64,
+    ) -> Result<u64, FabricError> {
+        let deny = |this: &Self| FabricError::BadAccess {
+            addr: this
+                .window
+                .base()
+                .saturating_add(hart as u64 * this.stride()),
+            width: 8,
+            write: wr_mask != 0,
+        };
         if hart >= self.harts {
-            return Err(FabricError::BadAccess {
-                addr: self.window.base(),
-                width: 8,
-                write: wr_mask != 0,
-            });
+            return Err(deny(self));
         }
-        let allowed = if self.mmode { PRIV_M } else { PRIV_S };
-        if priv_bits != allowed {
-            return Err(FabricError::BadAccess {
-                addr: self
-                    .window
-                    .base()
-                    .saturating_add(hart as u64 * MMIO_PAGE_SIZE),
-                width: 8,
-                write: wr_mask != 0,
-            });
-        }
-        let page = hart;
+        let page_local = if self.mmode {
+            if priv_bits != PRIV_M || virt {
+                return Err(deny(self));
+            }
+            0
+        } else {
+            if priv_bits != PRIV_S {
+                return Err(deny(self));
+            }
+            if virt {
+                if vgein == 0 || vgein > u32::from(self.guests) {
+                    return Err(deny(self));
+                }
+                vgein as usize
+            } else {
+                0
+            }
+        };
+        let page = self.page(hart, page_local);
         match isel {
             ISELECT_EIDELIVERY => Ok(self.eidelivery_rmw(page, new_val, wr_mask)),
             ISELECT_EITHRESHOLD => Ok(self.eithreshold_rmw(page, new_val, wr_mask)),
@@ -342,29 +459,48 @@ impl Imsic {
 
     /// Deliver a 4-byte little-endian MSI write (APLIC `msi-send` target) at `offset`.
     ///
-    /// Mirrors QEMU `riscv_imsic_write`: only the little-endian word at page offset 0 can
-    /// raise a pending bit, and the identity must be nonzero and below `num_irqs`.
+    /// Mirrors QEMU `riscv_imsic_write`: the offset selects the hart by stride and a page
+    /// within it; only the little-endian word at page offset 0 can raise a pending bit, and
+    /// the identity must be nonzero and below `num_irqs`. Stride holes beyond the guest
+    /// files are unmapped and reject the write.
     pub fn msi_write(&mut self, offset: u64, value: u32) -> bool {
+        let stride = self.stride();
         if offset >= self.window.size() || offset & 0x3 != 0 {
             return false;
         }
-        let page = (offset >> 12) as usize;
-        if page >= self.harts || offset & (MMIO_PAGE_SIZE - 1) != 0 {
+        let hart = (offset / stride) as usize;
+        let within = offset % stride;
+        let page_local = (within >> 12) as usize;
+        if hart >= self.harts
+            || page_local >= self.pages_per_hart()
+            || within & (MMIO_PAGE_SIZE - 1) != 0
+        {
             return false;
         }
         if value == 0 || value as usize >= self.num_irqs {
             return false;
         }
+        let page = self.page(hart, page_local);
         self.eistate[page * self.num_irqs + value as usize] |= EISTATE_PENDING;
         self.update(page);
         true
+    }
+
+    /// True when `offset` addresses a mapped page (not a stride hole past the guest files).
+    fn mapped(&self, offset: u64) -> bool {
+        if offset >= self.window.size() {
+            return false;
+        }
+        let within = offset % self.stride();
+        let page_local = (within >> 12) as usize;
+        page_local < self.pages_per_hart()
     }
 
     /// Side-effect-free peek: the MMIO window reads as zero; width/alignment checks match
     /// [`Imsic::read`].
     pub fn peek(&self, offset: u64, width: u32) -> Result<u64, FabricError> {
         self.window.check(offset, width)?;
-        if width != 4 || !offset.is_multiple_of(4) {
+        if width != 4 || !offset.is_multiple_of(4) || !self.mapped(offset) {
             return Err(self.bad(offset, width, false));
         }
         Ok(0)
@@ -373,7 +509,7 @@ impl Imsic {
     /// Read a 4-byte MMIO register (always zero).
     pub fn read(&mut self, offset: u64, width: u32) -> Result<u64, FabricError> {
         self.window.check(offset, width)?;
-        if width != 4 || !offset.is_multiple_of(4) {
+        if width != 4 || !offset.is_multiple_of(4) || !self.mapped(offset) {
             return Err(self.bad(offset, width, false));
         }
         Ok(0)
@@ -383,7 +519,7 @@ impl Imsic {
     /// pending identity; all other writes are accepted and ignored, as in QEMU.
     pub fn write(&mut self, offset: u64, width: u32, value: u64) -> Result<(), FabricError> {
         self.window.check(offset, width)?;
-        if width != 4 || !offset.is_multiple_of(4) {
+        if width != 4 || !offset.is_multiple_of(4) || !self.mapped(offset) {
             return Err(self.bad(offset, width, true));
         }
         let _ = self.msi_write(offset, value as u32);
@@ -391,18 +527,23 @@ impl Imsic {
     }
 
     /// Canonical product state: geometry shape, `eidelivery`, `eithreshold` and
-    /// `eistate[page][1..num_irqs]`. Derived line/ENPEND cache is excluded.
+    /// `eistate[page][1..num_irqs]`. Derived line/ENPEND cache is excluded. The guest
+    /// geometry byte is serialized only when guest files exist so boards without them keep
+    /// their original state bytes.
     pub fn encode_state(&self, out: &mut Vec<u8>) -> Result<(), DeviceStateError> {
         put_u8(out, self.harts as u8);
         put_u32(out, self.num_ids());
         put_bool(out, self.mmode);
+        if self.guests != 0 {
+            put_u8(out, self.guests);
+        }
         for value in &self.eidelivery {
             put_u32(out, *value);
         }
         for value in &self.eithreshold {
             put_u32(out, *value);
         }
-        for page in 0..self.harts {
+        for page in 0..self.pages() {
             let base = page * self.num_irqs;
             out.extend_from_slice(&self.eistate[base + 1..base + self.num_irqs]);
         }
@@ -415,10 +556,16 @@ impl Imsic {
         let harts = usize::from(decoder.u8()?);
         let num_ids = decoder.u32()?;
         let mmode = decoder.bool("imsic.mmode")?;
-        if harts != self.harts || num_ids != self.num_ids() || mmode != self.mmode {
+        let guests = if self.guests != 0 { decoder.u8()? } else { 0 };
+        if harts != self.harts
+            || num_ids != self.num_ids()
+            || mmode != self.mmode
+            || guests != self.guests
+        {
             return Err(DeviceStateError::ShapeMismatch("imsic geometry"));
         }
-        let mut eidelivery = vec![0u32; self.harts];
+        let pages = self.pages();
+        let mut eidelivery = vec![0u32; pages];
         for value in &mut eidelivery {
             let raw = decoder.u32()?;
             if raw & !(EIDELIVERY_MASK as u32) != 0 {
@@ -426,7 +573,7 @@ impl Imsic {
             }
             *value = raw;
         }
-        let mut eithreshold = vec![0u32; self.harts];
+        let mut eithreshold = vec![0u32; pages];
         for value in &mut eithreshold {
             let raw = decoder.u32()?;
             if raw & !(EITHRESHOLD_MASK as u32) != 0 {
@@ -434,8 +581,8 @@ impl Imsic {
             }
             *value = raw;
         }
-        let mut eistate = vec![0u8; self.harts * self.num_irqs];
-        for page in 0..self.harts {
+        let mut eistate = vec![0u8; pages * self.num_irqs];
+        for page in 0..pages {
             let base = page * self.num_irqs;
             let payload = decoder.bytes(self.num_irqs - 1)?;
             for (i, value) in payload.iter().enumerate() {
@@ -450,7 +597,7 @@ impl Imsic {
         self.eithreshold = eithreshold;
         self.eistate = eistate;
         self.line.fill(false);
-        for page in 0..self.harts {
+        for page in 0..pages {
             self.update(page);
         }
         Ok(())
@@ -488,6 +635,17 @@ mod tests {
             qemu_virt::IMSIC_S_BASE
         };
         Imsic::new(base, MMIO_PAGE_SIZE, mmode)
+    }
+
+    fn guest_dev(harts: usize, guests: u8) -> Imsic {
+        Imsic::with_geometry(
+            qemu_virt::IMSIC_S_BASE,
+            harts as u64 * stride_bytes(guests),
+            harts,
+            DEFAULT_NUM_IDS,
+            false,
+            guests,
+        )
     }
 
     fn write_reg(imsic: &mut Imsic, isel: u16, value: u64) {
@@ -577,7 +735,7 @@ mod tests {
 
     #[test]
     fn mmio_write_delivers_msi_and_reads_zero() {
-        let mut imsic = Imsic::with_geometry(BASE, 2 * MMIO_PAGE_SIZE, 2, 0xff, true);
+        let mut imsic = Imsic::with_geometry(BASE, 2 * MMIO_PAGE_SIZE, 2, 0xff, true, 0);
         imsic.rmw(0, PRIV_M, ISELECT_EIDELIVERY, 1, 1).unwrap();
         imsic
             .rmw(0, PRIV_M, ISELECT_EIE0, 1 << 9, u64::MAX)
@@ -637,7 +795,7 @@ mod tests {
 
     #[test]
     fn checkpoint_roundtrip_and_fail_closed() {
-        let mut imsic = Imsic::with_geometry(BASE, 2 * MMIO_PAGE_SIZE, 2, 0xff, true);
+        let mut imsic = Imsic::with_geometry(BASE, 2 * MMIO_PAGE_SIZE, 2, 0xff, true, 0);
         imsic.rmw(0, PRIV_M, ISELECT_EIDELIVERY, 1, 1).unwrap();
         imsic
             .rmw(0, PRIV_M, ISELECT_EIE0, (1 << 6) | (1 << 2), u64::MAX)
@@ -651,7 +809,7 @@ mod tests {
         imsic.msi_write(MMIO_PAGE_SIZE, 33);
         let mut bytes = Vec::new();
         imsic.encode_state(&mut bytes).unwrap();
-        let mut restored = Imsic::with_geometry(BASE, 2 * MMIO_PAGE_SIZE, 2, 0xff, true);
+        let mut restored = Imsic::with_geometry(BASE, 2 * MMIO_PAGE_SIZE, 2, 0xff, true, 0);
         restored.restore_state(&bytes).unwrap();
         assert_eq!(restored, imsic);
         assert_eq!(
@@ -659,7 +817,7 @@ mod tests {
             Ok((6 << 16) | 6)
         );
         // Shape mismatch (different geometry) rejects.
-        let mut other = Imsic::with_geometry(BASE, MMIO_PAGE_SIZE, 1, 0xff, true);
+        let mut other = Imsic::with_geometry(BASE, MMIO_PAGE_SIZE, 1, 0xff, true, 0);
         assert_eq!(
             other.restore_state(&bytes),
             Err(DeviceStateError::ShapeMismatch("imsic geometry"))
@@ -685,5 +843,103 @@ mod tests {
             Err(DeviceStateError::Truncated)
         );
         assert_eq!(target, imsic);
+    }
+
+    #[test]
+    fn guest_files_use_stride_layout_and_gate_virt_access() {
+        // Two harts, one guest: guest-index-bits=1, stride 0x2000 (2 pages).
+        let mut imsic = guest_dev(2, 1);
+        assert_eq!(imsic.guest_bits(), 1);
+        assert_eq!(imsic.stride(), 0x2000);
+        assert_eq!(imsic.size(), 0x4000);
+        assert_eq!(guest_bits(0), 0);
+        assert_eq!(guest_bits(1), 1);
+        assert_eq!(guest_bits(2), 2);
+        assert_eq!(guest_bits(3), 2);
+        assert_eq!(guest_bits(7), 3);
+        // Guest 1 of hart 0 lives at offset 0x1000.
+        imsic
+            .rmw_with(0, PRIV_S, true, 1, ISELECT_EIDELIVERY, 1, 1)
+            .unwrap();
+        imsic
+            .rmw_with(0, PRIV_S, true, 1, ISELECT_EIE0, 1 << 5, u64::MAX)
+            .unwrap();
+        imsic.write(MMIO_PAGE_SIZE, 4, 5).unwrap();
+        assert!(!imsic.line(0));
+        assert!(imsic.page_line(0, 1));
+        assert_eq!(imsic.guest_lines(0), 1 << 1);
+        // Guest access requires vgein in 1..=guests.
+        assert!(
+            imsic
+                .rmw_with(0, PRIV_S, true, 0, ISELECT_TOPEI, 0, 0)
+                .is_err()
+        );
+        assert!(
+            imsic
+                .rmw_with(0, PRIV_S, true, 2, ISELECT_TOPEI, 0, 0)
+                .is_err()
+        );
+        assert_eq!(
+            imsic.rmw_with(0, PRIV_S, true, 1, ISELECT_TOPEI, 1, 1),
+            Ok((5 << 16) | 5)
+        );
+        assert_eq!(imsic.guest_lines(0), 0);
+        // Host page is independent: the guest page does not show in host topei.
+        assert_eq!(imsic.rmw(0, PRIV_S, ISELECT_TOPEI, 0, 0), Ok(0));
+        // M-level IMSIC has no guest files and rejects virt accesses.
+        let mut m = dev(true);
+        assert_eq!(m.guests(), 0);
+        assert!(
+            m.rmw_with(0, PRIV_M, true, 1, ISELECT_EIDELIVERY, 0, 0)
+                .is_err()
+        );
+        // Hart 1 guest 1 lives at offset stride + 0x1000 = 0x3000.
+        imsic
+            .rmw_with(1, PRIV_S, true, 1, ISELECT_EIDELIVERY, 1, 1)
+            .unwrap();
+        imsic
+            .rmw_with(1, PRIV_S, true, 1, ISELECT_EIE0, 1 << 9, u64::MAX)
+            .unwrap();
+        imsic.write(0x3000, 4, 9).unwrap();
+        assert_eq!(imsic.guest_lines(0), 0);
+        assert_eq!(imsic.guest_lines(1), 1 << 1);
+        // Checkpoint roundtrip preserves guest state and geometry.
+        let mut bytes = Vec::new();
+        imsic.encode_state(&mut bytes).unwrap();
+        let mut restored = guest_dev(2, 1);
+        restored.restore_state(&bytes).unwrap();
+        assert_eq!(restored, imsic);
+        // A no-guest board rejects a guest board's state.
+        let mut plain = Imsic::with_geometry(
+            qemu_virt::IMSIC_S_BASE,
+            2 * MMIO_PAGE_SIZE,
+            2,
+            0xff,
+            false,
+            0,
+        );
+        assert!(plain.restore_state(&bytes).is_err());
+    }
+
+    #[test]
+    fn guest_stride_holes_are_unmapped() {
+        // Two guests: guest-index-bits=2, stride 0x4000, 3 pages; page 3 is a hole.
+        let mut imsic = guest_dev(1, 2);
+        assert_eq!(imsic.stride(), 0x4000);
+        assert_eq!(imsic.size(), 0x4000);
+        assert!(imsic.peek(0x3000, 4).is_err());
+        assert!(imsic.read(0x3000, 4).is_err());
+        assert!(imsic.write(0x3000, 4, 1).is_err());
+        assert!(!imsic.msi_write(0x3000, 1));
+        // Guest 2's page at 0x2000 is mapped.
+        imsic
+            .rmw_with(0, PRIV_S, true, 2, ISELECT_EIDELIVERY, 1, 1)
+            .unwrap();
+        imsic
+            .rmw_with(0, PRIV_S, true, 2, ISELECT_EIE0, 1 << 3, u64::MAX)
+            .unwrap();
+        imsic.write(0x2000, 4, 3).unwrap();
+        assert!(imsic.page_line(0, 2));
+        assert_eq!(imsic.guest_lines(0), 1 << 2);
     }
 }

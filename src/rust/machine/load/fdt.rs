@@ -971,7 +971,7 @@ fn discover_node(
             } else {
                 None
             };
-            let (mmode, msimode, num_sources, num_ids, children) = match kind {
+            let (mmode, msimode, num_sources, num_ids, guests, children) = match kind {
                 DeviceKind::Imsic => {
                     if node.u32_property("#interrupt-cells")? != Some(0)
                         || node.property("msi-controller").is_none()
@@ -982,11 +982,34 @@ fn discover_node(
                                 .to_string(),
                         });
                     }
+                    let mmode = interrupts_extended_mmode(node)?;
+                    // QEMU emits `riscv,guest-index-bits = ceil(log2(guests + 1))` on
+                    // the S-level IMSIC only. An external DTB is packed tightly: the
+                    // guest file count takes the whole stride (`2^bits - 1`), the only
+                    // count that round-trips this field (`BoardSpec::validate` enforces
+                    // the same set: 0, 1, 3, 7).
+                    let guests = match node.u32_property("riscv,guest-index-bits")? {
+                        None => 0,
+                        Some(bits) if bits <= 3 => (1u8 << bits) - 1,
+                        Some(_) => {
+                            return Err(FdtError::UnsupportedTopology {
+                                path: node.path.clone(),
+                                detail: "IMSIC riscv,guest-index-bits exceeds 3".to_string(),
+                            });
+                        }
+                    };
+                    if mmode == Some(true) && guests != 0 {
+                        return Err(FdtError::UnsupportedTopology {
+                            path: node.path.clone(),
+                            detail: "M-level IMSIC has no guest files".to_string(),
+                        });
+                    }
                     (
-                        interrupts_extended_mmode(node)?,
+                        mmode,
                         false,
                         None,
                         node.u32_property("riscv,num-ids")?,
+                        guests,
                         false,
                     )
                 }
@@ -1015,10 +1038,11 @@ fn discover_node(
                         has_msi_parent,
                         node.u32_property("riscv,num-sources")?,
                         None,
+                        0,
                         node.property("riscv,children").is_some(),
                     )
                 }
-                _ => (None, false, None, None, false),
+                _ => (None, false, None, None, 0, false),
             };
             let binding = NodeBinding {
                 path: &node.path,
@@ -1031,6 +1055,7 @@ fn discover_node(
                 msimode,
                 num_sources,
                 num_ids,
+                guests,
                 children,
             };
             let spec = discover(&binding, compatibles)?;
@@ -1264,6 +1289,7 @@ pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
         .devices
         .iter()
         .any(|(spec, _)| matches!(spec.device_kind(), DeviceKind::Imsic | DeviceKind::Aplic));
+    let has_h = cpu_advertises(&root, "h")?;
     discovery.devices.sort_by_key(|device| {
         (
             frontends()
@@ -1291,14 +1317,43 @@ pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
             .timebase_hz
             .ok_or_else(|| missing("/cpus", "timebase-frequency"))?,
         irq_wires: discovery.irq_wires,
-        default_profile: if has_aia {
-            crate::board::qemu_virt_aia_profile()
-        } else {
-            isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
+        default_profile: match (has_aia, has_h) {
+            (true, true) => crate::board::qemu_virt_h_virt_profile(),
+            (true, false) => crate::board::qemu_virt_aia_profile(),
+            (false, true) => {
+                isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h()
+            }
+            (false, false) => isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         },
     };
     board.validate()?;
     Ok(board)
+}
+
+/// True when an enabled CPU node advertises extension `ext` in
+/// `riscv,isa-extensions`.
+fn cpu_advertises(root: &Node, ext: &str) -> Result<bool, FdtError> {
+    fn walk(node: &Node, ext: &str) -> Result<bool, FdtError> {
+        let is_cpu = node
+            .property("device_type")
+            .is_some_and(|raw| raw.strip_suffix(b"\0").unwrap_or(raw) == b"cpu");
+        if is_cpu
+            && node.enabled()?
+            && let Some(raw) = node.property("riscv,isa-extensions")
+            && string_list(raw, &node.path, "riscv,isa-extensions")?
+                .iter()
+                .any(|name| name == ext)
+        {
+            return Ok(true);
+        }
+        for child in &node.children {
+            if walk(child, ext)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    walk(root, ext)
 }
 
 #[cfg(test)]

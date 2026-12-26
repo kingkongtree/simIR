@@ -1,7 +1,7 @@
 ---
 kind: doc
 audience: owner agent maintainer user
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 # simIR — learning-first RISC-V simulator
 
@@ -36,9 +36,10 @@ scripts/kb.sh query "how does trap entry update mstatus" --limit 5
 target/release/simctl --help   # run, timing, boot, inspect, ckpt, debug gdb, version
 ~~~
 
-- Profiles (`--profile c5|x1|x2|aia|h`, default `c5`): each later profile only appends
-  extensions onto the frozen base (Sstc/Zicntr/Zihpm; Svadu; Smaia/Ssaia; H).
-- Boards: `qemu-virt`, `qemu-virt-1g`, `bare`, `qemu-virt-aia`/`-1g`, `qemu-virt-full`.
+- Profiles (`--profile c5|x1|x2|aia|h|h-virt`, default `c5`): each later profile only appends
+  extensions onto the frozen base (Sstc/Zicntr/Zihpm; Svadu; Smaia/Ssaia; H; AIA×H).
+- Boards: `qemu-virt`, `qemu-virt-1g`, `bare`, `qemu-virt-aia`/`-1g`,
+  `qemu-virt-h-virt`/`-1g`, `qemu-virt-full`.
 
 ## Start here (by reader)
 
@@ -81,7 +82,7 @@ target/release/simctl --help   # run, timing, boot, inspect, ckpt, debug gdb, ve
 - `src/rust` workspace: isa, ir, hart, fabric, devices, timing, machine, platform-ir,
   devir, dialect, vhost, cosim-proto, testkit, simctl (+ optional jit/future accel/ffi).
   Each crate keeps `.rs` files in a layered module tree directly under the crate directory.
-- `tests/guest*/` self-checking guests (base, x1, x2, aia, h, uart-parity) driven by
+- `tests/guest*/` self-checking guests (base, x1, x2, aia, h, h-virt, uart-parity) driven by
   `src/rust/simctl/tests/`; `tests/linux/` boot-gate assets.
 - `docs/` — every document except this one: `PLAN.md` (requirements + stage table),
   `architecture/`, `track/`, `adr/`, `REFERENCES.md`, `GLOSSARY.md`, `DOCS.md` (rules +

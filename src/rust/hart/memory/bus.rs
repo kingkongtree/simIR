@@ -29,13 +29,15 @@ impl std::error::Error for BusError {}
 /// Platform interrupt lines sampled by the hart at each step boundary. Timer/IPI/external
 /// lines come from ACLINT and PLIC in machine/fabric per hart: the three machine-level
 /// lines (MSIP/MTIP/MEIP) plus the S-mode external line (SEIP, PLIC context
-/// `2*hart + 1`).
+/// `2*hart + 1`, or the S-level IMSIC host page). `hgeip` is the S-level IMSIC guest
+/// external-interrupt pending mask (`hgeip`, bit `g` = guest file `g`, bit 0 always 0).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IrqLines {
     pub msip: bool,
     pub mtip: bool,
     pub meip: bool,
     pub seip: bool,
+    pub hgeip: u64,
 }
 
 impl IrqLines {
@@ -113,18 +115,23 @@ pub trait Bus {
     fn write_pte(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
         self.write(addr, width, value)
     }
-    /// AIA IMSIC indirect register read-modify-write (`mireg`/`sireg` in the IMSIC file
-    /// range and `mtopei`/`stopei`) for `hart` at privilege `privilege`. Returns the previous
-    /// value or `Err` when the IMSIC rejects the access (illegal instruction).
+    /// AIA IMSIC indirect register read-modify-write (`mireg`/`sireg`/`vsireg` in the
+    /// IMSIC file range and `mtopei`/`stopei`/`vstopei`) for `hart` at privilege
+    /// `privilege`. While `virt` is set, an S-level IMSIC serves guest interrupt file
+    /// `vgein` (1..=guests) instead of the host page. Returns the previous value or `Err`
+    /// when the IMSIC rejects the access (illegal instruction).
+    #[allow(clippy::too_many_arguments)] // QEMU raw RMW interface: identity + `(new_val, wr_mask)`
     fn imsic_rmw(
         &mut self,
         hart: u32,
         privilege: isa::Privilege,
+        virt: bool,
+        vgein: u32,
         isel: u16,
         new_val: u64,
         wr_mask: u64,
     ) -> Result<u64, BusError> {
-        let _ = (hart, privilege, isel, new_val, wr_mask);
+        let _ = (hart, privilege, virt, vgein, isel, new_val, wr_mask);
         Err(BusError::Unmapped(0))
     }
 }

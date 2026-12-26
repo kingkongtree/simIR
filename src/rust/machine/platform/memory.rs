@@ -58,6 +58,13 @@ impl DeviceModel {
         }
     }
 
+    fn guest_lines(&self, hart: usize) -> u64 {
+        match self {
+            Self::Native(device) => device.guest_lines(hart),
+            Self::Ir(_) => 0,
+        }
+    }
+
     fn test_exit(&self) -> Option<u32> {
         match self {
             Self::Native(device) => device.test_exit(),
@@ -1717,6 +1724,7 @@ impl Bus for Memory {
             .unwrap_or((false, false, false, false));
         let mut meip = false;
         let mut seip = false;
+        let mut hgeip = 0u64;
         for index in [
             self.plic,
             self.aplic_m,
@@ -1730,12 +1738,14 @@ impl Bus for Memory {
             let (_, _, m, s) = self.slots[index].device.hart_irqs(h);
             meip |= m;
             seip |= s;
+            hgeip |= self.slots[index].device.guest_lines(h);
         }
         IrqLines {
             msip,
             mtip,
             meip,
             seip,
+            hgeip,
         }
     }
 
@@ -1743,6 +1753,8 @@ impl Bus for Memory {
         &mut self,
         hart: u32,
         privilege: isa::Privilege,
+        virt: bool,
+        vgein: u32,
         isel: u16,
         new_val: u64,
         wr_mask: u64,
@@ -1757,7 +1769,15 @@ impl Bus for Memory {
         };
         match &mut self.slots[index].device {
             DeviceModel::Native(NativeDevice::Imsic(imsic)) => imsic
-                .rmw(hart as usize, privilege.bits(), isel, new_val, wr_mask)
+                .rmw_with(
+                    hart as usize,
+                    privilege.bits(),
+                    virt,
+                    vgein,
+                    isel,
+                    new_val,
+                    wr_mask,
+                )
                 .map_err(fabric_error),
             _ => Err(BusError::Unmapped(0)),
         }
@@ -2157,6 +2177,57 @@ mod tests {
         assert!(m.irq_lines(1).seip, "still-high level re-pends on hart 1 S");
         // Out-of-range hart lines stay quiet.
         assert!(!m.irq_lines(2).msip && !m.irq_lines(2).mtip && !m.irq_lines(2).seip);
+    }
+
+    #[test]
+    fn h_virt_guest_imsic_files_drive_hgeip_and_accept_virt_rmw() {
+        let mut m = Memory::new(&BoardSpec::qemu_virt_h_virt()).unwrap();
+        assert_eq!(m.irq_lines(0).hgeip, 0);
+        // Guest file 1: eidelivery=1, eie0 bit 5, then an MSI write to page 0x1000.
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Supervisor, true, 1, 0x70, 1, u64::MAX),
+            Ok(0)
+        );
+        assert_eq!(
+            m.imsic_rmw(
+                0,
+                isa::Privilege::Supervisor,
+                true,
+                1,
+                0xc0,
+                1 << 5,
+                u64::MAX
+            ),
+            Ok(0)
+        );
+        m.write(devices::qemu_virt::IMSIC_S_BASE + 0x1000, 4, 5)
+            .unwrap();
+        let lines = m.irq_lines(0);
+        assert_eq!(lines.hgeip, 1 << 1);
+        assert!(!lines.seip, "guest file must not raise the host S line");
+        // VGEIN 0 and guest files past the configured count are rejected.
+        assert!(
+            m.imsic_rmw(0, isa::Privilege::Supervisor, true, 0, 0x70, 1, u64::MAX)
+                .is_err()
+        );
+        assert!(
+            m.imsic_rmw(0, isa::Privilege::Supervisor, true, 2, 0x70, 1, u64::MAX)
+                .is_err()
+        );
+        // Claiming through the guest topei clears the hgeip bit.
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Supervisor, true, 1, 0x200, 1, 1),
+            Ok((5 << 16) | 5)
+        );
+        assert_eq!(m.irq_lines(0).hgeip, 0);
+        // A plain AIA board has no guest files.
+        let mut plain = Memory::new(&BoardSpec::qemu_virt_aia()).unwrap();
+        assert!(
+            plain
+                .imsic_rmw(0, isa::Privilege::Supervisor, true, 1, 0x70, 1, u64::MAX)
+                .is_err()
+        );
+        assert_eq!(m.irq_lines(1).hgeip, 0);
     }
 
     #[test]

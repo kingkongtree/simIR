@@ -1,7 +1,7 @@
 ---
 kind: learning
 audience: owner agent maintainer user
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 # Glossary (plain language)
 
@@ -75,8 +75,9 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | `hgatp` / `vsatp` | Hypervisor guest address translation and protection register (VMID + G-stage root PPN + mode) and virtual supervisor `satp` (active VS-stage root under V=1). |
 | `henvcfg.ADUE` / `menvcfg.ADUE` | Hardware A/D update enable bits: `henvcfg.ADUE` gates VS-stage A/D updates (needs `menvcfg.ADUE` too), `menvcfg.ADUE` gates G-stage A/D updates; ADUE=0 faults without write-back. |
 | HFENCE.VVMA / HFENCE.GVMA | Hypervisor fences: invalidate VS-stage TLB entries for the current VMID (optionally by GVA/ASID), or G-stage entries by GPA/VMID (rs2=x0 all VMIDs); `SFENCE.VMA` under V=1 targets VS entries. |
-| H profile | Opt-in `--profile h` (`Extension::H` bit 17, profile bits `0x27fff`, non-AIA PLIC board) delivering HS/VS CSRs and traps, two-stage translation, HFENCE, G-stage A/D and H checkpoints (ADR 0020); VGEIN/guest interrupt files are not modeled. |
-| VGEIN / guest interrupt file | Virtual guest external interrupt number (`hgeie`/`hgeip`) and AIA guest interrupt files for VS-level IMSIC delivery; not modeled. |
+| H profile | Opt-in `--profile h` (`Extension::H` bit 17, profile bits `0x27fff`, non-AIA PLIC board) delivering HS/VS CSRs and traps, two-stage translation, HFENCE, G-stage A/D and H checkpoints (ADR 0020); at GEILEN=0, so no guest interrupt files (those live on `h-virt`). |
+| H-VIRT / `h-virt` profile | Opt-in `--profile h-virt` = AIA + H (bits `0x3ffff`, ADR 0021): H-AIA CSRs (`hvien`/`hvictl`/`hviprio1/2`/`vsiselect`/`vsireg`/`vstopei`/`vstopi`), `hstatus.VGEIN`, `hgeie`/`hgeip`, derived VSEIP/VSTIP, `qemu-virt-h-virt` boards and S-level IMSIC guest interrupt files. |
+| VGEIN / guest interrupt file | Virtual guest external interrupt number (6-bit `hstatus.VGEIN`, `hgeie`/`hgeip` GEILEN-bounded) selecting an S-level IMSIC guest interrupt file (pages 1..=guests per hart, stride `0x1000 << guest-index-bits`, up to 7 guests) for VS-level external interrupts (`h-virt`, ADR 0021). |
 | ARMv9 / EL2 / CCA / RME | ARM architecture references: hypervisor, Confidential Computing Architecture/Realm Management Extension, TEE; used for concepts only. |
 | CMO | RISC-V cache-management operations (Zicbom/Zicboz/Zicbop); explicit, unlike implicit hardware coherence. |
 | Coherence | Platform-level guarantee that stores become visible in a defined order; functional model uses RVWMO + CMO + platform trait; cache timing separate. |

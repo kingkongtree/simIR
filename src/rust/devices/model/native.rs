@@ -86,6 +86,8 @@ pub enum DeviceSpec {
         size: u64,
         num_ids: u32,
         mmode: bool,
+        /// Supervisor guest interrupt files per hart (0..=7; M-level IMSICs have none).
+        guests: u8,
     },
     Aplic {
         base: u64,
@@ -315,6 +317,7 @@ impl NativeDevice {
                 size: device.size(),
                 num_ids: device.num_ids(),
                 mmode: device.mmode(),
+                guests: device.guests(),
             },
             Self::Aplic(device) => DeviceSpec::Aplic {
                 base: device.base(),
@@ -386,6 +389,15 @@ impl NativeDevice {
                 )
             }
             _ => (false, false, false, false),
+        }
+    }
+
+    /// Guest external interrupt lines of `hart` as an `hgeip` mask (bit `g` = guest
+    /// interrupt file `g`); zero for devices without guest files.
+    pub fn guest_lines(&self, hart: usize) -> u64 {
+        match self {
+            Self::Imsic(device) => device.guest_lines(hart),
+            _ => 0,
         }
     }
 

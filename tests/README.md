@@ -10,8 +10,9 @@ Policy: [cli-config-testing.md](../docs/architecture/cli-config-testing.md) and
   --harts 2; common/smp_probe.c built `-DSMP_HARTS=8` by guest.rs), platform/
   (qemu-virt-full devices).
   38 guest binaries total (37 pass + 1 expected negative).
-- tests/guest-{x1,x2,aia,h}/ — per-profile guest suites with their own frozen `ORACLE_*` CPU
-  strings, `--profile` selection and simctl differential tests (x1/x2/aia/h).
+- tests/guest-{x1,x2,aia,h,h-virt}/ — per-profile guest suites with their own frozen
+  `ORACLE_*` CPU strings, `--profile` selection and simctl differential tests
+  (x1/x2/aia/h/h-virt; `h-virt` runs QEMU `-machine virt,aia=aplic-imsic,aia-guests=1`).
 - tests/guest-uart-parity/ — UART8250 QEMU 11.1.3 multi-byte/lane parity guest
   (`uart_parity.c`, T-UART-PARITY, I-062), driven by simctl/tests/uart_parity_guest.rs
   against `simctl run --board qemu-virt`.
@@ -36,6 +37,10 @@ Policy: [cli-config-testing.md](../docs/architecture/cli-config-testing.md) and
   gates live in simctl/tests/linux_boot.rs: default L0 layout fit + cache-key test, plus
   ignored/cached/background QEMU L2/L3 full-rootfs, QEMU minimal-init UP/SMP and simIR
   minimal-init UP/SMP gates (external SIM_LINUX_FW/KERNEL, +INITRD for full L2/L3; logs in
-  gitignored evidence/log; frozen testkit::ORACLE_CPU markers; ADR 0005/0006). No golden logs
+  gitignored evidence/log; frozen testkit::ORACLE_CPU markers; ADR 0005/0006). Per-profile
+  Linux gates live in simctl/tests/{x1,aia,h_virt}_linux_boot.rs; the h-virt gate requires
+  the Linux 7.3 LTS KVM/AIA markers (`kvm [1]: hypervisor extension available`,
+  `kvm [1]: AIA available with 1 guest external interrupts`, `guest-index-bits: 1`,
+  no PLIC; ADR 0021). No golden logs
   in git. All fast paths are tracked as host acceleration in docs/track/HOST-ACCEL.md.
 - No legacy harness, no report dirs/checksums, no golden log files.

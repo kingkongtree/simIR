@@ -10,9 +10,10 @@ use timing::{BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfi
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const PROFILE_NAME: &str = "rv64imafdc_zicsr_zifencei_zba_zbb_zbs";
 
-/// Typed `--profile c5|x1|x2|aia|h`: c5 is the frozen profile, x1 adds Sstc/Zicntr/Zihpm
-/// (ADR 0015), x2 adds Svadu/ADUE (ADR 0017), aia adds Smaia/Ssaia on top of x2 (ADR 0019),
-/// h adds the hypervisor extension H on top of x2 (ADR 0020, non-AIA qemu-virt).
+/// Typed `--profile c5|x1|x2|aia|h|h-virt`: c5 is the frozen profile, x1 adds
+/// Sstc/Zicntr/Zihpm (ADR 0015), x2 adds Svadu/ADUE (ADR 0017), aia adds Smaia/Ssaia
+/// on top of x2 (ADR 0019), h adds the hypervisor extension H on top of x2 (ADR 0020,
+/// non-AIA qemu-virt), h-virt adds H on top of aia (ADR 0021, qemu-virt-h-virt).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProfileArg {
     C5,
@@ -20,6 +21,7 @@ pub(crate) enum ProfileArg {
     X2,
     Aia,
     H,
+    HVirt,
 }
 
 fn parse_profile(value: &str) -> Result<ProfileArg, String> {
@@ -29,8 +31,9 @@ fn parse_profile(value: &str) -> Result<ProfileArg, String> {
         "x2" => Ok(ProfileArg::X2),
         "aia" => Ok(ProfileArg::Aia),
         "h" => Ok(ProfileArg::H),
+        "h-virt" => Ok(ProfileArg::HVirt),
         other => Err(format!(
-            "--profile: expected c5, x1, x2, aia or h, got '{other}'"
+            "--profile: expected c5, x1, x2, aia, h or h-virt, got '{other}'"
         )),
     }
 }
@@ -49,6 +52,7 @@ impl ProfileArg {
             ProfileArg::H => {
                 isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h()
             }
+            ProfileArg::HVirt => machine::board::qemu_virt_h_virt_profile(),
         }
     }
 }
@@ -348,8 +352,12 @@ fn parse_debug(args: &[String]) -> Result<Command, String> {
         }
     }
     let elf = elf.ok_or_else(|| "debug gdb: missing <elf>".to_string())?;
-    if profile == ProfileArg::Aia && !board_set {
-        board = BoardSpec::qemu_virt_aia();
+    if !board_set {
+        match profile {
+            ProfileArg::Aia => board = BoardSpec::qemu_virt_aia(),
+            ProfileArg::HVirt => board = BoardSpec::qemu_virt_h_virt(),
+            _ => {}
+        }
     }
     if let Some(harts) = harts {
         board = board.with_harts(harts);
@@ -471,8 +479,12 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
     if dtb.is_some() && (board_set || harts.is_some()) {
         return Err("--dtb cannot be combined with --board or --harts".into());
     }
-    if profile == ProfileArg::Aia && !board_set {
-        board = BoardSpec::qemu_virt_aia();
+    if !board_set {
+        match profile {
+            ProfileArg::Aia => board = BoardSpec::qemu_virt_aia(),
+            ProfileArg::HVirt => board = BoardSpec::qemu_virt_h_virt(),
+            _ => {}
+        }
     }
     if let Some(harts) = harts {
         board = board.with_harts(harts);
@@ -665,8 +677,12 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
         },
     };
     config.validate().map_err(|e| e.to_string())?;
-    if profile == ProfileArg::Aia && !board_set {
-        board = BoardSpec::qemu_virt_aia();
+    if !board_set {
+        match profile {
+            ProfileArg::Aia => board = BoardSpec::qemu_virt_aia(),
+            ProfileArg::HVirt => board = BoardSpec::qemu_virt_h_virt(),
+            _ => {}
+        }
     }
     board.default_profile = profile.profile();
     board.validate().map_err(|error| error.to_string())?;
@@ -785,8 +801,12 @@ fn parse_boot(args: &[String]) -> Result<Command, String> {
             return Err("--checkpoint-at requires --checkpoint-out".into());
         }
     }
-    if profile == ProfileArg::Aia && !board_set {
-        board = BoardSpec::qemu_virt_aia_1g();
+    if !board_set {
+        match profile {
+            ProfileArg::Aia => board = BoardSpec::qemu_virt_aia_1g(),
+            ProfileArg::HVirt => board = BoardSpec::qemu_virt_h_virt_1g(),
+            _ => {}
+        }
     }
     let mut board = board.with_harts(harts.unwrap_or(default_harts));
     board.default_profile = profile.profile();
@@ -813,33 +833,36 @@ pub(crate) fn usage() -> String {
 Usage:
   simctl run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
-                   [--profile c5|x1|x2|aia|h]
+                   [--profile c5|x1|x2|aia|h|h-virt]
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
   simctl timing <elf> [options]                     timing model over the same board
   simctl boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
   simctl boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
-  simctl boot ... [--profile c5|x1|x2|aia|h] [--checkpoint-in FILE] [--checkpoint-out FILE]
+  simctl boot ... [--profile c5|x1|x2|aia|h|h-virt] [--checkpoint-in FILE] [--checkpoint-out FILE]
                   [--checkpoint-at N]
   simctl inspect dtb <file>                         verify + discovery summary (no execution)
   simctl ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
   simctl debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
-                 [--profile c5|x1|x2|aia|h] [--symbols FILE]...
+                 [--profile c5|x1|x2|aia|h|h-virt] [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
   simctl --version                                  print version, profile and build artifact
   simctl --help                                     print this help
 
 Boards: {boards} (default qemu-virt; qemu-virt-1g = 1 GiB for Linux boot tests;
 qemu-virt-full = fw_cfg + 8 virtio-mmio slots; qemu-virt-aia / qemu-virt-aia-1g =
-IMSIC+APLIC AIA controllers; bare = RAM only, no test-exit). The ELF
+IMSIC+APLIC AIA controllers; qemu-virt-h-virt / qemu-virt-h-virt-1g = AIA with one
+IMSIC guest file per hart; bare = RAM only, no test-exit). The ELF
 must fit the board's RAM; --harts N (1..=8) selects the hart count (1 = Machine,
 2..=8 = deterministic round-robin SmpMachine).
 
-Profile options (ADR 0015/0017/0019/0020; c5 is the frozen default, no runtime env switches):
-  --profile c5|x1|x2|aia|h (c5)      c5 = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
+Profile options (ADR 0015/0017/0019/0020/0021; c5 is the frozen default, no runtime env switches):
+  --profile c5|x1|x2|aia|h|h-virt (c5)  c5 = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
                                     x1 = c5 + Sstc/Zicntr/Zihpm; x2 = x1 + Svadu (hardware
                                     A/D gated by menvcfg.ADUE); aia = x2 + Smaia/Ssaia and
                                     defaults to qemu-virt-aia (boot: qemu-virt-aia-1g);
-                                    h = x2 + H (hypervisor extension, non-AIA qemu-virt).
+                                    h = x2 + H (hypervisor extension, non-AIA qemu-virt);
+                                    h-virt = aia + H (VGEIN/hvien/guest interrupt files,
+                                    defaults to qemu-virt-h-virt, boot: qemu-virt-h-virt-1g).
                                     Applies to run, timing, boot and debug gdb; the
                                     checkpoint's board and profile sections bind the
                                     chosen profile.
@@ -866,7 +889,7 @@ Debug options (ADR 0012; minimal RSP leaf, zero external crates):
   --board NAME (qemu-virt)          board preset (same as run)
   --harts N (1)                     hart count 1..=8 (1 = Machine, 2..=8 = SmpMachine)
   --port N (1234)                   TCP port on 127.0.0.1; 0 asks the OS for a free port
-  --profile c5|x1|x2|aia|h (c5)      ISA profile (same as run)
+  --profile c5|x1|x2|aia|h|h-virt (c5)  ISA profile (same as run)
   --symbols FILE                    extra ELF symbols layered over the target ELF (repeatable;
                                     ADR 0016); target ELF symtab is loaded automatically
   --checkpoint-in FILE              restore FILE before serving (after ELF + board load)
@@ -1909,6 +1932,93 @@ mod tests {
                 "h",
                 "--board",
                 "qemu-virt-aia",
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parses_h_virt_profile_for_all_commands() {
+        let h_virt = machine::board::qemu_virt_h_virt_profile();
+        assert!(h_virt.contains(isa::Extension::H));
+        assert!(h_virt.contains(isa::Extension::Smaia));
+        assert!(h_virt.contains(isa::Extension::Ssaia));
+        let board = BoardSpec::qemu_virt_h_virt();
+        let board_1g = BoardSpec::qemu_virt_h_virt_1g();
+        for (argv, want_board) in [
+            (
+                vec!["run", "guest.elf", "--profile", "h-virt"],
+                board.clone(),
+            ),
+            (
+                vec!["timing", "guest.elf", "--profile", "h-virt"],
+                board.clone(),
+            ),
+            (
+                vec!["debug", "gdb", "guest.elf", "--profile", "h-virt"],
+                board.clone(),
+            ),
+            (
+                vec![
+                    "boot",
+                    "linux",
+                    "--bios",
+                    "f",
+                    "--kernel",
+                    "k",
+                    "--initrd",
+                    "i",
+                    "--profile",
+                    "h-virt",
+                ],
+                board_1g.clone(),
+            ),
+        ] {
+            let parsed = parse(&args(&argv)).unwrap();
+            let got = match &parsed {
+                Command::Run(a) => &a.board,
+                Command::Timing(a) => &a.board,
+                Command::Boot(a) => &a.board,
+                Command::Debug(a) => &a.board,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(got, &want_board, "--profile h-virt for {argv:?}");
+            assert_eq!(got.default_profile, h_virt);
+        }
+        let Command::Run(run) = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--profile",
+            "h-virt",
+            "--harts",
+            "2",
+        ]))
+        .unwrap() else {
+            panic!("expected run");
+        };
+        assert_eq!(run.board.harts, 2);
+        run.board.validate().unwrap();
+        // h-virt requires Ssaia, so the non-AIA qemu-virt board and the plain H
+        // profile with the h-virt board both fail closed at parse time.
+        assert!(
+            parse(&args(&[
+                "run",
+                "guest.elf",
+                "--profile",
+                "h",
+                "--board",
+                "qemu-virt-h-virt",
+            ]))
+            .is_err()
+        );
+        assert!(
+            parse(&args(&[
+                "run",
+                "guest.elf",
+                "--profile",
+                "h-virt",
+                "--board",
+                "qemu-virt",
             ]))
             .is_err()
         );

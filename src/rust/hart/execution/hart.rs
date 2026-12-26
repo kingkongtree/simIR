@@ -60,6 +60,11 @@ impl Hart {
         self.profile
     }
 
+    /// Platform-injected GEILEN (S-level IMSIC guest count; QEMU virt caps at 7).
+    pub fn set_geilen(&mut self, geilen: u8) {
+        self.state.geilen = geilen.min(7);
+    }
+
     /// Write an integer register (boot ABI setup and tests). x0 stays zero.
     pub fn write_register(&mut self, reg: isa::Reg, value: u64) {
         self.state.write_x(reg, value);
@@ -92,7 +97,9 @@ impl Hart {
     /// and the translation cache starts cold (a checkpoint never carries derived state).
     pub fn restore_state(&mut self, state: State) -> Result<(), crate::state::StateError> {
         self.validate_restore(&state)?;
+        let geilen = self.state.geilen;
         self.state = state;
+        self.state.geilen = geilen;
         self.obs_seq = 0;
         self.tlb.flush();
         Ok(())

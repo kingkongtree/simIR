@@ -46,6 +46,8 @@ pub const QEMU_VIRT_IMSIC_M_BASE: u64 = 0x2400_0000;
 pub const QEMU_VIRT_IMSIC_S_BASE: u64 = 0x2800_0000;
 pub const QEMU_VIRT_IMSIC_HART_SIZE: u64 = 0x1000;
 pub const QEMU_VIRT_IMSIC_NUM_IDS: u32 = 0xff;
+/// Supervisor guest interrupt files per hart on the `h-virt` oracle (`aia-guests=1`).
+pub const QEMU_VIRT_IMSIC_GUESTS: u8 = 1;
 /// QEMU virt AIA: M/S APLIC domains (96 sources, 3 priority bits, MSI delivery).
 pub const QEMU_VIRT_APLIC_M_BASE: u64 = 0x0c00_0000;
 pub const QEMU_VIRT_APLIC_S_BASE: u64 = 0x0d00_0000;
@@ -369,12 +371,14 @@ pub fn qemu_virt_aia_devices(harts: u32) -> Vec<DeviceSpec> {
             size: imsic_size,
             num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
             mmode: true,
+            guests: 0,
         },
         DeviceSpec::Imsic {
             base: QEMU_VIRT_IMSIC_S_BASE,
             size: imsic_size,
             num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
             mmode: false,
+            guests: 0,
         },
         DeviceSpec::Aplic {
             base: QEMU_VIRT_APLIC_M_BASE,
@@ -411,6 +415,32 @@ pub fn qemu_virt_aia_device_paths() -> Vec<String> {
     .into_iter()
     .map(str::to_string)
     .collect()
+}
+
+/// `h-virt` oracle profile: AIA plus the hypervisor extension H (ADR 0021).
+pub const fn qemu_virt_h_virt_profile() -> Profile {
+    Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h()
+}
+
+/// Device list matching QEMU virt with `-machine virt,aia=aplic-imsic,aia-guests=1`:
+/// the AIA devices with one supervisor guest interrupt file per hart (S IMSIC window
+/// `harts * 0x2000`, M IMSIC window `harts * 0x1000`).
+pub fn qemu_virt_h_virt_devices(harts: u32) -> Vec<DeviceSpec> {
+    let harts = harts.clamp(1, MAX_HARTS);
+    let mut devices = qemu_virt_aia_devices(harts);
+    for device in &mut devices {
+        if let DeviceSpec::Imsic {
+            mmode: false,
+            size,
+            guests,
+            ..
+        } = device
+        {
+            *guests = QEMU_VIRT_IMSIC_GUESTS;
+            *size = u64::from(harts) * devices::imsic::stride_bytes(QEMU_VIRT_IMSIC_GUESTS);
+        }
+    }
+    devices
 }
 
 impl BoardSpec {
@@ -532,13 +562,45 @@ impl BoardSpec {
         }
     }
 
+    /// QEMU RISC-V `virt` AIA with `aia-guests=1` and 128 MiB RAM.
+    pub fn qemu_virt_h_virt() -> Self {
+        Self {
+            name: "qemu-virt-h-virt",
+            harts: 1,
+            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_RAM_SIZE)],
+            devices: qemu_virt_h_virt_devices(1),
+            device_paths: qemu_virt_aia_device_paths(),
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: qemu_virt_irq_wires(),
+            default_profile: qemu_virt_h_virt_profile(),
+        }
+    }
+
+    /// QEMU RISC-V `virt` AIA with `aia-guests=1` and `-m 1024` (1 GiB RAM), for Linux
+    /// `h-virt` boot tests.
+    pub fn qemu_virt_h_virt_1g() -> Self {
+        Self {
+            name: "qemu-virt-h-virt-1g",
+            harts: 1,
+            ram: vec![MemRegion::new(QEMU_VIRT_RAM_BASE, QEMU_VIRT_1G_RAM_SIZE)],
+            devices: qemu_virt_h_virt_devices(1),
+            device_paths: qemu_virt_aia_device_paths(),
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::qemu_virt::TIMEBASE_HZ,
+            irq_wires: qemu_virt_irq_wires(),
+            default_profile: qemu_virt_h_virt_profile(),
+        }
+    }
+
     /// Builder helper: request `harts` harts; `validate` rejects values outside 1..=8.
-    /// IMSIC windows are resized to one 4 KiB page per hart so geometry stays consistent.
+    /// IMSIC windows are resized to `harts * (0x1000 << guest-index-bits)` so geometry
+    /// stays consistent.
     pub fn with_harts(mut self, harts: u32) -> Self {
         if (1..=MAX_HARTS).contains(&harts) {
             for device in &mut self.devices {
-                if let DeviceSpec::Imsic { size, .. } = device {
-                    *size = QEMU_VIRT_IMSIC_HART_SIZE * u64::from(harts);
+                if let DeviceSpec::Imsic { size, guests, .. } = device {
+                    *size = devices::imsic::stride_bytes(*guests) * u64::from(harts);
                 }
             }
         }
@@ -554,6 +616,8 @@ impl BoardSpec {
             "qemu-virt-full",
             "qemu-virt-aia",
             "qemu-virt-aia-1g",
+            "qemu-virt-h-virt",
+            "qemu-virt-h-virt-1g",
             "bare",
         ]
     }
@@ -566,6 +630,8 @@ impl BoardSpec {
             "qemu-virt-full" => Some(Self::qemu_virt_full()),
             "qemu-virt-aia" => Some(Self::qemu_virt_aia()),
             "qemu-virt-aia-1g" => Some(Self::qemu_virt_aia_1g()),
+            "qemu-virt-h-virt" => Some(Self::qemu_virt_h_virt()),
+            "qemu-virt-h-virt-1g" => Some(Self::qemu_virt_h_virt_1g()),
             "bare" => Some(Self::bare()),
             _ => None,
         }
@@ -635,11 +701,32 @@ impl BoardSpec {
                 return Err(BoardError::DeviceNotAligned { index: i });
             }
             match d {
-                DeviceSpec::Imsic { num_ids, size, .. } => {
-                    if *size != u64::from(self.harts) * QEMU_VIRT_IMSIC_HART_SIZE {
+                DeviceSpec::Imsic {
+                    num_ids,
+                    size,
+                    mmode,
+                    guests,
+                    ..
+                } => {
+                    if *guests > devices::imsic::MAX_GUESTS || (*mmode && *guests != 0) {
                         return Err(BoardError::InvalidDeviceGeometry {
                             index: i,
-                            detail: "IMSIC size must be harts * 0x1000",
+                            detail: "IMSIC guests must be 0..=7 and M-level IMSICs have none",
+                        });
+                    }
+                    // The DTB carries only `riscv,guest-index-bits`, which recovers the
+                    // count as 2^bits - 1: reject guest counts that would silently
+                    // reinterpret on a round trip (2, 4, 5, 6).
+                    if *guests != (1u8 << devices::imsic::guest_bits(*guests)) - 1 {
+                        return Err(BoardError::InvalidDeviceGeometry {
+                            index: i,
+                            detail: "IMSIC guests must be 2^k - 1 (0, 1, 3 or 7) to round-trip riscv,guest-index-bits",
+                        });
+                    }
+                    if *size != u64::from(self.harts) * devices::imsic::stride_bytes(*guests) {
+                        return Err(BoardError::InvalidDeviceGeometry {
+                            index: i,
+                            detail: "IMSIC size must be harts * (0x1000 << guest-index-bits)",
                         });
                     }
                     if !(0x7f..=0x7ff).contains(num_ids) || (num_ids & 0x7f) != 0x7f {
@@ -837,6 +924,21 @@ impl BoardSpec {
             .find(|d| d.kind() == kind)
             .map(|d| d.base_size())
     }
+
+    /// Supervisor guest interrupt files per hart (QEMU `aia-guests`; GEILEN = this value).
+    pub fn s_imsic_geilen(&self) -> u8 {
+        self.devices
+            .iter()
+            .find_map(|d| match *d {
+                DeviceSpec::Imsic {
+                    mmode: false,
+                    guests,
+                    ..
+                } => Some(guests),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
 }
 
 #[cfg(test)]
@@ -868,6 +970,8 @@ mod tests {
             BoardSpec::qemu_virt_full(),
             BoardSpec::qemu_virt_aia(),
             BoardSpec::qemu_virt_aia_1g(),
+            BoardSpec::qemu_virt_h_virt(),
+            BoardSpec::qemu_virt_h_virt_1g(),
             BoardSpec::bare(),
         ] {
             board.validate().unwrap();
@@ -888,7 +992,7 @@ mod tests {
         assert_eq!(BoardSpec::bare().test_exit(), None);
         assert_eq!(BoardSpec::by_name("qemu-virt-1g").unwrap(), g);
         assert!(BoardSpec::by_name("nope").is_none());
-        assert_eq!(BoardSpec::names().len(), 6);
+        assert_eq!(BoardSpec::names().len(), 8);
         let full = BoardSpec::qemu_virt_full();
         assert_eq!(full.devices.len(), 14);
         assert_eq!(full.device_paths.len(), 14);
@@ -906,6 +1010,14 @@ mod tests {
         assert_eq!(
             BoardSpec::by_name("qemu-virt-aia-1g").unwrap(),
             BoardSpec::qemu_virt_aia_1g()
+        );
+        assert_eq!(
+            BoardSpec::by_name("qemu-virt-h-virt").unwrap(),
+            BoardSpec::qemu_virt_h_virt()
+        );
+        assert_eq!(
+            BoardSpec::by_name("qemu-virt-h-virt-1g").unwrap(),
+            BoardSpec::qemu_virt_h_virt_1g()
         );
     }
 
@@ -967,6 +1079,7 @@ mod tests {
             size: QEMU_VIRT_IMSIC_HART_SIZE,
             num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
             mmode: true,
+            guests: 0,
         });
         dup.device_paths
             .push("/soc/interrupt-controller@30000000".to_string());
@@ -980,6 +1093,7 @@ mod tests {
             size: 0x2000,
             num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
             mmode: true,
+            guests: 0,
         };
         assert!(matches!(
             bad_size.validate(),
@@ -991,6 +1105,7 @@ mod tests {
             size: QEMU_VIRT_IMSIC_HART_SIZE,
             num_ids: 0x80,
             mmode: true,
+            guests: 0,
         };
         assert!(matches!(
             bad_ids.validate(),
@@ -1066,6 +1181,111 @@ mod tests {
                 QEMU_VIRT_APLIC_NUM_SOURCES + 1
             ))
         );
+    }
+
+    #[test]
+    fn h_virt_preset_adds_one_guest_file_per_hart() {
+        let hv = BoardSpec::qemu_virt_h_virt();
+        hv.validate().unwrap();
+        assert_eq!(hv.default_profile, qemu_virt_h_virt_profile());
+        assert!(hv.default_profile.contains(Extension::H));
+        assert!(hv.default_profile.contains(Extension::Smaia));
+        assert!(hv.default_profile.contains(Extension::Ssaia));
+        assert!(
+            !hv.devices
+                .iter()
+                .any(|d| matches!(d, DeviceSpec::Plic { .. }))
+        );
+        let imsics = |board: &BoardSpec| -> Vec<(bool, u8, u64)> {
+            board
+                .devices
+                .iter()
+                .filter_map(|d| match *d {
+                    DeviceSpec::Imsic {
+                        mmode,
+                        guests,
+                        size,
+                        ..
+                    } => Some((mmode, guests, size)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(imsics(&hv), vec![(true, 0, 0x1000), (false, 1, 0x2000)]);
+        let two = hv.clone().with_harts(2);
+        two.validate().unwrap();
+        assert_eq!(imsics(&two), vec![(true, 0, 0x2000), (false, 1, 0x4000)]);
+        // M-level guest files and inconsistent S geometry fail closed.
+        let mut m_guest = hv.clone();
+        m_guest.devices[4] = DeviceSpec::Imsic {
+            base: QEMU_VIRT_IMSIC_M_BASE,
+            size: QEMU_VIRT_IMSIC_HART_SIZE,
+            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: true,
+            guests: 1,
+        };
+        assert!(matches!(
+            m_guest.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 4, .. })
+        ));
+        let mut bad_stride = hv.clone();
+        bad_stride.devices[5] = DeviceSpec::Imsic {
+            base: QEMU_VIRT_IMSIC_S_BASE,
+            size: QEMU_VIRT_IMSIC_HART_SIZE,
+            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+            guests: 1,
+        };
+        assert!(matches!(
+            bad_stride.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 5, .. })
+        ));
+        let mut too_many = hv.clone();
+        too_many.devices[5] = DeviceSpec::Imsic {
+            base: QEMU_VIRT_IMSIC_S_BASE,
+            size: 0x2000,
+            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+            guests: 8,
+        };
+        assert!(matches!(
+            too_many.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 5, .. })
+        ));
+        // Guest counts that do not round-trip riscv,guest-index-bits fail closed even
+        // when the window stride matches; 2^k - 1 counts are accepted.
+        for (gaps, size) in [(2u8, 0x4000u64), (5u8, 0x8000u64)] {
+            let mut lossy = hv.clone();
+            lossy.devices[5] = DeviceSpec::Imsic {
+                base: QEMU_VIRT_IMSIC_S_BASE,
+                size,
+                num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+                mmode: false,
+                guests: gaps,
+            };
+            assert!(matches!(
+                lossy.validate(),
+                Err(BoardError::InvalidDeviceGeometry { index: 5, .. })
+            ));
+        }
+        let mut three_guests = hv.clone();
+        three_guests.devices[5] = DeviceSpec::Imsic {
+            base: QEMU_VIRT_IMSIC_S_BASE,
+            size: 0x4000,
+            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+            guests: 3,
+        };
+        three_guests.validate().unwrap();
+        let mut seven_guests = hv.clone();
+        seven_guests.devices[5] = DeviceSpec::Imsic {
+            base: QEMU_VIRT_IMSIC_S_BASE,
+            size: 0x8000,
+            num_ids: QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+            guests: 7,
+        };
+        seven_guests.validate().unwrap();
     }
 
     #[test]

@@ -31,6 +31,8 @@ pub struct NodeBinding<'a> {
     pub num_sources: Option<u32>,
     /// IMSIC `riscv,num-ids`.
     pub num_ids: Option<u32>,
+    /// IMSIC supervisor guest interrupt files (0 when `riscv,guest-index-bits` is absent).
+    pub guests: u8,
     /// APLIC has a child domain (`riscv,children`).
     pub children: bool,
 }
@@ -112,6 +114,7 @@ fn simple(kind: DeviceKind, node: &NodeBinding<'_>) -> Result<DeviceSpec, Fronte
             size,
             num_ids: node.num_ids.unwrap_or(0),
             mmode: node.mmode.unwrap_or(false),
+            guests: node.guests,
         },
         DeviceKind::Aplic => DeviceSpec::Aplic {
             base,
@@ -189,6 +192,12 @@ fn imsic(node: &NodeBinding<'_>) -> Result<DeviceSpec, FrontendError> {
         return Err(FrontendError::MissingProperty {
             path: node.path.to_string(),
             property: "interrupts-extended",
+        });
+    }
+    if node.guests > crate::imsic::MAX_GUESTS || (node.mmode == Some(true) && node.guests != 0) {
+        return Err(FrontendError::InvalidProperty {
+            path: node.path.to_string(),
+            property: "riscv,guest-index-bits",
         });
     }
     simple(DeviceKind::Imsic, node)
@@ -366,9 +375,14 @@ fn build_with_byte(spec: &DeviceSpec, ctx: BuildCtx, byte: BytePort) -> NativeDe
         }
         DeviceSpec::FwCfg { .. } => NativeDevice::FwCfg(FwCfg::new(base, size, ctx.harts)),
         DeviceSpec::VirtioMmio { .. } => NativeDevice::VirtioMmio(VirtioMmio::new(base, size)),
-        DeviceSpec::Imsic { num_ids, mmode, .. } => {
-            NativeDevice::Imsic(Imsic::with_geometry(base, size, ctx.harts, num_ids, mmode))
-        }
+        DeviceSpec::Imsic {
+            num_ids,
+            mmode,
+            guests,
+            ..
+        } => NativeDevice::Imsic(Imsic::with_geometry(
+            base, size, ctx.harts, num_ids, mmode, guests,
+        )),
         DeviceSpec::Aplic {
             num_sources,
             iprio_bits,
@@ -411,6 +425,7 @@ mod tests {
             msimode: false,
             num_sources: None,
             num_ids: None,
+            guests: 0,
             children: false,
         };
         let spec = discover(&node, &compatibles).unwrap();
@@ -446,6 +461,7 @@ mod tests {
             msimode: false,
             num_sources: None,
             num_ids: None,
+            guests: 0,
             children: false,
         };
         assert!(discover(&node, &["vendor,unknown".to_string()]).is_err());
@@ -479,6 +495,7 @@ mod tests {
             msimode: false,
             num_sources: None,
             num_ids: None,
+            guests: 0,
             children: false,
         };
         let spec = discover(&fw, &["qemu,fw-cfg-mmio".to_string()]).unwrap();
@@ -501,6 +518,7 @@ mod tests {
             msimode: false,
             num_sources: None,
             num_ids: None,
+            guests: 0,
             children: false,
         };
         assert!(matches!(

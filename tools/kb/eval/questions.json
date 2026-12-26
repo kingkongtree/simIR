@@ -924,6 +924,43 @@
         "src/rust/hart/arch/state.rs"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-h-virt-irq-profile-csrs",
+      "question": "How does the opt-in h-virt profile (ADR 0021) combine Smaia/Ssaia with H (bits 0x3ffff), which H-AIA CSRs (vsiselect/vsireg/vstopei/vstopi, hvien/hvip/hvictl/hviprio1/2) are gated on H && Smaia/Ssaia, how do hstatus.VGEIN, hgeie/hgeip and the derived VSEIP/VSTIP interrupts work, and why does an hvictl.VTI read fault?",
+      "expect_paths": [
+        "docs/adr/0021-h-virt-irq-aia-h-guest-interrupt-files-hvien.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/architecture/isa-ir.md",
+        "docs/track/ISA.md",
+        "docs/track/FEATURES.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-h-virt-imsic-guest-files-purge",
+      "question": "How do IMSIC guest interrupt files work (MAX_GUESTS, guest-index-bits stride layout, MSI write page routing, guest_lines driving hgeip, rmw_with virt/vgein dispatch), and how are the h-virt Linux 7.3 LTS gate and the two guest-h-virt differential guests verified?",
+      "expect_paths": [
+        "docs/adr/0021-h-virt-irq-aia-h-guest-interrupt-files-hvien.md",
+        "docs/architecture/board-machine.md",
+        "src/rust/devices/interrupt/imsic.rs",
+        "docs/track/COVERAGE.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-h-virt-csr-dispatch",
+      "question": "Where are H-AIA CSR read-modify-write dispatch (AiaOutcome, h_aia_vstopi_value, VS-mode alias translation) and the hgeip/hvien/hvip/vs_pending_mask interrupt views implemented?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "hart"
+      },
+      "expect_paths": [
+        "src/rust/hart/arch/csr.rs",
+        "src/rust/hart/execution/exec.rs"
+      ],
+      "top_k": 5
     }
   ]
 }

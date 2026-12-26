@@ -95,8 +95,10 @@ impl Machine {
         board: &BoardSpec,
     ) -> Result<Self, MachineError> {
         let (entry, memory) = load_elf_memory(board, elf_bytes)?;
+        let mut hart = Hart::new(entry, profile);
+        hart.set_geilen(board.s_imsic_geilen());
         Ok(Self {
-            hart: Hart::new(entry, profile),
+            hart,
             memory,
             board: board.clone(),
             profile,
@@ -113,8 +115,10 @@ impl Machine {
         backends: &BackendPlan,
     ) -> Result<Self, MachineError> {
         let (entry, memory) = load_elf_memory_with(board, elf_bytes, backends)?;
+        let mut hart = Hart::new(entry, board.default_profile);
+        hart.set_geilen(board.s_imsic_geilen());
         Ok(Self {
-            hart: Hart::new(entry, board.default_profile),
+            hart,
             memory,
             board: board.clone(),
             profile: board.default_profile,
@@ -136,8 +140,10 @@ impl Machine {
     ) -> Result<Self, MachineError> {
         let (entry, memory) =
             load_elf_memory_with_hosts(board, elf_bytes, backends, hosts, backing)?;
+        let mut hart = Hart::new(entry, board.default_profile);
+        hart.set_geilen(board.s_imsic_geilen());
         Ok(Self {
-            hart: Hart::new(entry, board.default_profile),
+            hart,
             memory,
             board: board.clone(),
             profile: board.default_profile,
@@ -159,6 +165,7 @@ impl Machine {
     ) -> Result<Self, MachineError> {
         let memory = load_boot_memory(board, layout, image, info)?;
         let mut hart = Hart::new(layout.firmware.base, profile);
+        hart.set_geilen(board.s_imsic_geilen());
         hart.write_register(isa::Reg::X(10), 0);
         hart.write_register(isa::Reg::X(11), layout.dtb.base);
         hart.write_register(isa::Reg::X(12), layout.info.base);
@@ -557,9 +564,11 @@ impl SmpMachine {
         board: &BoardSpec,
     ) -> Result<Self, MachineError> {
         let (entry, memory) = load_elf_memory(board, elf_bytes)?;
+        let geilen = board.s_imsic_geilen();
         let harts = (0..board.harts)
             .map(|hartid| {
                 let mut hart = Hart::with_hartid(entry, profile, hartid);
+                hart.set_geilen(geilen);
                 hart.write_register(isa::Reg::X(10), u64::from(hartid));
                 hart
             })
@@ -584,9 +593,11 @@ impl SmpMachine {
     ) -> Result<Self, MachineError> {
         let (entry, memory) = load_elf_memory_with(board, elf_bytes, backends)?;
         let profile = board.default_profile;
+        let geilen = board.s_imsic_geilen();
         let harts = (0..board.harts)
             .map(|hartid| {
                 let mut hart = Hart::with_hartid(entry, profile, hartid);
+                hart.set_geilen(geilen);
                 hart.write_register(isa::Reg::X(10), u64::from(hartid));
                 hart
             })
@@ -615,9 +626,11 @@ impl SmpMachine {
         let (entry, memory) =
             load_elf_memory_with_hosts(board, elf_bytes, backends, hosts, backing)?;
         let profile = board.default_profile;
+        let geilen = board.s_imsic_geilen();
         let harts = (0..board.harts)
             .map(|hartid| {
                 let mut hart = Hart::with_hartid(entry, profile, hartid);
+                hart.set_geilen(geilen);
                 hart.write_register(isa::Reg::X(10), u64::from(hartid));
                 hart
             })
@@ -644,9 +657,11 @@ impl SmpMachine {
         info: &[u8],
     ) -> Result<Self, MachineError> {
         let memory = load_boot_memory(board, layout, image, info)?;
+        let geilen = board.s_imsic_geilen();
         let harts = (0..board.harts)
             .map(|hartid| {
                 let mut hart = Hart::with_hartid(layout.firmware.base, profile, hartid);
+                hart.set_geilen(geilen);
                 hart.write_register(isa::Reg::X(10), u64::from(hartid));
                 hart.write_register(isa::Reg::X(11), layout.dtb.base);
                 hart.write_register(isa::Reg::X(12), layout.info.base);

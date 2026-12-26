@@ -90,6 +90,9 @@ pub const VSCAUSE: CsrAddr = CsrAddr(0x242);
 pub const VSTVAL: CsrAddr = CsrAddr(0x243);
 pub const VSIP: CsrAddr = CsrAddr(0x244);
 pub const VSTIMECMP: CsrAddr = CsrAddr(0x24d);
+pub const VSISELECT: CsrAddr = CsrAddr(0x250);
+pub const VSIREG: CsrAddr = CsrAddr(0x251);
+pub const VSTOPEI: CsrAddr = CsrAddr(0x25c);
 pub const VSATP: CsrAddr = CsrAddr(0x280);
 pub const MSTATUS: CsrAddr = CsrAddr(0x300);
 pub const MISA: CsrAddr = CsrAddr(0x301);
@@ -117,10 +120,14 @@ pub const HIE: CsrAddr = CsrAddr(0x604);
 pub const HTIMEDELTA: CsrAddr = CsrAddr(0x605);
 pub const HCOUNTEREN: CsrAddr = CsrAddr(0x606);
 pub const HGEIE: CsrAddr = CsrAddr(0x607);
+pub const HVIEN: CsrAddr = CsrAddr(0x608);
+pub const HVICTL: CsrAddr = CsrAddr(0x609);
 pub const HENVCFG: CsrAddr = CsrAddr(0x60a);
 pub const HTVAL: CsrAddr = CsrAddr(0x643);
 pub const HIP: CsrAddr = CsrAddr(0x644);
 pub const HVIP: CsrAddr = CsrAddr(0x645);
+pub const HVIPRIO1: CsrAddr = CsrAddr(0x646);
+pub const HVIPRIO2: CsrAddr = CsrAddr(0x647);
 pub const HTINST: CsrAddr = CsrAddr(0x64a);
 pub const HGATP: CsrAddr = CsrAddr(0x680);
 pub const PMPCFG0: CsrAddr = CsrAddr(0x3a0);
@@ -136,6 +143,7 @@ pub const INSTRET: CsrAddr = CsrAddr(0xc02);
 pub const HPMCOUNTER3: CsrAddr = CsrAddr(0xc03);
 pub const HGEIP: CsrAddr = CsrAddr(0xe12);
 pub const STOPI: CsrAddr = CsrAddr(0xdb0);
+pub const VSTOPI: CsrAddr = CsrAddr(0xeb0);
 pub const MTOPI: CsrAddr = CsrAddr(0xfb0);
 pub const MHARTID: CsrAddr = CsrAddr(0xf14);
 pub const MVENDORID: CsrAddr = CsrAddr(0xf11);
@@ -636,19 +644,70 @@ static MTOPEI_SPEC: CsrSpec = CsrSpec {
     min_priv: Privilege::Machine,
     read_only: false,
 };
-// MTOPI (0xfb0) and STOPI (0xdb0) encode bits[11:10]=2, which QEMU does not treat as
-// read-only; their csr_ops entries only implement read, so writes are silently dropped.
+// MTOPI (0xfb0) and STOPI (0xdb0) encode bits[11:10]=3, so QEMU `riscv_csrrw_check` treats
+// them as read-only (writes raise an illegal instruction); their csr_ops entries only read.
 static STOPI_SPEC: CsrSpec = CsrSpec {
     addr: 0xdb0,
     name: "stopi",
     min_priv: Privilege::Supervisor,
-    read_only: false,
+    read_only: true,
 };
 static MTOPI_SPEC: CsrSpec = CsrSpec {
     addr: 0xfb0,
     name: "mtopi",
     min_priv: Privilege::Machine,
+    read_only: true,
+};
+// AIA x H CSRs (ADR 0021). QEMU gates hvien/hvictl/hviprio1-2/vstopei/vstopi on
+// `aia_hmode` (Ssaia + H) and vsiselect/vsireg on `csrind_or_aia_hmode` (Smaia or
+// Ssaia + H). VSTOPI (0xeb0) has bits[11:10]=3, so QEMU treats it as read-only.
+static VSISELECT_SPEC: CsrSpec = CsrSpec {
+    addr: 0x250,
+    name: "vsiselect",
+    min_priv: Privilege::Supervisor,
     read_only: false,
+};
+static VSIREG_SPEC: CsrSpec = CsrSpec {
+    addr: 0x251,
+    name: "vsireg",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static VSTOPEI_SPEC: CsrSpec = CsrSpec {
+    addr: 0x25c,
+    name: "vstopei",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static HVIEN_SPEC: CsrSpec = CsrSpec {
+    addr: 0x608,
+    name: "hvien",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static HVICTL_SPEC: CsrSpec = CsrSpec {
+    addr: 0x609,
+    name: "hvictl",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static HVIPRIO1_SPEC: CsrSpec = CsrSpec {
+    addr: 0x646,
+    name: "hviprio1",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static HVIPRIO2_SPEC: CsrSpec = CsrSpec {
+    addr: 0x647,
+    name: "hviprio2",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static VSTOPI_SPEC: CsrSpec = CsrSpec {
+    addr: 0xeb0,
+    name: "vstopi",
+    min_priv: Privilege::Supervisor,
+    read_only: true,
 };
 
 /// Hypervisor-extension CSRs (ADR 0020). VS/HS CSRs are Supervisor-level; the M-mode
@@ -825,6 +884,10 @@ static H_SPECS: &[CsrSpec] = &[
 /// - `Sstc`: `stimecmp` (0x14d).
 /// - `Smaia`: `miselect`/`mireg`/`mtopei` (0x350/0x351/0x35c) and `mtopi` (0xfb0).
 /// - `Ssaia`: `siselect`/`sireg`/`stopei` (0x150/0x151/0x15c) and `stopi` (0xdb0).
+/// - `H` + `Ssaia`: `hvien`/`hvictl`/`hviprio1`/`hviprio2`/`vstopei`/`vstopi`
+///   (0x608/0x609/0x646/0x647/0x25c/0xeb0); `H` + (`Smaia` or `Ssaia`):
+///   `vsiselect`/`vsireg` (0x250/0x251). The `h` profile has no AIA, so these are absent
+///   there (ADR 0021).
 pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpec> {
     if let Some(spec) = lookup(addr) {
         return Some(spec);
@@ -862,6 +925,26 @@ pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpe
             0x151 => return Some(&SIREG_SPEC),
             0x15c => return Some(&STOPEI_SPEC),
             0xdb0 => return Some(&STOPI_SPEC),
+            _ => {}
+        }
+    }
+    if profile.contains(Extension::H) && profile.contains(Extension::Ssaia) {
+        match bits {
+            0x608 => return Some(&HVIEN_SPEC),
+            0x609 => return Some(&HVICTL_SPEC),
+            0x646 => return Some(&HVIPRIO1_SPEC),
+            0x647 => return Some(&HVIPRIO2_SPEC),
+            0x25c => return Some(&VSTOPEI_SPEC),
+            0xeb0 => return Some(&VSTOPI_SPEC),
+            _ => {}
+        }
+    }
+    if profile.contains(Extension::H)
+        && (profile.contains(Extension::Smaia) || profile.contains(Extension::Ssaia))
+    {
+        match bits {
+            0x250 => return Some(&VSISELECT_SPEC),
+            0x251 => return Some(&VSIREG_SPEC),
             _ => {}
         }
     }
@@ -1008,9 +1091,10 @@ mod tests {
             lookup_profile(SISELECT, aia).unwrap().min_priv,
             Privilege::Supervisor
         );
-        // Bits[11:10]=2 is not the read-only encoding; QEMU drops writes instead of trapping.
-        assert!(!lookup_profile(MTOPI, aia).unwrap().read_only);
-        assert!(!lookup_profile(STOPI, aia).unwrap().read_only);
+        // Bits[11:10]=3 is QEMU's read-only encoding for the topi CSRs; the *ei peers
+        // encode bits[11:10]=0 and stay writable.
+        assert!(lookup_profile(MTOPI, aia).unwrap().read_only);
+        assert!(lookup_profile(STOPI, aia).unwrap().read_only);
         assert!(!lookup_profile(MTOPEI, aia).unwrap().read_only);
         assert!(!lookup_profile(STOPEI, aia).unwrap().read_only);
     }
@@ -1059,5 +1143,50 @@ mod tests {
         assert_eq!(lookup_profile(HTINST, h).unwrap().name, "htinst");
         assert_eq!(lookup_profile(MTVAL2, h).unwrap().name, "mtval2");
         assert_eq!(lookup_profile(MTINST, h).unwrap().name, "mtinst");
+    }
+
+    #[test]
+    fn h_virt_csrs_require_h_and_aia() {
+        let h = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
+        let aia =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
+        let h_virt =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h();
+        let ssaia_addrs = [HVIEN, HVICTL, HVIPRIO1, HVIPRIO2, VSTOPEI, VSTOPI];
+        for addr in ssaia_addrs {
+            assert!(lookup(addr).is_none(), "frozen lookup closed: {addr:?}");
+            assert!(lookup_profile(addr, aia).is_none(), "aia no H: {addr:?}");
+            assert!(lookup_profile(addr, h).is_none(), "h no AIA: {addr:?}");
+            assert!(
+                lookup_profile(addr, h_virt).is_some(),
+                "h-virt exposes: {addr:?}"
+            );
+        }
+        for addr in [VSISELECT, VSIREG] {
+            assert!(lookup_profile(addr, aia).is_none());
+            assert!(lookup_profile(addr, h).is_none());
+            assert!(lookup_profile(addr, h_virt).is_some());
+        }
+        assert_eq!(lookup_profile(HVIEN, h_virt).unwrap().name, "hvien");
+        assert_eq!(lookup_profile(HVICTL, h_virt).unwrap().name, "hvictl");
+        assert_eq!(lookup_profile(HVIPRIO1, h_virt).unwrap().name, "hviprio1");
+        assert_eq!(lookup_profile(HVIPRIO2, h_virt).unwrap().name, "hviprio2");
+        assert_eq!(lookup_profile(VSISELECT, h_virt).unwrap().name, "vsiselect");
+        assert_eq!(lookup_profile(VSIREG, h_virt).unwrap().name, "vsireg");
+        assert_eq!(lookup_profile(VSTOPEI, h_virt).unwrap().name, "vstopei");
+        assert_eq!(lookup_profile(VSTOPI, h_virt).unwrap().name, "vstopi");
+        assert!(lookup_profile(VSTOPI, h_virt).unwrap().read_only);
+        assert!(!lookup_profile(VSTOPEI, h_virt).unwrap().read_only);
+        assert_eq!(
+            lookup_profile(HVIEN, h_virt).unwrap().min_priv,
+            Privilege::Supervisor
+        );
+        // H + Smaia only exposes vsiselect/vsireg (csrind_or_aia_hmode). Bit 15 is Smaia,
+        // bit 17 is H in `Extension::ALL` order.
+        let h_smaia = Profile::from_bits((1 << 17) | (1 << 15)).unwrap();
+        assert!(lookup_profile(VSISELECT, h_smaia).is_some());
+        assert!(lookup_profile(VSIREG, h_smaia).is_some());
+        assert!(lookup_profile(HVIEN, h_smaia).is_none());
+        assert!(lookup_profile(VSTOPI, h_smaia).is_none());
     }
 }

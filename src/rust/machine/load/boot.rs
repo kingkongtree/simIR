@@ -342,7 +342,7 @@ pub fn dtb_for_layout(
 /// Derive the AIA DTB geometry from an AIA board's IMSIC/APLIC specs; any missing or
 /// inconsistent device fails closed.
 fn aia_config_from_board(board: &BoardSpec) -> Result<AiaConfig, BootError> {
-    let imsic = |mmode: bool| -> Result<(u64, u64, u32), BootError> {
+    let imsic = |mmode: bool| -> Result<(u64, u64, u32, u8), BootError> {
         board
             .devices
             .iter()
@@ -352,7 +352,8 @@ fn aia_config_from_board(board: &BoardSpec) -> Result<AiaConfig, BootError> {
                     size,
                     num_ids,
                     mmode: m,
-                } if m == mmode => Some((base, size, num_ids)),
+                    guests,
+                } if m == mmode => Some((base, size, num_ids, guests)),
                 _ => None,
             })
             .ok_or_else(|| {
@@ -383,12 +384,18 @@ fn aia_config_from_board(board: &BoardSpec) -> Result<AiaConfig, BootError> {
                 ))
             })
     };
-    let (imsic_m_base, imsic_m_size, imsic_m_ids) = imsic(true)?;
-    let (imsic_s_base, imsic_s_size, imsic_s_ids) = imsic(false)?;
+    let (imsic_m_base, imsic_m_size, imsic_m_ids, imsic_m_guests) = imsic(true)?;
+    let (imsic_s_base, imsic_s_size, imsic_s_ids, imsic_s_guests) = imsic(false)?;
     let (aplic_m_base, aplic_m_size, aplic_m_sources) = aplic(true)?;
     let (aplic_s_base, aplic_s_size, aplic_s_sources) = aplic(false)?;
     let harts = u64::from(board.harts.max(1));
-    if imsic_m_size % harts != 0 || imsic_s_size != imsic_m_size || imsic_s_ids != imsic_m_ids {
+    let m_stride = imsic_m_size / harts;
+    let s_guest_bits = devices::imsic::guest_bits(imsic_s_guests);
+    if imsic_m_size % harts != 0
+        || imsic_m_guests != 0
+        || imsic_s_ids != imsic_m_ids
+        || imsic_s_size != (m_stride << s_guest_bits) * harts
+    {
         return Err(BootError::Layout(
             "board IMSIC geometry is inconsistent".into(),
         ));
@@ -401,7 +408,8 @@ fn aia_config_from_board(board: &BoardSpec) -> Result<AiaConfig, BootError> {
     Ok(AiaConfig {
         imsic_m_base,
         imsic_s_base,
-        imsic_hart_size: imsic_m_size / harts,
+        imsic_hart_size: m_stride,
+        imsic_s_guest_bits: s_guest_bits,
         imsic_num_ids: imsic_m_ids,
         aplic_m_base,
         aplic_s_base,
@@ -1157,6 +1165,64 @@ mod tests {
         assert_eq!(parsed_two.harts, 2);
         assert_eq!(parsed_two.devices, two.devices);
         assert_eq!(parsed_two.irq_wires, two.irq_wires);
+    }
+
+    #[test]
+    fn h_virt_dtb_encodes_guest_index_bits_and_round_trips() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let board = BoardSpec::qemu_virt_h_virt();
+        let (_, dtb) = prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        assert!(dtb.windows(23).any(|w| w == b"riscv,guest-index-bits\0"));
+        for marker in [b"smaia\0".as_slice(), b"ssaia\0h\0".as_slice()] {
+            assert!(
+                dtb.windows(marker.len()).any(|w| w == marker),
+                "h-virt dtb missing {marker:?}"
+            );
+        }
+        let parsed = BoardSpec::from_dtb(&dtb).expect("h-virt dtb parses");
+        parsed.validate().unwrap();
+        assert_eq!(parsed.devices, board.devices);
+        assert_eq!(parsed.default_profile, board.default_profile);
+        assert_eq!(parsed.irq_wires, board.irq_wires);
+        // Two harts grow the S IMSIC window to two pages per hart (0x4000).
+        let two = board.clone().with_harts(2);
+        let (_, two_dtb) = prepare_boot(&two, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let parsed_two = BoardSpec::from_dtb(&two_dtb).expect("2-hart h-virt dtb parses");
+        assert_eq!(parsed_two.devices, two.devices);
+        assert_eq!(parsed_two.default_profile, two.default_profile);
+        for device in parsed_two.devices {
+            if let DeviceSpec::Imsic {
+                mmode,
+                size,
+                guests,
+                ..
+            } = device
+            {
+                if mmode {
+                    assert_eq!((size, guests), (0x2000, 0));
+                } else {
+                    assert_eq!((size, guests), (0x4000, 1));
+                }
+            }
+        }
+        // A legal three-guest geometry (guest-index-bits = 2) round-trips its exact count.
+        let mut three_guests = board.clone();
+        three_guests.devices[5] = DeviceSpec::Imsic {
+            base: crate::board::QEMU_VIRT_IMSIC_S_BASE,
+            size: 0x4000,
+            num_ids: crate::board::QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+            guests: 3,
+        };
+        three_guests.validate().unwrap();
+        let (_, three_dtb) =
+            prepare_boot(&three_guests, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let parsed_three = BoardSpec::from_dtb(&three_dtb).expect("3-guest dtb parses");
+        parsed_three.validate().unwrap();
+        assert_eq!(parsed_three.devices, three_guests.devices);
+        assert_eq!(parsed_three.default_profile, three_guests.default_profile);
     }
 
     #[test]

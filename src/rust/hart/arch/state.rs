@@ -6,8 +6,9 @@
 use isa::{Extension, Privilege, Profile, Reg};
 
 use crate::csr::{
-    MENVCFG_ADUE, MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_MPV, MSTATUS_RESET,
-    default_iprio_m, default_iprio_s,
+    HVICTL_VALID_MASK, HVIEN_WRITABLE_MASK, HVIP_WRITABLE_MASK, HVIPRIO_WRITABLE_IRQS,
+    LOCAL_INTERRUPTS, MENVCFG_ADUE, MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_MPV,
+    MSTATUS_RESET, default_hviprio, default_iprio_m, default_iprio_s,
 };
 use crate::hooks::TranslationContext;
 use crate::mmu;
@@ -38,6 +39,7 @@ pub enum StateError {
     InvalidReservationWidth(u32),
     InvalidAiaSelect(u16),
     InvalidAiaPriority(&'static str),
+    InvalidHInterrupt(&'static str),
     InvalidVirtualEnabled(u8),
     InvalidXatp(&'static str),
     VirtualInMachineMode,
@@ -59,6 +61,7 @@ impl std::fmt::Display for StateError {
             }
             Self::InvalidAiaSelect(select) => write!(f, "invalid AIA select 0x{select:x}"),
             Self::InvalidAiaPriority(field) => write!(f, "invalid AIA priority {field}"),
+            Self::InvalidHInterrupt(name) => write!(f, "invalid H interrupt state {name}"),
             Self::InvalidVirtualEnabled(tag) => {
                 write!(f, "invalid virtual_enabled tag {tag}")
             }
@@ -212,6 +215,18 @@ pub struct State {
     pub(crate) henvcfg: u64,
     pub(crate) hgatp: u64,
     pub(crate) hgeie: u64,
+    /// H-AIA guest external interrupt state (ADR 0021): sampled guest file lines,
+    /// virtual interrupt enables/pending/priority, hvictl and VS-level indirect select.
+    /// `geilen` is platform-injected from the board's S-level IMSIC guest count and is
+    /// never serialized.
+    pub(crate) hgeip: u64,
+    pub(crate) hvien: u64,
+    pub(crate) hvip: u64,
+    pub(crate) hvictl: u64,
+    pub(crate) vsie: u64,
+    pub(crate) vsiselect: u16,
+    pub(crate) hviprio: [u8; 64],
+    pub(crate) geilen: u8,
     pub(crate) htval: u64,
     pub(crate) htinst: u64,
     pub(crate) vstimecmp: u64,
@@ -296,6 +311,14 @@ impl PartialEq for State {
             && self.henvcfg == other.henvcfg
             && self.hgatp == other.hgatp
             && self.hgeie == other.hgeie
+            && self.hgeip == other.hgeip
+            && self.hvien == other.hvien
+            && self.hvip == other.hvip
+            && self.hvictl == other.hvictl
+            && self.vsie == other.vsie
+            && self.vsiselect == other.vsiselect
+            && self.hviprio == other.hviprio
+            && self.geilen == other.geilen
             && self.htval == other.htval
             && self.htinst == other.htinst
             && self.vstimecmp == other.vstimecmp
@@ -439,6 +462,19 @@ impl State {
             henvcfg: 0,
             hgatp: 0,
             hgeie: 0,
+            hgeip: 0,
+            hvien: 0,
+            hvip: 0,
+            hvictl: 0,
+            vsie: 0,
+            vsiselect: 0,
+            // QEMU TCG reset seeds hviprio from miprio for the non-rdzero guest slots.
+            hviprio: if profile.contains(Extension::H) && profile.contains(Extension::Ssaia) {
+                default_hviprio()
+            } else {
+                [0; 64]
+            },
+            geilen: 0,
             htval: 0,
             htinst: 0,
             vstimecmp: 0,
@@ -702,6 +738,15 @@ impl State {
                 put_u64(out, value);
             }
         }
+        // H-AIA section (ADR 0021): profiles without H+Ssaia keep the exact payload size
+        // (base 1226, aia 1358, h 1443 bytes); H+Ssaia appends 106 bytes.
+        if self.profile.contains(Extension::H) && self.profile.contains(Extension::Ssaia) {
+            put_u16(out, self.vsiselect);
+            for value in [self.hvictl, self.hvien, self.hvip, self.vsie, self.hgeip] {
+                put_u64(out, value);
+            }
+            out.extend_from_slice(&self.hviprio);
+        }
     }
 
     /// Decode a payload produced by [`State::encode_checkpoint`] for `profile` and
@@ -818,6 +863,45 @@ impl State {
                 return Err(StateError::InvalidXatp("vsatp"));
             }
         }
+        let mut vsiselect = 0u16;
+        let mut hvictl = 0u64;
+        let mut hvien = 0u64;
+        let mut hvip = 0u64;
+        let mut vsie = 0u64;
+        let mut hgeip = 0u64;
+        let mut hviprio = [0u8; 64];
+        if profile.contains(Extension::H) && profile.contains(Extension::Ssaia) {
+            vsiselect = cur.u16()?;
+            if vsiselect > 0x1ff {
+                return Err(StateError::InvalidAiaSelect(vsiselect));
+            }
+            hvictl = cur.u64()?;
+            hvien = cur.u64()?;
+            hvip = cur.u64()?;
+            vsie = cur.u64()?;
+            hgeip = cur.u64()?;
+            if hvictl & !HVICTL_VALID_MASK != 0 {
+                return Err(StateError::InvalidHInterrupt("hvictl"));
+            }
+            if hvien & !HVIEN_WRITABLE_MASK != 0 {
+                return Err(StateError::InvalidHInterrupt("hvien"));
+            }
+            if hvip & !HVIP_WRITABLE_MASK != 0 {
+                return Err(StateError::InvalidHInterrupt("hvip"));
+            }
+            if vsie & !LOCAL_INTERRUPTS != 0 {
+                return Err(StateError::InvalidHInterrupt("vsie"));
+            }
+            if hgeip & !0xfe != 0 {
+                return Err(StateError::InvalidHInterrupt("hgeip"));
+            }
+            hviprio.copy_from_slice(cur.take(64)?);
+            for (irq, prio) in hviprio.iter().enumerate() {
+                if *prio != 0 && HVIPRIO_WRITABLE_IRQS & (1u64 << irq) == 0 {
+                    return Err(StateError::InvalidAiaPriority("hviprio slot"));
+                }
+            }
+        }
         if cur.pos != bytes.len() {
             return Err(StateError::TrailingBytes);
         }
@@ -893,6 +977,15 @@ impl State {
                 state.mtval2,
                 state.mtinst,
             ] = hwords;
+        }
+        if profile.contains(Extension::H) && profile.contains(Extension::Ssaia) {
+            state.vsiselect = vsiselect;
+            state.hvictl = hvictl;
+            state.hvien = hvien;
+            state.hvip = hvip;
+            state.vsie = vsie;
+            state.hgeip = hgeip;
+            state.hviprio = hviprio;
         }
         Ok(state)
     }
@@ -1166,5 +1259,115 @@ mod tests {
             State::decode_checkpoint(&bytes, x2, 1),
             Err(StateError::TrailingBytes)
         );
+    }
+
+    #[test]
+    fn h_virt_checkpoint_appends_guest_interrupt_state_fail_closed() {
+        let h_virt =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h();
+        let mut s = State::with_hartid(0x8000_0000, h_virt, 0);
+        // Reset seeds hviprio from the M-level default table for the writable guest slots.
+        assert_eq!(s.hviprio, default_hviprio());
+        assert_eq!(s.hviprio[1], 20);
+        assert_eq!(s.hviprio[13], 255);
+        assert_eq!(s.hviprio[0], 0, "rdzero slot");
+        assert_eq!(s.hviprio[3], 0, "non-writable slot");
+        s.virtual_enabled = true;
+        s.mode = Privilege::Supervisor;
+        s.hstatus = (1u64 << 12) | 0x0000_0002_0000_0200;
+        s.vsiselect = 0x70;
+        s.hvictl = (1u64 << 30) | (0x123 << 16) | (1u64 << 8) | 0x42;
+        s.hvien = (1u64 << 16) | (1u64 << 17);
+        s.hvip = (1u64 << 2) | (1u64 << 16);
+        s.vsie = (1u64 << 16) | (1u64 << 17);
+        s.hgeip = 0x2;
+        s.hviprio[1] = 0x11;
+        s.hviprio[5] = 0x22;
+        s.hviprio[20] = 0x33;
+        let mut bytes = Vec::new();
+        s.encode_checkpoint(&mut bytes);
+        // 1226 base + 132 AIA + 217 H + (2 + 5*8 + 64) H-AIA.
+        assert_eq!(bytes.len(), 1226 + 132 + 217 + 106);
+        assert_eq!(bytes.len(), 1681);
+        let decoded = State::decode_checkpoint(&bytes, h_virt, 0).unwrap();
+        assert_eq!(decoded, s);
+        // geilen is platform-injected and never serialized: decoding starts at 0.
+        assert_eq!(decoded.geilen, 0);
+        // Truncation and trailing bytes fail closed at the H-AIA tail.
+        assert_eq!(
+            State::decode_checkpoint(&bytes[..bytes.len() - 1], h_virt, 0),
+            Err(StateError::Truncated)
+        );
+        let mut extra = bytes.clone();
+        extra.push(0);
+        assert_eq!(
+            State::decode_checkpoint(&extra, h_virt, 0),
+            Err(StateError::TrailingBytes)
+        );
+        let tail = 1226 + 132 + 217;
+        let mut bad = bytes.clone();
+        bad[tail..tail + 2].copy_from_slice(&0x200u16.to_le_bytes());
+        assert_eq!(
+            State::decode_checkpoint(&bad, h_virt, 0),
+            Err(StateError::InvalidAiaSelect(0x200))
+        );
+        // Each reserved/mask violation fails closed with a named field.
+        for (offset, bit, name) in [
+            (tail + 2, 1u64 << 31, "hvictl"),
+            (tail + 2 + 8, 1u64 << 2, "hvien"),
+            (tail + 2 + 16, 1u64 << 3, "hvip"),
+            (tail + 2 + 24, 1u64 << 2, "vsie"),
+            (tail + 2 + 32, 1u64 << 0, "hgeip"),
+        ] {
+            let mut bad = bytes.clone();
+            let cur = u64::from_le_bytes(bad[offset..offset + 8].try_into().unwrap());
+            bad[offset..offset + 8].copy_from_slice(&(cur | bit).to_le_bytes());
+            assert_eq!(
+                State::decode_checkpoint(&bad, h_virt, 0),
+                Err(StateError::InvalidHInterrupt(name)),
+                "{name}"
+            );
+        }
+        // A non-zero priority in a rdzero/non-writable hviprio slot fails closed.
+        for slot in [0usize, 3, 63] {
+            let mut bad = bytes.clone();
+            bad[tail + 2 + 40 + slot] = 1;
+            assert_eq!(
+                State::decode_checkpoint(&bad, h_virt, 0),
+                Err(StateError::InvalidAiaPriority("hviprio slot")),
+                "slot {slot}"
+            );
+        }
+        // A writable slot round-trips (slot 23 = the last hviprio1/2 entry).
+        let mut ok = bytes.clone();
+        ok[tail + 2 + 40 + 23] = 0x44;
+        assert_eq!(
+            State::decode_checkpoint(&ok, h_virt, 0).unwrap().hviprio[23],
+            0x44
+        );
+        // Older profiles whose sections are a prefix of H+Ssaia reject the appended bytes as
+        // trailing; the H-only profile misreads the interleaved AIA section and fails closed.
+        let h = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
+        let aia =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
+        assert_eq!(
+            State::decode_checkpoint(&bytes, aia, 0),
+            Err(StateError::TrailingBytes)
+        );
+        assert!(State::decode_checkpoint(&bytes, h, 0).is_err());
+        // H without Ssaia and Ssaia without H keep their exact payload sizes.
+        let mut h_only = State::with_hartid(0x8000_0000, h, 0);
+        assert_eq!(h_only.hviprio, [0; 64], "H without Ssaia has no hviprio");
+        h_only.virtual_enabled = true;
+        h_only.mode = Privilege::Supervisor;
+        let mut hb = Vec::new();
+        h_only.encode_checkpoint(&mut hb);
+        assert_eq!(hb.len(), 1226 + 217);
+        assert_eq!(hb.len(), 1443);
+        let a = State::with_hartid(0x8000_0000, aia, 0);
+        let mut ab = Vec::new();
+        a.encode_checkpoint(&mut ab);
+        assert_eq!(ab.len(), 1226 + 132);
+        assert_eq!(ab.len(), 1358);
     }
 }

@@ -54,9 +54,16 @@ pub(crate) enum AiaOutcome {
     Done(u64),
     Imsic {
         privilege: Privilege,
+        virt: bool,
+        vgein: u8,
         isel: u16,
         new_val: u64,
         wr_mask: u64,
+    },
+    /// VS-level `vstopi`/`stopi` read: the caller may supply the selected guest file's
+    /// TOPEI priority for `query_gein` (state alone cannot reach the bus).
+    Vstopi {
+        query_gein: Option<u8>,
     },
 }
 
@@ -137,12 +144,15 @@ const MENVCFG_STCE: u64 = 1 << 63;
 const MIP_STIP: u64 = 1 << 5;
 const MIP_VSSIP: u64 = 1 << 2;
 const MIP_VSTIP: u64 = 1 << 6;
+const MIP_VSEIP: u64 = 1 << 10;
+const MIP_SGEIP: u64 = 1 << 12;
 
 // Hypervisor-extension CSR bits and masks (QEMU 11.1.3 cpu_bits.h / tcg/csr.c).
 const HSTATUS_VSBE: u64 = 1 << 5;
 const HSTATUS_GVA: u64 = 1 << 6;
 const HSTATUS_SPV: u64 = 1 << 7;
 const HSTATUS_SPVP: u64 = 1 << 8;
+const HSTATUS_VGEIN: u64 = 0x3f << 12;
 pub(crate) const HSTATUS_VTVM: u64 = 1 << 20;
 pub(crate) const HSTATUS_VTW: u64 = 1 << 21;
 pub(crate) const HSTATUS_VTSR: u64 = 1 << 22;
@@ -158,7 +168,7 @@ const HENVCFG_MASK: u64 = 0xf1;
 const S_MODE_INTERRUPTS: u64 = 0x222;
 const VS_MODE_INTERRUPTS: u64 = 0x444;
 const HS_MODE_INTERRUPTS: u64 = 0x1444;
-const LOCAL_INTERRUPTS: u64 = !0xFFFFu64;
+pub(crate) const LOCAL_INTERRUPTS: u64 = !0xFFFFu64;
 const DELEGABLE_INTS: u64 = 0x666;
 const ALL_INTS: u64 = 0xffff_ffff_ffff_1eee;
 const VS_DELEGABLE_INTS: u64 = (VS_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & !(1 << 13);
@@ -166,8 +176,22 @@ const HEDELEG_MASK: u64 = 0x4b1ff;
 const MVIP_WRITABLE_MASK: u64 = S_MODE_INTERRUPTS | LOCAL_INTERRUPTS;
 const SIP_WRITABLE_MASK: u64 = (1 << 1) | LOCAL_INTERRUPTS;
 const HIP_WRITABLE_MASK: u64 = MIP_VSSIP;
-const HVIP_WRITABLE_MASK: u64 = VS_MODE_INTERRUPTS | LOCAL_INTERRUPTS;
+pub(crate) const HVIP_WRITABLE_MASK: u64 = VS_MODE_INTERRUPTS | LOCAL_INTERRUPTS;
 const VSIP_WRITABLE_MASK: u64 = MIP_VSSIP | LOCAL_INTERRUPTS;
+pub(crate) const HVIEN_WRITABLE_MASK: u64 = LOCAL_INTERRUPTS;
+pub(crate) const HVICTL_VALID_MASK: u64 = (1 << 30) | (0xfff << 16) | (1 << 8) | 0xff;
+const HVICTL_VTI: u64 = 1 << 30;
+const HVICTL_IID_SHIFT: u32 = 16;
+const HVICTL_IPRIOM: u64 = 1 << 8;
+/// `hviprio` guest-priority slots writable through hviprio1/2 (rdzero=0 entries).
+pub(crate) const HVIPRIO_WRITABLE_IRQS: u64 = (1 << 1) | (1 << 5) | (0x7ff << 13);
+/// QEMU `hviprio_index2irq` / `hviprio_index2rdzero`: byte position in hviprio1/2 to
+/// guest interrupt number, and which positions read as zero / ignore writes.
+const HVIPRIO_INDEX2IRQ: [usize; 16] = [0, 1, 4, 5, 8, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
+const HVIPRIO_INDEX2RDZERO: [bool; 16] = [
+    true, false, true, false, true, false, false, false, false, false, false, false, false, false,
+    false, false,
+];
 
 /// True for the interrupt/delegation CSRs that follow QEMU's raw `(new_val, wr_mask)`
 /// read-modify-write handlers under the H extension.
@@ -183,8 +207,29 @@ pub(crate) fn is_h_raw_csr(addr: CsrAddr) -> bool {
             | csr::HVIP
             | csr::HIP
             | csr::HIE
+            | csr::HVIEN
             | csr::VSIE
             | csr::VSIP
+    )
+}
+
+/// True for the H-extension AIA CSRs (Smaia/Ssaia + H): handled through the
+/// `h-aia` raw RMW path and the VS-translated indirection/TOPEI registers.
+pub(crate) fn is_h_aia_csr(addr: CsrAddr) -> bool {
+    matches!(
+        addr,
+        csr::MISELECT
+            | csr::MIREG
+            | csr::MTOPEI
+            | csr::MTOPI
+            | csr::SISELECT
+            | csr::SIREG
+            | csr::STOPEI
+            | csr::STOPI
+            | csr::VSISELECT
+            | csr::VSIREG
+            | csr::VSTOPEI
+            | csr::VSTOPI
     )
 }
 
@@ -197,7 +242,7 @@ const IRQ_S_EXT: usize = 9;
 /// Bits QEMU excludes from `mirq_pending` (MIP_SGEIP, VSSIP, VSTIP, VSEIP).
 const MIP_H_EXCLUDE: u64 = (1 << 12) | (1 << 2) | (1 << 6) | (1 << 10);
 const ISELECT_MASK_AIA: u16 = 0x1ff;
-const ISELECT_IMSIC_TOPEI: u16 = 0x200;
+pub(crate) const ISELECT_IMSIC_TOPEI: u16 = 0x200;
 const ISELECT_IPRIO_FIRST: u16 = 0x30;
 const ISELECT_IPRIO_LAST: u16 = 0x3f;
 const ISELECT_IMSIC_FIRST: u16 = 0x70;
@@ -284,6 +329,21 @@ pub(crate) const fn default_iprio_m() -> [u8; 64] {
 /// QEMU TCG reset `siprio[64]` (external interrupt slot stays 0 / read-only).
 pub(crate) const fn default_iprio_s() -> [u8; 64] {
     build_reset_iprio(IRQ_S_EXT)
+}
+
+/// QEMU TCG reset `hviprio[64]`: zero everywhere except the writable guest slots,
+/// which copy the reset M-level priorities (rdzero=1 slots stay zero).
+pub(crate) const fn default_hviprio() -> [u8; 64] {
+    let m = default_iprio_m();
+    let mut out = [0u8; 64];
+    let mut i = 0;
+    while i < 16 {
+        if !HVIPRIO_INDEX2RDZERO[i] {
+            out[HVIPRIO_INDEX2IRQ[i]] = m[HVIPRIO_INDEX2IRQ[i]];
+        }
+        i += 1;
+    }
+    out
 }
 
 const SATP_MASK: u64 = u64::MAX;
@@ -386,7 +446,9 @@ impl State {
     pub fn csr_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
         if self.profile.contains(Extension::H) {
             self.h_csr_check(addr, false)?;
-            return if is_h_raw_csr(addr) {
+            return if is_h_aia_csr(addr) {
+                self.h_aia_local_read(addr)
+            } else if is_h_raw_csr(addr) {
                 self.h_raw_read(addr)
             } else {
                 self.h_read_csr_value(addr)
@@ -417,7 +479,9 @@ impl State {
     pub fn debug_csr_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
         csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
         if self.profile.contains(Extension::H) {
-            return if is_h_raw_csr(addr) {
+            return if is_h_aia_csr(addr) {
+                self.h_aia_local_read(addr)
+            } else if is_h_raw_csr(addr) {
                 self.h_raw_read(addr)
             } else {
                 self.h_read_csr_value(addr)
@@ -531,7 +595,18 @@ impl State {
             return Err(CsrError::ReadOnly(addr));
         }
         if self.profile.contains(Extension::H) {
-            if is_h_raw_csr(addr) {
+            if is_h_aia_csr(addr) {
+                match self.h_aia_local_rmw(addr, value, u64::MAX)? {
+                    AiaOutcome::Done(_) | AiaOutcome::Vstopi { .. } => {}
+                    AiaOutcome::Imsic { virt, .. } => {
+                        return Err(if self.virtual_enabled && virt {
+                            CsrError::VirtualInstruction(addr)
+                        } else {
+                            CsrError::Illegal(addr)
+                        });
+                    }
+                }
+            } else if is_h_raw_csr(addr) {
                 self.h_raw_op(addr, value, u64::MAX)?;
             } else {
                 self.h_write_csr_value(addr, value)?;
@@ -678,8 +753,8 @@ impl State {
             }
             csr::MISELECT => self.miselect = (value as u16) & ISELECT_MASK_AIA,
             csr::SISELECT => self.siselect = (value as u16) & ISELECT_MASK_AIA,
-            // MTOPI/STOPI have no write handler in QEMU: writes are silently ignored.
-            csr::MTOPI | csr::STOPI => {}
+            // MTOPI/STOPI are read-only (no write handler in QEMU).
+            csr::MTOPI | csr::STOPI => return Err(CsrError::ReadOnly(addr)),
             csr::MIREG | csr::SIREG => self.aia_reg_write(addr, value)?,
             csr::MTOPEI | csr::STOPEI => return Err(CsrError::Illegal(addr)),
             _ => return Err(CsrError::Unknown(addr)),
@@ -729,6 +804,7 @@ impl State {
     /// Sample platform interrupt lines at a step boundary (ACLINT/PLIC).
     pub(crate) fn sync_irq_lines(&mut self, lines: IrqLines) {
         self.mip_hw = lines.mip_bits();
+        self.hgeip = lines.hgeip;
     }
 
     fn write_mip(&mut self, value: u64) {
@@ -754,13 +830,40 @@ impl State {
             && self.vstimecmp <= self.time.wrapping_add(self.htimedelta)
     }
 
-    /// H-visible mip value: software/platform lines plus derived STIP and VSTIP.
-    pub(crate) fn mip_value_h(&self) -> u64 {
-        let mut v = self.mip_value();
+    /// `hstatus.VGEIN` guest index (6 bits).
+    fn vgein(&self) -> u8 {
+        ((self.hstatus & HSTATUS_VGEIN) >> 12) as u8
+    }
+
+    /// SGEIP bit derived from the guest external interrupt lines and `hgeie`.
+    fn sgeip_bit(&self) -> u64 {
+        if self.profile.contains(Extension::H) && (self.hgeie & self.hgeip) != 0 {
+            MIP_SGEIP
+        } else {
+            0
+        }
+    }
+
+    /// `env->mip` equivalent under H: software, platform and SGEIP bits.
+    pub(crate) fn mip_env_h(&self) -> u64 {
+        self.mip_value() | self.sgeip_bit()
+    }
+
+    /// Virtual supervisor interrupt bits derived from the selected guest file and timer.
+    fn mip_derived_vs(&self) -> u64 {
+        let mut v = 0;
+        if self.hgeip & (1u64 << self.vgein()) != 0 {
+            v |= MIP_VSEIP;
+        }
         if self.vstip_active() {
             v |= MIP_VSTIP;
         }
         v
+    }
+
+    /// H-visible mip value: environment bits plus derived VSEIP and VSTIP.
+    pub(crate) fn mip_value_h(&self) -> u64 {
+        self.mip_env_h() | self.mip_derived_vs()
     }
 
     /// QEMU `riscv_csrrw_check` under H: existence, read-only, predicates (FP/TVM/VTVM/
@@ -855,32 +958,12 @@ impl State {
             csr::HIDELEG => self.hideleg & VS_DELEGABLE_INTS,
             csr::MIE => self.mie,
             csr::MIP => self.mip_value_h(),
-            csr::SIE => {
-                let alias = (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & self.mideleg;
-                if self.virtual_enabled {
-                    self.h_vsie_read() & alias
-                } else {
-                    self.mie & alias
-                }
-            }
-            csr::SIP => {
-                let outer = self.mideleg & (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS);
-                if self.virtual_enabled {
-                    self.h_vsip_read() & outer
-                } else {
-                    let mut alias = (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & self.mideleg;
-                    if self.profile.contains(Extension::Sstc)
-                        && self.mode == Privilege::Machine
-                        && self.menvcfg & MENVCFG_STCE != 0
-                    {
-                        alias &= !MIP_STIP;
-                    }
-                    self.mip_value_h() & alias & outer
-                }
-            }
-            csr::HVIP => self.mip_value(),
+            csr::SIE => self.h_sie_read()?,
+            csr::SIP => self.h_sip_read()?,
+            csr::HVIP => self.h_hvip_read(false),
             csr::HIP => self.mip_value_h() & HS_MODE_INTERRUPTS,
             csr::HIE => self.mie & HS_MODE_INTERRUPTS,
+            csr::HVIEN => self.hvien,
             csr::VSIE => self.h_vsie_read(),
             csr::VSIP => self.h_vsip_read(),
             _ => return Err(CsrError::Unknown(addr)),
@@ -891,13 +974,76 @@ impl State {
     /// VS-level `sie` view: delegated local interrupts plus VS-mode bits shifted down.
     fn h_vsie_read(&self) -> u64 {
         let alias = (LOCAL_INTERRUPTS | VS_MODE_INTERRUPTS) & self.hideleg;
+        let nalias = LOCAL_INTERRUPTS & (!self.hideleg & self.hvien);
         let r = self.mie & alias;
-        (r & !VS_MODE_INTERRUPTS) | ((r & VS_MODE_INTERRUPTS) >> 1)
+        let m = (r & !VS_MODE_INTERRUPTS) | ((r & VS_MODE_INTERRUPTS) >> 1);
+        m | (self.vsie & nalias)
+    }
+
+    /// Bits of the VS-level `sip` view sourced from `hideleg` or `hvien`.
+    fn h_vsip_mask(&self) -> u64 {
+        (self.hideleg & VS_MODE_INTERRUPTS) | (self.hvien & !self.hideleg)
     }
 
     /// VS-level `sip` view: VS-mode pending bits shifted down.
     fn h_vsip_read(&self) -> u64 {
-        (self.mip_value_h() & self.hideleg & VS_MODE_INTERRUPTS) >> 1
+        let mask = self.h_vsip_mask();
+        let r = self.h_hvip_read(true) & mask;
+        (r & !VS_MODE_INTERRUPTS) | ((r & VS_MODE_INTERRUPTS) >> 1)
+    }
+
+    /// QEMU `rmw_hvip64` alias/nalias masks for HVIP and VSIP.
+    fn h_hvip_alias(&self, is_vsip: bool) -> (u64, u64) {
+        let mut alias = (self.hideleg | !self.hvien) | VS_MODE_INTERRUPTS;
+        let mut nalias = !self.hideleg & self.hvien;
+        if is_vsip {
+            alias &= self.hideleg | !VS_MODE_INTERRUPTS;
+            nalias &= self.hideleg | self.hvien;
+            alias &= self.hideleg | self.hvien;
+        }
+        (alias, nalias)
+    }
+
+    /// HVIP/VSIP read view (alias of mip and hvip storage).
+    fn h_hvip_read(&self, is_vsip: bool) -> u64 {
+        let (alias, nalias) = self.h_hvip_alias(is_vsip);
+        let mip = if is_vsip {
+            self.mip_value_h()
+        } else {
+            self.mip_env_h()
+        };
+        (mip & alias) | (self.hvip & nalias)
+    }
+
+    /// `sie` read under H; VS-mode with `hvictl.VTI` faults even on read.
+    fn h_sie_read(&self) -> Result<u64, CsrError> {
+        let alias = (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & self.mideleg;
+        if self.virtual_enabled {
+            if self.hvictl & HVICTL_VTI != 0 {
+                return Err(CsrError::VirtualInstruction(csr::SIE));
+            }
+            return Ok(self.h_vsie_read() & alias);
+        }
+        Ok(self.mie & alias)
+    }
+
+    /// `sip` read under H; VS-mode with `hvictl.VTI` faults even on read.
+    fn h_sip_read(&self) -> Result<u64, CsrError> {
+        let outer = self.mideleg & (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS);
+        if self.virtual_enabled {
+            if self.hvictl & HVICTL_VTI != 0 {
+                return Err(CsrError::VirtualInstruction(csr::SIP));
+            }
+            return Ok(self.h_vsip_read() & outer);
+        }
+        let mut alias = (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & self.mideleg;
+        if self.profile.contains(Extension::Sstc)
+            && self.mode == Privilege::Machine
+            && self.menvcfg & MENVCFG_STCE != 0
+        {
+            alias &= !MIP_STIP;
+        }
+        Ok(self.mip_value_h() & alias & outer)
     }
 
     /// Execute one raw `(new_val, wr_mask)` H/delegation CSR operation.
@@ -912,11 +1058,12 @@ impl State {
             csr::HIDELEG => self.h_rmw_hideleg64(new_val, wr_mask),
             csr::MIE => self.h_rmw_mie64(new_val, wr_mask),
             csr::MIP => self.h_rmw_mip64(true, new_val, wr_mask),
-            csr::SIE => self.h_rmw_sie64(new_val, wr_mask),
-            csr::SIP => self.h_rmw_sip64(new_val, wr_mask),
+            csr::SIE => self.h_rmw_sie64(new_val, wr_mask)?,
+            csr::SIP => self.h_rmw_sip64(new_val, wr_mask)?,
             csr::HVIP => self.h_rmw_hvip64(false, new_val, wr_mask),
             csr::HIP => self.h_rmw_hip64(new_val, wr_mask),
             csr::HIE => self.h_rmw_hie64(new_val, wr_mask),
+            csr::HVIEN => self.h_rmw_hvien64(new_val, wr_mask),
             csr::VSIE => self.h_rmw_vsie64(new_val, wr_mask),
             csr::VSIP => self.h_rmw_vsip64(new_val, wr_mask),
             _ => return Err(CsrError::Unknown(addr)),
@@ -924,8 +1071,40 @@ impl State {
         Ok(old)
     }
 
-    /// Execute a H-aware CSR read-modify-write: legality check, raw handler or merged
-    /// read-modify-write. Returns the architectural old value for `rd`.
+    /// Execute a H-aware CSR read-modify-write, returning the local outcome for the
+    /// caller to dispatch IMSIC-backed operations to the bus.
+    pub(crate) fn h_csr_rmw(
+        &mut self,
+        addr: CsrAddr,
+        new_val: u64,
+        wr_mask: u64,
+        do_write: bool,
+    ) -> Result<AiaOutcome, CsrError> {
+        self.h_csr_check(addr, do_write)?;
+        let wm = if do_write { wr_mask } else { 0 };
+        // QEMU's hvictl.VTI check lives in write_stimecmp, which riscv_csrrw_do64 only
+        // calls for a non-zero write mask: a `csrrs`/`csrrc` whose non-x0 source is zero
+        // is a plain read of vstimecmp.
+        if wm != 0 && addr == csr::STIMECMP && self.virtual_enabled && self.hvictl & HVICTL_VTI != 0
+        {
+            return Err(CsrError::VirtualInstruction(addr));
+        }
+        if is_h_aia_csr(addr) {
+            return self.h_aia_local_rmw(addr, new_val, wm);
+        }
+        if is_h_raw_csr(addr) {
+            return Ok(AiaOutcome::Done(self.h_raw_op(addr, new_val, wm)?));
+        }
+        let old = self.h_read_csr_value(addr)?;
+        if do_write && wr_mask != 0 {
+            let merged = (old & !wr_mask) | (new_val & wr_mask);
+            self.h_write_csr_value(addr, merged)?;
+        }
+        Ok(AiaOutcome::Done(old))
+    }
+
+    /// Execute a H-aware CSR read-modify-write locally (fail closed for IMSIC-backed
+    /// registers, which have no bus access on this path).
     pub(crate) fn h_csr_op(
         &mut self,
         addr: CsrAddr,
@@ -933,16 +1112,352 @@ impl State {
         wr_mask: u64,
         do_write: bool,
     ) -> Result<u64, CsrError> {
-        self.h_csr_check(addr, do_write)?;
-        if is_h_raw_csr(addr) {
-            return self.h_raw_op(addr, new_val, if do_write { wr_mask } else { 0 });
+        match self.h_csr_rmw(addr, new_val, wr_mask, do_write)? {
+            AiaOutcome::Done(v) => Ok(v),
+            AiaOutcome::Imsic { virt, .. } => Err(if self.virtual_enabled && virt {
+                CsrError::VirtualInstruction(addr)
+            } else {
+                CsrError::Illegal(addr)
+            }),
+            AiaOutcome::Vstopi { .. } => Ok(self.h_aia_vstopi_value(None)),
         }
-        let old = self.h_read_csr_value(addr)?;
-        if do_write && wr_mask != 0 {
-            let merged = (old & !wr_mask) | (new_val & wr_mask);
-            self.h_write_csr_value(addr, merged)?;
+    }
+
+    /// Translate the VS-mode aliases of HS-level AIA CSRs (SISELECT/SIREG/STOPEI).
+    fn h_aia_xlate_vs(&self, addr: CsrAddr) -> CsrAddr {
+        if !self.virtual_enabled {
+            return addr;
         }
-        Ok(old)
+        match addr {
+            csr::SISELECT => csr::VSISELECT,
+            csr::SIREG => csr::VSIREG,
+            csr::STOPEI => csr::VSTOPEI,
+            _ => addr,
+        }
+    }
+
+    /// QEMU `rmw_xireg_aia` done-path error: virtual instruction fault when V=1
+    /// targets a guest (virtual) indirect register, illegal instruction otherwise.
+    fn h_aia_ireg_error(&self, addr: CsrAddr, virt: bool, isel_reserved: bool) -> CsrError {
+        if self.virtual_enabled && virt && !isel_reserved {
+            CsrError::VirtualInstruction(addr)
+        } else {
+            CsrError::Illegal(addr)
+        }
+    }
+
+    /// QEMU `rmw_xtopei` done-path error.
+    fn h_aia_topei_error(&self, addr: CsrAddr, virt: bool) -> CsrError {
+        if self.virtual_enabled && virt {
+            CsrError::VirtualInstruction(addr)
+        } else {
+            CsrError::Illegal(addr)
+        }
+    }
+
+    /// QEMU `rmw_xireg_aia`: local iprio access or IMSIC dispatch for the selected
+    /// indirect register window.
+    fn h_aia_xireg_rmw(
+        &mut self,
+        addr: CsrAddr,
+        eff: CsrAddr,
+        new_val: u64,
+        wr_mask: u64,
+    ) -> Result<AiaOutcome, CsrError> {
+        let isel = match eff {
+            csr::MIREG => self.miselect,
+            csr::SIREG => self.siselect,
+            csr::VSIREG => self.vsiselect,
+            _ => return Err(CsrError::Unknown(addr)),
+        };
+        let in_iprio = (ISELECT_IPRIO_FIRST..=ISELECT_IPRIO_LAST).contains(&isel);
+        let in_imsic = (ISELECT_IMSIC_FIRST..=ISELECT_IMSIC_LAST).contains(&isel);
+        if !in_iprio && !in_imsic {
+            return Err(CsrError::Illegal(addr));
+        }
+        let virt = eff == csr::VSIREG;
+        match eff {
+            csr::MIREG if !self.profile.contains(Extension::Smaia) => {
+                return Err(CsrError::Illegal(addr));
+            }
+            csr::SIREG | csr::VSIREG if !self.profile.contains(Extension::Ssaia) => {
+                return Err(CsrError::Illegal(addr));
+            }
+            _ => {}
+        }
+        if in_iprio {
+            if virt {
+                return Err(self.h_aia_ireg_error(addr, true, false));
+            }
+            let m_side = eff == csr::MIREG;
+            let Some((firq, old)) = self.aia_iprio_old(m_side, isel) else {
+                return Err(self.h_aia_ireg_error(addr, false, false));
+            };
+            if wr_mask != 0 {
+                let merged = (old & !wr_mask) | (new_val & wr_mask);
+                let ext = if m_side { IRQ_M_EXT } else { IRQ_S_EXT };
+                let iprio = if m_side {
+                    &mut self.miprio
+                } else {
+                    &mut self.siprio
+                };
+                for i in 0..8 {
+                    // M/S external IRQ priority is read-only zero in QEMU.
+                    if firq + i == ext {
+                        continue;
+                    }
+                    iprio[firq + i] = ((merged >> (8 * i)) & 0xff) as u8;
+                }
+            }
+            return Ok(AiaOutcome::Done(old));
+        }
+        let privilege = if eff == csr::MIREG {
+            Privilege::Machine
+        } else {
+            Privilege::Supervisor
+        };
+        let vgein = if virt { self.vgein() } else { 0 };
+        if virt && (vgein == 0 || self.geilen < vgein) {
+            return Err(self.h_aia_ireg_error(addr, true, false));
+        }
+        Ok(AiaOutcome::Imsic {
+            privilege,
+            virt,
+            vgein,
+            isel,
+            new_val,
+            wr_mask,
+        })
+    }
+
+    /// Local H-AIA RMW path (V=1 translates SISELECT/SIREG/STOPEI to their VS CSRs).
+    fn h_aia_local_rmw(
+        &mut self,
+        addr: CsrAddr,
+        new_val: u64,
+        wr_mask: u64,
+    ) -> Result<AiaOutcome, CsrError> {
+        let eff = self.h_aia_xlate_vs(addr);
+        match eff {
+            csr::MISELECT | csr::SISELECT | csr::VSISELECT => {
+                let old = match eff {
+                    csr::MISELECT => self.miselect,
+                    csr::SISELECT => self.siselect,
+                    _ => self.vsiselect,
+                };
+                let m = (wr_mask as u16) & ISELECT_MASK_AIA;
+                if m != 0 {
+                    match eff {
+                        csr::MISELECT => {
+                            self.miselect = (self.miselect & !m) | ((new_val as u16) & m);
+                        }
+                        csr::SISELECT => {
+                            self.siselect = (self.siselect & !m) | ((new_val as u16) & m);
+                        }
+                        _ => {
+                            self.vsiselect = (self.vsiselect & !m) | ((new_val as u16) & m);
+                        }
+                    }
+                }
+                Ok(AiaOutcome::Done(u64::from(old)))
+            }
+            csr::MIREG | csr::SIREG | csr::VSIREG => {
+                self.h_aia_xireg_rmw(addr, eff, new_val, wr_mask)
+            }
+            csr::MTOPEI => Ok(AiaOutcome::Imsic {
+                privilege: Privilege::Machine,
+                virt: false,
+                vgein: 0,
+                isel: ISELECT_IMSIC_TOPEI,
+                new_val,
+                wr_mask,
+            }),
+            csr::STOPEI => Ok(AiaOutcome::Imsic {
+                privilege: Privilege::Supervisor,
+                virt: false,
+                vgein: 0,
+                isel: ISELECT_IMSIC_TOPEI,
+                new_val,
+                wr_mask,
+            }),
+            csr::VSTOPEI => {
+                let vgein = self.vgein();
+                if vgein == 0 || self.geilen < vgein {
+                    return Err(self.h_aia_topei_error(addr, true));
+                }
+                Ok(AiaOutcome::Imsic {
+                    privilege: Privilege::Supervisor,
+                    virt: true,
+                    vgein,
+                    isel: ISELECT_IMSIC_TOPEI,
+                    new_val,
+                    wr_mask,
+                })
+            }
+            csr::MTOPI => Ok(AiaOutcome::Done(self.mtopi_value())),
+            csr::STOPI => {
+                if self.virtual_enabled {
+                    Ok(AiaOutcome::Vstopi {
+                        query_gein: self.h_aia_vstopi_query_gein(),
+                    })
+                } else {
+                    Ok(AiaOutcome::Done(self.stopi_value()))
+                }
+            }
+            csr::VSTOPI => Ok(AiaOutcome::Vstopi {
+                query_gein: self.h_aia_vstopi_query_gein(),
+            }),
+            _ => Err(CsrError::Unknown(addr)),
+        }
+    }
+
+    /// Read-only H-AIA path for direct CSR reads (no bus: IMSIC registers fail closed).
+    fn h_aia_local_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
+        let eff = self.h_aia_xlate_vs(addr);
+        match eff {
+            csr::MISELECT => Ok(u64::from(self.miselect)),
+            csr::SISELECT => Ok(u64::from(self.siselect)),
+            csr::VSISELECT => Ok(u64::from(self.vsiselect)),
+            csr::MIREG | csr::SIREG | csr::VSIREG => {
+                let isel = match eff {
+                    csr::MIREG => self.miselect,
+                    csr::SIREG => self.siselect,
+                    _ => self.vsiselect,
+                };
+                let in_iprio = (ISELECT_IPRIO_FIRST..=ISELECT_IPRIO_LAST).contains(&isel);
+                let in_imsic = (ISELECT_IMSIC_FIRST..=ISELECT_IMSIC_LAST).contains(&isel);
+                if !in_iprio && !in_imsic {
+                    return Err(CsrError::Illegal(addr));
+                }
+                let virt = eff == csr::VSIREG;
+                match eff {
+                    csr::MIREG if !self.profile.contains(Extension::Smaia) => {
+                        return Err(CsrError::Illegal(addr));
+                    }
+                    csr::SIREG | csr::VSIREG if !self.profile.contains(Extension::Ssaia) => {
+                        return Err(CsrError::Illegal(addr));
+                    }
+                    _ => {}
+                }
+                if in_iprio {
+                    if virt {
+                        return Err(self.h_aia_ireg_error(addr, true, false));
+                    }
+                    let m_side = eff == csr::MIREG;
+                    match self.aia_iprio_old(m_side, isel) {
+                        Some((_, old)) => Ok(old),
+                        None => Err(self.h_aia_ireg_error(addr, false, false)),
+                    }
+                } else {
+                    let vgein = if virt { self.vgein() } else { 0 };
+                    if virt && (vgein == 0 || self.geilen < vgein) {
+                        Err(self.h_aia_ireg_error(addr, true, false))
+                    } else {
+                        Err(CsrError::Illegal(addr))
+                    }
+                }
+            }
+            csr::MTOPEI | csr::STOPEI => Err(CsrError::Illegal(addr)),
+            csr::VSTOPEI => Err(self.h_aia_topei_error(addr, true)),
+            csr::MTOPI => Ok(self.mtopi_value()),
+            csr::STOPI => {
+                if self.virtual_enabled {
+                    Ok(self.h_aia_vstopi_value(None))
+                } else {
+                    Ok(self.stopi_value())
+                }
+            }
+            csr::VSTOPI => Ok(self.h_aia_vstopi_value(None)),
+            _ => Err(CsrError::Unknown(addr)),
+        }
+    }
+
+    /// Guest external interrupt file whose TOPEI `vstopi` should consult, if any.
+    fn h_aia_vstopi_query_gein(&self) -> Option<u8> {
+        let gein = self.vgein();
+        if gein == 0 || gein > self.geilen {
+            return None;
+        }
+        let vsgein = if self.hgeip & (1u64 << gein) != 0 {
+            MIP_VSEIP
+        } else {
+            0
+        };
+        if self.mie & (self.mip_env_h() | vsgein) & MIP_VSEIP != 0 {
+            Some(gein)
+        } else {
+            None
+        }
+    }
+
+    /// QEMU `read_vstopi`: select the highest-priority virtual supervisor interrupt
+    /// from the guest external file, `hvictl` VTI injection and pending VS interrupts.
+    pub(crate) fn h_aia_vstopi_value(&self, topei: Option<u64>) -> u64 {
+        let gein = u32::from(self.vgein());
+        let hviid = ((self.hvictl >> HVICTL_IID_SHIFT) & 0xfff) as u32;
+        let hviprio = (self.hvictl & 0xff) as u32;
+        let mut siid = [0u32; 5];
+        let mut siprio = [0u32; 5];
+        let mut scount = 0usize;
+        if gein != 0 {
+            let vsgein = if self.hgeip & (1u64 << gein) != 0 {
+                MIP_VSEIP
+            } else {
+                0
+            };
+            let vseip = self.mie & (self.mip_env_h() | vsgein) & MIP_VSEIP;
+            if gein <= u32::from(self.geilen) && vseip != 0 {
+                siid[scount] = IRQ_S_EXT as u32;
+                siprio[scount] = u32::from(IPRIO_MMAX) + 1;
+                if let Some(t) = topei
+                    && t != 0
+                {
+                    siprio[scount] = (t & 0x7ff) as u32;
+                }
+                scount += 1;
+            }
+        } else if hviid == IRQ_S_EXT as u32 && hviprio != 0 {
+            siid[scount] = IRQ_S_EXT as u32;
+            siprio[scount] = hviprio;
+            scount += 1;
+        }
+        if self.hvictl & HVICTL_VTI != 0 {
+            if hviid != IRQ_S_EXT as u32 {
+                siid[scount] = hviid;
+                siprio[scount] = hviprio;
+                scount += 1;
+            }
+        } else {
+            let irq = self.vsirq_pending();
+            if irq != IRQ_S_EXT as u64 && irq > 0 && irq <= 63 {
+                siid[scount] = irq as u32;
+                siprio[scount] = u32::from(self.hviprio[irq as usize]);
+                scount += 1;
+            }
+        }
+        let mut iid = 0u32;
+        let mut iprio = u32::MAX;
+        for s in 0..scount {
+            if siprio[s] < iprio {
+                iid = siid[s];
+                iprio = siprio[s];
+            }
+        }
+        if iid != 0 {
+            if self.hvictl & HVICTL_IPRIOM != 0 {
+                if iprio > u32::from(IPRIO_MMAX) {
+                    iprio = u32::from(IPRIO_MMAX);
+                }
+                if iprio == 0 && default_priority(u64::from(iid)) > IPRIO_DEFAULT_S {
+                    iprio = u32::from(IPRIO_MMAX);
+                }
+            } else {
+                iprio = 1;
+            }
+        } else {
+            iprio = 0;
+        }
+        (u64::from(iid & 0xfff) << 16) | u64::from(iprio)
     }
 
     fn h_rmw_mideleg64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
@@ -967,7 +1482,7 @@ impl State {
         old
     }
 
-    /// QEMU `rmw_mip64` with mvien=0 and hgeip=0: update writable software pending bits,
+    /// QEMU `rmw_mip64` with mvien=0: update writable software pending bits,
     /// forbid STIP/VSTIP writes under Sstc+STCE, and report the pre-update level.
     fn h_rmw_mip64(&mut self, include_derived: bool, new_val: u64, wr_mask: u64) -> u64 {
         let mut mask = wr_mask & DELEGABLE_INTS;
@@ -980,15 +1495,14 @@ impl State {
                 mask &= !MIP_VSTIP;
             }
         }
-        let old = if include_derived {
-            self.mip_value_h()
-        } else {
-            self.mip_value()
-        };
+        let mut old = self.mip_env_h();
         // QEMU riscv_cpu_update_mip skips a VSTIP-only write while the virtual timer line
         // is asserted; VSTIP is derived from the timer, not from software storage.
         if mask != 0 && !(mask == MIP_VSTIP && self.vstip_active()) {
             self.mip_sw = (self.mip_sw & !mask) | (new_val & mask);
+        }
+        if include_derived {
+            old |= self.mip_derived_vs();
         }
         old
     }
@@ -1006,16 +1520,18 @@ impl State {
         r & alias
     }
 
-    /// QEMU `rmw_hvip64` with hvien=0: HVIP itself (is_vsip=false) and the VSIP alias
-    /// path (is_vsip=true).
+    /// QEMU `rmw_hvip64`: HVIP itself (is_vsip=false) and the VSIP alias path
+    /// (is_vsip=true).
     fn h_rmw_hvip64(&mut self, is_vsip: bool, new_val: u64, wr_mask: u64) -> u64 {
-        let mut alias = u64::MAX;
-        if is_vsip {
-            alias &= self.hideleg | !VS_MODE_INTERRUPTS;
+        let (alias, nalias) = self.h_hvip_alias(is_vsip);
+        let wm_mip = wr_mask & alias & HVIP_WRITABLE_MASK;
+        let wm_hvip = wr_mask & nalias & HVIP_WRITABLE_MASK;
+        let ret_mip = self.h_rmw_mip64(is_vsip, new_val, wm_mip);
+        let old_hvip = self.hvip;
+        if wm_hvip != 0 {
+            self.hvip = (self.hvip & !wm_hvip) | (new_val & wm_hvip);
         }
-        let wm = wr_mask & alias & HVIP_WRITABLE_MASK;
-        let old = self.h_rmw_mip64(is_vsip, new_val, wm);
-        old & alias
+        (ret_mip & alias) | (old_hvip & nalias)
     }
 
     fn h_rmw_hip64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
@@ -1027,26 +1543,41 @@ impl State {
         self.h_rmw_mie64(new_val, wr_mask & HS_MODE_INTERRUPTS) & HS_MODE_INTERRUPTS
     }
 
+    fn h_rmw_hvien64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+        let mask = wr_mask & HVIEN_WRITABLE_MASK;
+        let old = self.hvien;
+        self.hvien = (self.hvien & !mask) | (new_val & mask);
+        old
+    }
+
     fn h_rmw_vsie64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
         let alias = (LOCAL_INTERRUPTS | VS_MODE_INTERRUPTS) & self.hideleg;
+        let nalias = LOCAL_INTERRUPTS & (!self.hideleg & self.hvien);
         let nv = shift_vs_up(new_val);
         let wm = shift_vs_up(wr_mask);
         let r = self.h_rmw_mie64(nv, wm & alias);
-        let m = r & alias;
-        (m & !VS_MODE_INTERRUPTS) | ((m & VS_MODE_INTERRUPTS) >> 1)
+        let rval_vs = self.vsie & nalias;
+        let wm_vsie = wm & nalias;
+        self.vsie = (self.vsie & !wm_vsie) | (nv & wm_vsie);
+        let mut m = r & alias;
+        let vs = m & VS_MODE_INTERRUPTS;
+        m = (m & !VS_MODE_INTERRUPTS) | (vs >> 1);
+        m | rval_vs
     }
 
-    fn h_rmw_sie64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+    fn h_rmw_sie64(&mut self, new_val: u64, wr_mask: u64) -> Result<u64, CsrError> {
         let alias = (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS) & self.mideleg;
         if self.virtual_enabled {
-            return self.h_rmw_vsie64(new_val, wr_mask) & alias;
+            if self.hvictl & HVICTL_VTI != 0 {
+                return Err(CsrError::VirtualInstruction(csr::SIE));
+            }
+            return Ok(self.h_rmw_vsie64(new_val, wr_mask) & alias);
         }
-        let r = self.h_rmw_mie64(new_val, wr_mask & alias);
-        r & alias
+        Ok(self.h_rmw_mie64(new_val, wr_mask & alias) & alias)
     }
 
     fn h_rmw_vsip64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
-        let mask = self.hideleg & VS_MODE_INTERRUPTS;
+        let mask = self.h_vsip_mask();
         let nv = shift_vs_up(new_val);
         let wm = shift_vs_up(wr_mask);
         let r = self.h_rmw_hvip64(true, nv, wm & mask & VSIP_WRITABLE_MASK);
@@ -1054,14 +1585,45 @@ impl State {
         (m & !VS_MODE_INTERRUPTS) | ((m & VS_MODE_INTERRUPTS) >> 1)
     }
 
-    fn h_rmw_sip64(&mut self, new_val: u64, wr_mask: u64) -> u64 {
+    fn h_rmw_sip64(&mut self, new_val: u64, wr_mask: u64) -> Result<u64, CsrError> {
         let outer = self.mideleg & (S_MODE_INTERRUPTS | LOCAL_INTERRUPTS);
         if self.virtual_enabled {
-            return self.h_rmw_vsip64(new_val, wr_mask) & outer;
+            if self.hvictl & HVICTL_VTI != 0 {
+                return Err(CsrError::VirtualInstruction(csr::SIP));
+            }
+            return Ok(self.h_rmw_vsip64(new_val, wr_mask) & outer);
         }
         let mask = self.mideleg & SIP_WRITABLE_MASK;
-        let r = self.h_rmw_mvip64(new_val, wr_mask & mask);
-        r & outer
+        Ok(self.h_rmw_mvip64(new_val, wr_mask & mask) & outer)
+    }
+
+    /// Read an 8-byte `hviprio1/2` window (rdzero entries read as zero).
+    fn h_read_hviprio(&self, first: usize) -> u64 {
+        let mut v = 0u64;
+        for i in 0..8 {
+            let idx = first + i;
+            if idx >= HVIPRIO_INDEX2IRQ.len() || HVIPRIO_INDEX2RDZERO[idx] {
+                continue;
+            }
+            v |= u64::from(self.hviprio[HVIPRIO_INDEX2IRQ[idx]]) << (8 * i);
+        }
+        v
+    }
+
+    /// Write an 8-byte `hviprio1/2` window (rdzero entries are forced to zero).
+    fn h_write_hviprio(&mut self, first: usize, val: u64) {
+        for i in 0..8 {
+            let idx = first + i;
+            if idx >= HVIPRIO_INDEX2IRQ.len() {
+                continue;
+            }
+            let irq = HVIPRIO_INDEX2IRQ[idx];
+            self.hviprio[irq] = if HVIPRIO_INDEX2RDZERO[idx] {
+                0
+            } else {
+                ((val >> (8 * i)) & 0xff) as u8
+            };
+        }
     }
 
     /// Read a CSR value under H: H/VS registers, H-relative time/stimecmp and the
@@ -1095,13 +1657,16 @@ impl State {
             csr::HTIMEDELTA => self.htimedelta,
             csr::HCOUNTEREN => self.hcounteren,
             csr::HGEIE => self.hgeie,
+            csr::HGEIP => self.hgeip,
+            csr::HVICTL => self.hvictl,
+            csr::HVIPRIO1 => self.h_read_hviprio(0),
+            csr::HVIPRIO2 => self.h_read_hviprio(8),
             csr::HENVCFG => self.henvcfg & (!HENVCFG_CONNECTED | self.menvcfg),
             csr::HTVAL => self.htval,
             csr::HTINST => self.htinst,
             csr::HGATP => self.hgatp,
             csr::MTVAL2 => self.mtval2,
             csr::MTINST => self.mtinst,
-            csr::HGEIP => 0,
             _ => self.read_csr_value(addr)?,
         };
         Ok(value)
@@ -1153,9 +1718,17 @@ impl State {
                 self.hcounteren = value & mask;
             }
             csr::HGEIE => {
-                // GEILEN=0 in this profile: no guest external interrupt lines exist.
-                self.hgeie = 0;
+                // Only GEILEN:1 bits implemented; BIT0 is never implemented.
+                let mask = if self.geilen >= 63 {
+                    !1u64
+                } else {
+                    ((1u64 << self.geilen) - 1) << 1
+                };
+                self.hgeie = value & mask;
             }
+            csr::HVICTL => self.hvictl = value & HVICTL_VALID_MASK,
+            csr::HVIPRIO1 => self.h_write_hviprio(0, value),
+            csr::HVIPRIO2 => self.h_write_hviprio(8, value),
             csr::HENVCFG => self.h_write_henvcfg_value(value),
             csr::HTVAL => self.htval = value,
             csr::HTINST => { /* QEMU write_ignore: keep the trap-written value */ }
@@ -1592,26 +2165,26 @@ impl State {
                 false,
             )
         };
+        let smaia = self.profile.contains(Extension::Smaia);
+        let ssaia = self.profile.contains(Extension::Ssaia);
         if mie_en {
             let m = pending & !self.mideleg;
             if m != 0 {
-                let irq = pending_to_irq(m, &self.miprio, IRQ_M_EXT, IPRIO_DEFAULT_M, false);
+                let irq = pending_to_irq(m, &self.miprio, IRQ_M_EXT, IPRIO_DEFAULT_M, smaia);
                 return if irq != 0 { Some(irq) } else { None };
             }
         }
         if hsie_en {
             let h = pending & self.mideleg & !self.hideleg;
             if h != 0 {
-                let irq = pending_to_irq(h, &self.siprio, IRQ_S_EXT, IPRIO_DEFAULT_S, false);
+                let irq = pending_to_irq(h, &self.siprio, IRQ_S_EXT, IPRIO_DEFAULT_S, ssaia);
                 return if irq != 0 { Some(irq) } else { None };
             }
         }
         if vsie_en {
-            let mut d = pending & self.mideleg & self.hideleg;
-            let vsbits = d & VS_MODE_INTERRUPTS;
-            d = (d & !VS_MODE_INTERRUPTS) | (vsbits >> 1);
+            let d = self.vs_pending_mask();
             if d != 0 {
-                let virq = pending_to_irq(d, &self.siprio, IRQ_S_EXT, IPRIO_DEFAULT_S, false);
+                let virq = pending_to_irq(d, &self.hviprio, IRQ_S_EXT, IPRIO_DEFAULT_S, ssaia);
                 if virq == 0 {
                     return None;
                 }
@@ -1695,7 +2268,7 @@ impl State {
     fn aia_reg_write(&mut self, addr: CsrAddr, value: u64) -> Result<(), CsrError> {
         match self.aia_local_rmw(addr, value, u64::MAX)? {
             AiaOutcome::Done(_) => Ok(()),
-            AiaOutcome::Imsic { .. } => Err(CsrError::Illegal(addr)),
+            AiaOutcome::Imsic { .. } | AiaOutcome::Vstopi { .. } => Err(CsrError::Illegal(addr)),
         }
     }
 
@@ -1730,7 +2303,9 @@ impl State {
         if self.mode < spec.min_priv {
             return Err(CsrError::Privilege(addr));
         }
-        if spec.read_only {
+        // Read-only (MTOPI/STOPI) only rejects a write; a pure read (wr_mask=0) is legal.
+        // `exec` additionally traps a write-intent instruction whose source value is zero.
+        if spec.read_only && wr_mask != 0 {
             return Err(CsrError::ReadOnly(addr));
         }
         self.aia_local_rmw(addr, new_val, wr_mask)
@@ -1790,6 +2365,8 @@ impl State {
                         } else {
                             Privilege::Supervisor
                         },
+                        virt: false,
+                        vgein: 0,
                         isel,
                         new_val,
                         wr_mask,
@@ -1800,12 +2377,16 @@ impl State {
             }
             csr::MTOPEI => Ok(AiaOutcome::Imsic {
                 privilege: Privilege::Machine,
+                virt: false,
+                vgein: 0,
                 isel: ISELECT_IMSIC_TOPEI,
                 new_val,
                 wr_mask,
             }),
             csr::STOPEI => Ok(AiaOutcome::Imsic {
                 privilege: Privilege::Supervisor,
+                virt: false,
+                vgein: 0,
                 isel: ISELECT_IMSIC_TOPEI,
                 new_val,
                 wr_mask,
@@ -1842,7 +2423,7 @@ impl State {
 
     /// QEMU `riscv_cpu_mirq_pending`: non-delegated pending interrupts with H bits excluded.
     fn mirq_pending(&self) -> u64 {
-        let pending = self.mip_value() & self.mie;
+        let pending = self.mip_value_h() & self.mie;
         let m = pending & !self.mideleg & !MIP_H_EXCLUDE;
         pending_to_irq(
             m,
@@ -1853,13 +2434,34 @@ impl State {
         )
     }
 
-    /// QEMU `riscv_cpu_sirq_pending` (no H: delegated pending interrupts only).
+    /// QEMU `riscv_cpu_sirq_pending`: HS-level delegated pending interrupts.
     fn sirq_pending(&self) -> u64 {
-        let pending = self.mip_value() & self.mie;
-        let s = pending & self.mideleg;
+        let pending = self.mip_value_h() & self.mie;
+        let s = pending & self.mideleg & !self.hideleg;
         pending_to_irq(
             s,
             &self.siprio,
+            IRQ_S_EXT,
+            IPRIO_DEFAULT_S,
+            self.profile.contains(Extension::Ssaia),
+        )
+    }
+
+    /// Pending VS-level interrupt bits: delegated VS bits shifted down plus hvip/hvien
+    /// injected bits enabled by vsie.
+    fn vs_pending_mask(&self) -> u64 {
+        let pending = self.mip_value_h() & self.mie;
+        let mut d = pending & self.mideleg & self.hideleg;
+        let vsbits = d & VS_MODE_INTERRUPTS;
+        d = (d & !VS_MODE_INTERRUPTS) | (vsbits >> 1);
+        d | (self.hvip & self.hvien & !self.hideleg & self.vsie)
+    }
+
+    /// QEMU `riscv_cpu_vsirq_pending`: pending virtual supervisor interrupts.
+    fn vsirq_pending(&self) -> u64 {
+        pending_to_irq(
+            self.vs_pending_mask(),
+            &self.hviprio,
             IRQ_S_EXT,
             IPRIO_DEFAULT_S,
             self.profile.contains(Extension::Ssaia),
@@ -3066,7 +3668,7 @@ mod tests {
             s.aia_rmw(csr::MIREG, 0, 0),
             Err(CsrError::Illegal(csr::MIREG))
         );
-        // Direct csr_read path exposes local iprio and ignores MTOPI writes.
+        // Direct csr_read path exposes local iprio and rejects MTOPI writes.
         s.miselect = 0x30;
         let reset = default_iprio_m();
         let mut exp0 = 0u64;
@@ -3074,7 +3676,10 @@ mod tests {
             exp0 |= u64::from(*b) << (8 * i);
         }
         assert_eq!(s.csr_read(csr::MIREG).unwrap(), exp0);
-        assert_eq!(s.csr_write(csr::MTOPI, !0), Ok(()));
+        assert_eq!(
+            s.csr_write(csr::MTOPI, !0),
+            Err(CsrError::ReadOnly(csr::MTOPI))
+        );
         assert_eq!(
             s.csr_write(csr::MIREG, 0),
             Ok(()),
@@ -3090,6 +3695,8 @@ mod tests {
             s.aia_rmw(csr::MIREG, 1, u64::MAX).unwrap(),
             AiaOutcome::Imsic {
                 privilege: Privilege::Machine,
+                virt: false,
+                vgein: 0,
                 isel: 0x70,
                 new_val: 1,
                 wr_mask: u64::MAX,
@@ -3100,6 +3707,8 @@ mod tests {
             s.aia_rmw(csr::SIREG, 1, u64::MAX).unwrap(),
             AiaOutcome::Imsic {
                 privilege: Privilege::Supervisor,
+                virt: false,
+                vgein: 0,
                 isel: 0xc0,
                 new_val: 1,
                 wr_mask: u64::MAX,
@@ -3109,6 +3718,8 @@ mod tests {
             s.aia_rmw(csr::MTOPEI, 0, u64::MAX).unwrap(),
             AiaOutcome::Imsic {
                 privilege: Privilege::Machine,
+                virt: false,
+                vgein: 0,
                 isel: 0x200,
                 new_val: 0,
                 wr_mask: u64::MAX,
@@ -3118,6 +3729,8 @@ mod tests {
             s.aia_rmw(csr::STOPEI, 0, 0).unwrap(),
             AiaOutcome::Imsic {
                 privilege: Privilege::Supervisor,
+                virt: false,
+                vgein: 0,
                 isel: 0x200,
                 new_val: 0,
                 wr_mask: 0,
@@ -3213,7 +3826,7 @@ mod tests {
         use isa::{Instruction, Op, RawInsn, Reg};
 
         struct RecBus {
-            calls: Vec<(u32, Privilege, u16, u64, u64)>,
+            calls: Vec<(u32, Privilege, bool, u32, u16, u64, u64)>,
             fail: bool,
         }
         impl Bus for RecBus {
@@ -3236,11 +3849,14 @@ mod tests {
                 &mut self,
                 hart: u32,
                 privilege: Privilege,
+                virt: bool,
+                vgein: u32,
                 isel: u16,
                 new_val: u64,
                 wr_mask: u64,
             ) -> Result<u64, BusError> {
-                self.calls.push((hart, privilege, isel, new_val, wr_mask));
+                self.calls
+                    .push((hart, privilege, virt, vgein, isel, new_val, wr_mask));
                 if self.fail {
                     Err(BusError::BadAccess {
                         addr: 0,
@@ -3275,7 +3891,7 @@ mod tests {
         assert!(matches!(out, Exec::Next(_)));
         assert_eq!(
             bus.calls,
-            vec![(0, Privilege::Supervisor, 0x200, 0, u64::MAX)]
+            vec![(0, Privilege::Supervisor, false, 0, 0x200, 0, u64::MAX)]
         );
         // Bus rejection maps to an illegal-instruction trap and does not write rd.
         bus.fail = true;
@@ -3491,6 +4107,42 @@ mod tests {
         c.virtual_enabled = false;
         c.mode = Privilege::Supervisor;
         assert!(c.csr_read(csr::TIME).is_ok());
+    }
+
+    #[test]
+    fn h_vti_gates_stimecmp_only_on_nonzero_write_mask() {
+        // QEMU checks hvictl.VTI inside write_stimecmp, which riscv_csrrw_do64 calls
+        // only for a non-zero write mask.
+        let mut s = h_state();
+        s.mode = Privilege::Supervisor;
+        s.mcounteren = 1 << 1;
+        s.menvcfg |= MENVCFG_STCE;
+        s.hcounteren = 1 << 1;
+        s.henvcfg |= HENVCFG_STCE;
+        s.virtual_enabled = true;
+        s.vstimecmp = 0x1234_5678;
+        s.hvictl = HVICTL_VTI;
+        assert_eq!(s.csr_read(csr::STIMECMP).unwrap(), 0x1234_5678);
+        // csrrs rd, stimecmp, rs1 with rs1 != x0 and value 0: do_write with a zero mask.
+        assert_eq!(
+            s.h_csr_rmw(csr::STIMECMP, u64::MAX, 0, true).unwrap(),
+            AiaOutcome::Done(0x1234_5678)
+        );
+        assert_eq!(s.vstimecmp, 0x1234_5678);
+        // A non-zero write mask traps with virtual instruction and leaves the timer alone.
+        assert_eq!(
+            s.h_csr_rmw(csr::STIMECMP, u64::MAX, 1, true),
+            Err(CsrError::VirtualInstruction(csr::STIMECMP))
+        );
+        assert_eq!(
+            s.csr_write(csr::STIMECMP, 0x99),
+            Err(CsrError::VirtualInstruction(csr::STIMECMP))
+        );
+        assert_eq!(s.vstimecmp, 0x1234_5678);
+        // VSTIMECMP (HS CSR, V=0) is outside the VTI rule.
+        s.virtual_enabled = false;
+        assert!(s.csr_write(csr::VSTIMECMP, 0x99).is_ok());
+        assert_eq!(s.vstimecmp, 0x99);
     }
 
     #[test]
@@ -4110,5 +4762,733 @@ mod tests {
             Exec::Next(_)
         ));
         assert_eq!(hart.tlb_stats().fence_drops, 3);
+    }
+
+    fn h_virt_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h()
+    }
+
+    fn h_virt_state() -> State {
+        let mut s = State::new(0x8000_0000, h_virt_profile());
+        s.geilen = 1;
+        s
+    }
+
+    #[test]
+    fn h_virt_reset_warl_and_guest_file_lines() {
+        use crate::bus::IrqLines;
+        let mut s = h_virt_state();
+        // Reset: H-AIA CSRs exist and read zero; hviprio1/2 seed the writable slots from
+        // the reset M-level table (rdzero positions stay zero).
+        assert_eq!(s.csr_read(csr::HGEIE).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::HGEIP).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::HVIEN).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::HVICTL).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::VSISELECT).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::HVIP).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::VSTOPI).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::HVIPRIO1).unwrap(), 0xffff_ff00_1500_1400);
+        assert_eq!(s.csr_read(csr::HVIPRIO2).unwrap(), 0x0508_0b0e_1b1e_2124);
+        // hgeie masks GEILEN:1 bits; hstatus.VGEIN is writable without clamping.
+        for (geilen, mask) in [(0u8, 0u64), (1, 0x2), (3, 0xe), (7, 0xfe)] {
+            s.geilen = geilen;
+            s.csr_write(csr::HGEIE, !0).unwrap();
+            assert_eq!(s.csr_read(csr::HGEIE).unwrap(), mask, "geilen {geilen}");
+        }
+        s.geilen = 1;
+        s.csr_write(csr::HGEIE, 0).unwrap();
+        s.csr_write(csr::HSTATUS, !0).unwrap();
+        assert_eq!(
+            (s.csr_read(csr::HSTATUS).unwrap() & HSTATUS_VGEIN) >> 12,
+            0x3f
+        );
+        s.csr_write(csr::HSTATUS, 0).unwrap();
+        // hgeip is read-only to software (direct and debug writes).
+        assert_eq!(
+            s.csr_write(csr::HGEIP, 0),
+            Err(CsrError::ReadOnly(csr::HGEIP))
+        );
+        assert_eq!(
+            s.debug_csr_write(csr::HGEIP, 0),
+            Err(CsrError::ReadOnly(csr::HGEIP))
+        );
+        // Guest file line -> SGEIP (hgeie & hgeip) and VSEIP (selected guest file).
+        s.csr_write(csr::HSTATUS, 1 << 12).unwrap();
+        s.csr_write(csr::HGEIE, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HGEIE).unwrap(), 0x2);
+        s.sync_irq_lines(IrqLines {
+            hgeip: 0x2,
+            ..Default::default()
+        });
+        assert_eq!(s.csr_read(csr::HGEIP).unwrap(), 0x2);
+        assert_ne!(s.mip_value_h() & MIP_SGEIP, 0);
+        assert_ne!(s.mip_value_h() & MIP_VSEIP, 0);
+        assert_eq!(
+            s.csr_read(csr::HIP).unwrap() & (MIP_SGEIP | MIP_VSEIP),
+            MIP_SGEIP | MIP_VSEIP
+        );
+        assert_eq!(
+            s.csr_read(csr::MIP).unwrap() & (MIP_SGEIP | MIP_VSEIP),
+            MIP_SGEIP | MIP_VSEIP
+        );
+        s.sync_irq_lines(IrqLines::default());
+        assert_eq!(s.mip_value_h() & (MIP_SGEIP | MIP_VSEIP), 0);
+        // SGEIP requires hgeie; VSEIP requires the selected guest index only.
+        s.csr_write(csr::HGEIE, 0).unwrap();
+        s.sync_irq_lines(IrqLines {
+            hgeip: 0x2,
+            ..Default::default()
+        });
+        assert_eq!(s.mip_value_h() & MIP_SGEIP, 0);
+        assert_ne!(s.mip_value_h() & MIP_VSEIP, 0);
+        s.csr_write(csr::HSTATUS, 0).unwrap();
+        assert_eq!(s.mip_value_h() & MIP_VSEIP, 0, "VGEIN=0 selects bit 0");
+        s.csr_write(csr::HSTATUS, 2 << 12).unwrap();
+        assert_eq!(s.mip_value_h() & MIP_VSEIP, 0, "VGEIN=2 selects bit 2");
+        // VSTIP is derived from the Sstc virtual timer when enabled at both levels.
+        let mut v = h_virt_state();
+        assert_eq!(v.mip_value_h() & MIP_VSTIP, 0);
+        v.csr_write(csr::MENVCFG, 1 << 63).unwrap();
+        v.csr_write(csr::HENVCFG, 1 << 63).unwrap();
+        v.htimedelta = 0x1000;
+        v.time = 0x100;
+        v.csr_write(csr::VSTIMECMP, 0x1100).unwrap();
+        assert_ne!(v.mip_value_h() & MIP_VSTIP, 0);
+        assert_eq!(
+            v.csr_read(csr::MIP).unwrap() & MIP_VSTIP,
+            MIP_VSTIP,
+            "MIP exposes the derived virtual timer line"
+        );
+        v.csr_write(csr::MIP, 0).unwrap();
+        assert_ne!(
+            v.mip_value_h() & MIP_VSTIP,
+            0,
+            "a MIP write cannot clear the derived virtual timer line"
+        );
+        v.vstimecmp = 0x1101;
+        assert_eq!(v.mip_value_h() & MIP_VSTIP, 0);
+        v.time = 0x101;
+        assert_ne!(v.mip_value_h() & MIP_VSTIP, 0);
+    }
+
+    #[test]
+    fn h_virt_raw_interrupt_csrs_and_views() {
+        let mut s = h_virt_state();
+        // HVIEN: local-interrupt mask only; raw RMW returns the unmasked old value.
+        assert_eq!(s.h_raw_op(csr::HVIEN, !0, u64::MAX).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::HVIEN).unwrap(), LOCAL_INTERRUPTS);
+        assert_eq!(s.h_raw_op(csr::HVIEN, 0, 1 << 1).unwrap(), LOCAL_INTERRUPTS);
+        assert_eq!(s.csr_read(csr::HVIEN).unwrap(), LOCAL_INTERRUPTS);
+        s.csr_write(csr::HVIEN, 0).unwrap();
+        assert_eq!(s.csr_read(csr::HVIEN).unwrap(), 0);
+        // HVICTL WARL keeps VTI, IID, IPRIOM and the injected priority field.
+        s.csr_write(csr::HVICTL, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HVICTL).unwrap(), HVICTL_VALID_MASK);
+        s.csr_write(csr::HVICTL, 0).unwrap();
+        assert_eq!(s.csr_read(csr::HVICTL).unwrap(), 0);
+        // HVIPRIO1/2: rdzero slots ignore writes; merged RMW updates writable bytes.
+        s.csr_write(csr::HVIPRIO1, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HVIPRIO1).unwrap(), 0xffff_ff00_ff00_ff00);
+        assert_eq!(s.hviprio[0], 0);
+        assert_eq!(s.hviprio[1], 0xff);
+        assert_eq!(s.hviprio[4], 0);
+        s.csr_write(csr::HVIPRIO2, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HVIPRIO2).unwrap(), !0);
+        assert_eq!(s.csr_read(csr::HVIPRIO1).unwrap(), 0xffff_ff00_ff00_ff00);
+        s.csr_write(csr::HVIPRIO1, 0).unwrap();
+        s.csr_write(csr::HVIPRIO2, 0).unwrap();
+        assert_eq!(s.h_csr_op(csr::HVIPRIO1, 0xaa00, 0xff00, true).unwrap(), 0);
+        assert_eq!(s.hviprio[1], 0xaa);
+        assert_eq!(s.csr_read(csr::HVIPRIO1).unwrap(), 0xaa00);
+        assert_eq!(s.h_csr_op(csr::HVIPRIO1, 0x55, 0xff, true).unwrap(), 0xaa00);
+        assert_eq!(s.hviprio[0], 0, "rdzero slot ignores the write");
+        assert_eq!(s.csr_read(csr::HVIPRIO1).unwrap(), 0xaa00);
+        // HVIP: with hideleg=0x444 and hvien=LOCAL, VS bits land in mip and local bits
+        // in the hvip storage; the read view recombines both.
+        s.csr_write(csr::HIDELEG, 0x444).unwrap();
+        s.csr_write(csr::HVIEN, !0).unwrap();
+        s.csr_write(csr::HVIP, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HVIP).unwrap(), 0x444 | LOCAL_INTERRUPTS);
+        assert_eq!(s.hvip, LOCAL_INTERRUPTS);
+        assert_eq!(s.mip_sw & 0x444, 0x444);
+        s.csr_write(csr::HVIP, 0).unwrap();
+        assert_eq!(s.csr_read(csr::HVIP).unwrap(), 0);
+        assert_eq!(s.hvip, 0);
+        // HIP/IP: only VSSIP is writable; HIE exposes mie's HS bits.
+        s.csr_write(csr::HIP, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HIP).unwrap(), MIP_VSSIP);
+        assert_eq!(s.mip_sw, MIP_VSSIP);
+        s.csr_write(csr::HIP, 0).unwrap();
+        assert_eq!(s.csr_read(csr::HIP).unwrap(), 0);
+        s.csr_write(csr::HIE, !0).unwrap();
+        assert_eq!(s.csr_read(csr::HIE).unwrap(), HS_MODE_INTERRUPTS);
+        assert_eq!(s.csr_read(csr::MIE).unwrap(), HS_MODE_INTERRUPTS);
+        s.csr_write(csr::HIE, 0).unwrap();
+        assert_eq!(s.mie, 0);
+        // VSIE: delegated VS bits alias mie through the shift; local bits follow hvien.
+        s.csr_write(csr::HIDELEG, 0x444).unwrap();
+        s.csr_write(csr::HVIEN, !0).unwrap();
+        s.csr_write(csr::VSIE, 1 << 1).unwrap();
+        assert_eq!(s.csr_read(csr::VSIE).unwrap(), 1 << 1);
+        assert_eq!(s.csr_read(csr::MIE).unwrap(), MIP_VSSIP);
+        s.csr_write(csr::VSIE, 1 << 16).unwrap();
+        assert_eq!(s.csr_read(csr::VSIE).unwrap(), 1 << 16);
+        assert_eq!(s.vsie, 1 << 16);
+        assert_eq!(s.mie, 0, "a local VSIE write does not touch mie");
+        s.csr_write(csr::HIDELEG, 0).unwrap();
+        assert_eq!(s.csr_read(csr::VSIE).unwrap(), 1 << 16);
+        s.csr_write(csr::HVIEN, 0).unwrap();
+        assert_eq!(s.csr_read(csr::VSIE).unwrap(), 0);
+        // VSIP: delegated VSSIP writes through to mip_sw and reads back shifted.
+        s.csr_write(csr::HIDELEG, 0x444).unwrap();
+        s.csr_write(csr::HVIEN, !0).unwrap();
+        s.csr_write(csr::VSIP, 1 << 1).unwrap();
+        assert_eq!(s.csr_read(csr::VSIP).unwrap(), 1 << 1);
+        assert_eq!(s.mip_sw & MIP_VSSIP, MIP_VSSIP);
+        s.csr_write(csr::VSIP, 0).unwrap();
+        assert_eq!(s.csr_read(csr::VSIP).unwrap(), 0);
+        // V=1 with VTI: sie/sip fault even on reads; HS/VS CSRs raise virtual instruction.
+        s.virtual_enabled = true;
+        s.mode = Privilege::Supervisor;
+        s.hvictl = HVICTL_VTI;
+        assert_eq!(
+            s.csr_read(csr::SIE),
+            Err(CsrError::VirtualInstruction(csr::SIE))
+        );
+        assert_eq!(
+            s.csr_write(csr::SIE, 0),
+            Err(CsrError::VirtualInstruction(csr::SIE))
+        );
+        assert_eq!(
+            s.csr_read(csr::SIP),
+            Err(CsrError::VirtualInstruction(csr::SIP))
+        );
+        assert_eq!(
+            s.csr_write(csr::SIP, 0),
+            Err(CsrError::VirtualInstruction(csr::SIP))
+        );
+        assert_eq!(
+            s.csr_read(csr::HVIEN),
+            Err(CsrError::VirtualInstruction(csr::HVIEN))
+        );
+        s.hvictl = 0;
+        assert!(s.csr_read(csr::SIE).is_ok());
+        assert!(s.csr_read(csr::SIP).is_ok());
+        assert!(s.h_raw_op(csr::SIE, 0, 0).is_ok());
+        // The H-AIA CSRs exist only under H + Ssaia (not in the frozen or H-only profiles).
+        let h = h_state();
+        for addr in [
+            csr::HVIEN,
+            csr::HVICTL,
+            csr::HVIPRIO1,
+            csr::HVIPRIO2,
+            csr::VSISELECT,
+            csr::VSIREG,
+            csr::VSTOPEI,
+            csr::VSTOPI,
+        ] {
+            assert_eq!(
+                h.csr_read(addr),
+                Err(CsrError::Unknown(addr)),
+                "h-only {addr:?}"
+            );
+        }
+        let a = aia_state();
+        assert_eq!(a.csr_read(csr::HVIP), Err(CsrError::Unknown(csr::HVIP)));
+    }
+
+    #[test]
+    fn h_virt_aia_select_iprio_and_topei_dispatch() {
+        let mut s = h_virt_state();
+        // VSISELECT RMW: 9-bit mask and old-value return.
+        assert_eq!(s.csr_read(csr::VSISELECT).unwrap(), 0);
+        assert_eq!(s.h_csr_op(csr::VSISELECT, !0, u64::MAX, true).unwrap(), 0);
+        assert_eq!(s.csr_read(csr::VSISELECT).unwrap(), 0x1ff);
+        assert_eq!(s.vsiselect, 0x1ff);
+        assert_eq!(
+            s.h_csr_op(csr::VSISELECT, 0, 0xffff_ffff_ffff_fe00, true)
+                .unwrap(),
+            0x1ff
+        );
+        assert_eq!(s.vsiselect, 0x1ff);
+        // V=1: SISELECT/SIREG/STOPEI translate to their VS aliases.
+        s.mode = Privilege::Supervisor;
+        s.virtual_enabled = true;
+        assert_eq!(s.csr_read(csr::SISELECT).unwrap(), 0x1ff);
+        s.csr_write(csr::SISELECT, 0x70).unwrap();
+        assert_eq!(s.vsiselect, 0x70);
+        assert_eq!(s.siselect, 0);
+        assert_eq!(
+            s.csr_read(csr::VSISELECT),
+            Err(CsrError::VirtualInstruction(csr::VSISELECT))
+        );
+        // HS SIREG iprio window: merged RMW skips the read-only external IRQ slot.
+        s.virtual_enabled = false;
+        s.mode = Privilege::Supervisor;
+        s.siselect = 0x30;
+        let old = 0x1219_15ff_1118_14ffu64;
+        assert_eq!(
+            s.h_csr_op(csr::SIREG, 0x0807_0605_0403_0201, u64::MAX, true)
+                .unwrap(),
+            old
+        );
+        assert_eq!(&s.siprio[0..8], &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(s.csr_read(csr::SIREG).unwrap(), 0x0807_0605_0403_0201);
+        s.siselect = 0x32; // irqs 8..15, byte 1 is S external IRQ 9
+        let before = s.csr_read(csr::SIREG).unwrap();
+        assert_eq!(s.h_csr_op(csr::SIREG, !0, u64::MAX, true).unwrap(), before);
+        assert_eq!(s.siprio[9], 0, "external IRQ priority is read-only zero");
+        assert_eq!(s.siprio[8], 0xff);
+        assert_eq!(s.siprio[10], 0xff);
+        assert_eq!(s.siprio[15], 0xff);
+        // Virtual iprio access always faults (illegal at HS, virtual at VS).
+        s.vsiselect = 0x30;
+        assert_eq!(s.csr_read(csr::VSIREG), Err(CsrError::Illegal(csr::VSIREG)));
+        assert_eq!(
+            s.csr_write(csr::VSIREG, 0),
+            Err(CsrError::Illegal(csr::VSIREG))
+        );
+        s.virtual_enabled = true;
+        assert_eq!(
+            s.csr_read(csr::SIREG),
+            Err(CsrError::VirtualInstruction(csr::SIREG))
+        );
+        assert_eq!(
+            s.csr_write(csr::SIREG, 0),
+            Err(CsrError::VirtualInstruction(csr::SIREG))
+        );
+        // IMSIC windows validate hstatus.VGEIN against GEILEN.
+        let mut v = h_virt_state();
+        v.mode = Privilege::Supervisor;
+        v.vsiselect = 0x70;
+        assert_eq!(v.csr_read(csr::VSIREG), Err(CsrError::Illegal(csr::VSIREG)));
+        assert_eq!(
+            v.csr_write(csr::VSIREG, 1),
+            Err(CsrError::Illegal(csr::VSIREG))
+        );
+        v.virtual_enabled = true;
+        assert_eq!(
+            v.h_csr_rmw(csr::SIREG, 1, u64::MAX, true),
+            Err(CsrError::VirtualInstruction(csr::SIREG))
+        );
+        assert_eq!(
+            v.csr_read(csr::SIREG),
+            Err(CsrError::VirtualInstruction(csr::SIREG))
+        );
+        v.hstatus = 1 << 12; // VGEIN=1, GEILEN=1
+        assert_eq!(v.csr_read(csr::SIREG), Err(CsrError::Illegal(csr::SIREG)));
+        assert_eq!(
+            v.h_csr_rmw(csr::SIREG, 1, u64::MAX, true),
+            Ok(AiaOutcome::Imsic {
+                privilege: Privilege::Supervisor,
+                virt: true,
+                vgein: 1,
+                isel: 0x70,
+                new_val: 1,
+                wr_mask: u64::MAX,
+            })
+        );
+        assert_eq!(
+            v.csr_write(csr::SIREG, 1),
+            Err(CsrError::VirtualInstruction(csr::SIREG))
+        );
+        v.virtual_enabled = false;
+        assert_eq!(
+            v.csr_write(csr::VSIREG, 1),
+            Err(CsrError::Illegal(csr::VSIREG))
+        );
+        assert_eq!(
+            v.h_csr_rmw(csr::VSIREG, 5, 0xff, true),
+            Ok(AiaOutcome::Imsic {
+                privilege: Privilege::Supervisor,
+                virt: true,
+                vgein: 1,
+                isel: 0x70,
+                new_val: 5,
+                wr_mask: 0xff,
+            })
+        );
+        v.hstatus = 2 << 12; // VGEIN=2 > GEILEN=1
+        assert_eq!(
+            v.h_csr_rmw(csr::VSIREG, 1, u64::MAX, true),
+            Err(CsrError::Illegal(csr::VSIREG))
+        );
+        v.virtual_enabled = true;
+        assert_eq!(
+            v.h_csr_rmw(csr::SIREG, 1, u64::MAX, true),
+            Err(CsrError::VirtualInstruction(csr::SIREG))
+        );
+        // TOPEI registers dispatch to the bus on the local path.
+        let mut t = h_virt_state();
+        t.hstatus = 1 << 12;
+        assert_eq!(
+            t.h_csr_rmw(csr::MTOPEI, 0, u64::MAX, true),
+            Ok(AiaOutcome::Imsic {
+                privilege: Privilege::Machine,
+                virt: false,
+                vgein: 0,
+                isel: 0x200,
+                new_val: 0,
+                wr_mask: u64::MAX,
+            })
+        );
+        t.mode = Privilege::Supervisor;
+        assert_eq!(
+            t.h_csr_rmw(csr::STOPEI, 0, 0, false),
+            Ok(AiaOutcome::Imsic {
+                privilege: Privilege::Supervisor,
+                virt: false,
+                vgein: 0,
+                isel: 0x200,
+                new_val: 0,
+                wr_mask: 0,
+            })
+        );
+        assert_eq!(
+            t.h_csr_rmw(csr::VSTOPEI, 5, 0xff, true),
+            Ok(AiaOutcome::Imsic {
+                privilege: Privilege::Supervisor,
+                virt: true,
+                vgein: 1,
+                isel: 0x200,
+                new_val: 5,
+                wr_mask: 0xff,
+            })
+        );
+        // Invalid VGEIN on the guest TOPEI CSRs: illegal at HS, virtual at VS.
+        t.hstatus = 0;
+        assert_eq!(
+            t.csr_read(csr::VSTOPEI),
+            Err(CsrError::Illegal(csr::VSTOPEI))
+        );
+        assert_eq!(
+            t.csr_write(csr::VSTOPEI, 1),
+            Err(CsrError::Illegal(csr::VSTOPEI))
+        );
+        assert_eq!(
+            t.h_csr_rmw(csr::VSTOPEI, 0, 0, false),
+            Err(CsrError::Illegal(csr::VSTOPEI))
+        );
+        t.virtual_enabled = true;
+        assert_eq!(
+            t.csr_read(csr::VSTOPEI),
+            Err(CsrError::VirtualInstruction(csr::VSTOPEI))
+        );
+        assert_eq!(
+            t.csr_read(csr::STOPEI),
+            Err(CsrError::VirtualInstruction(csr::STOPEI))
+        );
+        t.hstatus = 1 << 12;
+        assert_eq!(
+            t.csr_read(csr::STOPEI),
+            Err(CsrError::VirtualInstruction(csr::STOPEI))
+        );
+        // VSTOPI/STOPI are architecturally read-only (writes are illegal, even at VS).
+        assert_eq!(
+            t.csr_write(csr::VSTOPI, 0),
+            Err(CsrError::ReadOnly(csr::VSTOPI))
+        );
+        assert_eq!(
+            t.h_csr_op(csr::STOPI, 0, 0, false).unwrap(),
+            t.h_aia_vstopi_value(None)
+        );
+    }
+
+    #[test]
+    fn h_virt_vstopi_priority_and_bus_dispatch() {
+        use crate::bus::{Bus, BusError, IrqLines};
+        use crate::exec::Exec;
+        use crate::hart::Hart;
+        use crate::observe::Observation;
+        use isa::{Instruction, Op, RawInsn, Reg};
+
+        // Highest-priority virtual supervisor interrupt selection (QEMU read_vstopi).
+        let s = h_virt_state();
+        assert_eq!(s.h_aia_vstopi_value(None), 0);
+        assert_eq!(s.h_aia_vstopi_query_gein(), None);
+
+        // Guest external file source: priority comes from TOPEI/2 when queried.
+        let mut s = h_virt_state();
+        s.hstatus = 1 << 12; // VGEIN=1
+        s.sync_irq_lines(IrqLines {
+            hgeip: 0x2,
+            ..Default::default()
+        });
+        s.mie = MIP_VSEIP;
+        assert_eq!(s.h_aia_vstopi_query_gein(), Some(1));
+        assert_eq!(s.h_aia_vstopi_value(None), 0x90001);
+        assert_eq!(s.h_aia_vstopi_value(Some(0)), 0x90001);
+        s.hvictl = HVICTL_IPRIOM;
+        assert_eq!(s.h_aia_vstopi_value(None), 0x900ff);
+        assert_eq!(s.h_aia_vstopi_value(Some((3 << 16) | 3)), 0x90003);
+        assert_eq!(s.h_aia_vstopi_value(Some((0x20 << 16) | 0x20)), 0x90020);
+        s.hvictl = 0;
+        s.sync_irq_lines(IrqLines::default());
+        assert_eq!(s.h_aia_vstopi_query_gein(), None);
+        assert_eq!(s.h_aia_vstopi_value(None), 0);
+        // A pending VSEIP bit in mip_sw feeds the guest file source without hgeip.
+        s.mip_sw = MIP_VSEIP;
+        assert_eq!(s.h_aia_vstopi_query_gein(), Some(1));
+        assert_eq!(s.h_aia_vstopi_value(None), 0x90001);
+        s.mie = 0;
+        assert_eq!(s.h_aia_vstopi_query_gein(), None);
+        s.mie = MIP_VSEIP;
+        s.geilen = 0;
+        assert_eq!(s.h_aia_vstopi_query_gein(), None);
+
+        // hvictl VTI injection (VGEIN=0): IID/priority honored once, IPRIOM rules apply.
+        let mut s = h_virt_state();
+        s.hvictl = HVICTL_VTI | (7 << 16) | 0x10;
+        assert_eq!(s.h_aia_vstopi_value(None), 0x70001);
+        s.hvictl |= HVICTL_IPRIOM;
+        assert_eq!(s.h_aia_vstopi_value(None), 0x70010);
+        s.hvictl = HVICTL_VTI | (9 << 16) | 0x10;
+        assert_eq!(s.h_aia_vstopi_value(None), 0x90001);
+        s.hvictl |= HVICTL_IPRIOM;
+        assert_eq!(s.h_aia_vstopi_value(None), 0x90010);
+        s.hvictl = HVICTL_VTI | (9 << 16);
+        assert_eq!(s.h_aia_vstopi_value(None), 0);
+        s.hvictl = HVICTL_VTI | HVICTL_IPRIOM | (1 << 16);
+        assert_eq!(s.h_aia_vstopi_value(None), 0x100ff);
+        s.hvictl = HVICTL_VTI | HVICTL_IPRIOM | (3 << 16);
+        assert_eq!(s.h_aia_vstopi_value(None), 0x30000);
+        s.hvictl = (5 << 16) | 0x22;
+        assert_eq!(s.h_aia_vstopi_value(None), 0, "non-VTI ignores hvictl");
+
+        // Non-VTI pending VS interrupt from hvip/hvien/vsie and hviprio storage.
+        let mut s = h_virt_state();
+        s.hvien = 1 << 16;
+        s.vsie = 1 << 16;
+        s.hvip = 1 << 16;
+        s.hideleg = 0;
+        assert_eq!(s.h_aia_vstopi_value(None), 0x100001);
+        s.hvictl = HVICTL_IPRIOM;
+        assert_eq!(s.h_aia_vstopi_value(None), 0x100024);
+        s.csr_write(csr::HVIPRIO2, 2).unwrap();
+        assert_eq!(s.hviprio[16], 2);
+        assert_eq!(s.h_aia_vstopi_value(None), 0x100002);
+
+        // Non-VTI delegated VS interrupt (VSSIP -> cause 1) with reset hpvio slots.
+        let mut s = h_virt_state();
+        s.mideleg = 0x1666;
+        s.hideleg = 0x444;
+        s.mie = MIP_VSSIP;
+        s.mip_sw = MIP_VSSIP;
+        assert_eq!(s.h_aia_vstopi_value(None), 0x10001);
+        s.hvictl = HVICTL_IPRIOM;
+        assert_eq!(s.h_aia_vstopi_value(None), 0x10014);
+        // vsirq_pending resolving to external IRQ 9 is skipped by vstopi.
+        let mut s = h_virt_state();
+        s.mideleg = 0x1666;
+        s.hideleg = 0x444;
+        s.mie = MIP_VSEIP;
+        s.mip_sw = MIP_VSEIP;
+        assert_ne!(s.vs_pending_mask(), 0);
+        assert_eq!(s.h_aia_vstopi_value(None), 0);
+
+        struct RecBus {
+            calls: Vec<(u32, Privilege, bool, u32, u16, u64, u64)>,
+            fail: bool,
+            ret: u64,
+        }
+        impl Bus for RecBus {
+            fn fetch_half(&self, _pc: u64) -> Result<u16, BusError> {
+                Ok(0)
+            }
+            fn read(&mut self, _addr: u64, _width: u32) -> Result<u64, BusError> {
+                Ok(0)
+            }
+            fn write(&mut self, _addr: u64, _width: u32, _value: u64) -> Result<(), BusError> {
+                Ok(())
+            }
+            fn memory_attrs(&self, _addr: u64) -> ir::event::MemoryAttrs {
+                ir::event::MemoryAttrs::ram()
+            }
+            fn irq_lines(&self, _hart: u32) -> IrqLines {
+                IrqLines::default()
+            }
+            fn imsic_rmw(
+                &mut self,
+                hart: u32,
+                privilege: Privilege,
+                virt: bool,
+                vgein: u32,
+                isel: u16,
+                new_val: u64,
+                wr_mask: u64,
+            ) -> Result<u64, BusError> {
+                self.calls
+                    .push((hart, privilege, virt, vgein, isel, new_val, wr_mask));
+                if self.fail {
+                    Err(BusError::BadAccess {
+                        addr: 0,
+                        width: 8,
+                        write: false,
+                    })
+                } else {
+                    Ok(self.ret)
+                }
+            }
+        }
+
+        let csr_insn = |op: Op, rd: Reg, rs1: Reg, addr: CsrAddr| Instruction {
+            raw: RawInsn { bits: 0x73, len: 4 },
+            op,
+            rd: Some(rd),
+            rs1: Some(rs1),
+            rs2: None,
+            rs3: None,
+            imm: None,
+            csr: Some(addr),
+        };
+
+        let t0 = Reg::x(5).unwrap();
+        let mut hart = Hart::new(0x8000_0000, h_virt_profile());
+        hart.state.geilen = 1;
+        hart.state.mode = Privilege::Supervisor;
+        hart.state.hstatus = 1 << 12; // VGEIN=1
+        let mut bus = RecBus {
+            calls: Vec::new(),
+            fail: false,
+            ret: 0,
+        };
+        let mut obs = Observation::inactive();
+
+        // HS read of vstopei dispatches one IMSIC TOPEI read with virt=true.
+        bus.ret = (9 << 16) | 9;
+        let ins = csr_insn(Op::Csrrs, t0, Reg::ZERO, csr::VSTOPEI);
+        let out = hart.execute(&ins, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(out, Exec::Next(_)));
+        assert_eq!(hart.state().read_x(t0), bus.ret);
+        assert_eq!(
+            bus.calls,
+            vec![(0, Privilege::Supervisor, true, 1, 0x200, u64::MAX, 0)]
+        );
+        // Bus rejection at HS is an illegal instruction and leaves rd untouched.
+        bus.calls.clear();
+        bus.fail = true;
+        hart.state.write_x(t0, 0);
+        let out = hart.execute(&ins, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(
+            out,
+            Exec::Trap(t) if t.cause == TrapCause::IllegalInstruction
+        ));
+        assert_eq!(hart.state().read_x(t0), 0);
+        assert_eq!(bus.calls.len(), 1);
+
+        // V=1: stopei translates to the guest TOPEI; bus rejection raises VI.
+        hart.state.virtual_enabled = true;
+        bus.fail = false;
+        bus.ret = (3 << 16) | 3;
+        bus.calls.clear();
+        let ins_stopei = csr_insn(Op::Csrrs, t0, Reg::ZERO, csr::STOPEI);
+        let out = hart.execute(&ins_stopei, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(out, Exec::Next(_)));
+        assert_eq!(hart.state().read_x(t0), bus.ret);
+        assert_eq!(
+            bus.calls,
+            vec![(0, Privilege::Supervisor, true, 1, 0x200, u64::MAX, 0)]
+        );
+        bus.fail = true;
+        bus.calls.clear();
+        let out = hart.execute(&ins_stopei, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(
+            out,
+            Exec::Trap(t) if t.cause == TrapCause::VirtualInstruction
+        ));
+        // V=1 direct vstopei and VGEIN=0 stopi fault before any bus access.
+        bus.fail = false;
+        bus.calls.clear();
+        let ins_vstopei = csr_insn(Op::Csrrs, t0, Reg::ZERO, csr::VSTOPEI);
+        let out = hart.execute(&ins_vstopei, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(
+            out,
+            Exec::Trap(t) if t.cause == TrapCause::VirtualInstruction
+        ));
+        assert!(bus.calls.is_empty());
+        hart.state.hstatus = 0;
+        let out = hart.execute(&ins_stopei, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(
+            out,
+            Exec::Trap(t) if t.cause == TrapCause::VirtualInstruction
+        ));
+        assert!(bus.calls.is_empty());
+        hart.state.virtual_enabled = false;
+        let out = hart.execute(&ins_vstopei, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(
+            out,
+            Exec::Trap(t) if t.cause == TrapCause::IllegalInstruction
+        ));
+        assert!(bus.calls.is_empty());
+
+        // V=1 stopi with rd != x0 queries TOPEI from the guest file, then selects vstopi.
+        hart.state.virtual_enabled = true;
+        hart.state.hstatus = 1 << 12;
+        hart.state.mie = MIP_VSEIP;
+        hart.state.mip_sw = 0;
+        hart.state.hvictl = 0;
+        hart.state.sync_irq_lines(IrqLines {
+            hgeip: 0x2,
+            ..Default::default()
+        });
+        bus.ret = (9 << 16) | 9;
+        bus.calls.clear();
+        let ins_stopi = csr_insn(Op::Csrrs, t0, Reg::ZERO, csr::STOPI);
+        let out = hart.execute(&ins_stopi, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(out, Exec::Next(_)));
+        assert_eq!(hart.state().read_x(t0), 0x90001);
+        assert_eq!(
+            bus.calls,
+            vec![(0, Privilege::Supervisor, true, 1, 0x200, 0, 0)]
+        );
+        hart.state.hvictl = HVICTL_IPRIOM;
+        bus.ret = (9 << 16) | 0x20;
+        bus.calls.clear();
+        let out = hart.execute(&ins_stopi, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(out, Exec::Next(_)));
+        assert_eq!(hart.state().read_x(t0), 0x90020);
+        assert_eq!(bus.calls.len(), 1);
+        // rd = x0 skips the TOPEI query entirely (QEMU ret_value == NULL).
+        hart.state.hvictl = 0;
+        bus.ret = (9 << 16) | 9;
+        bus.calls.clear();
+        let ins_x0 = csr_insn(Op::Csrrs, Reg::ZERO, Reg::ZERO, csr::STOPI);
+        let out = hart.execute(&ins_x0, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(out, Exec::Next(_)));
+        assert!(bus.calls.is_empty());
+        // Query returning 0 or no pending source falls back to the local value.
+        bus.ret = 0;
+        bus.calls.clear();
+        let out = hart.execute(&ins_stopi, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(out, Exec::Next(_)));
+        assert_eq!(hart.state().read_x(t0), 0x90001);
+        assert_eq!(bus.calls.len(), 1);
+        hart.state.mie = 0;
+        bus.calls.clear();
+        let out = hart.execute(&ins_stopi, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(out, Exec::Next(_)));
+        assert_eq!(hart.state().read_x(t0), 0);
+        assert!(bus.calls.is_empty());
+        // HS read of vstopi uses the same query/selection path.
+        hart.state.virtual_enabled = false;
+        hart.state.mie = MIP_VSEIP;
+        bus.ret = (9 << 16) | 9;
+        bus.calls.clear();
+        let out = hart.execute(&ins_vstopei, 0x1000, &mut bus, &mut obs);
+        // vstopei on the HS path is the TOPEI register itself, not vstopi.
+        // (vstopi is exercised through stopi at V=1 above.)
+        assert!(matches!(out, Exec::Next(_)));
+        assert_eq!(hart.state().read_x(t0), bus.ret);
+        assert_eq!(
+            bus.calls,
+            vec![(0, Privilege::Supervisor, true, 1, 0x200, u64::MAX, 0)]
+        );
+        // Writes to the read-only TOPI CSRs are illegal instructions.
+        let ins_wr = csr_insn(Op::Csrrw, Reg::ZERO, Reg::ZERO, csr::VSTOPI);
+        let out = hart.execute(&ins_wr, 0x1000, &mut bus, &mut obs);
+        assert!(matches!(
+            out,
+            Exec::Trap(t) if t.cause == TrapCause::IllegalInstruction
+        ));
     }
 }

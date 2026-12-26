@@ -268,6 +268,9 @@ pub struct AiaConfig {
     pub imsic_s_base: u64,
     /// Per-hart IMSIC window size (QEMU virt: 0x1000).
     pub imsic_hart_size: u64,
+    /// `riscv,guest-index-bits` on the S-level IMSIC (0 when absent). The S window is
+    /// `harts * (imsic_hart_size << imsic_s_guest_bits)`. QEMU virt `aia-guests=1`: 1.
+    pub imsic_s_guest_bits: u32,
     /// `riscv,num-ids` (QEMU virt: 0xff).
     pub imsic_num_ids: u32,
     /// Base of the M-level APLIC (QEMU virt: 0x0c00_0000).
@@ -286,6 +289,7 @@ impl Default for AiaConfig {
             imsic_m_base: 0x2400_0000,
             imsic_s_base: 0x2800_0000,
             imsic_hart_size: 0x1000,
+            imsic_s_guest_bits: 0,
             imsic_num_ids: 0xff,
             aplic_m_base: 0x0c00_0000,
             aplic_s_base: 0x0d00_0000,
@@ -509,6 +513,22 @@ impl DtbConfig {
             ..Self::default()
         };
         for ext in ["sstc", "zicntr", "zihpm", "svadu", "smaia", "ssaia"] {
+            cfg.isa_extensions.push(ext.to_string());
+        }
+        cfg
+    }
+
+    /// QEMU `virt` with `-machine virt,aia=aplic-imsic,aia-guests=1` and H (128 MiB).
+    pub fn qemu_virt_h_virt() -> Self {
+        let mut cfg = Self {
+            ram_size: 0x0800_0000,
+            aia: Some(AiaConfig {
+                imsic_s_guest_bits: 1,
+                ..AiaConfig::default()
+            }),
+            ..Self::default()
+        };
+        for ext in ["sstc", "zicntr", "zihpm", "svadu", "smaia", "ssaia", "h"] {
             cfg.isa_extensions.push(ext.to_string());
         }
         cfg
@@ -855,7 +875,8 @@ fn encode_soc_aia(w: &mut FdtWriter, cfg: &DtbConfig, harts: u32, aia: AiaConfig
     let imsic_s = imsic_s_phandle(harts);
     let aplic_m = aplic_m_phandle(harts);
     let aplic_s = aplic_s_phandle(harts);
-    let imsic_window = aia.imsic_hart_size * u64::from(harts);
+    let imsic_m_window = aia.imsic_hart_size * u64::from(harts);
+    let imsic_s_window = (aia.imsic_hart_size << aia.imsic_s_guest_bits) * u64::from(harts);
     w.begin_node("soc");
     w.prop_u32("#address-cells", 2);
     w.prop_u32("#size-cells", 2);
@@ -924,11 +945,15 @@ fn encode_soc_aia(w: &mut FdtWriter, cfg: &DtbConfig, harts: u32, aia: AiaConfig
     w.prop_string_list("compatible", &["qemu,aplic", "riscv,aplic"]);
     w.end_node();
 
-    // S-level IMSIC: per-hart interrupt file pages, S-mode external line (9).
+    // S-level IMSIC: per-hart interrupt file pages (host + guest files), S-mode
+    // external line (9).
     w.begin_node(&format!("interrupt-controller@{:x}", aia.imsic_s_base));
     w.prop_u32("phandle", imsic_s);
+    if aia.imsic_s_guest_bits != 0 {
+        w.prop_u32("riscv,guest-index-bits", aia.imsic_s_guest_bits);
+    }
     w.prop_u32("riscv,num-ids", aia.imsic_num_ids);
-    w.prop_reg("reg", aia.imsic_s_base, imsic_window);
+    w.prop_reg("reg", aia.imsic_s_base, imsic_s_window);
     w.prop_cells("interrupts-extended", &imsic_cells(harts, 9));
     w.prop_empty("msi-controller");
     w.prop_empty("interrupt-controller");
@@ -940,7 +965,7 @@ fn encode_soc_aia(w: &mut FdtWriter, cfg: &DtbConfig, harts: u32, aia: AiaConfig
     w.begin_node(&format!("interrupt-controller@{:x}", aia.imsic_m_base));
     w.prop_u32("phandle", imsic_m);
     w.prop_u32("riscv,num-ids", aia.imsic_num_ids);
-    w.prop_reg("reg", aia.imsic_m_base, imsic_window);
+    w.prop_reg("reg", aia.imsic_m_base, imsic_m_window);
     w.prop_cells("interrupts-extended", &imsic_cells(harts, 11));
     w.prop_empty("msi-controller");
     w.prop_empty("interrupt-controller");

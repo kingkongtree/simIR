@@ -11,8 +11,8 @@ use isa::{Extension, Imm, Instruction, Op, Privilege, Reg, fp};
 
 use crate::bus::Bus;
 use crate::csr::{
-    AiaOutcome, CsrError, HSTATUS_VTSR, HSTATUS_VTVM, MSTATUS_TSR, MSTATUS_TVM, is_aia_csr,
-    is_pmp_csr, is_xatp_csr, wfi_legal, wfi_trap_h,
+    AiaOutcome, CsrError, HSTATUS_VTSR, HSTATUS_VTVM, ISELECT_IMSIC_TOPEI, MSTATUS_TSR,
+    MSTATUS_TVM, is_aia_csr, is_pmp_csr, is_xatp_csr, wfi_legal, wfi_trap_h,
 };
 use crate::hart::Hart;
 use crate::mmu;
@@ -1325,21 +1325,73 @@ impl Hart {
             } else {
                 (u64::MAX, 0)
             };
-            return match self.state.h_csr_op(csr, new_val, wr_mask, do_write) {
-                Ok(old) => {
-                    if do_write && (is_pmp_csr(csr) || is_xatp_csr(csr)) {
-                        self.flush_tlb();
-                    }
-                    if let Some(rd) = ins.rd {
-                        self.state.write_x(rd, old);
-                    }
-                    Exec::Next(next)
-                }
+            let outcome = match self.state.h_csr_rmw(csr, new_val, wr_mask, do_write) {
+                Ok(o) => o,
                 Err(CsrError::VirtualInstruction(_)) => {
-                    Exec::Trap(Trap::new(TrapCause::VirtualInstruction, raw, pc))
+                    return Exec::Trap(Trap::new(TrapCause::VirtualInstruction, raw, pc));
                 }
-                Err(_) => illegal_trap(),
+                Err(_) => return illegal_trap(),
             };
+            let old = match outcome {
+                AiaOutcome::Done(v) => v,
+                AiaOutcome::Imsic {
+                    privilege,
+                    virt,
+                    vgein,
+                    isel,
+                    new_val,
+                    wr_mask,
+                } => match bus.imsic_rmw(
+                    self.state.hartid(),
+                    privilege,
+                    virt,
+                    u32::from(vgein),
+                    isel,
+                    new_val,
+                    wr_mask,
+                ) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return Exec::Trap(Trap::new(
+                            if self.state.virtual_enabled && virt {
+                                TrapCause::VirtualInstruction
+                            } else {
+                                TrapCause::IllegalInstruction
+                            },
+                            raw,
+                            pc,
+                        ));
+                    }
+                },
+                AiaOutcome::Vstopi { query_gein } => {
+                    let topei = if ins.rd == Some(Reg::ZERO) {
+                        None
+                    } else {
+                        query_gein.and_then(|gein| {
+                            match bus.imsic_rmw(
+                                self.state.hartid(),
+                                Privilege::Supervisor,
+                                true,
+                                u32::from(gein),
+                                ISELECT_IMSIC_TOPEI,
+                                0,
+                                0,
+                            ) {
+                                Ok(v) if v != 0 => Some(v),
+                                _ => None,
+                            }
+                        })
+                    };
+                    self.state.h_aia_vstopi_value(topei)
+                }
+            };
+            if do_write && (is_pmp_csr(csr) || is_xatp_csr(csr)) {
+                self.flush_tlb();
+            }
+            if let Some(rd) = ins.rd {
+                self.state.write_x(rd, old);
+            }
+            return Exec::Next(next);
         }
         if is_aia_csr(csr) {
             // QEMU CSR instructions pass raw `(new_val, wr_mask)` to AIA RMW handlers:
@@ -1354,19 +1406,37 @@ impl Hart {
             } else {
                 (u64::MAX, 0)
             };
+            // QEMU's read-only check uses the instruction's write intent (rs1 != x0 or a
+            // write form), so a write-intent CSRRS with a zero source still traps.
+            if do_write
+                && isa::csr::lookup_profile(csr, self.state.profile)
+                    .is_some_and(|spec| spec.read_only)
+            {
+                return illegal_trap();
+            }
             let outcome = self.state.aia_rmw(csr, new_val, wr_mask);
             let old = match outcome {
                 Ok(AiaOutcome::Done(old)) => old,
                 Ok(AiaOutcome::Imsic {
                     privilege,
+                    virt,
+                    vgein,
                     isel,
                     new_val,
                     wr_mask,
-                }) => match bus.imsic_rmw(self.state.hartid(), privilege, isel, new_val, wr_mask) {
+                }) => match bus.imsic_rmw(
+                    self.state.hartid(),
+                    privilege,
+                    virt,
+                    u32::from(vgein),
+                    isel,
+                    new_val,
+                    wr_mask,
+                ) {
                     Ok(old) => old,
                     Err(_) => return illegal_trap(),
                 },
-                Err(_) => return illegal_trap(),
+                Ok(AiaOutcome::Vstopi { .. }) | Err(_) => return illegal_trap(),
             };
             if let Some(rd) = ins.rd {
                 self.state.write_x(rd, old);

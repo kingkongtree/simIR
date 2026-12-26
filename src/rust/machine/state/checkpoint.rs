@@ -604,9 +604,19 @@ pub(crate) fn encode_board(board: &BoardSpec) -> Vec<u8> {
         out.extend_from_slice(&ndev.to_le_bytes());
         // AIA devices append their geometry; non-AIA boards keep the original bytes.
         match spec {
-            devices::DeviceSpec::Imsic { num_ids, mmode, .. } => {
+            devices::DeviceSpec::Imsic {
+                num_ids,
+                mmode,
+                guests,
+                ..
+            } => {
                 out.extend_from_slice(&num_ids.to_le_bytes());
                 out.push(u8::from(*mmode));
+                // Boards with guest files append the guest count; boards without them
+                // keep their original bytes (and checkpoint identity) unchanged.
+                if *guests != 0 {
+                    out.push(*guests);
+                }
             }
             devices::DeviceSpec::Aplic {
                 num_sources,
@@ -855,8 +865,28 @@ mod tests {
             size: 0x2000,
             num_ids: crate::board::QEMU_VIRT_IMSIC_NUM_IDS,
             mmode: true,
+            guests: 0,
         };
         assert_ne!(aia, encode_board(&resized));
+        // Guest count is bound independently of the window size: three and seven guest
+        // files (the legal 2^k - 1 geometries) differ in the encoded board identity.
+        let mut three_guests = BoardSpec::qemu_virt_h_virt();
+        three_guests.devices[5] = devices::DeviceSpec::Imsic {
+            base: crate::board::QEMU_VIRT_IMSIC_S_BASE,
+            size: 0x4000,
+            num_ids: crate::board::QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+            guests: 3,
+        };
+        let mut seven_guests = three_guests.clone();
+        seven_guests.devices[5] = devices::DeviceSpec::Imsic {
+            base: crate::board::QEMU_VIRT_IMSIC_S_BASE,
+            size: 0x8000,
+            num_ids: crate::board::QEMU_VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+            guests: 7,
+        };
+        assert_ne!(encode_board(&three_guests), encode_board(&seven_guests));
         let mut other_sources = BoardSpec::qemu_virt_aia();
         other_sources.devices[6] = devices::DeviceSpec::Aplic {
             base: crate::board::QEMU_VIRT_APLIC_M_BASE,

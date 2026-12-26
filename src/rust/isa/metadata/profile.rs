@@ -257,8 +257,8 @@ impl Profile {
     ///
     /// Appending H (bit 17) keeps every earlier profile bitmask, DTB output for existing
     /// boards and checkpoint identities unchanged. The profile is the non-AIA QEMU 11.1.3
-    /// `virt` oracle (`rv64,h=true` with the frozen off/on extension lists); AIA and H are
-    /// not combined in any profile.
+    /// `virt` oracle (`rv64,h=true` with the frozen off/on extension lists); the separate
+    /// `h-virt` profile combines H with Smaia/Ssaia (ADR 0021).
     pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h() -> Self {
         Self {
             extensions: ExtensionSet::empty()
@@ -277,6 +277,36 @@ impl Profile {
                 .with(Extension::Sstc)
                 .with(Extension::Zihpm)
                 .with(Extension::Svadu)
+                .with(Extension::H),
+        }
+    }
+
+    /// `h-virt` oracle profile: `aia` plus the hypervisor extension H (ADR 0021).
+    ///
+    /// Combines H with Smaia/Ssaia so the AIA×H path (guest interrupt files via
+    /// `hstatus.VGEIN`, `hvien`/`hviprio`/`hvictl`) is enabled; every earlier profile
+    /// bitmask stays unchanged. This is the all-extensions set (0x3ffff).
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h()
+    -> Self {
+        Self {
+            extensions: ExtensionSet::empty()
+                .with(Extension::I)
+                .with(Extension::M)
+                .with(Extension::A)
+                .with(Extension::F)
+                .with(Extension::D)
+                .with(Extension::C)
+                .with(Extension::Zicsr)
+                .with(Extension::Zifencei)
+                .with(Extension::Zicntr)
+                .with(Extension::Zba)
+                .with(Extension::Zbb)
+                .with(Extension::Zbs)
+                .with(Extension::Sstc)
+                .with(Extension::Zihpm)
+                .with(Extension::Svadu)
+                .with(Extension::Smaia)
+                .with(Extension::Ssaia)
                 .with(Extension::H),
         }
     }
@@ -511,6 +541,7 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h(),
         ] {
             assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
         }
@@ -554,6 +585,11 @@ mod tests {
             0x27fff
         );
         assert_eq!(Extension::H as u32, 17);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h()
+                .bits(),
+            0x3ffff
+        );
     }
 
     #[test]
@@ -567,6 +603,27 @@ mod tests {
         assert!(!x2.contains(Extension::H));
         assert_eq!(Profile::required_extension(Op::HfenceVvma), Extension::H);
         assert_eq!(Profile::required_extension(Op::HfenceGvma), Extension::H);
+    }
+
+    #[test]
+    fn h_virt_profile_is_explicit() {
+        let p =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h();
+        for ext in [
+            Extension::H,
+            Extension::Smaia,
+            Extension::Ssaia,
+            Extension::Svadu,
+            Extension::Sstc,
+        ] {
+            assert!(p.contains(ext), "missing {ext:?}");
+        }
+        let h = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h();
+        let aia =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia();
+        assert!(!h.contains(Extension::Smaia));
+        assert!(!h.contains(Extension::Ssaia));
+        assert!(!aia.contains(Extension::H));
     }
 
     #[test]
