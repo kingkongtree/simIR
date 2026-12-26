@@ -3,7 +3,7 @@
 Date: 2026-12-26 (T-track, follows [0010](0010-dependency-tiers-dialect-first.md) and
 [0018](0018-community-follow-strategy-and-rephasing.md); closes the remaining
 T-RVFI-TRACE/T-TIMING-TEXT seams of I-066).
-Status: accepted and implemented 2026-12-26. Frozen profiles, `testkit::ORACLE_CPU`,
+Status: accepted and implemented 2026-12-26 in `ae59f1b6` on top of `cccebb76`. Frozen profiles, `testkit::ORACLE_CPU`,
 guest harnesses, checkpoint payloads and existing gate files are untouched; no new Cargo
 dependency and no `SIMIR_*` runtime environment switch.
 
