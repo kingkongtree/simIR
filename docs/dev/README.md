@@ -39,8 +39,9 @@ policy. Future capability planning and tracking live only in [TODO.md](../../TOD
 | [testkit](../../src/rust/testkit/lib.rs) | Shared guest discovery, build, and test harness helpers |
 | [simctl](../../src/rust/simctl/main.rs) | CLI parsing, command dispatch, observability, trace, GDB stub |
 | [tests/](../../tests/README.md) | Guest fixtures, Linux gates, and external co-sim probes |
-| [scripts/](../../scripts/check.sh) | Env resolution, docs/KB gates, full verification entry |
-| [tools/](../../tools/kb/README.md) | Knowledge base, evaluation, and evidence helpers |
+| [scripts/](../../scripts/check.sh) | Env resolution, docs/KB/perf gates, full verification entry |
+| [tools/](../../tools/kb/README.md) | Knowledge base, performance baseline tooling, and evidence helpers |
+| [perf.py](../../tools/perf/perf.py) | Performance capture, noise bounding, reports, and drift comparison |
 
 ## Build and verify
 
@@ -51,7 +52,9 @@ bash scripts/check.sh
 ```
 
 the standard gate runs formatting, clippy with warnings denied, the docs gate and self-tests,
-workspace tests, KB ingest/tests, and KB evaluation at 100 percent. Targeted commands and
+workspace tests, KB ingest/tests, and KB evaluation at 100 percent. On x86-64 Linux,
+[src/rust/.cargo/config.toml](../../src/rust/.cargo/config.toml) selects `x86-64-v3` host
+codegen (no PGO/BOLT); other targets keep defaults. Targeted commands and
 environment variables are listed in [CLI.md §5](../CLI.md#5-scripts). The documentation
 rules for release, architecture, developer, and planning docs are in
 [DOCS.md](../DOCS.md).

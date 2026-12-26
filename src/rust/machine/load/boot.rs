@@ -671,6 +671,13 @@ impl BootMachine {
         }
     }
 
+    pub fn set_perf_tier(&mut self, tier: crate::PerfTier) {
+        match &mut self.engine {
+            BootEngine::Up(machine) => machine.set_perf_tier(tier),
+            BootEngine::Smp(smp) => smp.set_perf_tier(tier),
+        }
+    }
+
     pub fn layout(&self) -> &BootLayout {
         &self.layout
     }
@@ -682,9 +689,13 @@ impl BootMachine {
 
     /// Execute one step (also advances the deterministic platform clock).
     pub fn step(&mut self) -> StepOutcome {
+        self.step_budget(1)
+    }
+
+    fn step_budget(&mut self, remaining: u64) -> StepOutcome {
         match &mut self.engine {
-            BootEngine::Up(machine) => machine.step(),
-            BootEngine::Smp(smp) => smp.step(),
+            BootEngine::Up(machine) => machine.step_budget(remaining),
+            BootEngine::Smp(smp) => smp.step_budget(remaining),
         }
     }
 
@@ -761,8 +772,15 @@ impl BootMachine {
             .unwrap_or(0);
         let overlap = max_len.saturating_sub(1);
         while self.steps() < max_steps {
-            let outcome = self.step();
-            if let Some(hit) = self.scan_new_output(stop_marker, forbidden, overlap) {
+            let remaining = max_steps - self.steps();
+            let before_len = self.memory().uart_output_len();
+            let outcome = self.step_budget(remaining);
+            let after_len = self.memory().uart_output_len();
+            // Scan only when the console grew or the cursor was reset by an external
+            // drain; steady-state steps avoid touching the UART output slice.
+            if (after_len != before_len || after_len != self.scan_pos)
+                && let Some(hit) = self.scan_new_output(stop_marker, forbidden, overlap)
+            {
                 stop = hit;
                 break;
             }

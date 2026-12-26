@@ -70,11 +70,6 @@ at a release cut without changing capability IDs.
 
 | Lane | Capability | Priority | Status | Depends on |
 |---|---|---|---|---|
-| R1 | [PERF-01 Baseline automation and drift gate](#perf-01--baseline-capture-automation-and-drift-gate) | P0 | Scoped | none |
-| R1 | [PERF-02 L1 default deterministic acceleration](#perf-02--l1-default-deterministic-acceleration) | P0 | Scoped | PERF-01 |
-| R1 | [PERF-03 L2 semantic-equivalent optional acceleration](#perf-03--l2-semantic-equivalent-optional-acceleration) | P1 | Scoped | PERF-01, PERF-02 |
-| R1 | [PERF-04 L3 speed-over-determinism tier](#perf-04--l3-speed-over-determinism-tier) | P2 | Proposed | PERF-02, PERF-03 |
-| R2 | [PERF-05 Direct-memory, JIT, and C ABI surfaces](#perf-05--direct-memory-jit-and-c-abi-surfaces) | P3 | Proposed | PERF-03 |
 | R2 | [VEC-01 CPU vector profile rvv](#vec-01--cpu-vector-profile-rvv-zve64x-integer-first) | P1 | Done | R1 evidence; ADR 0025 |
 | R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Proposed | VEC-01 |
 | R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Scoped | VEC-01, R1 contract |
@@ -106,110 +101,6 @@ Measured release baselines live in [docs/performance/kpis.md](docs/performance/k
 [timing.md](docs/performance/timing.md). Tier contracts are in
 [performance/README.md](docs/performance/README.md). Baseline capture records go to
 [performance/baseline.md](docs/performance/baseline.md).
-
-### PERF-01 — Baseline capture automation and drift gate
-
-- Priority: P0
-- Lane: R1
-- Status: Scoped
-- Risk: measurements are noisy or incomparable across hosts; treating one host run as a
-  gate can cause false regressions or false confidence.
-- Benefit: reproducible baseline and candidate rows with a measured drift threshold. A
-  candidate is accepted only when it improves the target metric and stays within the
-  declared noise and regression bounds.
-- Impact: `scripts/`, `tools/`, [docs/performance/](docs/performance/README.md);
-  no change to `isa`, `hart`, or guest semantics.
-- Phased plan:
-
-| Phase | Module boundary | Deliverable | Measurable exit |
-|---|---|---|---|
-| B1 | `tools/perf/` capture command | Deterministic capture of `PERF_ROW`, `PERF_SCALE`, `TIMING_ROW`, boot markers, and host profile fields into the [baseline schema](docs/performance/baseline.md) | Re-running on the same host yields rows whose host-noise delta is recorded and bounded |
-| B2 | `scripts/check-perf.sh` optional gate | Compare candidate capture with a frozen baseline file in `docs/performance/` | Exit non-zero on declared threshold breach; absent opt-in assets skip cleanly |
-| B3 | Report generator | Markdown and JSON summary for KPIs, boot gates, and timing rows | Published rows match raw capture and include build/profile/board identity |
-| B4 | Drift review workflow | Update [baseline.md](docs/performance/baseline.md) and relevant baseline page in one change | Every accepted optimization has before/after rows and a release-doc update |
-
-### PERF-02 — L1 default deterministic acceleration
-
-- Priority: P0
-- Lane: R1
-- Status: Scoped
-- Risk: optimization changes trap, timing, or event ordering; cache/TLB fast paths become
-  host-visible semantics accidentally.
-- Benefit: lower default `ns_per_dispatch` and wall time with byte-identical guest results,
-  event traces, timing reports, and checkpoints. Target: measurable improvement on the
-  pinned hot profile rows with zero trace or trace-digest divergence.
-- Impact: `hart`, `machine`, `isa` runtime helpers, `simctl` launch path; no new default
-  dependency; no profile or board change.
-- Phased plan:
-
-| Phase | Module boundary | Deliverable | Measurable exit |
-|---|---|---|---|
-| L1-a | Profile-guided decode/dispatch micro-optimizations inside `hart/execution` | Faster instruction dispatch while keeping typed `Instruction` as the semantic source | All unit tests, trace golden, and guest differential unchanged; target hotspots improve in the baseline report |
-| L1-b | Translation and memory access fast paths inside `hart/memory` and `machine/platform/memory` | Bounded stage-1/leaf fast path and precomputed board window lookup | Same translation/trap matrix and TLB stats contract; no event digest change |
-| L1-c | CLI startup and boot warm-path cleanup outside guest semantics | Lower host overhead for `run`, `timing`, and `boot` without changing output formats | Startup and boot profile rows improve; CLI and exit-code tests unchanged |
-| L1-d | Evidence consolidation | Update [baseline.md](docs/performance/baseline.md), [FEATURES.md](docs/FEATURES.md), and `VERIFICATION` only where contract text changes | Full check passes and candidate rows beat baseline beyond the declared threshold |
-
-### PERF-03 — L2 semantic-equivalent optional acceleration
-
-- Priority: P1
-- Lane: R1
-- Status: Scoped
-- Risk: optional fast path drifts from the canonical interpreter, unordered host execution
-  breaks deterministic observations, or `unsafe` spreads outside one leaf.
-- Benefit: optional acceleration selected by `--perf-tier semantic` preserves guest state,
-  event order, trace digests, timing observations, and checkpoint compatibility. Gains are
-  measured on pinned vector, memory, and boot workloads rather than claimed abstractly.
-- Impact: new optional leaf module or feature under `src/rust/`; `simctl` tier selection;
-  `machine` execution dispatch; no core semantic change; no new third-party runtime
-  dependency.
-- Phased plan:
-
-| Phase | Module boundary | Deliverable | Measurable exit |
-|---|---|---|---|
-| L2-a | Typed tier selection and fallback in `simctl/frontend` plus a narrow execution hook | `semantic` accepted only when a verified fast-path implementation exists for the target operation | Unknown or unsupported cases fall back deterministically; `default` path unchanged |
-| L2-b | Isolated host acceleration leaf (for example SIMD or direct-memory helpers) | Bit-exact helper with scalar reference and no `unsafe` outside the leaf | Differential gate over all guests and seeded random cases matches bit for bit |
-| L2-c | Equivalence and observation gate | Compare trace digests, timing reports, checkpoint split/resume, and guest results between L1 and L2 | Full functional and observation equivalence; no checkpoint ABI change |
-| L2-d | Performance evidence | Before/after rows for target workloads and non-regression rows for default workloads | Candidate improves the target metric above the PERF-01 threshold with zero correctness diffs |
-
-### PERF-04 — L3 speed-over-determinism tier
-
-- Priority: P2
-- Lane: R1
-- Status: Proposed
-- Risk: relaxing determinism breaks reproducibility, checkpoint equivalence, or test
-  oracles; users may mistake a non-default tier for a canonical result.
-- Benefit: explicit opt-in throughput for batch or exploratory work, with a written
-  contract listing exactly which determinism property is relaxed and which guest-visible
-  invariants remain.
-- Impact: `simctl` tier contract, optional host scheduling or parallel execution module,
-  documentation and evidence policy; never default; no guest-visible ISA change.
-- Phased plan:
-
-| Phase | Module boundary | Deliverable | Measurable exit |
-|---|---|---|---|
-| L3-a | ADR and contract for the relaxed determinism set | Exact list of relaxed properties and preserved guest-visible invariants | Contract accepted before code; ADR records tier boundary and safety gates |
-| L3-b | Isolated execution/ordering module | Opt-in scheduling or parallel path behind a leaf boundary | Guest-visible results match canonical runs on the functional differential corpus |
-| L3-c | Throughput benchmark harness | Pinned multi-hart and boot workloads with wall-time and RTF rows | Measured speedup against L1/L2; deterministic observation claims are explicitly not made |
-| L3-d | Guardrails | Default, timing, trace, and checkpoint APIs reject unsupported tier combinations | Negative tests cover every forbidden combination; default behavior unchanged |
-
-### PERF-05 — Direct-memory, JIT, and C ABI surfaces
-
-- Priority: P3
-- Lane: R2
-- Status: Proposed
-- Risk: host memory shortcuts or a JIT create a second semantics path; a C ABI freezes
-  internal layouts prematurely.
-- Benefit: optional direct-memory and JIT acceleration for proven hotspots and a stable
-  embedding boundary for external callers, each behind its own evidence gate.
-- Impact: optional leaf crates or modules, `machine` memory dispatch, public embedding ABI;
-  no change to default interpreter or core dependency tier.
-- Phased plan:
-
-| Phase | Module boundary | Deliverable | Measurable exit |
-|---|---|---|---|
-| A1 | Direct-memory fast path behind PERF-03 tier contract | Explicit host-visible memory adapter with fallback | Bit-exact memory behaviour and identical events/traps; measured speedup on pinned rows |
-| A2 | JIT leaf evaluation | Spike or prototype outside core with a typed trace-to-native contract | Equivalence on all default guests plus random differential; kill or adopt per ADR |
-| A3 | Stable C ABI proposal | Small versioned embedding surface for machine/checkpoint operations | ABI conformance tests and an external caller fixture; no internal layout leakage |
 
 ## R2 — CPU vector, matrix, SIMD, and NPU domains
 
@@ -755,3 +646,9 @@ delivered contract. Remove them from the roadmap table above.
 | Capability | Delivered in | Release evidence |
 |---|---|---|
 | Initial release baseline | Current release | [docs/README.md](docs/README.md), [docs/VERIFICATION.md](docs/VERIFICATION.md) |
+| PERF-01 Baseline capture automation and drift gate | Current release | [docs/performance/baseline.md](docs/performance/baseline.md) |
+| PERF-02 L1 default deterministic acceleration | Current release | [docs/performance/kpis.md](docs/performance/kpis.md), [docs/performance/baseline.md](docs/performance/baseline.md) |
+| PERF-03 L2 semantic-equivalent optional acceleration | Current release | [docs/performance/kpis.md](docs/performance/kpis.md), [docs/performance/baseline.md](docs/performance/baseline.md) |
+| PERF-04 L3 speed-over-determinism tier | Current release | [docs/performance/kpis.md](docs/performance/kpis.md), [docs/performance/baseline.md](docs/performance/baseline.md), [ADR 0027](docs/adr/0027-l3-fast-tier-relaxed-determinism.md) |
+| PERF-05 Direct-memory, JIT, and C ABI surfaces | Current release | [ADR 0028](docs/adr/0028-direct-memory-adapter-tier-contract.md), [ADR 0029](docs/adr/0029-jit-leaf-evaluation-killed.md), [ADR 0030](docs/adr/0030-stable-c-abi-embedding-leaf.md), [docs/performance/kpis.md](docs/performance/kpis.md) |
+| PERF-07 L1/L2/L3 host leaf extensions (O9 fusion, Boot scan, direct bulk/page, checkpoint fast paths, parallel batch) | Current release | [ADR 0031](docs/adr/0031-l2-ir-dialect-fusion-cache.md), [ADR 0032](docs/adr/0032-l2-direct-memory-bulk-page-extension.md), [ADR 0033](docs/adr/0033-l3-host-multithreading-batch-leaf.md), [ADR 0034](docs/adr/0034-l1-console-scan-and-checkpoint-fast-paths.md), [docs/performance/kpis.md](docs/performance/kpis.md) |

@@ -348,13 +348,21 @@ impl Hart {
                         self.state.hstatus,
                         self.state.virtual_enabled,
                     ) {
-                        None => Exec::Next(next),
+                        None => {
+                            if self.idle_detect {
+                                self.wfi_this_step = true;
+                            }
+                            Exec::Next(next)
+                        }
                         Some(cause) => Exec::Trap(Trap::new(cause, u64::from(ins.raw.bits), pc)),
                     }
                 } else if wfi_legal(self.state.mode, self.state.mstatus) {
                     // WFI is modeled as a NOP; the hart does not halt inside step (interrupts
                     // are sampled at the next step boundary). Legality (U illegal; S+TW
                     // illegal) matches QEMU.
+                    if self.idle_detect {
+                        self.wfi_this_step = true;
+                    }
                     Exec::Next(next)
                 } else {
                     illegal(pc, ins.raw.bits)

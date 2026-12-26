@@ -80,12 +80,14 @@ struct Slot {
 
 /// True when `slot` also translates `vpn`: equal above the leaf's own page granularity, which
 /// is what lets one entry cover a whole 2 MiB / 1 GiB superpage.
+#[inline]
 fn covers(slot: &Slot, vpn: u64) -> bool {
     slot.vpn >> slot.leaf.shift == vpn >> slot.leaf.shift
 }
 
 /// Set index of a leaf-granular VPN. The caller masks off the bits the leaf ignores, so one
 /// superpage maps to one set no matter which of its pages is being translated.
+#[inline]
 fn set_of(masked_vpn: u64) -> usize {
     ((masked_vpn.wrapping_mul(HASH_MUL) >> 52) as usize) & SET_MASK
 }
@@ -170,6 +172,7 @@ impl Tlb {
     /// `levels` is the satp mode's level count. The leaf may sit at any level and the level
     /// decides how many low VPN bits its tag ignores, so one set per possible leaf level is
     /// probed: 3 for Sv39, 4 for Sv48, 5 for Sv57.
+    #[inline]
     pub(crate) fn lookup(
         &mut self,
         satp: u64,
@@ -183,6 +186,7 @@ impl Tlb {
     /// Look up a leaf in one translation stage. `space` is the full `satp` (Host/Guest) or
     /// `hgatp` (GStage); `vmid` is the current VMID for a Guest lookup and is ignored for
     /// the other stages (GStage derives its VMID from `hgatp`, Host always uses zero).
+    #[inline]
     pub(crate) fn lookup_stage(
         &mut self,
         stage: TlbStage,
@@ -197,15 +201,16 @@ impl Tlb {
         for level in 0..levels {
             let shift = (levels - 1 - level) * 9;
             let set = set_of(vpn >> shift);
+            let base = set * WAYS;
             for way in 0..WAYS {
-                let index = set * WAYS + way;
-                let slot = self.slots[index];
+                let index = base + way;
+                let slot = &self.slots[index];
                 if !slot.valid
                     || slot.stage != stage
                     || slot.space != space
                     || slot.asid != asid
                     || slot.vmid != vmid_tag
-                    || !covers(&slot, vpn)
+                    || !covers(slot, vpn)
                 {
                     continue;
                 }
@@ -254,13 +259,13 @@ impl Tlb {
         };
         for way in 0..WAYS {
             let index = base + way;
-            let slot = self.slots[index];
+            let slot = &self.slots[index];
             if slot.valid
                 && slot.stage == stage
                 && slot.space == space
                 && slot.asid == asid
                 && slot.vmid == vmid_tag
-                && covers(&slot, vpn)
+                && covers(slot, vpn)
             {
                 self.slots[index] = fresh;
                 return index;

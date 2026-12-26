@@ -1043,7 +1043,7 @@ mod tests {
     }
 
     impl Bus for Ram {
-        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+        fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
             let o = self.off(pc, 2)?;
             Ok(u16::from_le_bytes([self.bytes[o], self.bytes[o + 1]]))
         }

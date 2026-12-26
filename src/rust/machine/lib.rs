@@ -12,6 +12,8 @@ mod runtime;
 mod state;
 
 pub use load::{boot, dtb, elf, fdt};
+pub use platform::accel::PerfTier;
+pub use platform::direct::DirectMemory;
 pub use platform::{board, host, memory};
 pub(crate) use runtime::exit;
 pub use runtime::machine;
@@ -37,3 +39,4 @@ pub use host::{HostBinding, HostPlan};
 pub use identity::{SOURCE_DIGEST_HEX, VERSION as BUILD_VERSION, artifact_hex, artifact_id};
 pub use machine::{Machine, MachineError, RunResult, SmpMachine, StepOutcome};
 pub use memory::{FrontendPlan, Memory, TestExitFrontend};
+pub use runtime::parallel::{ParallelError, ParallelJob, run_parallel};

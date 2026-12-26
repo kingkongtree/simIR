@@ -58,7 +58,7 @@ The hart sees memory and devices only through `Bus`:
 
 | Method | Contract |
 |---|---|
-| `fetch_half(pc)` | Fetch one 16-bit instruction parcel. Reject device fetches and misaligned parcels with typed `BusError`. |
+| `fetch_half(pc)` | Fetch one 16-bit instruction parcel. Reject device fetches and misaligned parcels with typed `BusError`. Takes `&mut self` so the L2 semantic tier can use its derived page cache; `default` keeps the scalar path. |
 | `read/write(addr, width, value)` | Little-endian 1/2/4/8-byte access. Unaligned ordinary accesses are byte-wise. Reads may have device side effects. |
 | `memory_attrs(addr)` | Typed memory attributes for event classification (cacheable, shareable, device, secure). |
 | `time()` | Platform time source for the `time` CSR; default zero. |

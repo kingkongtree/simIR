@@ -165,26 +165,92 @@ impl Sha256 {
                 .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ (!e & g);
-            let temp1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
+        macro_rules! round {
+            ($i:expr) => {{
+                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+                let ch = (e & f) ^ (!e & g);
+                let temp1 = h
+                    .wrapping_add(s1)
+                    .wrapping_add(ch)
+                    .wrapping_add(K[$i])
+                    .wrapping_add(w[$i]);
+                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+                let maj = (a & b) ^ (a & c) ^ (b & c);
+                let temp2 = s0.wrapping_add(maj);
+                h = g;
+                g = f;
+                f = e;
+                e = d.wrapping_add(temp1);
+                d = c;
+                c = b;
+                b = a;
+                a = temp1.wrapping_add(temp2);
+            }};
         }
+        round!(0);
+        round!(1);
+        round!(2);
+        round!(3);
+        round!(4);
+        round!(5);
+        round!(6);
+        round!(7);
+        round!(8);
+        round!(9);
+        round!(10);
+        round!(11);
+        round!(12);
+        round!(13);
+        round!(14);
+        round!(15);
+        round!(16);
+        round!(17);
+        round!(18);
+        round!(19);
+        round!(20);
+        round!(21);
+        round!(22);
+        round!(23);
+        round!(24);
+        round!(25);
+        round!(26);
+        round!(27);
+        round!(28);
+        round!(29);
+        round!(30);
+        round!(31);
+        round!(32);
+        round!(33);
+        round!(34);
+        round!(35);
+        round!(36);
+        round!(37);
+        round!(38);
+        round!(39);
+        round!(40);
+        round!(41);
+        round!(42);
+        round!(43);
+        round!(44);
+        round!(45);
+        round!(46);
+        round!(47);
+        round!(48);
+        round!(49);
+        round!(50);
+        round!(51);
+        round!(52);
+        round!(53);
+        round!(54);
+        round!(55);
+        round!(56);
+        round!(57);
+        round!(58);
+        round!(59);
+        round!(60);
+        round!(61);
+        round!(62);
+        round!(63);
         for (slot, value) in self.state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
             *slot = slot.wrapping_add(value);
         }

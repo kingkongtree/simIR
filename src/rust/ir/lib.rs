@@ -9,6 +9,7 @@
 //! that feeds back into execution: the LLVM-IR-style rendering is presentation only.
 #![forbid(unsafe_code)]
 
+mod fusion;
 mod graph;
 mod schema;
 mod text;
@@ -23,3 +24,4 @@ pub use event::{
     AccessEvent, AccessKind, CommitEvent, DomainKind, DomainTag, Event, EventSink, EventTrace,
     ExecutionDomain, MemoryAttrs, TrapEvent,
 };
+pub use fusion::{EffectsFusionCache, FUSION_CACHE_SLOTS};

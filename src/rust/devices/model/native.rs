@@ -338,11 +338,33 @@ impl NativeDevice {
         }
     }
 
+    #[inline]
     pub fn tick(&mut self, ticks: u64) {
         match self {
             Self::Aclint(device) => device.tick(ticks),
             Self::GoldfishRtc(device) => device.tick_ticks(ticks),
             _ => {}
+        }
+    }
+
+    /// Advance clocked device state and report whether an interrupt line may have changed.
+    #[inline]
+    pub fn tick_irq_changed(&mut self, ticks: u64) -> bool {
+        match self {
+            Self::Aclint(device) => device.tick_reports_mtip(ticks),
+            Self::GoldfishRtc(device) => device.tick_ticks_reports_irq(ticks),
+            _ => {
+                self.tick(ticks);
+                false
+            }
+        }
+    }
+
+    /// Current ACLINT `mtime`, if this device is an ACLINT.
+    pub fn mtime(&self) -> Option<u64> {
+        match self {
+            Self::Aclint(device) => Some(device.mtime()),
+            _ => None,
         }
     }
 
@@ -366,6 +388,7 @@ impl NativeDevice {
         }
     }
 
+    #[inline]
     pub fn hart_irqs(&self, hart: usize) -> (bool, bool, bool, bool) {
         match self {
             Self::Aclint(device) => (device.msip(hart), device.mtip(hart), false, false),
@@ -436,6 +459,15 @@ impl NativeDevice {
     pub fn uart_output(&self) -> Option<&[u8]> {
         match self {
             Self::Uart8250(device) => Some(device.output()),
+            _ => None,
+        }
+    }
+
+    /// Captured UART output length without materializing the slice (BootMachine scan gate).
+    #[inline]
+    pub fn uart_output_len(&self) -> Option<usize> {
+        match self {
+            Self::Uart8250(device) => Some(device.output().len()),
             _ => None,
         }
     }

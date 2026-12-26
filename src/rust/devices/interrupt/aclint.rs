@@ -124,6 +124,7 @@ impl Aclint {
     }
 
     /// Machine software interrupt output for `hart` (`mip.MSIP`); false for an invalid hart.
+    #[inline]
     pub const fn msip(&self, hart: usize) -> bool {
         if hart < self.harts {
             self.msip[hart]
@@ -134,6 +135,7 @@ impl Aclint {
 
     /// Machine timer interrupt output for `hart` (`mip.MTIP`): `mtime >= mtimecmp[hart]`;
     /// false for an invalid hart.
+    #[inline]
     pub const fn mtip(&self, hart: usize) -> bool {
         if hart < self.harts {
             self.mtime >= self.mtimecmp[hart]
@@ -179,6 +181,15 @@ impl Aclint {
     /// counter). Every hart's `mtip` reflects the new comparison immediately.
     pub fn tick(&mut self, ticks: u64) {
         self.mtime = self.mtime.wrapping_add(ticks);
+    }
+
+    /// Advance `mtime` and report whether any hart's `mtip` comparison changed.
+    pub fn tick_reports_mtip(&mut self, ticks: u64) -> bool {
+        let before = self.mtime;
+        let after = before.wrapping_add(ticks);
+        self.mtime = after;
+        (0..self.harts)
+            .any(|hart| (before >= self.mtimecmp[hart]) != (after >= self.mtimecmp[hart]))
     }
 
     /// Restore the QEMU reset state: all `msip` clear, `mtime = 0`, all `mtimecmp = 0` (so

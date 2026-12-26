@@ -6,9 +6,9 @@
 //! faults; no memory or test-exit policy lives here (machine owns that).
 
 use ir::event::{AccessKind, EventSink};
-use isa::{Extension, Profile, RawInsn, Reg, decode, decode_compressed};
+use isa::{Extension, Op, Profile, RawInsn, Reg, decode, decode_compressed};
 
-use crate::bus::Bus;
+use crate::bus::{Bus, IrqLines};
 use crate::exec::Exec;
 use crate::mmu::{self, MmuError};
 use crate::observe::{CommitRegs, Observation};
@@ -31,6 +31,16 @@ pub struct Hart {
     /// Per-hart translation cache. Derived state: it changes no architectural result, is
     /// never serialized, and starts cold on every restore.
     pub(crate) tlb: Tlb,
+    /// Derived L3 idle-loop detector: last legal WFI pc, tight `wfi; j` loop
+    /// `(wfi_pc, resume_pc)`, and one-shot hit/current-step flags. Never serialized.
+    wfi_last_pc: Option<u64>,
+    wfi_loop: Option<(u64, u64)>,
+    pub(crate) wfi_this_step: bool,
+    wfi_loop_hit: bool,
+    /// True only under the L3 fast tier; keeps L1/L2 hot paths free of detector work.
+    pub(crate) idle_detect: bool,
+    /// Derived L2 IR/dialect fusion cache for observed commit effects; never serialized.
+    effects_fusion: Option<ir::EffectsFusionCache>,
 }
 
 impl Hart {
@@ -45,6 +55,36 @@ impl Hart {
             profile,
             obs_seq: 0,
             tlb: Tlb::new(),
+            wfi_last_pc: None,
+            wfi_loop: None,
+            wfi_this_step: false,
+            wfi_loop_hit: false,
+            idle_detect: false,
+            effects_fusion: None,
+        }
+    }
+
+    /// Enable/disable the derived L3 WFI idle-loop detector. Disabling clears all detector
+    /// state; L1/L2 leave it disabled.
+    pub fn set_idle_detect(&mut self, enabled: bool) {
+        self.idle_detect = enabled;
+        if !enabled {
+            self.wfi_last_pc = None;
+            self.wfi_loop = None;
+            self.wfi_this_step = false;
+            self.wfi_loop_hit = false;
+        }
+    }
+
+    /// Enable/disable the derived L2 IR/dialect fusion cache used by observed commits.
+    /// L1 leaves it disabled; the cache never enters architectural state or checkpoints.
+    pub fn set_effects_fusion(&mut self, enabled: bool) {
+        if enabled {
+            if self.effects_fusion.is_none() {
+                self.effects_fusion = Some(ir::EffectsFusionCache::new());
+            }
+        } else {
+            self.effects_fusion = None;
         }
     }
 
@@ -102,7 +142,44 @@ impl Hart {
         self.state.geilen = geilen;
         self.obs_seq = 0;
         self.tlb.flush();
+        self.wfi_last_pc = None;
+        self.wfi_loop = None;
+        self.wfi_this_step = false;
+        self.wfi_loop_hit = false;
         Ok(())
+    }
+
+    /// L3 idle-loop fast-forward hook: `Some(resume_pc)` once a tight `wfi; j wfi` loop has
+    /// just executed a WFI and the hart is back at the jump instruction's pc. Clears the
+    /// one-shot flag; the detector itself is derived and resets on any non-loop step/trap.
+    #[inline]
+    pub fn take_idle_wfi_loop(&mut self) -> Option<u64> {
+        if !self.wfi_loop_hit {
+            return None;
+        }
+        self.wfi_loop_hit = false;
+        self.wfi_loop
+            .map(|(_, resume)| resume)
+            .filter(|resume| self.state.pc == *resume)
+    }
+
+    /// L3 multi-hart idle detection: `Some(resume_pc)` when this hart is parked at the
+    /// resume pc of a detected tight `wfi; j wfi` loop.
+    #[inline]
+    pub fn idle_wfi_resume_pc(&self) -> Option<u64> {
+        self.wfi_loop
+            .map(|(_, resume)| resume)
+            .filter(|resume| self.state.pc == *resume)
+    }
+
+    /// True when the hart would take an interrupt for the supplied platform lines/time.
+    /// Used by the L3 idle fast-forward leaf to stop before a wakeup event without mutating
+    /// architectural state.
+    pub fn pending_interrupt_with(&self, lines: IrqLines, time: u64) -> bool {
+        let mut state = self.state.clone();
+        state.time = time;
+        state.sync_irq_lines(lines);
+        state.pending_interrupt().is_some()
     }
 
     /// Translation-cache counters (observation-only; two runs may differ here and nowhere).
@@ -191,6 +268,10 @@ impl Hart {
 
     fn step_inner(&mut self, bus: &mut impl Bus, sink: Option<&mut dyn EventSink>) -> StepOutcome {
         let pc = self.state.pc;
+        if self.idle_detect {
+            self.wfi_this_step = false;
+            self.wfi_loop_hit = false;
+        }
         let mut obs = match sink {
             Some(sink) => {
                 let seq = self.obs_seq;
@@ -209,6 +290,10 @@ impl Hart {
         self.state.time = bus.time();
         self.state.sync_irq_lines(bus.irq_lines(self.state.hartid));
         if let Some(code) = self.state.pending_interrupt() {
+            if self.idle_detect {
+                self.wfi_last_pc = None;
+                self.wfi_loop = None;
+            }
             self.state.enter_interrupt(code);
             let next_pc = self.state.pc;
             obs.trap(pc, (1u64 << 63) | code, 0, pc, next_pc, None);
@@ -298,22 +383,52 @@ impl Hart {
             );
         }
         // Source operands are sampled before execution so the commit record carries the
-        // pre-state values even when rd aliases rs1/rs2.
-        let sources = CommitRegs {
-            rs1_rdata: register_value(&self.state, ins.rs1),
-            rs2_rdata: register_value(&self.state, ins.rs2),
-            rs3_rdata: register_value(&self.state, ins.rs3),
-            rd_wdata: 0,
+        // pre-state values even when rd aliases rs1/rs2. The plain path has no observer and
+        // skips these reads.
+        let sources = if obs.is_active() {
+            CommitRegs {
+                rs1_rdata: register_value(&self.state, ins.rs1),
+                rs2_rdata: register_value(&self.state, ins.rs2),
+                rs3_rdata: register_value(&self.state, ins.rs3),
+                rd_wdata: 0,
+            }
+        } else {
+            CommitRegs::default()
         };
         match self.execute(&ins, pc, bus, &mut obs) {
             Exec::Next(next) => {
                 self.state.pc = next;
                 self.state.tick(true);
-                let regs = CommitRegs {
-                    rd_wdata: register_value(&self.state, ins.rd),
-                    ..sources
-                };
-                obs.commit(pc, &ins, next, regs);
+                if self.idle_detect {
+                    if self.wfi_this_step {
+                        self.wfi_this_step = false;
+                        self.wfi_last_pc = Some(pc);
+                        if self.wfi_loop == Some((pc, next)) {
+                            self.wfi_loop_hit = true;
+                        }
+                    } else if self.wfi_last_pc.is_some()
+                        && matches!(ins.op, Op::Jal)
+                        && ins.rd.unwrap_or(Reg::ZERO) == Reg::ZERO
+                        && self.wfi_last_pc == Some(next)
+                    {
+                        let wfi_pc = next;
+                        self.wfi_loop = Some((wfi_pc, pc));
+                    } else if self.wfi_last_pc.is_some() || self.wfi_loop.is_some() {
+                        self.wfi_last_pc = None;
+                        self.wfi_loop = None;
+                    }
+                }
+                if obs.is_active() {
+                    let regs = CommitRegs {
+                        rd_wdata: register_value(&self.state, ins.rd),
+                        ..sources
+                    };
+                    let effects = match self.effects_fusion.as_mut() {
+                        Some(cache) => cache.effects(&ins),
+                        None => ir::effects(&ins),
+                    };
+                    obs.commit(pc, &ins, next, regs, effects);
+                }
                 StepOutcome::Retired
             }
             Exec::Trap(trap) => self.take_trap(trap, Some(raw), &mut obs),
@@ -372,6 +487,12 @@ impl Hart {
         insn: Option<RawInsn>,
         obs: &mut Observation<'_>,
     ) -> StepOutcome {
+        if self.idle_detect {
+            self.wfi_last_pc = None;
+            self.wfi_loop = None;
+            self.wfi_this_step = false;
+            self.wfi_loop_hit = false;
+        }
         // Synchronous delegation: a trap from below M goes to S when medeleg[cause] is
         // set (or stays in VS when hedeleg delegates a guest trap); M never delegates.
         // Asynchronous delivery goes through `enter_interrupt`, following mideleg/hideleg.
@@ -410,7 +531,7 @@ mod tests {
     struct Words(Vec<u32>);
 
     impl Bus for Words {
-        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+        fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
             let idx = (pc.wrapping_sub(0x8000_0000) / 4) as usize;
             let w = self.0.get(idx).ok_or(BusError::Unmapped(pc))?;
             Ok(if pc & 2 == 0 {
@@ -600,7 +721,7 @@ mod tests {
     }
 
     impl Bus for DataBus {
-        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+        fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
             let idx = (pc.wrapping_sub(0x8000_0000) / 4) as usize;
             let w = self.words.get(idx).ok_or(BusError::Unmapped(pc))?;
             Ok(if pc & 2 == 0 {
@@ -689,7 +810,7 @@ mod tests {
     }
 
     impl Bus for HalfBus {
-        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+        fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
             self.halves.get(&pc).copied().ok_or(BusError::Unmapped(pc))
         }
         fn read(&mut self, addr: u64, _width: u32) -> Result<u64, BusError> {
@@ -885,7 +1006,7 @@ mod tests {
     }
 
     impl Bus for IrqBus {
-        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+        fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
             self.fetches.set(self.fetches.get() + 1);
             let idx = (pc.wrapping_sub(0x8000_0000) / 4) as usize;
             let w = self.words.get(idx).ok_or(BusError::Unmapped(pc))?;
@@ -955,7 +1076,7 @@ mod tests {
     }
 
     impl Bus for TimeBus {
-        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+        fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
             let idx = (pc.wrapping_sub(0x8000_0000) / 4) as usize;
             let w = self.words.get(idx).ok_or(BusError::Unmapped(pc))?;
             Ok(if pc & 2 == 0 {

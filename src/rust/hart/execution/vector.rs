@@ -2314,7 +2314,7 @@ mod tests {
     }
 
     impl Bus for TBus {
-        fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+        fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
             let off = pc.checked_sub(BASE).ok_or(BusError::Unmapped(pc))? as usize;
             let pair = self.mem.get(off..off + 2).ok_or(BusError::Unmapped(pc))?;
             Ok(u16::from_le_bytes([pair[0], pair[1]]))

@@ -70,6 +70,8 @@ pub struct GoldfishRtc {
     irq_pending: bool,
     irq_enabled: bool,
     timebase_hz: u64,
+    /// Exact nanoseconds per tick when `1e9 % timebase_hz == 0`; avoids per-step u128 division.
+    ns_per_tick: Option<u64>,
 }
 
 impl GoldfishRtc {
@@ -93,6 +95,11 @@ impl GoldfishRtc {
             irq_pending: false,
             irq_enabled: false,
             timebase_hz,
+            ns_per_tick: if 1_000_000_000u64.is_multiple_of(timebase_hz) {
+                Some(1_000_000_000u64 / timebase_hz)
+            } else {
+                None
+            },
         }
     }
 
@@ -144,8 +151,18 @@ impl GoldfishRtc {
 
     /// Advance the counter by `ticks` board-timebase ticks, then fire a due alarm.
     pub fn tick_ticks(&mut self, ticks: u64) {
-        let ns = (u128::from(ticks) * 1_000_000_000u128 / u128::from(self.timebase_hz)) as u64;
+        let ns = match self.ns_per_tick {
+            Some(scale) => ticks.wrapping_mul(scale),
+            None => (u128::from(ticks) * 1_000_000_000u128 / u128::from(self.timebase_hz)) as u64,
+        };
         self.tick(ns);
+    }
+
+    /// Advance the counter and report whether the alarm interrupt level changed.
+    pub fn tick_ticks_reports_irq(&mut self, ticks: u64) -> bool {
+        let before = self.irq_level();
+        self.tick_ticks(ticks);
+        before != self.irq_level()
     }
 
     /// Restore reset state: counter 0, alarm 0, disarmed, no pending interrupt, IRQ disabled,

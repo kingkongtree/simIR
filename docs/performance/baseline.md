@@ -10,12 +10,14 @@ track. The measured release baseline is in [README.md](README.md) (cost KPIs in
 [kpis.md](kpis.md), boot gates in [boot.md](boot.md), host profiles in [profile.md](profile.md),
 and timing rows in [timing.md](timing.md)). Optimization-track captures append baseline rows
 here using the schema below so every tier comparison references one identity and one workload.
+The frozen machine-readable capture is [baseline-capture.json](baseline-capture.json).
 
 ## Tier contract
 
 Tier names and contracts are defined in [README.md](README.md). The CLI values are
-`default` (L1), `semantic` (L2), and `fast` (L3). Only `default` is accepted by
-[CLI.md](../CLI.md) in this release.
+`default` (L1), `semantic` (L2), and `fast` (L3). All three are accepted by [CLI.md](../CLI.md);
+`fast` is explicit opt-in speed-over-determinism and rejects timing, trace, checkpoint and
+debug gdb combinations (ADR 0027).
 
 ## Capture identity
 
@@ -54,6 +56,78 @@ The exact formulas and measurement conventions are defined in [kpis.md](kpis.md)
 | Slice boundary | Cold start or checkpoint path/digest plus start/end steps; checkpoint bytes and save/restore times when restored |
 | Known biases | Sampling skid/attribution, restored-checkpoint SHA-256 share, cold-vs-warm state, unavailable hardware events; cross-build reuse invalid |
 
+## Capture automation
+
+Capture, reporting, and comparison live in [perf.py](../../tools/perf/perf.py) (stdlib
+only) and [check-perf.sh](../../scripts/check-perf.sh). The capture command builds release
+`simctl`, runs the selected suites, and records identity plus raw rows in this schema:
+
+| Suite | Source | Rows |
+|---|---|---|
+| `derived` | `simctl/tests/perf.rs` derived Linux gate test | `PERF_ROW`, `PERF_SCALE` |
+| `kpi` | ignored `simulator_cost_kpis` | `PERF_ROW` (two reps per invocation) |
+| `scale` | ignored `smp_hart_count_scaling` | `PERF_ROW`, `PERF_SCALE` |
+| `timing` | `simctl/tests/timing.rs` | `TIMING_ROW` |
+| `semantic` | ignored `semantic_tier_kpis` | `PERF_ROW` with tier `semantic` |
+| `fast` (optional, not in default capture) | ignored `l3_fast_tier_kpis` | `PERF_ROW`, `PERF_BOOT` with tier `fast` (throughput-only) |
+| `direct` / `direct_baseline` (optional, not in default capture) | ignored `direct_memory_kpis` / `direct_memory_baseline_kpis` | `PERF_ROW` shared-RAM rows with tier `semantic` / `default` |
+| host-side leaf evidence (optional, not in default capture) | ignored `semantic_fusion_kpis`, `boot_scan_gate_kpis`, `direct_bulk_kpis`, `parallel_batch_kpis`, `checkpoint_kpis` | `PERF_ROW` rows in [kpis.md](kpis.md) |
+| `boot` | ignored `linux_boot_phased_harts_N` (requires `SIM_LINUX_FW` and `SIM_LINUX_KERNEL`) | `PERF_BOOT`, `PERF_MARKER` |
+
+Capture runs two invocations per suite by default. Deterministic fields (`steps`, `traps`,
+`insts`, `sim_ms`, `step_factor`, timing rows, scaling ratios, boot markers) must match
+exactly across repetitions. Host metrics are bounded per row group by the declared noise
+bound (default 5 percent, matching the sub-second host variance in [kpis.md](kpis.md)). The
+capture JSON records each group's minimum, maximum, median, delta, and delta percent, and
+the command exits non-zero when the bound is exceeded. The boot suite skips cleanly when the
+Linux assets are not set.
+
+The report command renders a Markdown summary and a JSON summary from a capture. Both carry
+the build, tier, profile, board, and host identity, and the JSON summary keeps every raw
+capture row so published rows are traceable to one capture. The compare command and
+`scripts/check-perf.sh [candidate.json]` compare a candidate capture with the frozen
+baseline. Deterministic rows and boot markers must match exactly. Host metrics must stay
+within the declared regression threshold (default 10 percent) when the host identity
+matches; a host mismatch skips the host metric gate while still checking deterministic
+rows. Missing candidate or baseline files skip cleanly with exit 0.
+
+The capture JSON top-level fields are `schema` (1), `captured_at`, `suites`, `reps`,
+`build` (`version`, `profile`, `artifact`, `source`), `tier`, `profile`, `board`, `host`
+(`cpu_model`, `logical_cpus`, `os`, `kernel`, `load_average`, `freq_mhz`, `toolchain`),
+`thresholds` (`noise_bound_pct`, `regression_pct`), `noise` (`bound_pct`, `within_bound`,
+`groups`), `rows` (each with `kind`, `suite`, `workload`, `harts`, `board`, `profile`,
+`tier`, `fields`, `metrics`, `deterministic`, `host_metrics`, `raw`), `markers`, and
+`skipped`.
+
+## Frozen baseline
+
+[baseline-capture.json](baseline-capture.json) is the frozen capture for the default suites
+(`derived`, `kpi`, `scale`, `timing`, `semantic`) with two repetitions per suite. It records
+the build, profile, board, tier, host, thresholds, noise bounds, and raw rows. The current
+file includes both L1 `default` and L2 `semantic` rows; earlier capture rows remain in the
+record table and [kpis.md](kpis.md). The optional `fast` suite is captured separately for
+L3 throughput evidence (`python3 tools/perf/perf.py capture --suite fast --out ...`) and is
+not part of the frozen deterministic comparison input. The Markdown baseline pages remain
+the human-readable record; this file is the machine-readable comparison input.
+
+## Drift review workflow
+
+1. Capture the candidate: `python3 tools/perf/perf.py capture --out .stage/perf/candidate.json`.
+2. Run the optional gate: `scripts/check-perf.sh .stage/perf/candidate.json`. Investigate
+   any deterministic mismatch, noise breach, or host metric breach before continuing.
+3. Render the report: `python3 tools/perf/perf.py report --capture .stage/perf/candidate.json
+   --markdown-out .stage/perf/summary.md --json-out .stage/perf/summary.json`.
+4. Append before/after rows to the table below and update the matching baseline page
+   ([kpis.md](kpis.md), [boot.md](boot.md), [profile.md](profile.md), or
+   [timing.md](timing.md)) in the same change. Historical rows stay append-only.
+5. After accepting the change, replace [baseline-capture.json](baseline-capture.json) with
+   the accepted capture (or a fresh re-capture on the baseline host) and rerun the gate and
+   `scripts/check.sh`.
+
+Every accepted optimization has before/after rows and a release-doc update in the same
+change. Captures are host- and build-specific; never compare wall metrics across hosts or
+builds without a paired capture.
+
 ## Baseline records
 
 The table below records measured baselines and optimization-track candidates. Each row uses
@@ -64,3 +138,20 @@ rows remain append-only when a re-baseline is recorded.
 |---|---|---|---|---|---|---|---|
 | 2026-12-26 KPI spin re-capture | `default` | release profile; build/source from `simctl --version` (2026-12-26 tree); Xeon Gold 6133 2.50 GHz, 80 CPUs, Ubuntu 7.0.0-48, ~2.77 GHz, load ~0.4-0.5 | `virt` spin, 2M dispatches, two warmed reps | `602.3 / 603.2` | `6.02 / 6.03` | `1.660 / 1.658` | [kpis.md](kpis.md) |
 | 2026-12-26 KPI mem_loop re-capture | `default` | same build and host as above | `virt` mem_loop, 2M dispatches, two warmed reps | `694.0 / 693.9` | `6.94` | `1.441` | [kpis.md](kpis.md) |
+| 2026-12-26 pre-L1 frozen baseline capture | `default` | release profile; build/source from `simctl --version`; Xeon Gold 6133 2.50 GHz, 80 CPUs, Ubuntu 26.04.1 LTS, load ~1.1 | derived, kpi, scale, timing suites, two reps each; spin and mem_loop 2M-dispatch medians | `600.5 / 694.1` | `6.005 / 6.941` | `1.665 / 1.441` | [kpis.md](kpis.md) |
+| PERF-02 L1 spin before -> after | `default` | pre-L1 frozen capture -> L1 release build with `x86-64-v3` host codegen; same host | `virt` spin, 2M dispatches, paired capture, two reps | `600.5 -> 432.0` | `6.005 -> 4.320` | `1.665 -> 2.315` | [kpis.md](kpis.md) |
+| PERF-02 L1 mem_loop before -> after | `default` | same | `virt` mem_loop, 2M dispatches, paired capture, two reps | `694.1 -> 506.6` | `6.941 -> 5.066` | `1.441 -> 1.974` | [kpis.md](kpis.md) |
+| 2026-12-26 frozen L1 baseline capture | `default` | release profile with `x86-64-v3` host codegen; build/source from `simctl --version`; same host | derived, kpi, scale, timing suites, two reps each; spin and mem_loop 2M-dispatch medians | `432.0 / 506.6` | `4.320 / 5.066` | `2.315 / 1.974` | [kpis.md](kpis.md) |
+| PERF-03 L2 semantic spin before -> after | `semantic` | L1 frozen capture -> L2 semantic leaf capture; same host | `virt` spin, 2M dispatches, paired capture, two reps | `432.0 -> 355.0` | `4.320 -> 3.550` | `2.315 -> 2.816` | [kpis.md](kpis.md) |
+| PERF-03 L2 semantic mem_loop before -> after | `semantic` | same | `virt` mem_loop, 2M dispatches, paired capture, two reps | `506.6 -> 426.9` | `5.066 -> 4.269` | `1.974 -> 2.343` | [kpis.md](kpis.md) |
+| 2026-12-26 frozen L2 baseline capture | `default` + `semantic` | release profile with `x86-64-v3` host codegen; build/source from `simctl --version`; same host | derived, kpi, scale, timing, semantic suites, two reps each; default and semantic spin/mem_loop medians | `437.9 / 514.2` (L1); `355.0 / 426.9` (L2) | `4.380 / 5.142` (L1); `3.550 / 4.269` (L2) | `2.284 / 1.945` (L1); `2.816 / 2.343` (L2) | [baseline-capture.json](baseline-capture.json) |
+| PERF-04 L3 fast wfi_idle 1 hart | `fast` (L1/L2 paired) | release profile with `x86-64-v3` host codegen; same host; `fast` suite + `l3_idle_baseline_kpis`; throughput only | `virt` tight `wfi; j wfi`, 2M dispatches, two reps | `446.8 / 364.6 -> 0.300` | `4.468 / 3.646 -> 0.003` | `2.238 / 2.743 -> 3543` | [kpis.md](kpis.md) |
+| PERF-04 L3 fast wfi_idle 4 harts | `fast` (L1/L2 paired) | same | `virt` 4-hart tight `wfi; j wfi`, 2M dispatches, two reps | `452.3 / 372.3 -> 1.400` | `4.523 / 3.723 -> 0.014` | `2.211 / 2.686 -> 706` | [kpis.md](kpis.md) |
+| PERF-04 L3 fast boot_idle | `fast` (L1/L2 paired) | same | synthetic `BootMachine` firmware tight `wfi; j wfi`, 2M dispatches, two reps | `459.7 / 378.4 -> 0.300` | `4.597 / 3.784 -> 0.003` | `2.175 / 2.643 -> 3529` | [kpis.md](kpis.md) |
+| PERF-04 L3 fast non-idle rows | `fast` (L2 paired) | same | `virt` spin/mem_loop 1 and 4 harts, 2M dispatches, two reps | `363.2 / 434.2` (1h); `372.3 / 443.4` (4h); L2 `361.7 / 434.3` (1h) | `3.632 / 4.342` (1h); `3.723 / 4.434` (4h) | `2.754 / 2.303` (1h); `2.686 / 2.255` (4h) | [kpis.md](kpis.md) |
+| PERF-05 A1 direct-memory shared rows | `semantic` (default paired) | release profile with `x86-64-v3` host codegen; same host; `direct` + `direct_baseline` suites | `virt-full` 1 MiB shared RAM, spin/mem_loop, 2M dispatches, two reps | `894.8 / 986.4` (L1); `887.1 / 952.9` (L2 direct) | `8.948 / 9.864` (L1); `8.871 / 9.529` (L2) | `1.118 / 1.014` (L1); `1.127 / 1.049` (L2) | [kpis.md](kpis.md) |
+| PERF-07 L2 IR/dialect fusion observed rows | `semantic` (default paired) | release profile; same host; `semantic_fusion_kpis`; observed sink; not frozen baseline | `virt` spin/mem_loop observed, 500k dispatches, two reps | `573.9 / 674.7` (L1); `471.7 / 567.5` (L2 fusion) | `5.739 / 6.747`; `4.717 / 5.675` | `1.742 / 1.482`; `2.120 / 1.762` | [kpis.md](kpis.md) |
+| PERF-07 L1 boot scan gate | `default` | release profile; same host; `boot_scan_gate_kpis`; UART length helper fixture | idle UART length gate, 2M checks, two reps | `13.4-20.2 -> 1.8` ns/check | `—` | `—` | [kpis.md](kpis.md) |
+| PERF-07 L2 direct bulk transfer | `semantic` (default paired) | release profile; same host; `direct_bulk_kpis`; 1 MiB shared RAM | 64 KiB read+write pair, 256 iterations, two reps | `15.6 ms -> 4.9 us` per pair | `—` | `—` | [kpis.md](kpis.md) |
+| PERF-07 L3 parallel batch | `fast` | release profile; same host; `parallel_batch_kpis`; independent `Machine` jobs | 4 jobs x 500k dispatches, 1 vs 4 host threads, two reps | `406.5 -> 118.1` ns/dispatch | `4.065 -> 1.181` | `2.460 -> 8.470` | [kpis.md](kpis.md) |
+| PERF-07 L1 checkpoint save/restore | `default` | release profile; same host; `checkpoint_kpis`; 16 MiB sparse RAM, two reps | save and restore of the same container, identical bytes | `126.3 ms -> 99.4 ms` (save); `92.7 -> 80.6 ms` (restore) | `—` | `—` | [kpis.md](kpis.md) |

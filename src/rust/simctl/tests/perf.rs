@@ -16,11 +16,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use fabric::{
+    BackendBinding, BackendError, BackendPlan, BackendSpec, RouteSelector, VirtioBackend,
+    VirtioDeviceInfo, VirtioQueue,
+};
 use machine::boot::{
     BootImage, BootMachine, BootStop, LINUX_BOOTARGS, LINUX_FORBIDDEN, RUN_INIT_MARKER,
     prepare_boot,
 };
-use machine::{BoardSpec, Machine, SmpMachine};
+use machine::{BoardSpec, HostBinding, HostPlan, Machine, MemRegion, SmpMachine};
 use testkit::Toolchain;
 
 /// Nanoseconds per platform tick at the 10 MHz timebase. Mirrors
@@ -43,9 +47,17 @@ const MEM: &[u32] = &[
     0xff5f_f06f, // jal x0, -12
 ];
 
+/// `wfi ; jal x0, -4` — tight idle loop whose body has no architectural side effects.
+/// Only L3 fast-forward recognizes it; L1/L2 execute both instructions every iteration.
+const WFI_IDLE: &[u32] = &[0x1050_0073, 0xffdf_f06f];
+
 /// Workloads as (name, code); both run forever and never write test-exit, so a run stops only
 /// on the dispatch budget and every dispatch is accounted as retire or trap.
 const WORKLOADS: &[(&str, &[u32])] = &[("spin", SPIN), ("mem_loop", MEM)];
+
+/// L3 fast-tier pinned workloads: the two interpreter workloads plus the idle WFI loop.
+const FAST_WORKLOADS: &[(&str, &[u32])] =
+    &[("spin", SPIN), ("mem_loop", MEM), ("wfi_idle", WFI_IDLE)];
 
 /// Hart counts to scale over; 1 is the single-hart baseline and 8 is `MAX_HARTS`.
 const HART_COUNTS: &[u32] = &[1, 2, 4, 8];
@@ -174,8 +186,18 @@ fn warm_up() {
 
 /// Run a single-hart workload for `dispatches` dispatches, timing only the run loop.
 fn measure_up(workload: &'static str, code: &[u32], dispatches: u64) -> Kpi {
+    measure_up_tier(workload, code, dispatches, machine::PerfTier::Default)
+}
+
+fn measure_up_tier(
+    workload: &'static str,
+    code: &[u32],
+    dispatches: u64,
+    tier: machine::PerfTier,
+) -> Kpi {
     let elf = tiny_elf(0x8000_0000, code);
     let mut m = Machine::new(&elf, &board(1)).expect("load spin guest");
+    m.set_perf_tier(tier);
     let ticks = m.memory().clock_ticks();
     let start = Instant::now();
     let r = m.run(dispatches);
@@ -194,8 +216,19 @@ fn measure_up(workload: &'static str, code: &[u32], dispatches: u64) -> Kpi {
 /// Run an `harts`-hart machine long enough that each hart is dispatched `per_hart` times,
 /// timing only the dispatch loop.
 fn measure_smp(workload: &'static str, code: &[u32], harts: u32, per_hart: u64) -> Kpi {
+    measure_smp_tier(workload, code, harts, per_hart, machine::PerfTier::Default)
+}
+
+fn measure_smp_tier(
+    workload: &'static str,
+    code: &[u32],
+    harts: u32,
+    per_hart: u64,
+    tier: machine::PerfTier,
+) -> Kpi {
     let elf = tiny_elf(0x8000_0000, code);
     let mut m = SmpMachine::new(&elf, &board(harts)).expect("load smp guest");
+    m.set_perf_tier(tier);
     let ticks = m.memory().clock_ticks();
     let dispatches = u64::from(harts) * per_hart;
     let start = Instant::now();
@@ -321,6 +354,310 @@ fn simulator_cost_kpis() {
     for (name, code) in WORKLOADS {
         for _ in 0..2 {
             println!("{}", measure_up(name, code, 2_000_000).row());
+        }
+    }
+}
+
+/// L2 semantic tier single-hart cost rows for the same pinned workloads.
+#[test]
+#[ignore = "wall-time measurement; prints PERF_ROW for docs/performance/kpis.md"]
+fn semantic_tier_kpis() {
+    warm_up();
+    for (name, code) in WORKLOADS {
+        for _ in 0..2 {
+            println!(
+                "{}",
+                measure_up_tier(name, code, 2_000_000, machine::PerfTier::Semantic).row()
+            );
+        }
+    }
+}
+
+#[test]
+fn semantic_tier_matches_default_observations_and_checkpoint() {
+    for (_, code) in WORKLOADS {
+        let elf = tiny_elf(0x8000_0000, code);
+        let mut l1 = Machine::new(&elf, &board(1)).expect("load l1");
+        let mut l2 = Machine::new(&elf, &board(1)).expect("load l2");
+        l2.set_perf_tier(machine::PerfTier::Semantic);
+        let mut trace1 = ir::event::EventTrace::new();
+        let mut trace2 = ir::event::EventTrace::new();
+        let r1 = l1.run_observed(50_000, &mut trace1);
+        let r2 = l2.run_observed(50_000, &mut trace2);
+        assert_eq!(r1.exit, r2.exit);
+        assert_eq!(r1.steps, r2.steps);
+        assert_eq!(r1.traps, r2.traps);
+        assert_eq!(l1.state().pc(), l2.state().pc());
+        for reg in 0..32 {
+            let r = isa::Reg::X(reg);
+            assert_eq!(l1.state().read_x(r), l2.state().read_x(r));
+        }
+        assert_eq!(trace1, trace2);
+        assert_eq!(
+            l1.save_checkpoint().expect("l1 checkpoint"),
+            l2.save_checkpoint().expect("l2 checkpoint")
+        );
+    }
+}
+
+/// L3 fast-tier throughput rows: pinned single-hart, multi-hart and boot-path idle workloads.
+/// These rows make no deterministic observation claim (ADR 0027).
+#[test]
+#[ignore = "wall-time measurement; prints PERF_ROW/PERF_BOOT for docs/performance/kpis.md"]
+fn l3_fast_tier_kpis() {
+    warm_up();
+    for (name, code) in FAST_WORKLOADS {
+        for _ in 0..2 {
+            println!(
+                "{}",
+                measure_up_tier(name, code, 2_000_000, machine::PerfTier::Fast).row()
+            );
+        }
+    }
+    for (name, code) in FAST_WORKLOADS {
+        for _ in 0..2 {
+            println!(
+                "{}",
+                measure_smp_tier(name, code, 4, 500_000, machine::PerfTier::Fast).row()
+            );
+        }
+    }
+    for _ in 0..2 {
+        println!("{}", measure_boot_idle_fast().row_as("PERF_BOOT"));
+    }
+}
+
+/// PERF-05 A1 direct-memory adapter: pinned shared-RAM rows under the L2 tier contract.
+#[test]
+#[ignore = "wall-time measurement; prints direct-memory PERF_ROW rows"]
+fn direct_memory_kpis() {
+    warm_up();
+    for (name, code) in SHARED_WORKLOADS {
+        for _ in 0..2 {
+            println!(
+                "{}",
+                measure_shared_tier(name, code, 2_000_000, machine::PerfTier::Semantic).row()
+            );
+        }
+    }
+}
+
+const SHARED_WORKLOADS: &[(&str, &[u32])] = &[("shared_spin", SPIN), ("shared_mem_loop", MEM)];
+
+/// Paired default-tier shared-RAM baselines for A1 direct-memory rows.
+#[test]
+#[ignore = "wall-time measurement; prints direct-memory default PERF_ROW rows"]
+fn direct_memory_baseline_kpis() {
+    warm_up();
+    for (name, code) in SHARED_WORKLOADS {
+        for _ in 0..2 {
+            println!(
+                "{}",
+                measure_shared_tier(name, code, 2_000_000, machine::PerfTier::Default).row()
+            );
+        }
+    }
+}
+
+#[derive(Debug)]
+struct StubBackend;
+
+impl VirtioBackend for StubBackend {
+    fn info(&self) -> VirtioDeviceInfo {
+        VirtioDeviceInfo {
+            device_id: 2,
+            features: 1 << 32,
+            config: 1u64.to_le_bytes().to_vec(),
+            queue_max: 128,
+        }
+    }
+    fn features(&self) -> u64 {
+        1 << 32
+    }
+    fn set_features(&mut self, _features: u64) -> Result<(), BackendError> {
+        Ok(())
+    }
+    fn read_config(&self, _offset: u64, _output: &mut [u8]) -> Result<(), BackendError> {
+        Ok(())
+    }
+    fn write_config(&mut self, _offset: u64, _input: &[u8]) -> Result<(), BackendError> {
+        Ok(())
+    }
+    fn configure_queue(&mut self, _index: u16, _queue: VirtioQueue) -> Result<(), BackendError> {
+        Ok(())
+    }
+    fn kick(&mut self, _index: u16) -> Result<(), BackendError> {
+        Ok(())
+    }
+    fn poll(&mut self) -> Result<bool, BackendError> {
+        Ok(false)
+    }
+    fn reset(&mut self) {}
+}
+
+fn shared_machine(code: &[u32], tier: machine::PerfTier) -> Machine {
+    let elf = tiny_elf(0x8000_0000, code);
+    let mut board = BoardSpec::virt_full();
+    board.ram = vec![MemRegion::new(0x8000_0000, 0x10_0000)];
+    let selector = RouteSelector::NodePath("/soc/virtio_mmio@10001000".to_string());
+    let plan = BackendPlan {
+        bindings: vec![BackendBinding {
+            selector: selector.clone(),
+            spec: BackendSpec::VhostUser {
+                socket: "/run/simir-perf.sock".into(),
+            },
+        }],
+        routes: Vec::new(),
+    };
+    let hosts = HostPlan {
+        bindings: vec![HostBinding {
+            selector,
+            backend: Box::new(StubBackend),
+        }],
+    };
+    let mut m = Machine::with_hosts(&elf, &board, &plan, hosts, None).expect("shared machine");
+    m.set_perf_tier(tier);
+    m
+}
+
+fn measure_shared_tier(
+    workload: &'static str,
+    code: &[u32],
+    dispatches: u64,
+    tier: machine::PerfTier,
+) -> Kpi {
+    let mut m = shared_machine(code, tier);
+    let ticks = m.memory().clock_ticks();
+    let start = Instant::now();
+    let r = m.run(dispatches);
+    let wall_ns = start.elapsed().as_nanos() as u64;
+    assert_eq!((r.exit, r.steps), (None, dispatches));
+    Kpi {
+        workload,
+        harts: 1,
+        steps: r.steps,
+        traps: r.traps,
+        ticks_per_step: ticks,
+        wall_ns,
+    }
+}
+
+/// Paired idle baselines for L3 evidence: default and semantic execute the WFI loop normally.
+#[test]
+#[ignore = "wall-time measurement; prints L3 idle baseline PERF_ROW/PERF_BOOT rows"]
+fn l3_idle_baseline_kpis() {
+    warm_up();
+    for tier in [machine::PerfTier::Default, machine::PerfTier::Semantic] {
+        for _ in 0..2 {
+            println!(
+                "{}",
+                measure_up_tier("wfi_idle", WFI_IDLE, 2_000_000, tier).row()
+            );
+            println!(
+                "{}",
+                measure_smp_tier("wfi_idle", WFI_IDLE, 4, 500_000, tier).row()
+            );
+            println!("{}", measure_boot_idle(tier).row_as("PERF_BOOT"));
+        }
+    }
+}
+
+fn measure_boot_idle_fast() -> Kpi {
+    measure_boot_idle(machine::PerfTier::Fast)
+}
+
+fn measure_boot_idle(tier: machine::PerfTier) -> Kpi {
+    let board = BoardSpec::virt();
+    let mut fw = vec![0u8; 0x1000];
+    let code: Vec<u8> = WFI_IDLE.iter().flat_map(|w| w.to_le_bytes()).collect();
+    fw[..code.len()].copy_from_slice(&code);
+    let kernel = vec![0u8; 0x1000];
+    let initrd = vec![0u8; 0x1000];
+    let (layout, dtb) =
+        prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).expect("prepare idle boot");
+    let image = BootImage {
+        firmware: &fw,
+        kernel: &kernel,
+        initrd: &initrd,
+        dtb: &dtb,
+    };
+    let mut m = BootMachine::new(&board, layout, &image).expect("idle boot machine");
+    m.set_perf_tier(tier);
+    let ticks = m.memory().clock_ticks();
+    let start = Instant::now();
+    let r = m.run(2_000_000, None, &[]);
+    let wall_ns = start.elapsed().as_nanos() as u64;
+    assert_eq!(r.stop, BootStop::MaxSteps);
+    assert_eq!((r.steps, r.traps), (2_000_000, 0));
+    Kpi {
+        workload: "boot_idle",
+        harts: 1,
+        steps: r.steps,
+        traps: r.traps,
+        ticks_per_step: ticks,
+        wall_ns,
+    }
+}
+
+#[test]
+fn fast_tier_wfi_idle_fast_forwards_and_preserves_guest_state() {
+    let elf = tiny_elf(0x8000_0000, WFI_IDLE);
+    let mut default = Machine::new(&elf, &board(1)).expect("load default");
+    let mut fast = Machine::new(&elf, &board(1)).expect("load fast");
+    fast.set_perf_tier(machine::PerfTier::Fast);
+    let r1 = default.run(100_000);
+    let r2 = fast.run(100_000);
+    assert_eq!((r1.exit, r1.steps, r1.traps), (r2.exit, r2.steps, r2.traps));
+    assert_eq!(default.state().pc(), fast.state().pc());
+    for reg in 0..32 {
+        let r = isa::Reg::X(reg);
+        assert_eq!(default.state().read_x(r), fast.state().read_x(r));
+    }
+    // Checkpoint APIs reject the relaxed tier; default remains checkpointable.
+    assert!(default.save_checkpoint().is_ok());
+    let err = fast
+        .save_checkpoint()
+        .expect_err("fast checkpoint rejected");
+    assert!(err.to_string().contains("L3 fast tier"), "{err}");
+    let bytes = default.save_checkpoint().expect("default checkpoint");
+    let err = fast
+        .restore_checkpoint(&bytes)
+        .expect_err("fast restore rejected");
+    assert!(err.to_string().contains("L3 fast tier"), "{err}");
+
+    // Non-idle workloads keep bit-identical state under the fast tier.
+    for (_, code) in WORKLOADS {
+        let elf = tiny_elf(0x8000_0000, code);
+        let mut d = Machine::new(&elf, &board(1)).expect("load default");
+        let mut f = Machine::new(&elf, &board(1)).expect("load fast");
+        f.set_perf_tier(machine::PerfTier::Fast);
+        let rd = d.run(50_000);
+        let rf = f.run(50_000);
+        assert_eq!((rd.exit, rd.steps, rd.traps), (rf.exit, rf.steps, rf.traps));
+        assert_eq!(d.state().pc(), f.state().pc());
+        for reg in 0..32 {
+            let r = isa::Reg::X(reg);
+            assert_eq!(d.state().read_x(r), f.state().read_x(r));
+        }
+    }
+}
+
+#[test]
+fn fast_tier_smp_idle_fast_forwards_and_preserves_hart_state() {
+    let elf = tiny_elf(0x8000_0000, WFI_IDLE);
+    let mut default = SmpMachine::new(&elf, &board(2)).expect("load default smp");
+    let mut fast = SmpMachine::new(&elf, &board(2)).expect("load fast smp");
+    fast.set_perf_tier(machine::PerfTier::Fast);
+    let rd = default.run(100_000);
+    let rf = fast.run(100_000);
+    assert_eq!((rd.exit, rd.steps, rd.traps), (rf.exit, rf.steps, rf.traps));
+    for hartid in 0..2 {
+        let d = default.state(hartid).expect("default hart");
+        let f = fast.state(hartid).expect("fast hart");
+        assert_eq!(d.pc(), f.pc());
+        for reg in 0..32 {
+            let r = isa::Reg::X(reg);
+            assert_eq!(d.read_x(r), f.read_x(r));
         }
     }
 }
@@ -548,6 +885,9 @@ fn measure_linux_boot_phased(harts: u32) {
             )
         };
         let now_ns = start.elapsed().as_nanos() as u64;
+        println!(
+            "PERF_MARKER harts={harts} phase={phase} steps={steps} traps={traps} marker={marker}"
+        );
         let k = Kpi {
             workload: phase,
             harts,
@@ -570,6 +910,211 @@ fn measure_linux_boot_phased(harts: u32) {
         wall_ns: prev_wall,
     };
     println!("{}", total.row_as("PERF_BOOT"));
+}
+
+/// L2 IR/dialect fusion observed-path rows: default recomputes IR effects per commit;
+/// semantic reuses the derived fusion cache while emitting the same events.
+struct NullSink;
+
+impl ir::EventSink for NullSink {
+    fn on_event(&mut self, _event: ir::Event) {}
+}
+
+fn measure_observed_tier(
+    workload: &'static str,
+    code: &[u32],
+    dispatches: u64,
+    tier: machine::PerfTier,
+) -> Kpi {
+    let elf = tiny_elf(0x8000_0000, code);
+    let mut m = Machine::new(&elf, &board(1)).expect("load observed guest");
+    m.set_perf_tier(tier);
+    let ticks = m.memory().clock_ticks();
+    let mut sink = NullSink;
+    let start = Instant::now();
+    let r = m.run_observed(dispatches, &mut sink);
+    let wall_ns = start.elapsed().as_nanos() as u64;
+    assert_eq!((r.exit, r.steps), (None, dispatches));
+    Kpi {
+        workload,
+        harts: 1,
+        steps: r.steps,
+        traps: r.traps,
+        ticks_per_step: ticks,
+        wall_ns,
+    }
+}
+
+#[test]
+#[ignore = "wall-time measurement; prints observed-path PERF_ROW rows"]
+fn semantic_fusion_kpis() {
+    warm_up();
+    for (name, code) in WORKLOADS {
+        let (l1, l2) = if *name == "spin" {
+            ("observed_spin_l1", "observed_spin_l2")
+        } else {
+            ("observed_mem_loop_l1", "observed_mem_loop_l2")
+        };
+        for (workload, tier) in [
+            (l1, machine::PerfTier::Default),
+            (l2, machine::PerfTier::Semantic),
+        ] {
+            for _ in 0..2 {
+                println!(
+                    "{}",
+                    measure_observed_tier(workload, code, 500_000, tier).row()
+                );
+            }
+        }
+    }
+}
+
+/// Boot console scan gate rows: slice access vs length-only gate over an idle UART.
+#[test]
+#[ignore = "wall-time measurement; prints BootMachine scan PERF_ROW rows"]
+fn boot_scan_gate_kpis() {
+    let memory = machine::Memory::new(&BoardSpec::virt()).expect("virt memory");
+    const ITERATIONS: u64 = 2_000_000;
+    for (workload, use_len) in [("boot_scan_slice", false), ("boot_scan_len", true)] {
+        for _ in 0..2 {
+            let start = Instant::now();
+            let mut sum = 0usize;
+            for _ in 0..ITERATIONS {
+                let len = if use_len {
+                    memory.uart_output_len()
+                } else {
+                    memory.uart_output().len()
+                };
+                sum = sum.wrapping_add(std::hint::black_box(len));
+            }
+            std::hint::black_box(sum);
+            let wall_ns = start.elapsed().as_nanos() as u64;
+            println!(
+                "{}",
+                Kpi {
+                    workload,
+                    harts: 1,
+                    steps: ITERATIONS,
+                    traps: 0,
+                    ticks_per_step: 1,
+                    wall_ns,
+                }
+                .row()
+            );
+        }
+    }
+}
+
+/// L2 direct-memory bulk rows: byte-wise canonical fallback vs shared-RAM slice copy.
+fn measure_shared_bulk(tier: machine::PerfTier) -> Kpi {
+    let mut m = shared_machine(SPIN, tier);
+    let ticks = m.memory().clock_ticks();
+    let input = vec![0xa5u8; 64 * 1024];
+    let mut output = vec![0u8; 64 * 1024];
+    const ITERATIONS: u64 = 256;
+    let start = Instant::now();
+    for index in 0..ITERATIONS {
+        let addr = 0x8000_0000 + (index % 8) * 64 * 1024;
+        let mut direct = m.memory_mut().direct_memory();
+        direct.write_bytes(addr, &input).expect("bulk write");
+        direct.read_bytes(addr, &mut output).expect("bulk read");
+        assert_eq!(output[0], 0xa5);
+    }
+    let wall_ns = start.elapsed().as_nanos() as u64;
+    Kpi {
+        workload: "shared_bulk",
+        harts: 1,
+        steps: ITERATIONS,
+        traps: 0,
+        ticks_per_step: ticks,
+        wall_ns,
+    }
+}
+
+#[test]
+#[ignore = "wall-time measurement; prints direct-memory bulk PERF_ROW rows"]
+fn direct_bulk_kpis() {
+    for tier in [machine::PerfTier::Default, machine::PerfTier::Semantic] {
+        for _ in 0..2 {
+            println!("{}", measure_shared_bulk(tier).row());
+        }
+    }
+}
+
+/// L3 host multi-threading leaf rows: independent-machine batch with 1 vs 4 host threads.
+#[test]
+#[ignore = "wall-time measurement; prints parallel-batch PERF_ROW rows"]
+fn parallel_batch_kpis() {
+    warm_up();
+    let jobs: Vec<machine::ParallelJob> = (0..4)
+        .map(|index| machine::ParallelJob {
+            board: BoardSpec::virt(),
+            elf: tiny_elf(0x8000_0000, if index % 2 == 0 { SPIN } else { MEM }),
+            max_steps: 500_000,
+        })
+        .collect();
+    for (workload, threads) in [("parallel_batch_1", 1usize), ("parallel_batch_4", 4)] {
+        for _ in 0..2 {
+            let start = Instant::now();
+            let results =
+                machine::run_parallel(&jobs, machine::PerfTier::Fast, threads).expect("parallel");
+            let wall_ns = start.elapsed().as_nanos() as u64;
+            let steps: u64 = results.iter().map(|result| result.steps).sum();
+            let traps: u64 = results.iter().map(|result| result.traps).sum();
+            println!(
+                "{}",
+                Kpi {
+                    workload,
+                    harts: 4,
+                    steps,
+                    traps,
+                    ticks_per_step: 1,
+                    wall_ns,
+                }
+                .row()
+            );
+        }
+    }
+}
+
+/// Checkpoint L1 rows: save/restore a 16 MiB sparse-RAM machine (SHA-256 + copy path).
+#[test]
+#[ignore = "wall-time measurement; prints checkpoint PERF_ROW rows"]
+fn checkpoint_kpis() {
+    let elf = tiny_elf(0x8000_0000, SPIN);
+    let board = BoardSpec::virt();
+    for workload in ["checkpoint_save_16m", "checkpoint_restore_16m"] {
+        for _ in 0..2 {
+            let mut m = Machine::new(&elf, &board).expect("load checkpoint guest");
+            m.memory_mut()
+                .zero_range(0x8000_0000, 16 * 1024 * 1024)
+                .expect("allocate sparse pages");
+            let checkpoint = m.save_checkpoint().expect("checkpoint save");
+            let mut target = Machine::new(&elf, &board).expect("load restore target");
+            let start = Instant::now();
+            if workload == "checkpoint_save_16m" {
+                let bytes = m.save_checkpoint().expect("timed save");
+                assert_eq!(bytes.len(), checkpoint.len());
+            } else {
+                target
+                    .restore_checkpoint(&checkpoint)
+                    .expect("timed restore");
+            }
+            let wall_ns = start.elapsed().as_nanos() as u64;
+            println!(
+                "{}",
+                Kpi {
+                    workload,
+                    harts: 1,
+                    steps: 1,
+                    traps: 0,
+                    ticks_per_step: 1,
+                    wall_ns,
+                }
+                .row()
+            );
+        }
+    }
 }
 
 /// Full Linux boot on 1 hart: firmware, kernel, init phase rows (cold; minutes).

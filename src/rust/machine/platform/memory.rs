@@ -23,6 +23,7 @@ use hart::{Bus, BusError, IrqLines, State};
 use ir::event::MemoryAttrs;
 use platform_ir::DeviceIr;
 
+use super::accel;
 use crate::board::{BoardError, BoardSpec, MemRegion, PAGE_SIZE};
 use crate::checkpoint::{CheckpointError, Reader};
 use crate::host::HostPlan;
@@ -88,6 +89,14 @@ impl DeviceModel {
         }
     }
 
+    #[inline]
+    fn uart_output_len(&self) -> Option<usize> {
+        match self {
+            Self::Native(device) => device.uart_output_len(),
+            Self::Ir(_) => None,
+        }
+    }
+
     fn take_uart_output(&mut self) -> Option<Vec<u8>> {
         match self {
             Self::Native(device) => device.take_uart_output(),
@@ -99,6 +108,23 @@ impl DeviceModel {
         match self {
             Self::Native(device) => device.push_uart_input(bytes),
             Self::Ir(_) => false,
+        }
+    }
+
+    fn tick_irq_changed(&mut self, ticks: u64) -> bool {
+        match self {
+            Self::Native(device) => device.tick_irq_changed(ticks),
+            Self::Ir(device) => {
+                device.tick(ticks);
+                false
+            }
+        }
+    }
+
+    fn mtime(&self) -> Option<u64> {
+        match self {
+            Self::Native(device) => device.mtime(),
+            Self::Ir(_) => None,
         }
     }
 
@@ -235,6 +261,11 @@ pub struct Memory {
     /// Slot indices of DMA-capable frontends (fw_cfg, virtio-mmio); empty on basic boards,
     /// so the pump costs nothing there.
     dma_devices: Vec<usize>,
+    /// Slot indices of the devices advanced by the platform clock (ACLINT, goldfish RTC),
+    /// in slot order; avoids scanning every slot on each tick.
+    clocked_devices: Vec<usize>,
+    /// Slot index of the test-exit device, if any; avoids scanning every slot per step.
+    test_exit_device: Option<usize>,
     /// Host-backed virtio frontends; empty unless a HostPlan was explicitly injected.
     hosts: Vec<HostSlot>,
     irq_routes: Vec<IrqRoute>,
@@ -245,6 +276,15 @@ pub struct Memory {
     imsic_s: Option<usize>,
     aplic_m: Option<usize>,
     aplic_s: Option<usize>,
+    /// Optional L2 derived RAM page cache; `None` on the L1 default path.
+    ram_cache: Option<accel::RamPageCache>,
+    /// Optional L2 per-hart cached interrupt lines; `None` on the L1 default path.
+    irq_cache: Option<accel::IrqCache>,
+    /// Selected host acceleration tier (host configuration, not checkpointed).
+    perf_tier: crate::PerfTier,
+    /// Cached ACLINT `mtime`, advanced by [`Memory::tick`] and refreshed on guest writes and
+    /// checkpoint restore.
+    time: u64,
     clock_ticks: u64,
     harts: usize,
     stats: KernelStats,
@@ -513,6 +553,18 @@ impl Memory {
         let aclint = index_of(DeviceKind::Aclint);
         let plic = index_of(DeviceKind::Plic);
         let uart = index_of(DeviceKind::Uart8250);
+        let test_exit_device = index_of(DeviceKind::TestExit);
+        let clocked_devices = slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| {
+                matches!(
+                    slot.spec.device_kind(),
+                    DeviceKind::Aclint | DeviceKind::GoldfishRtc
+                )
+            })
+            .map(|(index, _)| index)
+            .collect();
         let imsic_m = slots
             .iter()
             .position(|slot| matches!(slot.spec, DeviceSpec::Imsic { mmode: true, .. }));
@@ -576,6 +628,8 @@ impl Memory {
             slots,
             routes,
             dma_devices,
+            clocked_devices,
+            test_exit_device,
             hosts: host_slots,
             irq_routes,
             aclint,
@@ -585,6 +639,10 @@ impl Memory {
             imsic_s,
             aplic_m,
             aplic_s,
+            ram_cache: None,
+            irq_cache: None,
+            perf_tier: crate::PerfTier::Default,
+            time: 0,
             clock_ticks: 1,
             harts,
             stats: KernelStats::default(),
@@ -613,7 +671,8 @@ impl Memory {
 
     /// Last test-exit value written by the guest, if any.
     pub fn test_exit(&self) -> Option<u32> {
-        self.slots.iter().find_map(|slot| slot.device.test_exit())
+        self.test_exit_device
+            .and_then(|index| self.slots[index].device.test_exit())
     }
 
     /// Number of harts configured on the board (1..=8).
@@ -622,8 +681,39 @@ impl Memory {
     }
 
     pub fn clear_test_exit(&mut self) {
-        for slot in &mut self.slots {
-            slot.device.clear_test_exit();
+        if let Some(index) = self.test_exit_device {
+            self.slots[index].device.clear_test_exit();
+        }
+    }
+
+    /// Select the host acceleration tier. `Default` keeps the L1 path with no cache;
+    /// `Semantic` enables the verified derived RAM page and interrupt-line caches; `Fast`
+    /// enables the same caches plus L3 relaxed tick/idle scheduling.
+    pub fn set_perf_tier(&mut self, tier: crate::PerfTier) {
+        self.perf_tier = tier;
+        if tier.uses_caches() {
+            self.ram_cache = Some(accel::RamPageCache::default());
+            self.irq_cache = Some(accel::IrqCache::new());
+        } else {
+            self.ram_cache = None;
+            self.irq_cache = None;
+        }
+    }
+
+    #[inline]
+    pub fn perf_tier(&self) -> crate::PerfTier {
+        self.perf_tier
+    }
+
+    fn invalidate_ram_cache(&mut self) {
+        if let Some(cache) = &mut self.ram_cache {
+            cache.invalidate();
+        }
+    }
+
+    fn invalidate_irq_cache(&self) {
+        if let Some(cache) = &self.irq_cache {
+            cache.invalidate();
         }
     }
 
@@ -653,6 +743,14 @@ impl Memory {
             .unwrap_or(&[])
     }
 
+    /// Captured UART output length; cheap growth gate for per-step console scanning.
+    #[inline]
+    pub fn uart_output_len(&self) -> usize {
+        self.uart
+            .and_then(|index| self.slots[index].device.uart_output_len())
+            .unwrap_or(0)
+    }
+
     /// Take and clear captured UART output (CLI streaming/tests).
     pub fn take_uart_output(&mut self) -> Vec<u8> {
         self.uart
@@ -677,25 +775,55 @@ impl Memory {
     /// Machine once per step attempt before the hart executes; unit tests may call it
     /// directly to drive timers.
     pub fn tick(&mut self) {
+        self.tick_dispatches(1);
+    }
+
+    /// Advance the platform clock by `dispatches` normal step ticks in one batched call.
+    ///
+    /// Equivalent to calling [`Memory::tick`] `dispatches` times for device clock math and
+    /// IRQ-level changes, except that host completion polling, DMA pumping, PLIC sync and
+    /// device IRQ-change detection happen once per batch. L1/L2 call it with 1; the L3
+    /// idle fast-forward leaf uses larger batches under its relaxed timing contract.
+    pub fn tick_dispatches(&mut self, dispatches: u64) {
         // Host completions are sampled once per step attempt, even when the platform clock
         // is frozen; boards without host bindings skip this entirely (no syscalls).
         if !self.hosts.is_empty() {
             self.poll_hosts();
             self.sync_plic();
+            self.invalidate_irq_cache();
         }
-        if self.clock_ticks == 0 {
+        if self.clock_ticks == 0 || dispatches == 0 {
             return;
         }
-        let ticks = self.clock_ticks;
-        self.stats.clock_ticks = self.stats.clock_ticks.saturating_add(1);
-        for slot in &mut self.slots {
-            if matches!(
-                slot.spec.device_kind(),
-                DeviceKind::Aclint | DeviceKind::GoldfishRtc
-            ) {
-                slot.device.tick(ticks);
-                self.stats.device_ticks = self.stats.device_ticks.saturating_add(1);
+        let ticks = self.clock_ticks.saturating_mul(dispatches);
+        self.stats.clock_ticks = self.stats.clock_ticks.saturating_add(dispatches);
+        if self.irq_cache.is_some() {
+            let mut irq_changed = false;
+            for i in 0..self.clocked_devices.len() {
+                let index = self.clocked_devices[i];
+                irq_changed |= self.slots[index].device.tick_irq_changed(ticks);
+                self.stats.device_ticks = self.stats.device_ticks.saturating_add(dispatches);
             }
+            if self.aclint.is_some() {
+                self.time = self.time.wrapping_add(ticks);
+            }
+            if !self.dma_devices.is_empty() {
+                self.pump_dma();
+                irq_changed = true;
+            }
+            if irq_changed {
+                self.invalidate_irq_cache();
+                self.sync_plic();
+            }
+            return;
+        }
+        for i in 0..self.clocked_devices.len() {
+            let index = self.clocked_devices[i];
+            self.slots[index].device.tick(ticks);
+            self.stats.device_ticks = self.stats.device_ticks.saturating_add(dispatches);
+        }
+        if self.aclint.is_some() {
+            self.time = self.time.wrapping_add(ticks);
         }
         self.pump_dma();
         self.sync_plic();
@@ -740,6 +868,7 @@ impl Memory {
             if self.store.load(request.addr, &request.bytes).is_err() {
                 return Vec::new();
             }
+            self.invalidate_ram_cache();
             self.invalidate_reservations(request.addr, len.min(u32::MAX as usize) as u32);
             request.bytes.clone()
         } else {
@@ -928,9 +1057,14 @@ impl Memory {
     }
 
     fn devices_overlap(&self, addr: u64, end: u64) -> bool {
-        self.slots
-            .iter()
-            .any(|slot| addr < slot.end && slot.base < end)
+        if addr >= end {
+            return false;
+        }
+        let index = self.slots.partition_point(|slot| slot.base <= addr);
+        if index > 0 && addr < self.slots[index - 1].end {
+            return true;
+        }
+        index < self.slots.len() && self.slots[index].base < end
     }
 
     fn ram_contains(&self, addr: u64, len: u64) -> bool {
@@ -945,11 +1079,18 @@ impl Memory {
             .map_err(|error| ram_error(error, addr))
     }
 
-    fn read_u8(&self, addr: u64) -> Result<u8, BusError> {
+    fn read_u8(&mut self, addr: u64) -> Result<u8, BusError> {
         if !self.ram_contains(addr, 1) {
             return Err(BusError::Unmapped(addr));
         }
         // Unallocated sparse RAM reads as zero, matching QEMU's zero-initialised RAM.
+        Ok(self.read_ram_in_page(addr, 1) as u8)
+    }
+
+    fn read_u8_ro(&self, addr: u64) -> Result<u8, BusError> {
+        if !self.ram_contains(addr, 1) {
+            return Err(BusError::Unmapped(addr));
+        }
         Ok(self
             .store
             .page(addr)
@@ -959,20 +1100,130 @@ impl Memory {
     fn write_u8(&mut self, addr: u64, value: u8) -> Result<(), BusError> {
         let p = self.page_mut(addr)?;
         p[(addr & (PAGE_SIZE - 1)) as usize] = value;
+        self.invalidate_ram_cache();
         Ok(())
     }
 
     /// One backing-store lookup for an in-page RAM read; unallocated pages read as zero.
-    fn read_ram_in_page(&self, addr: u64, width: u32) -> u64 {
-        let mut bytes = [0; 8];
-        self.store.read_in_page(addr, &mut bytes[..width as usize]);
-        bytes
-            .iter()
-            .take(width as usize)
-            .enumerate()
-            .fold(0, |value, (index, byte)| {
-                value | (u64::from(*byte) << (8 * index))
-            })
+    fn read_ram_in_page(&mut self, addr: u64, width: u32) -> u64 {
+        if self.perf_tier.uses_caches()
+            && let Some(value) = super::direct::read_le_shared(&self.store, addr, width)
+        {
+            return value;
+        }
+        match &mut self.ram_cache {
+            Some(cache) => cache.read_le(&self.store, addr, width),
+            None => self.store.read_le(addr, width),
+        }
+    }
+
+    /// Host-visible direct-memory adapter (PERF-05 A1 + L2 extension). Reads/writes use the
+    /// direct shared path only under the L2/L3 tier contract and fall back to the canonical
+    /// bus otherwise.
+    pub fn direct_memory(&mut self) -> super::direct::DirectMemory<'_> {
+        super::direct::DirectMemory::new(self)
+    }
+
+    pub(crate) fn shared_ram_base(&self) -> Option<u64> {
+        self.store.shared_base()
+    }
+
+    pub(crate) fn shared_ram_slice(&self) -> Option<&[u8]> {
+        self.store.shared_slice()
+    }
+
+    pub(crate) fn direct_page_slice(&self, addr: u64) -> Option<&[u8]> {
+        self.store.page(addr).map(|page| page.as_slice())
+    }
+
+    pub(crate) fn direct_read_bytes(
+        &mut self,
+        addr: u64,
+        output: &mut [u8],
+    ) -> Result<(), BusError> {
+        if output.is_empty() {
+            return Ok(());
+        }
+        if self.perf_tier.uses_caches()
+            && let Some(bytes) = super::direct::shared_slice_at(&self.store, addr, output.len())
+        {
+            output.copy_from_slice(bytes);
+            return Ok(());
+        }
+        for (index, slot) in output.iter_mut().enumerate() {
+            let byte_addr = addr
+                .checked_add(index as u64)
+                .ok_or(BusError::Unmapped(addr))?;
+            *slot = Bus::read(self, byte_addr, 1)? as u8;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn direct_write_bytes(&mut self, addr: u64, input: &[u8]) -> Result<(), BusError> {
+        if input.is_empty() {
+            return Ok(());
+        }
+        if self.perf_tier.uses_caches()
+            && let Some(bytes) =
+                super::direct::shared_slice_at_mut(&mut self.store, addr, input.len())
+        {
+            bytes.copy_from_slice(input);
+            let len = input.len() as u64;
+            let mut offset = 0u64;
+            while offset < len {
+                let chunk = (len - offset).min(u64::from(u32::MAX)) as u32;
+                self.invalidate_reservations(addr + offset, chunk);
+                offset += u64::from(chunk);
+            }
+            self.note_pte_write(addr, len);
+            self.invalidate_ram_cache();
+            return Ok(());
+        }
+        for (index, byte) in input.iter().enumerate() {
+            let byte_addr = addr
+                .checked_add(index as u64)
+                .ok_or(BusError::Unmapped(addr))?;
+            Bus::write(self, byte_addr, 1, u64::from(*byte))?;
+        }
+        Ok(())
+    }
+
+    fn read_ram_path(&mut self, addr: u64, width: u32) -> Result<u64, BusError> {
+        if Self::in_one_page(addr, width) {
+            return Ok(self.read_ram_in_page(addr, width));
+        }
+        let mut value = 0u64;
+        for i in 0..u64::from(width) {
+            let byte = self.read_u8(addr.wrapping_add(i))?;
+            value |= u64::from(byte) << (8 * i);
+        }
+        Ok(value)
+    }
+
+    fn write_ram_path(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
+        if Self::in_one_page(addr, width) {
+            if self.perf_tier.uses_caches()
+                && let Some(result) =
+                    super::direct::write_le_shared(&mut self.store, addr, width, value)
+            {
+                result.map_err(|error| ram_error(error, addr))?;
+            } else {
+                match &mut self.ram_cache {
+                    Some(cache) => cache.write_le(&mut self.store, addr, width, value),
+                    None => self.store.write_le(addr, width, value),
+                }
+                .map_err(|error| ram_error(error, addr))?;
+            }
+            self.invalidate_reservations(addr, width);
+            self.note_pte_write(addr, u64::from(width));
+            return Ok(());
+        }
+        for i in 0..u64::from(width) {
+            self.write_u8(addr.wrapping_add(i), (value >> (8 * i)) as u8)?;
+        }
+        self.invalidate_reservations(addr, width);
+        self.note_pte_write(addr, u64::from(width));
+        Ok(())
     }
 
     /// True when [addr, addr+width) stays inside one 4 KiB page.
@@ -1026,7 +1277,9 @@ impl Memory {
         }
         self.store
             .load(addr, data)
-            .map_err(|error| ram_error(error, addr))
+            .map_err(|error| ram_error(error, addr))?;
+        self.invalidate_ram_cache();
+        Ok(())
     }
 
     /// Zero the range [addr, addr+len) by allocating pages; device/RAM bounds are rejected
@@ -1048,7 +1301,9 @@ impl Memory {
         }
         self.store
             .zero(addr, end - addr)
-            .map_err(|error| ram_error(error, addr))
+            .map_err(|error| ram_error(error, addr))?;
+        self.invalidate_ram_cache();
+        Ok(())
     }
 
     /// Read raw bytes from board RAM for the debugger; device windows and unmapped holes
@@ -1133,7 +1388,7 @@ impl Memory {
                 return Ok(());
             }
             // Mixed RAM/hole/device span: fall back to byte reads.
-            output[done] = self.read_u8(cur)?;
+            output[done] = self.read_u8_ro(cur)?;
             done += 1;
         }
         Ok(())
@@ -1509,8 +1764,13 @@ impl Memory {
     /// directly (no PLIC input write is emitted) so restored counters match the save.
     pub(crate) fn apply_checkpoint_restore(&mut self, prepared: PreparedMemory) {
         self.store = prepared.store;
+        self.invalidate_ram_cache();
+        self.invalidate_irq_cache();
         for (slot, device) in self.slots.iter_mut().zip(prepared.devices) {
             slot.device = DeviceModel::Native(device);
+        }
+        if let Some(index) = self.aclint {
+            self.time = self.slots[index].device.mtime().unwrap_or(0);
         }
         self.clock_ticks = prepared.clock_ticks;
         self.stats = prepared.stats;
@@ -1560,14 +1820,74 @@ fn apply_host_events(
     Ok(())
 }
 
+impl Memory {
+    fn compute_irq_lines(&self, h: usize) -> IrqLines {
+        let (msip, mtip, _, _) = self
+            .aclint
+            .map(|index| self.slots[index].device.hart_irqs(h))
+            .unwrap_or((false, false, false, false));
+        let mut meip = false;
+        let mut seip = false;
+        for index in [
+            self.plic,
+            self.aplic_m,
+            self.aplic_s,
+            self.imsic_m,
+            self.imsic_s,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let (_, _, m, s) = self.slots[index].device.hart_irqs(h);
+            meip |= m;
+            seip |= s;
+        }
+        let mut hgeip = 0u64;
+        if let Some(index) = self.imsic_m {
+            hgeip |= self.slots[index].device.guest_lines(h);
+        }
+        if let Some(index) = self.imsic_s {
+            hgeip |= self.slots[index].device.guest_lines(h);
+        }
+        IrqLines {
+            msip,
+            mtip,
+            meip,
+            seip,
+            hgeip,
+        }
+    }
+}
+
 impl Bus for Memory {
-    fn fetch_half(&self, pc: u64) -> Result<u16, BusError> {
+    fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
         if !pc.is_multiple_of(2) {
             return Err(BusError::BadAccess {
                 addr: pc,
                 width: 2,
                 write: false,
             });
+        }
+        if self.ram_cache.is_some() {
+            if self.ram_contains(pc, 2) {
+                if Self::in_one_page(pc, 2) {
+                    return Ok(self.read_ram_in_page(pc, 2) as u16);
+                }
+                let mut half = 0u16;
+                for i in 0..2u64 {
+                    let b = self.read_u8(pc.wrapping_add(i))?;
+                    half |= u16::from(b) << (8 * i);
+                }
+                return Ok(half);
+            }
+            if self.devices_overlap(pc, pc.saturating_add(2)) {
+                return Err(BusError::BadAccess {
+                    addr: pc,
+                    width: 2,
+                    write: false,
+                });
+            }
+            return Err(BusError::Unmapped(pc));
         }
         if self.devices_overlap(pc, pc.saturating_add(2)) {
             return Err(BusError::BadAccess {
@@ -1581,9 +1901,7 @@ impl Bus for Memory {
             return Err(BusError::Unmapped(pc));
         }
         if Self::in_one_page(pc, 2) {
-            let mut bytes = [0; 2];
-            self.store.read_in_page(pc, &mut bytes);
-            return Ok(u16::from_le_bytes(bytes));
+            return Ok(self.read_ram_in_page(pc, 2) as u16);
         }
         let mut half = 0u16;
         for i in 0..2u64 {
@@ -1600,6 +1918,9 @@ impl Bus for Memory {
                 width,
                 write: false,
             });
+        }
+        if self.ram_cache.is_some() && self.ram_contains(addr, u64::from(width)) {
+            return self.read_ram_path(addr, width);
         }
         if let Some(index) = self.device_slot_at(addr) {
             let slot = &self.slots[index];
@@ -1619,6 +1940,7 @@ impl Bus for Memory {
             self.pump_hosts();
             self.pump_dma();
             self.sync_plic();
+            self.invalidate_irq_cache();
             return result;
         }
         let end = addr
@@ -1634,15 +1956,7 @@ impl Bus for Memory {
         if !self.ram_contains(addr, u64::from(width)) {
             return Err(BusError::Unmapped(addr));
         }
-        if Self::in_one_page(addr, width) {
-            return Ok(self.read_ram_in_page(addr, width));
-        }
-        let mut v = 0u64;
-        for i in 0..width as u64 {
-            let b = self.read_u8(addr.wrapping_add(i))?;
-            v |= u64::from(b) << (8 * i);
-        }
-        Ok(v)
+        self.read_ram_path(addr, width)
     }
 
     fn write(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
@@ -1652,6 +1966,9 @@ impl Bus for Memory {
                 width,
                 write: true,
             });
+        }
+        if self.ram_cache.is_some() && self.ram_contains(addr, u64::from(width)) {
+            return self.write_ram_path(addr, width, value);
         }
         if let Some(index) = self.device_slot_at(addr) {
             let slot = &self.slots[index];
@@ -1670,31 +1987,18 @@ impl Bus for Memory {
             };
             if result.is_ok() {
                 self.invalidate_reservations(addr, width);
+                if Some(index) == self.aclint {
+                    self.time = self.slots[index].device.mtime().unwrap_or(self.time);
+                }
             }
             self.pump_hosts();
             self.pump_dma();
             self.sync_plic();
+            self.invalidate_irq_cache();
             return result;
         }
         self.check_write_range(addr, width)?;
-        if Self::in_one_page(addr, width) {
-            let mut bytes = [0; 8];
-            for (index, byte) in bytes.iter_mut().take(width as usize).enumerate() {
-                *byte = (value >> (8 * index)) as u8;
-            }
-            self.store
-                .write_in_page(addr, &bytes[..width as usize])
-                .map_err(|error| ram_error(error, addr))?;
-            self.invalidate_reservations(addr, width);
-            self.note_pte_write(addr, u64::from(width));
-            return Ok(());
-        }
-        for i in 0..width as u64 {
-            self.write_u8(addr.wrapping_add(i), (value >> (8 * i)) as u8)?;
-        }
-        self.invalidate_reservations(addr, width);
-        self.note_pte_write(addr, u64::from(width));
-        Ok(())
+        self.write_ram_path(addr, width, value)
     }
 
     fn memory_attrs(&self, addr: u64) -> MemoryAttrs {
@@ -1706,47 +2010,20 @@ impl Bus for Memory {
     }
 
     fn time(&self) -> u64 {
-        self.aclint
-            .and_then(|index| {
-                self.slots[index]
-                    .device
-                    .peek(devices::aclint::MTIME_OFFSET, 8)
-                    .ok()
-            })
-            .unwrap_or(0)
+        self.time
     }
 
     fn irq_lines(&self, hart: u32) -> IrqLines {
         let h = hart as usize;
-        let (msip, mtip, _, _) = self
-            .aclint
-            .map(|index| self.slots[index].device.hart_irqs(h))
-            .unwrap_or((false, false, false, false));
-        let mut meip = false;
-        let mut seip = false;
-        let mut hgeip = 0u64;
-        for index in [
-            self.plic,
-            self.aplic_m,
-            self.aplic_s,
-            self.imsic_m,
-            self.imsic_s,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let (_, _, m, s) = self.slots[index].device.hart_irqs(h);
-            meip |= m;
-            seip |= s;
-            hgeip |= self.slots[index].device.guest_lines(h);
+        if let Some(cache) = &self.irq_cache {
+            if let Some(lines) = cache.get(h) {
+                return lines;
+            }
+            let lines = self.compute_irq_lines(h);
+            cache.set(h, lines);
+            return lines;
         }
-        IrqLines {
-            msip,
-            mtip,
-            meip,
-            seip,
-            hgeip,
-        }
+        self.compute_irq_lines(h)
     }
 
     fn imsic_rmw(
@@ -2630,6 +2907,96 @@ mod tests {
         assert!(ok.ram_is_shared());
         assert_eq!(ok.read(VIRTIO0 + 8, 4).unwrap(), 2);
         assert_eq!(ok.read(VIRTIO0 + 0x034, 4).unwrap(), 128);
+    }
+
+    #[test]
+    fn direct_page_slice_exposes_allocated_sparse_pages_only() {
+        let mut m = Memory::new(&BoardSpec::virt()).unwrap();
+        assert!(m.direct_page_slice(0x8000_0000).is_none());
+        m.load_bytes(0x8000_0000, &[1, 2, 3, 4]).unwrap();
+        let page = m.direct_page_slice(0x8000_0000).unwrap();
+        assert_eq!(&page[..4], &[1, 2, 3, 4]);
+        assert!(m.direct_page_slice(0x9000_0000).is_none());
+    }
+
+    #[test]
+    fn direct_memory_shared_adapter_is_bit_exact_and_falls_back() {
+        let board = BoardSpec::virt_full();
+        let selector = RouteSelector::NodePath("/soc/virtio_mmio@10001000".to_string());
+        let vhost_plan = BackendPlan {
+            bindings: vec![fabric::BackendBinding {
+                selector: selector.clone(),
+                spec: fabric::BackendSpec::VhostUser {
+                    socket: "/run/simir.sock".into(),
+                },
+            }],
+            routes: Vec::new(),
+        };
+        let hosts = HostPlan {
+            bindings: vec![HostBinding {
+                selector,
+                backend: Box::new(StubBackend),
+            }],
+        };
+        let mut m =
+            Memory::with_host_plan(&board, &vhost_plan, &FrontendPlan::default(), hosts, None)
+                .unwrap();
+        for tier in [
+            crate::PerfTier::Default,
+            crate::PerfTier::Semantic,
+            crate::PerfTier::Fast,
+        ] {
+            m.set_perf_tier(tier);
+            {
+                let mut direct = m.direct_memory();
+                assert!(direct.is_shared());
+                assert_eq!(direct.base(), Some(RAM));
+                for width in [1u32, 2, 4, 8] {
+                    let addr = RAM + 0x180;
+                    let value = if width == 8 {
+                        0x0123_4567_89ab_cdef
+                    } else {
+                        (1u64 << (8 * width)) - 1
+                    };
+                    direct.write_le(addr, width, value).unwrap();
+                    assert_eq!(direct.read_le(addr, width).unwrap(), value);
+                    assert_eq!(
+                        direct.shared_slice().unwrap()[(addr - RAM) as usize],
+                        value as u8
+                    );
+                }
+                direct
+                    .write_le(RAM + 0xffc, 8, 0x1122_3344_5566_7788)
+                    .unwrap();
+                assert_eq!(
+                    direct.read_le(RAM + 0xffc, 8).unwrap(),
+                    0x1122_3344_5566_7788
+                );
+                // L2 bulk transfer and direct page view stay bit-exact on shared RAM and
+                // fall back to canonical errors for invalid ranges.
+                let payload: Vec<u8> = (0..=255u8).collect();
+                direct.write_bytes(RAM + 0x400, &payload).unwrap();
+                let mut readback = vec![0u8; payload.len()];
+                direct.read_bytes(RAM + 0x400, &mut readback).unwrap();
+                assert_eq!(readback, payload);
+                let page = direct.page_slice(RAM + 0x400).unwrap();
+                assert_eq!(&page[0x400..0x404], &payload[0..4]);
+                assert!(
+                    direct
+                        .read_bytes(RAM + board.ram[0].size, &mut [0u8; 4])
+                        .is_err()
+                );
+                assert!(
+                    direct
+                        .write_bytes(RAM + board.ram[0].size, &[0u8; 4])
+                        .is_err()
+                );
+                // Device windows and out-of-range addresses keep canonical fallback/errors.
+                assert_eq!(direct.read_le(VIRTIO0 + 8, 4).unwrap(), 2);
+                assert!(direct.write_le(RAM + board.ram[0].size, 1, 0).is_err());
+            }
+            assert_eq!(m.read(RAM + 0x180, 8).unwrap(), 0x0123_4567_89ab_cdef);
+        }
     }
 
     /// Build a vhost-user binding plus a loopback slave over a second memfd mapping of

@@ -68,6 +68,10 @@ impl PmpAccess {
 pub struct Pmp {
     cfg: [u8; PMP_ENTRIES],
     addr: [u64; PMP_ENTRIES],
+    /// Predecoded inclusive ranges (derived from `cfg`/`addr`) and the bitmask of entries
+    /// with a non-empty range, so a check skips OFF/empty entries without re-decoding.
+    ranges: [Option<(u64, u64)>; PMP_ENTRIES],
+    active_mask: u16,
 }
 
 impl Default for Pmp {
@@ -81,6 +85,8 @@ impl Pmp {
         Self {
             cfg: [0; PMP_ENTRIES],
             addr: [0; PMP_ENTRIES],
+            ranges: [None; PMP_ENTRIES],
+            active_mask: 0,
         }
     }
 
@@ -123,7 +129,25 @@ impl Pmp {
                 });
             }
         }
-        Ok(Self { cfg, addr })
+        let mut pmp = Self {
+            cfg,
+            addr,
+            ranges: [None; PMP_ENTRIES],
+            active_mask: 0,
+        };
+        pmp.rebuild_ranges();
+        Ok(pmp)
+    }
+
+    fn rebuild_ranges(&mut self) {
+        self.active_mask = 0;
+        for index in 0..PMP_ENTRIES {
+            let range = self.compute_range(index);
+            self.ranges[index] = range;
+            if range.is_some() {
+                self.active_mask |= 1 << index;
+            }
+        }
     }
 
     /// Read pmpcfg0 (base 0) or pmpcfg2 (base 8); 8 entries per RV64 CSR.
@@ -149,6 +173,7 @@ impl Pmp {
             }
             self.cfg[idx] = b & PMP_CFG_MASK;
         }
+        self.rebuild_ranges();
     }
 
     pub fn addr_read(&self, index: usize) -> u64 {
@@ -164,6 +189,7 @@ impl Pmp {
             return;
         }
         self.addr[index] = value & PMP_ADDR_MASK;
+        self.rebuild_ranges();
     }
 
     fn addr_readonly(&self, index: usize) -> bool {
@@ -181,6 +207,10 @@ impl Pmp {
 
     /// Decoded inclusive physical range for entry `index`; None for OFF/empty TOR.
     pub fn range(&self, index: usize) -> Option<(u64, u64)> {
+        self.ranges.get(index).copied().flatten()
+    }
+
+    fn compute_range(&self, index: usize) -> Option<(u64, u64)> {
         let cfg = *self.cfg.get(index)?;
         let a = cfg & PMP_A_MASK;
         let cur = self.addr[index] & PMP_ADDR_MASK;
@@ -217,14 +247,17 @@ impl Pmp {
     /// - the first fully-matching entry decides (M bypasses unlocked entries);
     /// - no matching entry: M succeeds, S/U fail.
     pub fn check(&self, addr: u64, size: u64, access: PmpAccess, mode: Privilege) -> bool {
-        if !self.has_rules() {
+        if self.active_mask == 0 {
             return mode == Privilege::Machine;
         }
         let size = size.max(1);
         let start = u128::from(addr);
         let end = start + u128::from(size) - 1;
-        for i in 0..PMP_ENTRIES {
-            let Some((sa, ea)) = self.range(i) else {
+        let mut mask = self.active_mask;
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let Some((sa, ea)) = self.ranges[i] else {
                 continue;
             };
             let (sa, ea) = (u128::from(sa), u128::from(ea));

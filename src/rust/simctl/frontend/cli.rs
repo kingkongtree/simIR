@@ -79,20 +79,22 @@ impl ProfileArg {
     }
 }
 
-/// Typed `--perf-tier` selection. L1 is the only constructible tier in this release; the
-/// reserved L2 (`semantic`) and L3 (`fast`) names fail closed at parse time.
+/// Typed `--perf-tier` selection. L1 (`default`) is always available; L2 (`semantic`)
+/// enables the verified semantic-equivalent leaf; L3 (`fast`) is explicit opt-in
+/// speed-over-determinism and is accepted only with compatible CLI combinations.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum PerfTier {
     #[default]
     Default,
+    Semantic,
+    Fast,
 }
 
 fn parse_perf_tier_value(value: &str) -> Result<PerfTier, String> {
     match value {
         "default" => Ok(PerfTier::Default),
-        "semantic" | "fast" => Err(format!(
-            "--perf-tier {value}: reserved by the performance optimization track; only 'default' is available in this release"
-        )),
+        "semantic" => Ok(PerfTier::Semantic),
+        "fast" => Ok(PerfTier::Fast),
         other => Err(format!(
             "--perf-tier: expected default|semantic|fast, got '{other}'"
         )),
@@ -299,8 +301,7 @@ pub(crate) struct BootArgs {
     pub checkpoint_out: Option<PathBuf>,
     /// Pause and save a checkpoint once cumulative steps reach this count.
     pub checkpoint_at: Option<u64>,
-    /// Reserved performance tier; only `PerfTier::Default` is accepted in this release.
-    #[allow(dead_code)]
+    /// Performance tier (`default` L1, `semantic` L2, or `fast` L3 where supported).
     pub perf_tier: PerfTier,
 }
 
@@ -323,8 +324,7 @@ pub(crate) struct RunArgs {
     pub rvfi_out: Option<PathBuf>,
     /// Render the readable event trace to this file after the run.
     pub events_out: Option<PathBuf>,
-    /// Reserved performance tier; only `PerfTier::Default` is accepted in this release.
-    #[allow(dead_code)]
+    /// Performance tier (`default` L1, `semantic` L2, or `fast` L3 where supported).
     pub perf_tier: PerfTier,
 }
 
@@ -359,8 +359,7 @@ pub(crate) struct DebugArgs {
     pub checkpoint_in: Option<PathBuf>,
     /// Save an ELF or boot checkpoint when the debug session ends.
     pub checkpoint_out: Option<PathBuf>,
-    /// Reserved performance tier; only `PerfTier::Default` is accepted in this release.
-    #[allow(dead_code)]
+    /// Performance tier (`default` L1, `semantic` L2, or `fast` L3 where supported).
     pub perf_tier: PerfTier,
 }
 
@@ -385,8 +384,7 @@ pub(crate) struct TimingArgs {
     pub config: TimingConfig,
     /// Render the readable event trace to this file after the run.
     pub events_out: Option<PathBuf>,
-    /// Reserved performance tier; only `PerfTier::Default` is accepted in this release.
-    #[allow(dead_code)]
+    /// Performance tier (`default` L1, `semantic` L2, or `fast` L3 where supported).
     pub perf_tier: PerfTier,
 }
 
@@ -1271,10 +1269,11 @@ Profile options (ADR 0015/0017/0019/0020/0021/0025; base is the frozen default, 
                                     checkpoint's board and profile sections bind the
                                     chosen profile.
 
-Performance tier option (reserved for the performance optimization track; only default is available in this release):
+Performance tier option:
   --perf-tier default|semantic|fast L1 default deterministic path (default), L2 semantic-equivalent
-                                    optional acceleration, L3 speed-over-determinism; semantic and
-                                    fast are reserved names and fail closed in this release.
+                                    optional acceleration, L3 speed-over-determinism (relaxed tick
+                                    cadence and WFI/idle fast-forward; never default). fast is
+                                    rejected with timing, trace, checkpoint and debug gdb.
                                     Applies to run, timing, boot and debug gdb.
 
 Run platform options:
@@ -2085,7 +2084,7 @@ mod tests {
     }
 
     #[test]
-    fn perf_tier_option_reserves_three_names() {
+    fn perf_tier_option_accepts_three_names() {
         let run = parse(&args(&["run", "guest.elf", "--perf-tier", "default"])).unwrap();
         let Command::Run(run) = run else {
             panic!("expected run")
@@ -2125,27 +2124,59 @@ mod tests {
             panic!("expected debug")
         };
         assert_eq!(debug.perf_tier, PerfTier::Default);
-        for tier in ["semantic", "fast"] {
-            for argv in [
-                vec!["run", "guest.elf", "--perf-tier", tier],
-                vec!["timing", "guest.elf", "--perf-tier", tier],
-                vec![
-                    "boot",
-                    "linux",
-                    "--bios",
-                    "f",
-                    "--kernel",
-                    "k",
-                    "--initrd",
-                    "i",
-                    "--perf-tier",
-                    tier,
-                ],
-                vec!["debug", "gdb", "guest.elf", "--perf-tier", tier],
-            ] {
-                let err = parse(&args(&argv)).unwrap_err();
-                assert!(err.contains("reserved"), "{argv:?}: {err}");
-            }
+        for argv in [
+            vec!["run", "guest.elf", "--perf-tier", "semantic"],
+            vec!["timing", "guest.elf", "--perf-tier", "semantic"],
+            vec![
+                "boot",
+                "linux",
+                "--bios",
+                "f",
+                "--kernel",
+                "k",
+                "--initrd",
+                "i",
+                "--perf-tier",
+                "semantic",
+            ],
+            vec!["debug", "gdb", "guest.elf", "--perf-tier", "semantic"],
+        ] {
+            let parsed = parse(&args(&argv)).unwrap();
+            let tier = match parsed {
+                Command::Run(a) => a.perf_tier,
+                Command::Timing(a) => a.perf_tier,
+                Command::Boot(a) => a.perf_tier,
+                Command::Debug(a) => a.perf_tier,
+                _ => panic!("unexpected command for {argv:?}"),
+            };
+            assert_eq!(tier, PerfTier::Semantic, "{argv:?}");
+        }
+        for argv in [
+            vec!["run", "guest.elf", "--perf-tier", "fast"],
+            vec!["timing", "guest.elf", "--perf-tier", "fast"],
+            vec![
+                "boot",
+                "linux",
+                "--bios",
+                "f",
+                "--kernel",
+                "k",
+                "--initrd",
+                "i",
+                "--perf-tier",
+                "fast",
+            ],
+            vec!["debug", "gdb", "guest.elf", "--perf-tier", "fast"],
+        ] {
+            let parsed = parse(&args(&argv)).unwrap();
+            let tier = match parsed {
+                Command::Run(a) => a.perf_tier,
+                Command::Timing(a) => a.perf_tier,
+                Command::Boot(a) => a.perf_tier,
+                Command::Debug(a) => a.perf_tier,
+                _ => panic!("unexpected command for {argv:?}"),
+            };
+            assert_eq!(tier, PerfTier::Fast, "{argv:?}");
         }
         let err = parse(&args(&["run", "guest.elf", "--perf-tier", "nope"])).unwrap_err();
         assert!(err.contains("expected default|semantic|fast"), "{err}");

@@ -58,7 +58,7 @@ impl IrqLines {
 /// misaligned parcel as BadAccess as a defensive check.
 pub trait Bus {
     /// Fetch one 16-bit instruction parcel; must reject device fetches and misalignment policy.
-    fn fetch_half(&self, pc: u64) -> Result<u16, BusError>;
+    fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError>;
     /// Read 1/2/4/8 bytes little-endian; unaligned ordinary accesses are byte-wise.
     /// Mutable because device reads can have side effects (PLIC claim, UART RBR pop,
     /// RTC latch); RAM-only buses simply ignore the mutability.

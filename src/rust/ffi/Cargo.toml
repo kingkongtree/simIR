@@ -1,0 +1,14 @@
+[package]
+name = "ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Leaf crate (PERF-05 A3, ADR 0030): stable versioned C ABI over opaque machine/checkpoint
+# handles. The only dependency is the machine crate; no third-party crates.
+[dependencies]
+machine = { path = "../machine" }
+
+[lib]
+path = "lib.rs"
+crate-type = ["rlib", "staticlib"]

@@ -40,6 +40,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ffi"
+version = "0.2.0"
+dependencies = [
+ "machine",
+]
+
+[[package]]
 name = "hart"
 version = "0.2.0"
 dependencies = [

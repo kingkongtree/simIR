@@ -216,16 +216,19 @@ impl Plic {
 
     /// M-mode external interrupt output for `hart` (`mip.MEIP`), i.e. context
     /// `2 * hart` has a claimable interrupt; false for an invalid hart.
+    #[inline]
     pub fn meip(&self, hart: usize) -> bool {
         self.irq_output(hart, CONTEXT_M)
     }
 
     /// S-mode external interrupt output for `hart` (`mip.SEIP`), i.e. context
     /// `2 * hart + 1` has a claimable interrupt; false for an invalid hart.
+    #[inline]
     pub fn seip(&self, hart: usize) -> bool {
         self.irq_output(hart, CONTEXT_S)
     }
 
+    #[inline]
     fn irq_output(&self, hart: usize, role: usize) -> bool {
         if hart >= self.harts {
             return false;

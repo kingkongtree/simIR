@@ -245,43 +245,122 @@ fn run_prints_captured_uart_output() {
 }
 
 #[test]
-fn perf_tier_reserved_values_fail_closed_with_exit_2() {
-    let cases: &[&[&str]] = &[
-        &["run", "guest.elf", "--perf-tier", "semantic"],
-        &["run", "guest.elf", "--perf-tier", "fast"],
-        &["timing", "guest.elf", "--perf-tier", "semantic"],
-        &["timing", "guest.elf", "--perf-tier", "fast"],
-        &[
-            "boot",
-            "linux",
-            "--bios",
-            "f",
-            "--kernel",
-            "k",
-            "--initrd",
-            "i",
-            "--perf-tier",
-            "semantic",
+fn perf_tier_values_parse_and_fast_guardrails_reject_unsupported_combinations() {
+    let dir = tmp_dir("fast-tier");
+    let elf = dir.join("guest.elf");
+    fs::write(&elf, exit_guest_elf()).unwrap();
+    let elf_path = elf.to_str().unwrap();
+    let trace = dir.join("trace.txt");
+    let events = dir.join("events.txt");
+    let ckpt = dir.join("state.ckpt");
+    let trace_path = trace.to_str().unwrap();
+    let events_path = events.to_str().unwrap();
+    let ckpt_path = ckpt.to_str().unwrap();
+
+    let out = simctl(&["run", elf_path, "--perf-tier", "fast", "--max-steps", "100"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = simctl(&[
+        "run",
+        elf_path,
+        "--perf-tier",
+        "semantic",
+        "--max-steps",
+        "100",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let forbidden: Vec<Vec<String>> = vec![
+        vec![
+            "run".into(),
+            elf_path.into(),
+            "--perf-tier".into(),
+            "fast".into(),
+            "--rvfi-out".into(),
+            trace_path.into(),
         ],
-        &[
-            "boot",
-            "linux",
-            "--bios",
-            "f",
-            "--kernel",
-            "k",
-            "--initrd",
-            "i",
-            "--perf-tier",
-            "fast",
+        vec![
+            "run".into(),
+            elf_path.into(),
+            "--perf-tier".into(),
+            "fast".into(),
+            "--events-out".into(),
+            events_path.into(),
         ],
-        &["debug", "gdb", "guest.elf", "--perf-tier", "semantic"],
-        &["debug", "gdb", "guest.elf", "--perf-tier", "fast"],
+        vec![
+            "run".into(),
+            elf_path.into(),
+            "--perf-tier".into(),
+            "fast".into(),
+            "--checkpoint-out".into(),
+            ckpt_path.into(),
+        ],
+        vec![
+            "run".into(),
+            elf_path.into(),
+            "--perf-tier".into(),
+            "fast".into(),
+            "--checkpoint-out".into(),
+            ckpt_path.into(),
+            "--checkpoint-at".into(),
+            "1".into(),
+        ],
+        vec![
+            "run".into(),
+            elf_path.into(),
+            "--perf-tier".into(),
+            "fast".into(),
+            "--checkpoint-in".into(),
+            ckpt_path.into(),
+        ],
+        vec![
+            "timing".into(),
+            elf_path.into(),
+            "--perf-tier".into(),
+            "fast".into(),
+        ],
+        vec![
+            "boot".into(),
+            "linux".into(),
+            "--bios".into(),
+            "f".into(),
+            "--kernel".into(),
+            "k".into(),
+            "--initrd".into(),
+            "i".into(),
+            "--perf-tier".into(),
+            "fast".into(),
+            "--checkpoint-out".into(),
+            ckpt_path.into(),
+        ],
+        vec![
+            "debug".into(),
+            "gdb".into(),
+            elf_path.into(),
+            "--perf-tier".into(),
+            "fast".into(),
+        ],
     ];
-    for argv in cases {
-        let out = simctl(argv);
+    for argv in &forbidden {
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let out = simctl(&args);
         assert_eq!(out.status.code(), Some(2), "{argv:?}");
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("reserved"), "{argv:?}: {err}");
+        assert!(err.contains("--perf-tier fast"), "{argv:?}: {err}");
+        assert!(!err.contains("reserved"), "{argv:?}: {err}");
     }
+    // The fast run itself must not have created trace/checkpoint side effects.
+    assert!(!trace.exists());
+    assert!(!events.exists());
+    assert!(!ckpt.exists());
+    fs::remove_dir_all(&dir).unwrap();
 }

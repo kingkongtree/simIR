@@ -101,11 +101,11 @@ impl<'a> Observation<'a> {
         instruction: &Instruction,
         next_pc: u64,
         regs: CommitRegs,
+        effects: ir::Effects,
     ) {
         if !self.is_active() {
             return;
         }
-        let effects = ir::effects(instruction);
         self.emit(Event::Commit(CommitEvent {
             seq: self.seq,
             pc,

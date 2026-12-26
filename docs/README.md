@@ -21,8 +21,8 @@ Documentation rules live in [DOCS.md](DOCS.md). Each fact has one home.
 - [performance/README.md](performance/README.md) — performance baseline home: cost KPIs,
   boot gates, host profiles, timing rows, acceleration tiers (L1 default, L2
   semantic-equivalent, L3 speed-over-determinism), and baseline-capture schema.
-- [performance/baseline.md](performance/baseline.md) — reserved baseline captures and schema
-  for the performance optimization track.
+- [performance/baseline.md](performance/baseline.md) — baseline capture schema, capture
+  automation, frozen baseline, drift gate, and review workflow.
 - [performance/profile.md](performance/profile.md) — cycle-sampled host profile baseline and
   optimization decisions.
 - [REFERENCES.md](REFERENCES.md) — external reading, upstream version pins, and borrowing
@@ -69,4 +69,5 @@ Documentation rules live in [DOCS.md](DOCS.md). Each fact has one home.
 ## Tools
 
 - [tools/kb/README.md](../tools/kb/README.md) — knowledge-base indexing and retrieval.
+- [tools/perf/perf.py](../tools/perf/perf.py) — performance capture, report, and drift comparison.
 - [tests/guest/README.md](../tests/guest/README.md) — guest test protocol and layout.

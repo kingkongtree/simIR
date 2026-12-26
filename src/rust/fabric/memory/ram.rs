@@ -257,20 +257,51 @@ impl RamStore {
         }
     }
 
+    /// Direct host-visible backing for contiguous shared RAM; `None` for sparse stores.
+    pub fn shared_slice(&self) -> Option<&[u8]> {
+        match self {
+            Self::Shared(ram) => Some(ram.bytes.as_bytes()),
+            Self::Sparse(_) => None,
+        }
+    }
+
+    /// Mutable direct backing for contiguous shared RAM; `None` for sparse stores.
+    pub fn shared_slice_mut(&mut self) -> Option<&mut [u8]> {
+        match self {
+            Self::Shared(ram) => Some(ram.bytes.as_bytes_mut()),
+            Self::Sparse(_) => None,
+        }
+    }
+
+    /// Base GPA of contiguous shared RAM; `None` for sparse stores.
+    pub fn shared_base(&self) -> Option<u64> {
+        match self {
+            Self::Shared(ram) => ram.regions.first().map(|region| region.base),
+            Self::Sparse(_) => None,
+        }
+    }
+
     pub fn contains(&self, addr: u64, len: u64) -> bool {
         let Some(end) = addr.checked_add(len) else {
             return false;
         };
+        let regions = self.regions();
+        if let [region] = regions {
+            let region_end = region.end().unwrap_or(u64::MAX);
+            return if len == 0 {
+                region.base <= addr && addr <= region_end
+            } else {
+                region.base <= addr && end <= region_end
+            };
+        }
         if len == 0 {
-            return self
-                .regions()
+            return regions
                 .iter()
                 .any(|region| region.base <= addr && addr <= region.end().unwrap_or(u64::MAX));
         }
         let mut cursor = addr;
         while cursor < end {
-            let Some(region) = self
-                .regions()
+            let Some(region) = regions
                 .iter()
                 .find(|region| region.base <= cursor && cursor < region.end().unwrap_or(0))
             else {
@@ -365,6 +396,31 @@ impl RamStore {
         } else {
             output.fill(0);
         }
+    }
+
+    /// Little-endian in-page integer read (1/2/4/8 bytes); unallocated sparse pages read zero.
+    pub fn read_le(&self, addr: u64, width: u32) -> u64 {
+        let offset = (addr & (RAM_PAGE_SIZE - 1)) as usize;
+        let Some(page) = self.page(addr) else {
+            return 0;
+        };
+        let bytes = &page[offset..offset + width as usize];
+        match width {
+            1 => u64::from(bytes[0]),
+            2 => u64::from(u16::from_le_bytes([bytes[0], bytes[1]])),
+            4 => u64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
+            8 => u64::from_le_bytes(bytes.try_into().expect("8 bytes")),
+            _ => unreachable!("width is validated by the bus caller"),
+        }
+    }
+
+    /// Little-endian in-page integer write (1/2/4/8 bytes).
+    pub fn write_le(&mut self, addr: u64, width: u32, value: u64) -> Result<(), RamError> {
+        let offset = (addr & (RAM_PAGE_SIZE - 1)) as usize;
+        let page = self.page_mut(addr)?;
+        let bytes = value.to_le_bytes();
+        page[offset..offset + width as usize].copy_from_slice(&bytes[..width as usize]);
+        Ok(())
     }
 
     pub fn read(&self, addr: u64, output: &mut [u8]) -> Result<(), RamError> {

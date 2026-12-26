@@ -2279,6 +2279,9 @@ impl State {
         if self.profile.contains(Extension::H) {
             return self.h_pending_interrupt();
         }
+        if self.mie == 0 {
+            return None;
+        }
         let pending = self.mip_value() & self.mie;
         let m_enabled = self.mode < Privilege::Machine
             || (self.mode == Privilege::Machine && self.mstatus & MSTATUS_MIE != 0);
@@ -3907,7 +3910,7 @@ mod tests {
             fail: bool,
         }
         impl Bus for RecBus {
-            fn fetch_half(&self, _pc: u64) -> Result<u16, BusError> {
+            fn fetch_half(&mut self, _pc: u64) -> Result<u16, BusError> {
                 Ok(0)
             }
             fn read(&mut self, _addr: u64, _width: u32) -> Result<u64, BusError> {
@@ -4559,7 +4562,7 @@ mod tests {
 
         struct NullBus;
         impl Bus for NullBus {
-            fn fetch_half(&self, _pc: u64) -> Result<u16, BusError> {
+            fn fetch_half(&mut self, _pc: u64) -> Result<u16, BusError> {
                 Ok(0)
             }
             fn read(&mut self, _addr: u64, _width: u32) -> Result<u64, BusError> {
@@ -5401,7 +5404,7 @@ mod tests {
             ret: u64,
         }
         impl Bus for RecBus {
-            fn fetch_half(&self, _pc: u64) -> Result<u16, BusError> {
+            fn fetch_half(&mut self, _pc: u64) -> Result<u16, BusError> {
                 Ok(0)
             }
             fn read(&mut self, _addr: u64, _width: u32) -> Result<u64, BusError> {

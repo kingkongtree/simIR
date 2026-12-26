@@ -760,34 +760,59 @@ pub(crate) fn build_checkpoint(
     artifact_id: [u8; 32],
     image_sha256: [u8; 32],
 ) -> Result<Vec<u8>, CheckpointError> {
-    let mut payload = Vec::new();
+    let mut payload_len = 0usize;
     for (key, data) in SECTION_KEYS.iter().zip(&sections) {
         let key_len = u16::try_from(key.len())
             .map_err(|_| CheckpointError::Unsupported("section key length"))?;
         let data_len = u32::try_from(data.len())
             .map_err(|_| CheckpointError::Unsupported("section exceeds 4 GiB"))?;
-        payload.extend_from_slice(&key_len.to_le_bytes());
-        payload.extend_from_slice(key.as_bytes());
-        payload.extend_from_slice(&SECTION_CODEC_VERSION.to_le_bytes());
-        payload.extend_from_slice(&data_len.to_le_bytes());
-        payload.extend_from_slice(data);
+        let frame_len = 10usize
+            .checked_add(usize::from(key_len))
+            .and_then(|len| len.checked_add(data_len as usize))
+            .ok_or(CheckpointError::Unsupported(
+                "checkpoint payload length overflow",
+            ))?;
+        payload_len = payload_len
+            .checked_add(frame_len)
+            .ok_or(CheckpointError::Unsupported(
+                "checkpoint payload length overflow",
+            ))?;
     }
-    let payload_len = payload.len() as u64;
-    let payload_sha256 = sha256(&payload);
-    let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
-    out.extend_from_slice(&FORMAT_ABI.to_le_bytes());
-    out.extend_from_slice(&STATE_ABI.to_le_bytes());
-    out.extend_from_slice(&DEVICE_ABI.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&(SECTION_KEYS.len() as u32).to_le_bytes());
-    out.extend_from_slice(&payload_len.to_le_bytes());
-    out.extend_from_slice(&artifact_id);
-    out.extend_from_slice(&image_sha256);
-    out.extend_from_slice(&payload_sha256);
-    out.extend_from_slice(&payload);
+    let total_len = HEADER_LEN
+        .checked_add(payload_len)
+        .ok_or(CheckpointError::Unsupported(
+            "checkpoint payload length overflow",
+        ))?;
+    let mut out = vec![0u8; total_len];
+    let mut cursor = HEADER_LEN;
+    for (key, data) in SECTION_KEYS.iter().zip(&sections) {
+        let key_len = u16::try_from(key.len()).expect("validated section key length");
+        let data_len = u32::try_from(data.len()).expect("validated section data length");
+        out[cursor..cursor + 2].copy_from_slice(&key_len.to_le_bytes());
+        cursor += 2;
+        out[cursor..cursor + key.len()].copy_from_slice(key.as_bytes());
+        cursor += key.len();
+        out[cursor..cursor + 4].copy_from_slice(&SECTION_CODEC_VERSION.to_le_bytes());
+        cursor += 4;
+        out[cursor..cursor + 4].copy_from_slice(&data_len.to_le_bytes());
+        cursor += 4;
+        out[cursor..cursor + data.len()].copy_from_slice(data);
+        cursor += data.len();
+    }
+    debug_assert_eq!(cursor, total_len);
+    let payload_sha256 = sha256(&out[HEADER_LEN..]);
+    out[0..8].copy_from_slice(MAGIC);
+    out[8..12].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+    out[12..16].copy_from_slice(&FORMAT_ABI.to_le_bytes());
+    out[16..20].copy_from_slice(&STATE_ABI.to_le_bytes());
+    out[20..24].copy_from_slice(&DEVICE_ABI.to_le_bytes());
+    out[24..28].copy_from_slice(&0u32.to_le_bytes());
+    out[28..32].copy_from_slice(&0u32.to_le_bytes());
+    out[32..36].copy_from_slice(&(SECTION_KEYS.len() as u32).to_le_bytes());
+    out[36..44].copy_from_slice(&(payload_len as u64).to_le_bytes());
+    out[44..76].copy_from_slice(&artifact_id);
+    out[76..108].copy_from_slice(&image_sha256);
+    out[108..140].copy_from_slice(&payload_sha256);
     Ok(out)
 }
 

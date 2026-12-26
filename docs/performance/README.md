@@ -25,15 +25,32 @@ schema. The CLI option surface is defined in [CLI.md §2](../CLI.md#2-profiles-a
 | L2 | `semantic` | Optional semantic-equivalent acceleration. Preserves guest architectural state, deterministic event order, timing-model observations, trace digests, and checkpoint identity/compatibility with L1. Its tradeoff is host-side cost, memory/build-size or maintainability, not determinism. |
 | L3 | `fast` | Speed-over-determinism. Explicit opt-in that relaxes deterministic timing while preserving guest-visible execution semantics under the evidence rules recorded by the optimization track. |
 
-`default` (L1) is the default when `--perf-tier` is omitted. The parser reserves the `semantic`
-and `fast` values and fails closed in this release because only L1 is available. The option
-applies to `run`, `timing`, `boot`, and `debug gdb`. It has no configuration-file key.
+`default` (L1) is the default when `--perf-tier` is omitted and includes deterministic host
+fast paths: the BootMachine UART length growth gate and single-allocation checkpoint
+serialization with unrolled SHA-256 compression ([ADR 0034](../adr/0034-l1-console-scan-and-checkpoint-fast-paths.md)).
+`semantic` (L2) is accepted because verified semantic-equivalent leaves exist in
+[machine/platform/accel.rs](../../src/rust/machine/platform/accel.rs),
+[ir/fusion.rs](../../src/rust/ir/fusion.rs) and
+[machine/platform/direct.rs](../../src/rust/machine/platform/direct.rs): RAM page/IRQ caches,
+the derived IR/dialect effects fusion cache for observed commits (ADR 0031), and direct
+shared-RAM scalar/bulk access plus read-only page views with canonical fallback (ADR 0028,
+ADR 0032). `fast` (L3) is an explicit opt-in through the isolated WFI/idle fast-forward leaf
+in [machine/runtime/fast.rs](../../src/rust/machine/runtime/fast.rs) and the independent-
+machine batch leaf in [machine/runtime/parallel.rs](../../src/rust/machine/runtime/parallel.rs)
+(ADR 0033): it relaxes platform tick sampling cadence, tight `wfi; j wfi` idle-loop dispatch
+cadence, and host scheduling across independent machines; single-machine SMP stays
+cooperative. It stops before enabled interrupts and rejects `timing`, trace (`--rvfi-out`,
+`--events-out`), checkpoint options and `debug gdb` (ADR 0027). The option applies to `run`,
+`timing`, `boot`, and `debug gdb`; it has no configuration-file key.
 
 ## Baseline data
 
-The capture schema and record table are in [baseline.md](baseline.md). Baseline captures
-must use the identity, workload, and metric fields defined there and the reproducible
-commands in [kpis.md](kpis.md) and [timing.md](timing.md).
+The capture schema and record table are in [baseline.md](baseline.md). Capture automation,
+noise bounding, report generation, and the optional drift gate live in
+[perf.py](../../tools/perf/perf.py) and [check-perf.sh](../../scripts/check-perf.sh); the
+frozen comparison input is [baseline-capture.json](baseline-capture.json). Baseline captures
+must use the identity, workload, and metric fields defined in [baseline.md](baseline.md) and
+the reproducible commands in [kpis.md](kpis.md) and [timing.md](timing.md).
 
 ## Evidence rules for acceleration
 
@@ -43,10 +60,18 @@ commands in [kpis.md](kpis.md) and [timing.md](timing.md).
 - L1 preserves deterministic event order and timing-model observations. It is the comparison
   point for checkpoint split/resume equivalence and trace digests.
 - L2 preserves deterministic observations and checkpoint/trace identity, changing only host
-  cost. It must pass the functional differential gates in [VERIFICATION.md](../VERIFICATION.md)
-  and the checkpoint and trace contracts in [ISA.md](../ISA.md).
+  cost. Its derived leaves (RAM/IRQ caches, IR/dialect fusion cache, direct-memory bulk/page
+  adapter) must pass the functional differential gates in [VERIFICATION.md](../VERIFICATION.md)
+  and the checkpoint and trace contracts in [ISA.md](../ISA.md). JIT code generation was
+  evaluated outside core and killed (ADR 0029); the only stable C boundary is the separate
+  versioned embedding leaf `ffi` (ADR 0030), not a performance tier.
 - L3 must state which determinism property it relaxes and is never the default. Its results
-  remain comparable on guest-visible output, not on cycle-for-cycle timing.
+  remain comparable on guest-visible output, not on cycle-for-cycle timing. L3 relaxes
+  batched platform tick sampling, recognized tight WFI/idle-loop dispatch cadence, and host
+  scheduling across independent `Machine` instances via `machine::run_parallel` (ADR 0027,
+  ADR 0033); single-machine SMP harts remain cooperative. It preserves per-machine
+  executed-instruction ISA state, memory, synchronous traps, device registers and test-exit
+  results, and timing/trace/checkpoint/debug surfaces reject it.
 - Optimization changes record baseline versus candidate measurements in
   [baseline.md](baseline.md) before they become CLI defaults, using the measured rows in
   this directory as the baseline.

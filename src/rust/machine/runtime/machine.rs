@@ -23,6 +23,8 @@ use crate::identity;
 use crate::memory::{FrontendPlan, Memory};
 use crate::sha256;
 
+use super::fast;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MachineError {
     Board(BoardError),
@@ -205,6 +207,12 @@ impl Machine {
         self.profile
     }
 
+    pub fn set_perf_tier(&mut self, tier: crate::PerfTier) {
+        self.memory.set_perf_tier(tier);
+        self.hart.set_idle_detect(tier.is_fast());
+        self.hart.set_effects_fusion(tier.uses_caches());
+    }
+
     pub fn steps(&self) -> u64 {
         self.steps
     }
@@ -233,6 +241,9 @@ impl Machine {
     /// Fails closed when any memory component is not checkpointable (host-backed devices,
     /// shared RAM, IR frontends).
     pub fn save_checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
+        if self.memory.perf_tier().is_fast() {
+            return Err(CheckpointError::Unsupported("L3 fast tier"));
+        }
         let (boot, image) = match &self.source {
             ImageSource::Elf(digest) => (checkpoint::encode_boot_elf(), *digest),
             ImageSource::Boot(boot_identity) => (
@@ -257,6 +268,9 @@ impl Machine {
     /// Restore a checkpoint transactionally: every decode, board/profile/image, device,
     /// RAM, reservation and hart check runs before any live state changes.
     pub fn restore_checkpoint(&mut self, bytes: &[u8]) -> Result<(), CheckpointError> {
+        if self.memory.perf_tier().is_fast() {
+            return Err(CheckpointError::Unsupported("L3 fast tier"));
+        }
         let expected = match &self.source {
             ImageSource::Elf(digest) => checkpoint::RestoreIdentity::Elf(*digest),
             ImageSource::Boot(boot_identity) => {
@@ -311,15 +325,26 @@ impl Machine {
 
     /// Execute one step attempt and account for it. Test-exit is observed after retire/trap.
     pub fn step(&mut self) -> StepOutcome {
-        self.step_with_observer(None)
+        self.step_with_observer_budget(None, 1)
     }
 
     /// Execute one step attempt while emitting typed hart events to `sink`.
     pub fn step_observed(&mut self, sink: &mut dyn EventSink) -> StepOutcome {
-        self.step_with_observer(Some(sink))
+        self.step_with_observer_budget(Some(sink), 1)
     }
 
-    fn step_with_observer(&mut self, sink: Option<&mut dyn EventSink>) -> StepOutcome {
+    /// Run-loop step with the remaining dispatch budget so L3 idle fast-forward can clamp
+    /// its skip to the caller's `max_steps` without overshooting.
+    pub(crate) fn step_budget(&mut self, remaining: u64) -> StepOutcome {
+        self.step_with_observer_budget(None, remaining)
+    }
+
+    fn step_with_observer_budget(
+        &mut self,
+        sink: Option<&mut dyn EventSink>,
+        remaining: u64,
+    ) -> StepOutcome {
+        let observed = sink.is_some();
         self.steps += 1;
         // Deterministic platform clock: advance ACLINT/RTC and refresh PLIC gateways before
         // the hart samples IRQ lines at its step boundary.
@@ -335,6 +360,18 @@ impl Machine {
                 StepOutcome::Trapped
             }
         };
+        if !observed
+            && self.memory.perf_tier().is_fast()
+            && matches!(hart_outcome, HartStep::Retired)
+            && self.hart.take_idle_wfi_loop().is_some()
+        {
+            let skipped = fast::fast_forward_single(
+                &mut self.memory,
+                &self.hart,
+                remaining.saturating_sub(1),
+            );
+            self.steps = self.steps.saturating_add(skipped);
+        }
         if let Some(value) = self.memory.test_exit()
             && let Some(code) = test_exit_code(value)
         {
@@ -356,9 +393,10 @@ impl Machine {
     fn run_inner(&mut self, max_steps: u64, mut sink: Option<&mut dyn EventSink>) -> RunResult {
         let mut exit = None;
         while self.steps < max_steps {
+            let remaining = max_steps - self.steps;
             let outcome = match sink.as_deref_mut() {
                 Some(sink) => self.step_observed(sink),
-                None => self.step(),
+                None => self.step_budget(remaining),
             };
             match outcome {
                 StepOutcome::Retired | StepOutcome::Trapped => {}
@@ -721,6 +759,14 @@ impl SmpMachine {
         self.profile
     }
 
+    pub fn set_perf_tier(&mut self, tier: crate::PerfTier) {
+        self.memory.set_perf_tier(tier);
+        for hart in &mut self.harts {
+            hart.set_idle_detect(tier.is_fast());
+            hart.set_effects_fusion(tier.uses_caches());
+        }
+    }
+
     /// Number of dispatches (one hart step each) attempted so far.
     pub fn steps(&self) -> u64 {
         self.steps
@@ -741,6 +787,9 @@ impl SmpMachine {
 
     /// Serialize the full machine state into a versioned checkpoint container (ADR 0011).
     pub fn save_checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
+        if self.memory.perf_tier().is_fast() {
+            return Err(CheckpointError::Unsupported("L3 fast tier"));
+        }
         let (boot, image) = match &self.source {
             ImageSource::Elf(digest) => (checkpoint::encode_boot_elf(), *digest),
             ImageSource::Boot(boot_identity) => (
@@ -766,6 +815,9 @@ impl SmpMachine {
 
     /// Restore a checkpoint transactionally; see [`Machine::restore_checkpoint`].
     pub fn restore_checkpoint(&mut self, bytes: &[u8]) -> Result<(), CheckpointError> {
+        if self.memory.perf_tier().is_fast() {
+            return Err(CheckpointError::Unsupported("L3 fast tier"));
+        }
         let expected = match &self.source {
             ImageSource::Elf(digest) => checkpoint::RestoreIdentity::Elf(*digest),
             ImageSource::Boot(boot_identity) => {
@@ -831,8 +883,20 @@ impl SmpMachine {
     /// Dispatch the next hart for one step attempt and account for it.
     pub fn step(&mut self) -> StepOutcome {
         let hartid = self.next;
-        self.next = (self.next + 1) % self.harts.len();
-        self.dispatch(hartid)
+        self.next += 1;
+        if self.next == self.harts.len() {
+            self.next = 0;
+        }
+        self.dispatch(hartid, 1)
+    }
+
+    pub(crate) fn step_budget(&mut self, remaining: u64) -> StepOutcome {
+        let hartid = self.next;
+        self.next += 1;
+        if self.next == self.harts.len() {
+            self.next = 0;
+        }
+        self.dispatch(hartid, remaining)
     }
 
     /// Step one designated hart without advancing the round-robin cursor (debugger path).
@@ -844,10 +908,10 @@ impl SmpMachine {
         if index >= self.harts.len() {
             return None;
         }
-        Some(self.dispatch(index))
+        Some(self.dispatch(index, 1))
     }
 
-    fn dispatch(&mut self, hartid: usize) -> StepOutcome {
+    fn dispatch(&mut self, hartid: usize, remaining: u64) -> StepOutcome {
         self.steps += 1;
         // One platform clock tick per dispatch, before the dispatched hart samples IRQ lines.
         self.memory.tick();
@@ -859,6 +923,11 @@ impl SmpMachine {
                 StepOutcome::Trapped
             }
         };
+        if self.memory.perf_tier().is_fast() && matches!(hart_outcome, HartStep::Retired) {
+            let skipped =
+                fast::fast_forward_smp(&mut self.memory, &self.harts, remaining.saturating_sub(1));
+            self.steps = self.steps.saturating_add(skipped);
+        }
         if let Some(value) = self.memory.test_exit()
             && let Some(code) = test_exit_code(value)
         {
@@ -871,7 +940,8 @@ impl SmpMachine {
     pub fn run(&mut self, max_steps: u64) -> RunResult {
         let mut exit = None;
         while self.steps < max_steps {
-            if let StepOutcome::Exited(code) = self.step() {
+            let remaining = max_steps - self.steps;
+            if let StepOutcome::Exited(code) = self.step_budget(remaining) {
                 exit = Some(code);
                 break;
             }
