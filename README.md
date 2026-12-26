@@ -23,9 +23,10 @@ its boundaries.
   queue, ITCM/DTCM, two-phase DMA, shared-domain events, checkpoint split/resume, and
   golden/guest/probe evidence; additive matrix tile submodule (`mt0..mt15`,
   INT8/BF16/FP32 GEMM, ADR 0037).
-- Opt-in deterministic GPU SIMT domain (`virt-simt`, ADR 0039): one 8-lane lockstep warp,
-  fixed `vec_mac`/`dot_reduce` kernels, shared-memory TCM, two-phase DMA, typed events,
-  checkpoint split/resume, and golden/guest/probe evidence.
+- Opt-in deterministic GPU SIMT domain (`virt-simt`/`virt-simt-1g`, ADR 0039): one 8-lane
+  lockstep warp, fixed `vec_mac`/`dot_reduce` kernels, shared-memory TCM, two-phase DMA,
+  typed events, checkpoint split/resume, golden/guest/probe evidence, and a real Linux
+  SIMT/SIMD boot gate with baseline rows.
 - Guest-binary differential evidence against frozen QEMU profiles, plus Linux boot and
   KVM-host gates.
 - Extension seams for device IR, vhost-user-blk, co-simulation protocol, the accelerator
@@ -49,7 +50,7 @@ target/release/simctl --help
   dependencies are defined in [docs/ISA.md](docs/ISA.md#5-runtime-profiles).
 - Boards: `virt`, `virt-1g`, `virt-full`, `virt-aia`,
   `virt-aia-1g`, `virt-hypervisor-aia`, `virt-hypervisor-aia-1g`, `virt-accel`,
-  `virt-simt`, and `bare`.
+  `virt-simt`, `virt-simt-1g`, and `bare`.
 - Performance tiers: `--perf-tier default|semantic|fast` reserves L1 default, L2
   semantic-equivalent, and L3 speed-over-determinism acceleration; only `default` is available
   in this release (see [docs/performance/README.md](docs/performance/README.md)).

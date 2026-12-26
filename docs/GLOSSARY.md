@@ -42,7 +42,7 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | Accelerator domain | Separate deterministic execution domain (`accel` crate) with its own command queue, local memory and DMA; never a CPU hart ISA extension. |
 | `virt-accel` | Opt-in board preset adding the NPU mailbox window at `0x0010_2000` to `virt`; selected with `--board virt-accel` or config `board = virt-accel`. |
 | SIMT domain | Separate deterministic GPU execution domain (`simt` crate, ADR 0039): one 8-lane lockstep warp over a fixed kernel set, device-local shared memory and two-phase DMA; never a CPU hart ISA extension. |
-| `virt-simt` | Opt-in board preset adding the SIMT mailbox window at `0x0010_3000` to `virt`; selected with `--board virt-simt` or config `board = virt-simt`. |
+| `virt-simt` | Opt-in board preset adding the SIMT mailbox window at `0x0010_3000` to `virt`; selected with `--board virt-simt` or config `board = virt-simt`; `virt-simt-1g` is the 1 GiB RAM variant used by real Linux SIMT/SIMD boot gates. |
 | SIMT shared memory | Device-local `fabric::Tcm` region for warp operands/results with explicit accelerator/DMA ownership; not CPU-addressable system RAM. |
 | TCM (ITCM/DTCM) | Device-local accelerator memory (`fabric::Tcm`) backed by sparse fabric RAM with explicit accelerator/DMA ownership; not CPU-addressable system RAM. |
 | Command queue / timeline-fence | Bounded accelerator command FIFO with issued/completed/fence counters and deterministic fence targets. |

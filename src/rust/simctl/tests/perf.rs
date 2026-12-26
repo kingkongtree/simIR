@@ -1336,6 +1336,100 @@ fn measure_accel_matmul_i8(workload: &'static str, simd: bool, reps: u64) -> (Kp
     )
 }
 
+fn measure_simt_run(workload: &'static str, kernel: simt::Kernel, commands: u64) -> (Kpi, u64) {
+    const BASE: u64 = 0x8000_0000;
+    let mut device = simt::SimtDevice::new(0x103000, 0x1000, 4096).expect("simt device");
+    let mut shared = vec![0u8; 0x4000];
+    for lane in 0..8usize {
+        let x = simt::WORKLOAD_X[lane].to_le_bytes();
+        let y = simt::WORKLOAD_Y[lane].to_le_bytes();
+        shared[0x1000 + lane * 4..0x1000 + lane * 4 + 4].copy_from_slice(&x);
+        shared[0x2000 + lane * 4..0x2000 + lane * 4 + 4].copy_from_slice(&y);
+    }
+    for (shared_addr, offset) in [(BASE + 0x1000, 0u32), (BASE + 0x2000, 32u32)] {
+        device
+            .push_command(simt::Command::DmaIn {
+                shared: shared_addr,
+                shared_offset: offset,
+                len: 32,
+            })
+            .expect("simt dma in");
+    }
+    for _ in 0..2 {
+        device.step_quantum();
+        device.drain_events(None);
+        if let Some(request) = device.take_dma() {
+            let start = (request.addr - BASE) as usize;
+            let data = shared[start..start + request.bytes.len()].to_vec();
+            device
+                .complete_dma(request, data)
+                .expect("simt dma complete");
+        }
+    }
+    let command = simt::Command::Run {
+        kernel: kernel.tag(),
+        x_offset: 0,
+        y_offset: 32,
+        out_offset: 64,
+    };
+    let start = Instant::now();
+    let mut issued = 0u64;
+    while issued < commands {
+        let batch = (commands - issued).min(simt::QUEUE_DEPTH as u64);
+        for _ in 0..batch {
+            device.push_command(command.clone()).expect("simt run");
+        }
+        for _ in 0..batch {
+            device.step_quantum();
+            device.drain_events(None);
+        }
+        issued += batch;
+    }
+    let wall_ns = start.elapsed().as_nanos() as u64;
+    assert_eq!(device.error(), None);
+    let bytes = device
+        .shared()
+        .read_accel(64, u64::from(kernel.out_bytes()))
+        .expect("simt output");
+    (
+        Kpi {
+            workload,
+            harts: 1,
+            steps: commands,
+            traps: 0,
+            ticks_per_step: 1,
+            wall_ns,
+        },
+        simt::fnv1a64(&bytes),
+    )
+}
+
+#[test]
+#[ignore = "wall-time measurement; prints ACC-04 SIMT PERF_ROW rows"]
+fn simt_kpis() {
+    warm_up();
+    for (workload, kernel) in [
+        ("simt_vec_mac", simt::Kernel::VecMac),
+        ("simt_dot_reduce", simt::Kernel::DotReduce),
+    ] {
+        for _ in 0..2 {
+            let (row, checksum) = measure_simt_run(workload, kernel, 500_000);
+            let expected = match kernel {
+                simt::Kernel::VecMac => {
+                    let bytes: Vec<u8> = simt::WORKLOAD_MAC_OUT
+                        .iter()
+                        .flat_map(|v| v.to_le_bytes())
+                        .collect();
+                    simt::fnv1a64(&bytes)
+                }
+                simt::Kernel::DotReduce => simt::fnv1a64(&simt::WORKLOAD_DOT.to_le_bytes()),
+            };
+            assert_eq!(checksum, expected, "{workload} golden checksum");
+            println!("{}", row.row());
+        }
+    }
+}
+
 #[test]
 #[ignore = "wall-time measurement; prints ACC-03 host-SIMD PERF_ROW rows"]
 fn host_simd_kpis() {

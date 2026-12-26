@@ -69,10 +69,11 @@ accelerator domain and guest gates are unchanged.
    32-bit accesses are accepted; other widths/offsets fail closed with `BadAccess`.
    `BoardSpec::virt_simt()` (`--board virt-simt`, config `board = virt-simt`) is the
    frozen `virt` board plus `SimtBoardSpec { base: 0x0010_3000, size: 0x1000,
-   shared_bytes: 0x1000 }`; board validation rejects bad geometry, overlap with RAM,
-   devices or the accelerator window. Existing boards keep exact device lists, DTB bytes
-   and checkpoint board-identity bytes; only boards with a SIMT domain append its typed
-   geometry to the board identity.
+   shared_bytes: 0x1000 }`; `BoardSpec::virt_simt_1g()` (`--board virt-simt-1g`) is the
+   same with 1 GiB RAM for real Linux SIMT/SIMD boot gates. Board validation rejects bad
+   geometry, overlap with RAM, devices or the accelerator window. Existing boards keep
+   exact device lists, DTB bytes and checkpoint board-identity bytes; only boards with a
+   SIMT domain append its typed geometry to the board identity.
 7. **Observation and integration (G3).** SIMT events reuse the typed `ir` envelope under
    `DomainTag::accelerator(1)` (`DomainKind::Accelerator`): shared-RAM DMA `AccessEvent`s
    with RAM attributes, shared-memory kernel load/store `AccessEvent`s with device
@@ -94,9 +95,18 @@ accelerator domain and guest gates are unchanged.
    semantic-tier equivalence, checkpoint split/resume and cross-board/profile rejection);
    `tests/guest-simt/simt_warp.c` run by `simctl/tests/simt_guest.rs` on `virt-simt`
    (CLI/config) and rejected on `virt`; optional `SIM_SIMT_PROBE` probe
-   (`tools/simt_probe.py`, skip when absent). A co-sim/RTL adapter remains optional and
-   outside this slice: the typed command/event/memory contracts are the seam a future
-   lockstep adapter would consume, with no RTL vendored or claimed.
+   (`tools/simt_probe.py`, skip when absent). The real Linux SIMT/SIMD gate
+   (`simctl/tests/linux_simt_simd.rs`, `tests/linux/simt_simd_init.c`) boots OpenSBI +
+   Linux on `virt-simt-1g` with the `rvv` profile, runs RVV Zve64x `vadd.vv` in userspace
+   and drives the SIMT mailbox through `/dev/mem` over pagemap-translated physical RAM;
+   QEMU provides a SIMD-only oracle (no SIMT device), and simIR L1/L2 produce identical
+   steps/traps and byte-identical serial logs (`LINUX_SIMD_OK 0x644b37549e19bd55`,
+   `LINUX_SIMT_OK 0xf64dc49795f803a6`, `LINUX_SIMT_SIMD_OK`). Baseline perf rows
+   (`simt_kpis`: `simt_vec_mac` 2898 ns/command, `simt_dot_reduce` 2516 ns/command;
+   Linux gate: 152,365,494 steps / 2,888 traps, 108.3 s L1 vs 97.5 s L2 cold) are recorded
+   in `docs/performance/kpis.md`, `baseline.md` and `boot.md`. A co-sim/RTL adapter
+   remains optional and outside this slice: the typed command/event/memory contracts are
+   the seam a future lockstep adapter would consume, with no RTL vendored or claimed.
 
 ## Alternatives rejected
 - **Full GPU scheduler, divergence stack, caches and multi-warp execution:** huge scope

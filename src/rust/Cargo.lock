@@ -113,6 +113,7 @@ dependencies = [
  "ir",
  "isa",
  "machine",
+ "simt",
  "testkit",
  "timing",
  "vhost",

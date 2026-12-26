@@ -537,6 +537,14 @@ impl BoardSpec {
         board
     }
 
+    /// `virt-simt` with 1 GiB RAM (`-m 1024`), for real Linux SIMT/SIMD boot gates.
+    pub fn virt_simt_1g() -> Self {
+        let mut board = Self::virt_simt();
+        board.name = "virt-simt-1g";
+        board.ram = vec![MemRegion::new(VIRT_RAM_BASE, VIRT_1G_RAM_SIZE)];
+        board
+    }
+
     /// QEMU `virt` with the full platform devices: fw_cfg plus eight virtio-mmio slots
     /// (PLIC sources 1..=8). Slots start empty; the CLI binds canonical blk images cold.
     pub fn virt_full() -> Self {
@@ -694,6 +702,7 @@ impl BoardSpec {
             "virt-hypervisor-aia-1g",
             "virt-accel",
             "virt-simt",
+            "virt-simt-1g",
             "bare",
         ]
     }
@@ -710,6 +719,7 @@ impl BoardSpec {
             "virt-hypervisor-aia-1g" => Some(Self::virt_hypervisor_aia_1g()),
             "virt-accel" => Some(Self::virt_accel()),
             "virt-simt" => Some(Self::virt_simt()),
+            "virt-simt-1g" => Some(Self::virt_simt_1g()),
             "bare" => Some(Self::bare()),
             _ => None,
         }
@@ -1143,6 +1153,7 @@ mod tests {
             BoardSpec::virt_hypervisor_aia_1g(),
             BoardSpec::virt_accel(),
             BoardSpec::virt_simt(),
+            BoardSpec::virt_simt_1g(),
             BoardSpec::bare(),
         ] {
             board.validate().unwrap();
@@ -1160,7 +1171,7 @@ mod tests {
         assert_eq!(BoardSpec::bare().test_exit(), None);
         assert_eq!(BoardSpec::by_name("virt-1g").unwrap(), g);
         assert!(BoardSpec::by_name("nope").is_none());
-        assert_eq!(BoardSpec::names().len(), 10);
+        assert_eq!(BoardSpec::names().len(), 11);
         assert_eq!(
             BoardSpec::by_name("virt-accel").unwrap(),
             BoardSpec::virt_accel()
@@ -1168,6 +1179,10 @@ mod tests {
         assert_eq!(
             BoardSpec::by_name("virt-simt").unwrap(),
             BoardSpec::virt_simt()
+        );
+        assert_eq!(
+            BoardSpec::by_name("virt-simt-1g").unwrap(),
+            BoardSpec::virt_simt_1g()
         );
         let full = BoardSpec::virt_full();
         assert_eq!(full.devices.len(), 14);

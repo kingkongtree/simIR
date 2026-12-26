@@ -298,9 +298,13 @@ patterns. These are references and gates only, never vendored code.
   Evidence: `simt` UTs, `machine/tests/simt.rs` (geometry, MMIO, trace/replay, L1/L2
   equivalence, checkpoint split/resume), `tests/guest-simt/simt_warp.c` via
   `simctl/tests/simt_guest.rs` on `virt-simt` (rejected on `virt`), and optional
-  `SIM_SIMT_PROBE`/`tools/simt_probe.py`. Optional co-sim/RTL adapter remains outside this
-  slice; no CPU ISA/profile, accelerator or default-suite change. Decision:
-  [ADR 0039](docs/adr/0039-gpu-simt-domain.md).
+  `SIM_SIMT_PROBE`/`tools/simt_probe.py`. Real Linux SIMT/SIMD gate
+  (`simctl/tests/linux_simt_simd.rs` + `tests/linux/simt_simd_init.c`) boots OpenSBI +
+  Linux on `virt-simt-1g`/`rvv`, runs RVV `vadd.vv` and the SIMT mailbox via `/dev/mem`,
+  matches the QEMU SIMD-only oracle and byte-identical L1/L2 logs (152,365,494 steps /
+  2,888 traps); baseline perf rows are in `docs/performance/kpis.md`, `baseline.md` and
+  `boot.md`. Optional co-sim/RTL adapter remains outside this slice; no CPU ISA/profile,
+  accelerator or default-suite change. Decision: [ADR 0039](docs/adr/0039-gpu-simt-domain.md).
 
 ## R3 — Timing and pipeline simulation
 
