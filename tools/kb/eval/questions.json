@@ -1011,6 +1011,34 @@
         "src/rust/isa/metadata/csr.rs"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-code-rvfi-trace-export",
+      "question": "Where is the RVFI-style retired-instruction trace renderer and readable event-text dump implemented, including the CLI flags, per-retire register fields, trap/interrupt records and the observer-invariance/determinism integration gate?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "simctl"
+      },
+      "expect_paths": [
+        "src/rust/simctl/trace.rs",
+        "src/rust/simctl/tests/trace_export.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-code-commit-trap-event-fields",
+      "question": "Where are per-retire register operand values captured into CommitEvent and the optional trapping instruction bits and domain into TrapEvent during Hart step observation?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "hart"
+      },
+      "expect_paths": [
+        "src/rust/hart/execution/hart.rs",
+        "src/rust/hart/execution/observe.rs"
+      ],
+      "top_k": 5
     }
   ]
 }

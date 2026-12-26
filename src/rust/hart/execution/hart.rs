@@ -6,12 +6,12 @@
 //! faults; no memory or test-exit policy lives here (machine owns that).
 
 use ir::event::{AccessKind, EventSink};
-use isa::{Extension, Profile, decode, decode_compressed};
+use isa::{Extension, Profile, RawInsn, Reg, decode, decode_compressed};
 
 use crate::bus::Bus;
 use crate::exec::Exec;
 use crate::mmu::{self, MmuError};
-use crate::observe::Observation;
+use crate::observe::{CommitRegs, Observation};
 use crate::state::State;
 use crate::tlb::{Tlb, TlbStats};
 use crate::trap::{Trap, TrapCause, mmu_fault_cause};
@@ -211,7 +211,7 @@ impl Hart {
         if let Some(code) = self.state.pending_interrupt() {
             self.state.enter_interrupt(code);
             let next_pc = self.state.pc;
-            obs.trap(pc, (1u64 << 63) | code, 0, pc, next_pc);
+            obs.trap(pc, (1u64 << 63) | code, 0, pc, next_pc, None);
             self.state.tick(false);
             return StepOutcome::Trapped;
         }
@@ -223,12 +223,13 @@ impl Hart {
         if pc & align_mask != 0 {
             return self.take_trap(
                 Trap::new(TrapCause::InstructionMisaligned, pc, pc),
+                None,
                 &mut obs,
             );
         }
         let (lo, lo_pa) = match self.fetch_parcel(bus, pc, pc) {
             Ok(v) => v,
-            Err(trap) => return self.take_trap(trap, &mut obs),
+            Err(trap) => return self.take_trap(trap, None, &mut obs),
         };
         let (bits, len) = if c_enabled && (lo & 0x3) != 0x3 {
             (u32::from(lo), 2u8)
@@ -236,7 +237,7 @@ impl Hart {
             let hi_pc = pc.wrapping_add(2);
             let (hi, _) = match self.fetch_parcel(bus, hi_pc, pc) {
                 Ok(v) => v,
-                Err(trap) => return self.take_trap(trap, &mut obs),
+                Err(trap) => return self.take_trap(trap, None, &mut obs),
             };
             (u32::from(lo) | (u32::from(hi) << 16), 4u8)
         };
@@ -260,11 +261,13 @@ impl Hart {
         } else {
             decode(bits).map_err(|_| ())
         };
+        let raw = RawInsn { bits, len };
         let ins = match decoded {
             Ok(ins) => ins,
             Err(()) => {
                 return self.take_trap(
                     Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
+                    Some(raw),
                     &mut obs,
                 );
             }
@@ -272,6 +275,7 @@ impl Hart {
         if !self.profile.allows(&ins) {
             return self.take_trap(
                 Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
+                Some(raw),
                 &mut obs,
             );
         }
@@ -284,17 +288,30 @@ impl Hart {
         {
             return self.take_trap(
                 Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
+                Some(raw),
                 &mut obs,
             );
         }
+        // Source operands are sampled before execution so the commit record carries the
+        // pre-state values even when rd aliases rs1/rs2.
+        let sources = CommitRegs {
+            rs1_rdata: register_value(&self.state, ins.rs1),
+            rs2_rdata: register_value(&self.state, ins.rs2),
+            rs3_rdata: register_value(&self.state, ins.rs3),
+            rd_wdata: 0,
+        };
         match self.execute(&ins, pc, bus, &mut obs) {
             Exec::Next(next) => {
                 self.state.pc = next;
                 self.state.tick(true);
-                obs.commit(pc, &ins, next);
+                let regs = CommitRegs {
+                    rd_wdata: register_value(&self.state, ins.rd),
+                    ..sources
+                };
+                obs.commit(pc, &ins, next, regs);
                 StepOutcome::Retired
             }
-            Exec::Trap(trap) => self.take_trap(trap, &mut obs),
+            Exec::Trap(trap) => self.take_trap(trap, Some(raw), &mut obs),
         }
     }
 
@@ -344,16 +361,38 @@ impl Hart {
         }
     }
 
-    fn take_trap(&mut self, trap: Trap, obs: &mut Observation<'_>) -> StepOutcome {
+    fn take_trap(
+        &mut self,
+        trap: Trap,
+        insn: Option<RawInsn>,
+        obs: &mut Observation<'_>,
+    ) -> StepOutcome {
         // Synchronous delegation: a trap from below M goes to S when medeleg[cause] is
         // set (or stays in VS when hedeleg delegates a guest trap); M never delegates.
         // Asynchronous delivery goes through `enter_interrupt`, following mideleg/hideleg.
         self.state
             .enter_trap(trap.cause.code(), trap.tval, trap.epc);
         let next_pc = self.state.pc;
-        obs.trap(trap.epc, trap.cause.code(), trap.tval, trap.epc, next_pc);
+        obs.trap(
+            trap.epc,
+            trap.cause.code(),
+            trap.tval,
+            trap.epc,
+            next_pc,
+            insn,
+        );
         self.state.tick(false);
         StepOutcome::Trapped
+    }
+}
+
+/// Raw 64-bit value of the register an instruction operand names (`x` or `f`); 0 for an
+/// absent operand and for `x0`.
+fn register_value(state: &State, reg: Option<Reg>) -> u64 {
+    match reg {
+        Some(r @ Reg::X(_)) => state.read_x(r),
+        Some(r @ Reg::F(_)) => state.read_f(r),
+        None => 0,
     }
 }
 
@@ -508,6 +547,26 @@ mod tests {
     }
 
     #[test]
+    fn commit_event_captures_pre_state_sources_and_post_state_rd() {
+        // addi x5, x0, 7 ; addi x5, x5, 1  (rd aliases rs1 on the second instruction)
+        let mut bus = Words(vec![0x0070_0293, 0x0012_8293]);
+        let mut h = Hart::new(0x8000_0000, profile());
+        let mut trace = EventTrace::new();
+        assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Retired);
+        assert_eq!(h.step_observed(&mut bus, &mut trace), StepOutcome::Retired);
+
+        let commits: Vec<_> = trace.commits().collect();
+        assert_eq!(commits.len(), 2);
+        assert_eq!(commits[0].rs1_rdata, 0, "x0 always reads zero");
+        assert_eq!(commits[0].rs2_rdata, 0);
+        assert_eq!(commits[0].rs3_rdata, 0);
+        assert_eq!(commits[0].rd_wdata, 7);
+        assert_eq!(commits[1].rs1_rdata, 7, "source value is the pre-state");
+        assert_eq!(commits[1].rd_wdata, 8, "rd value is the post-state");
+        assert_eq!(h.state().read_x(Reg::X(5)), 8);
+    }
+
+    #[test]
     fn observed_trap_emits_fetch_then_trap_event() {
         let mut bus = Words(vec![0x0000_0000]); // illegal instruction
         let mut h = Hart::new(0x8000_0000, profile());
@@ -524,6 +583,7 @@ mod tests {
                 assert_eq!(trap.tval, 0);
                 assert_eq!(trap.epc, 0x8000_0000);
                 assert_eq!(trap.next_pc, 0);
+                assert_eq!(trap.insn, Some(RawInsn::word(0)), "illegal bits are known");
             }
             other => panic!("expected trap event, got {other:?}"),
         }

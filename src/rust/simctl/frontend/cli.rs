@@ -102,6 +102,10 @@ pub(crate) struct RunArgs {
     pub checkpoint_out: Option<PathBuf>,
     /// Pause and save a checkpoint once cumulative steps reach this count.
     pub checkpoint_at: Option<u64>,
+    /// Render the RVFI-compatible retired-instruction trace to this file after the run.
+    pub rvfi_out: Option<PathBuf>,
+    /// Render the readable event trace to this file after the run.
+    pub events_out: Option<PathBuf>,
 }
 
 /// `inspect dtb <file>`: verify + discovery summary, never executes a guest.
@@ -156,6 +160,8 @@ pub(crate) struct TimingArgs {
     pub max_steps: u64,
     pub board: BoardSpec,
     pub config: TimingConfig,
+    /// Render the readable event trace to this file after the run.
+    pub events_out: Option<PathBuf>,
 }
 
 pub(crate) fn parse(args: &[String]) -> Result<Command, String> {
@@ -387,6 +393,8 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
     let mut checkpoint_out: Option<PathBuf> = None;
     let mut checkpoint_at: Option<u64> = None;
     let mut profile = ProfileArg::C5;
+    let mut rvfi_out: Option<PathBuf> = None;
+    let mut events_out: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -466,6 +474,22 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
             checkpoint_at = Some(at);
             continue;
         }
+        if a == "--rvfi-out" {
+            let value = next_value(args, &mut i, "--rvfi-out")?;
+            if rvfi_out.is_some() {
+                return Err("--rvfi-out may only be given once".into());
+            }
+            rvfi_out = Some(PathBuf::from(value));
+            continue;
+        }
+        if a == "--events-out" {
+            let value = next_value(args, &mut i, "--events-out")?;
+            if events_out.is_some() {
+                return Err("--events-out may only be given once".into());
+            }
+            events_out = Some(PathBuf::from(value));
+            continue;
+        }
         if a.starts_with('-') {
             return Err(format!("unknown option for run: {a}"));
         }
@@ -511,6 +535,8 @@ fn parse_run(args: &[String]) -> Result<Command, String> {
         checkpoint_in,
         checkpoint_out,
         checkpoint_at,
+        rvfi_out,
+        events_out,
     }))
 }
 
@@ -560,6 +586,7 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
     let mut l3_latency = 20u32;
     let mut memory_latency = 100u32;
     let mut profile = ProfileArg::C5;
+    let mut events_out: Option<PathBuf> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -632,6 +659,13 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
                 let value = next_value(args, &mut i, "--memory-latency")?;
                 memory_latency = parse_u32(&value, "--memory-latency")?;
             }
+            "--events-out" => {
+                let value = next_value(args, &mut i, "--events-out")?;
+                if events_out.is_some() {
+                    return Err("--events-out may only be given once".into());
+                }
+                events_out = Some(PathBuf::from(value));
+            }
             _ if a.starts_with('-') => {
                 return Err(format!("unknown option for timing: {a}"));
             }
@@ -691,6 +725,7 @@ fn parse_timing(args: &[String]) -> Result<Command, String> {
         max_steps,
         board,
         config,
+        events_out,
     }))
 }
 
@@ -835,7 +870,8 @@ Usage:
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
                    [--profile c5|x1|x2|aia|h|h-virt]
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
-  simctl timing <elf> [options]                     timing model over the same board
+                   [--rvfi-out FILE] [--events-out FILE]
+  simctl timing <elf> [options] [--events-out FILE]   timing model over the same board
   simctl boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
   simctl boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
   simctl boot ... [--profile c5|x1|x2|aia|h|h-virt] [--checkpoint-in FILE] [--checkpoint-out FILE]
@@ -948,6 +984,8 @@ mod tests {
                 checkpoint_in: None,
                 checkpoint_out: None,
                 checkpoint_at: None,
+                rvfi_out: None,
+                events_out: None,
             })
         );
         assert_eq!(
@@ -962,6 +1000,8 @@ mod tests {
                 checkpoint_in: None,
                 checkpoint_out: None,
                 checkpoint_at: None,
+                rvfi_out: None,
+                events_out: None,
             })
         );
     }
@@ -1280,6 +1320,7 @@ mod tests {
                 max_steps: 1_000_000,
                 board: BoardSpec::qemu_virt(),
                 config: TimingConfig::default(),
+                events_out: None,
             })
         );
 

@@ -678,6 +678,10 @@ mod tests {
             next_pc,
             effects,
             domain: DomainTag::hart(Privilege::Machine),
+            rs1_rdata: 0,
+            rs2_rdata: 0,
+            rs3_rdata: 0,
+            rd_wdata: 0,
         }));
     }
 
@@ -690,6 +694,8 @@ mod tests {
             tval: 0,
             epc: pc,
             next_pc,
+            insn: None,
+            domain: DomainTag::hart(Privilege::Machine),
         }));
     }
 
@@ -919,6 +925,10 @@ mod tests {
             next_pc: 0x8000_0004,
             effects,
             domain: DomainTag::hart(Privilege::Machine),
+            rs1_rdata: 0,
+            rs2_rdata: 0,
+            rs3_rdata: 0,
+            rd_wdata: 0,
         }));
         assert_eq!(
             simulate(&missing_access, &config),
@@ -992,6 +1002,10 @@ mod tests {
             next_pc: 0x8000_0004,
             effects,
             domain: DomainTag::hart(Privilege::Machine),
+            rs1_rdata: 0,
+            rs2_rdata: 0,
+            rs3_rdata: 0,
+            rd_wdata: 0,
         }));
         assert_eq!(
             simulate(&no_fetch, &config),
@@ -1017,6 +1031,10 @@ mod tests {
             next_pc: 0x8000_0004,
             effects,
             domain: DomainTag::hart(Privilege::Machine),
+            rs1_rdata: 0,
+            rs2_rdata: 0,
+            rs3_rdata: 0,
+            rd_wdata: 0,
         }));
         assert_eq!(
             simulate(&extra_data, &config),
@@ -1042,6 +1060,10 @@ mod tests {
             next_pc: 0x8000_0004,
             effects,
             domain: DomainTag::hart(Privilege::Machine),
+            rs1_rdata: 0,
+            rs2_rdata: 0,
+            rs3_rdata: 0,
+            rd_wdata: 0,
         }));
         assert_eq!(
             simulate(&wrong_kind, &config),
@@ -1065,6 +1087,8 @@ mod tests {
             tval: 0,
             epc: 0x8000_0000,
             next_pc: 0,
+            insn: None,
+            domain: DomainTag::hart(Privilege::Machine),
         }));
         assert_eq!(
             simulate(&trap_data, &config),
@@ -1091,6 +1115,10 @@ mod tests {
             next_pc: 0x8000_0004,
             effects,
             domain: DomainTag::hart(Privilege::Machine),
+            rs1_rdata: 0,
+            rs2_rdata: 0,
+            rs3_rdata: 0,
+            rd_wdata: 0,
         }));
         assert_eq!(
             simulate(&double_commit, &config),
@@ -1115,6 +1143,8 @@ mod tests {
             tval: 0,
             epc: 0x8000_0000,
             next_pc: 0,
+            insn: None,
+            domain: DomainTag::hart(Privilege::Machine),
         }));
         assert_eq!(
             simulate(&commit_trap, &config),
@@ -1135,6 +1165,10 @@ mod tests {
             next_pc: 0x8000_0004,
             effects,
             domain: DomainTag::hart(Privilege::Machine),
+            rs1_rdata: 0,
+            rs2_rdata: 0,
+            rs3_rdata: 0,
+            rd_wdata: 0,
         }));
         assert_eq!(
             simulate(&zero_length, &config),

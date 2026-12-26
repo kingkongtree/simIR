@@ -8,7 +8,18 @@
 use ir::event::{
     AccessEvent, AccessKind, CommitEvent, DomainTag, Event, EventSink, MemoryAttrs, TrapEvent,
 };
-use isa::{Instruction, Privilege};
+use isa::{Instruction, Privilege, RawInsn};
+
+/// Register operands of one retired instruction: pre-state source values and the post-state
+/// destination value. The caller captures them from architectural state around execution;
+/// observation itself stays read-only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CommitRegs {
+    pub rs1_rdata: u64,
+    pub rs2_rdata: u64,
+    pub rs3_rdata: u64,
+    pub rd_wdata: u64,
+}
 
 pub(crate) struct Observation<'a> {
     sink: Option<&'a mut dyn EventSink>,
@@ -84,7 +95,13 @@ impl<'a> Observation<'a> {
         }));
     }
 
-    pub(crate) fn commit(&mut self, pc: u64, instruction: &Instruction, next_pc: u64) {
+    pub(crate) fn commit(
+        &mut self,
+        pc: u64,
+        instruction: &Instruction,
+        next_pc: u64,
+        regs: CommitRegs,
+    ) {
         if !self.is_active() {
             return;
         }
@@ -96,10 +113,22 @@ impl<'a> Observation<'a> {
             next_pc,
             effects,
             domain: DomainTag::hart(self.mode),
+            rs1_rdata: regs.rs1_rdata,
+            rs2_rdata: regs.rs2_rdata,
+            rs3_rdata: regs.rs3_rdata,
+            rd_wdata: regs.rd_wdata,
         }));
     }
 
-    pub(crate) fn trap(&mut self, pc: u64, cause: u64, tval: u64, epc: u64, next_pc: u64) {
+    pub(crate) fn trap(
+        &mut self,
+        pc: u64,
+        cause: u64,
+        tval: u64,
+        epc: u64,
+        next_pc: u64,
+        insn: Option<RawInsn>,
+    ) {
         if !self.is_active() {
             return;
         }
@@ -110,6 +139,8 @@ impl<'a> Observation<'a> {
             tval,
             epc,
             next_pc,
+            insn,
+            domain: DomainTag::hart(self.mode),
         }));
     }
 }

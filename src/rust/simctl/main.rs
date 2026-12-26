@@ -6,6 +6,7 @@
 
 mod debugger;
 mod frontend;
+mod trace;
 
 use debugger::gdb;
 
@@ -14,7 +15,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use fabric::{BackendBinding, BackendPlan, BackendSpec, RouteSelector, SharedBacking};
-use ir::event::EventTrace;
+use ir::event::{EventSink, EventTrace};
 use machine::board::BoardSpec;
 use machine::boot::{BootImage, BootMachine, BootStop, LINUX_FORBIDDEN, prepare_boot};
 use machine::{Machine, RunResult, SmpMachine, StepOutcome};
@@ -90,6 +91,38 @@ fn run_steps_single(
         }
         if let StepOutcome::Exited(code) = machine.step() {
             return (Some(code), false);
+        }
+    }
+}
+
+/// Observed twin of `run_steps_single`: identical stop semantics, but every step emits
+/// typed events into `sink`. Used only when the caller asks for trace export; the plain
+/// `run_steps_single` path stays the default so observation cannot change guest results.
+fn run_observed_steps_single(
+    machine: &mut Machine,
+    max_steps: u64,
+    checkpoint_at: Option<u64>,
+    sink: &mut dyn EventSink,
+) -> (Option<u32>, bool) {
+    loop {
+        if checkpoint_at.is_some_and(|at| machine.steps() >= at) {
+            return (None, true);
+        }
+        if machine.steps() >= max_steps {
+            return (None, false);
+        }
+        if let StepOutcome::Exited(code) = machine.step_observed(sink) {
+            return (Some(code), false);
+        }
+    }
+}
+
+fn write_trace_file(path: &PathBuf, text: &str) -> Result<(), ExitCode> {
+    match std::fs::write(path, text) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            eprintln!("simctl: cannot write trace {}: {error}", path.display());
+            Err(ExitCode::from(2))
         }
     }
 }
@@ -180,6 +213,13 @@ fn cmd_run(run: RunArgs) -> ExitCode {
         },
         None => None,
     };
+    if board.harts != 1 && (run.rvfi_out.is_some() || run.events_out.is_some()) {
+        eprintln!(
+            "simctl: --rvfi-out/--events-out require a single-hart run (got --harts {})",
+            board.harts
+        );
+        return ExitCode::from(2);
+    }
     let loaded = if board.harts == 1 {
         Machine::with_hosts(&bytes, &board, &plan, hosts, backing).map(|mut machine| {
             if let Some((path, checkpoint)) = &checkpoint_in
@@ -191,7 +231,31 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             if !serial.is_empty() {
                 machine.memory_mut().push_uart_input(&serial);
             }
-            let (exit, paused) = run_steps_single(&mut machine, run.max_steps, run.checkpoint_at);
+            // Trace export is an optional observer on the same step path: with or without
+            // --rvfi-out/--events-out, the guest exit code/steps/traps are identical.
+            let wants_trace = run.rvfi_out.is_some() || run.events_out.is_some();
+            let mut trace = EventTrace::new();
+            let (exit, paused) = if wants_trace {
+                let (exit, paused) = run_observed_steps_single(
+                    &mut machine,
+                    run.max_steps,
+                    run.checkpoint_at,
+                    &mut trace,
+                );
+                // Render after the run; register values come from each commit event, not
+                // from the final machine state.
+                if let Some(path) = &run.events_out {
+                    let text = trace::render_events(&trace);
+                    write_trace_file(path, &text)?;
+                }
+                if let Some(path) = &run.rvfi_out {
+                    let text = trace::render_rvfi(&trace);
+                    write_trace_file(path, &text)?;
+                }
+                (exit, paused)
+            } else {
+                run_steps_single(&mut machine, run.max_steps, run.checkpoint_at)
+            };
             let result = RunResult {
                 exit,
                 steps: machine.steps(),
@@ -601,6 +665,12 @@ fn cmd_timing(timing: TimingArgs) -> ExitCode {
             return ExitCode::from(5);
         }
     };
+    if let Some(path) = &timing.events_out {
+        let text = trace::render_events(&trace);
+        if let Err(code) = write_trace_file(path, &text) {
+            return code;
+        }
+    }
     print_timing(&report);
     finish_guest(result, timing.max_steps, machine.state().pc())
 }

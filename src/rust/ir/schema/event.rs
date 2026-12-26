@@ -14,7 +14,7 @@
 //! traps to S therefore show `next_pc = stvec`. An asynchronous interrupt is a `Trap` event
 //! with the interrupt bit set in `cause` and no fetch event; there is no separate variant.
 
-use isa::{Instruction, Privilege};
+use isa::{Instruction, Privilege, RawInsn};
 
 use crate::effects::Effects;
 
@@ -131,6 +131,13 @@ pub struct AccessEvent {
 }
 
 /// One retired instruction.
+///
+/// The `*_rdata`/`rd_wdata` fields capture the architectural register values of the named
+/// operands at retire: sources are sampled before execution (pre-state), `rd` after
+/// execution (post-state). Values are the raw 64-bit register bits (`x` or `f` whichever
+/// register the typed instruction operand names); they are 0 when the operand is absent or
+/// `x0`. This is what makes a commit event a complete retire record for trace consumers
+/// (RVFI-style renderers) without re-reading the final machine state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitEvent {
     pub seq: u64,
@@ -139,10 +146,22 @@ pub struct CommitEvent {
     pub next_pc: u64,
     pub effects: Effects,
     pub domain: DomainTag,
+    /// Pre-state value of the register named by `rs1` (0 when absent or `x0`).
+    pub rs1_rdata: u64,
+    /// Pre-state value of the register named by `rs2` (0 when absent or `x0`).
+    pub rs2_rdata: u64,
+    /// Pre-state value of the register named by `rs3` (0 when absent or `x0`).
+    pub rs3_rdata: u64,
+    /// Post-state value of the register named by `rd` (0 when absent or `x0`).
+    pub rd_wdata: u64,
 }
 
 /// One trap entry. `cause` is the architectural mcause code (interrupt bit 63 set for an
 /// asynchronous interrupt, which is emitted without a fetch event).
+///
+/// `insn` carries the raw instruction bits of the trapping instruction when they are known
+/// (illegal instruction, privilege/FP legality, or an execute-time trap). It is `None` for
+/// fetch faults and asynchronous interrupts, which have no decoded instruction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrapEvent {
     pub seq: u64,
@@ -151,6 +170,8 @@ pub struct TrapEvent {
     pub tval: u64,
     pub epc: u64,
     pub next_pc: u64,
+    pub insn: Option<RawInsn>,
+    pub domain: DomainTag,
 }
 
 /// Typed event envelope for observers.
@@ -269,6 +290,10 @@ mod tests {
             next_pc: 0x1004,
             effects: crate::effects(&isa::decode(0x0000_0013).unwrap()),
             domain,
+            rs1_rdata: 0,
+            rs2_rdata: 0,
+            rs3_rdata: 0,
+            rd_wdata: 0,
         };
         trace.on_event(Event::Access(access));
         trace.on_event(Event::Commit(commit));
