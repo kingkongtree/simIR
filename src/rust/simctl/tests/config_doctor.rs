@@ -99,7 +99,8 @@ fn config_file_sets_defaults_and_cli_overrides() {
     assert_eq!(
         boot.stdout,
         "board=virt-1g\nprofile=sstc\nharts=3\nmax_steps=500\n\
-         stop_marker=BOOT_DONE\nappend=console=ttyS0 earlycon\n"
+         stop_marker=BOOT_DONE\nappend=console=ttyS0 earlycon\n\
+         accuracy=timing\nspeed=reference\nleaves=none\nsurfaces=state\n"
     );
 
     // CLI flags override config values for the same key.
@@ -119,7 +120,8 @@ fn config_file_sets_defaults_and_cli_overrides() {
     assert_eq!(run_override.code, 0, "stderr: {}", run_override.stderr);
     assert_eq!(
         run_override.stdout,
-        "board=virt-1g\nprofile=base\nharts=2\nmax_steps=42\n"
+        "board=virt-1g\nprofile=base\nharts=2\nmax_steps=42\n\
+         accuracy=timing\nspeed=reference\nleaves=none\nsurfaces=state\n"
     );
 
     // Only keys applicable to the command are printed.
@@ -127,7 +129,8 @@ fn config_file_sets_defaults_and_cli_overrides() {
     assert_eq!(timing.code, 0, "stderr: {}", timing.stderr);
     assert_eq!(
         timing.stdout,
-        "board=virt-1g\nprofile=sstc\nmax_steps=500\n"
+        "board=virt-1g\nprofile=sstc\nmax_steps=500\n\
+         accuracy=timing\nspeed=reference\nleaves=none\nsurfaces=timing\n"
     );
 
     let debug = run(&[
@@ -139,7 +142,11 @@ fn config_file_sets_defaults_and_cli_overrides() {
         "guest.elf",
     ]);
     assert_eq!(debug.code, 0, "stderr: {}", debug.stderr);
-    assert_eq!(debug.stdout, "board=virt-1g\nprofile=sstc\nharts=3\n");
+    assert_eq!(
+        debug.stdout,
+        "board=virt-1g\nprofile=sstc\nharts=3\n\
+         accuracy=timing\nspeed=reference\nleaves=none\nsurfaces=state\n"
+    );
 
     // Without a subcommand, --print-config prints only the config-set entries.
     let bare = run(&["--config", cfg_s, "--print-config"]);

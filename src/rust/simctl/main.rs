@@ -18,31 +18,19 @@ use fabric::{BackendBinding, BackendPlan, BackendSpec, RouteSelector, SharedBack
 use ir::event::{EventSink, EventTrace};
 use machine::board::BoardSpec;
 use machine::boot::{BootImage, BootMachine, BootStop, LINUX_FORBIDDEN, prepare_boot};
-use machine::{Machine, RunResult, SmpMachine, StepOutcome};
+use machine::{AccelLeaves, Machine, RunResult, SmpMachine, StepOutcome};
 use timing::{CacheStats, TimingReport, simulate};
 
 use crate::frontend::cli::{
-    BackendArg, BackendArgBinding, BootArgs, CkptArgs, CkptMode, Command, Config, DebugArgs,
-    InspectArgs, PKG_VERSION, PROFILE_NAME, PerfTier, RunArgs, TimingArgs, parse_config,
-    parse_with_config, split_globals, usage,
+    AccelArgs, BackendArg, BackendArgBinding, BootArgs, CkptArgs, CkptMode, Command, Config,
+    DebugArgs, InspectArgs, PKG_VERSION, PROFILE_NAME, RunArgs, TimingArgs, accel_list_text,
+    parse_config, parse_with_config, split_globals, usage,
 };
 
-fn machine_perf_tier(tier: PerfTier) -> machine::PerfTier {
-    match tier {
-        PerfTier::Default => machine::PerfTier::Default,
-        PerfTier::Semantic => machine::PerfTier::Semantic,
-        PerfTier::Fast => machine::PerfTier::Fast,
+fn print_accel_notices(accel: &AccelArgs) {
+    for notice in &accel.notices {
+        eprintln!("{notice}");
     }
-}
-
-/// L3 fast tier is explicit opt-in speed-over-determinism; reject combinations whose
-/// contract depends on deterministic timing, trace events, or checkpoint identity.
-fn reject_fast_tier(tier: PerfTier, detail: &str) -> bool {
-    if tier == PerfTier::Fast {
-        eprintln!("simctl: --perf-tier fast is not supported with {detail}");
-        return true;
-    }
-    false
 }
 
 fn read_elf(path: &PathBuf) -> Result<Vec<u8>, ExitCode> {
@@ -101,7 +89,7 @@ fn run_steps_single(
     max_steps: u64,
     checkpoint_at: Option<u64>,
 ) -> (Option<u32>, bool) {
-    if machine.memory().perf_tier().is_fast() && checkpoint_at.is_none() {
+    if machine.accel_leaves().contains(AccelLeaves::WFI_IDLE) && checkpoint_at.is_none() {
         let result = machine.run(max_steps);
         return (result.exit, false);
     }
@@ -156,7 +144,7 @@ fn run_steps_smp(
     max_steps: u64,
     checkpoint_at: Option<u64>,
 ) -> (Option<u32>, bool) {
-    if machine.memory().perf_tier().is_fast() && checkpoint_at.is_none() {
+    if machine.accel_leaves().contains(AccelLeaves::WFI_IDLE) && checkpoint_at.is_none() {
         let result = machine.run(max_steps);
         return (result.exit, false);
     }
@@ -184,16 +172,7 @@ fn write_checkpoint_file(path: &PathBuf, bytes: &[u8]) -> Result<(), ExitCode> {
 }
 
 fn cmd_run(run: RunArgs) -> ExitCode {
-    if run.perf_tier == PerfTier::Fast
-        && (run.rvfi_out.is_some()
-            || run.events_out.is_some()
-            || run.checkpoint_in.is_some()
-            || run.checkpoint_out.is_some()
-            || run.checkpoint_at.is_some())
-    {
-        eprintln!("simctl: --perf-tier fast is not supported with trace or checkpoint options");
-        return ExitCode::from(2);
-    }
+    print_accel_notices(&run.accel);
     let bytes = match read_elf(&run.elf) {
         Ok(bytes) => bytes,
         Err(code) => return code,
@@ -259,7 +238,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
     }
     let loaded = if board.harts == 1 {
         Machine::with_hosts(&bytes, &board, &plan, hosts, backing).map(|mut machine| {
-            machine.set_perf_tier(machine_perf_tier(run.perf_tier));
+            machine.set_accel_leaves(run.accel.leaves);
             if let Some((path, checkpoint)) = &checkpoint_in
                 && let Err(error) = machine.restore_checkpoint(checkpoint)
             {
@@ -312,7 +291,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
         })
     } else {
         SmpMachine::with_hosts(&bytes, &board, &plan, hosts, backing).map(|mut machine| {
-            machine.set_perf_tier(machine_perf_tier(run.perf_tier));
+            machine.set_accel_leaves(run.accel.leaves);
             if let Some((path, checkpoint)) = &checkpoint_in
                 && let Err(error) = machine.restore_checkpoint(checkpoint)
             {
@@ -627,9 +606,7 @@ fn load_symbols(
 }
 
 fn cmd_debug(debug: DebugArgs) -> ExitCode {
-    if reject_fast_tier(debug.perf_tier, "debug gdb") {
-        return ExitCode::from(2);
-    }
+    print_accel_notices(&debug.accel);
     let bytes = match read_elf(&debug.elf) {
         Ok(bytes) => bytes,
         Err(code) => return code,
@@ -640,12 +617,12 @@ fn cmd_debug(debug: DebugArgs) -> ExitCode {
     };
     let loaded = if debug.board.harts == 1 {
         Machine::new(&bytes, &debug.board).map(|mut machine| {
-            machine.set_perf_tier(machine_perf_tier(debug.perf_tier));
+            machine.set_accel_leaves(debug.accel.leaves);
             gdb::Target::Single(Box::new(machine))
         })
     } else {
         SmpMachine::new(&bytes, &debug.board).map(|mut machine| {
-            machine.set_perf_tier(machine_perf_tier(debug.perf_tier));
+            machine.set_accel_leaves(debug.accel.leaves);
             gdb::Target::Smp(Box::new(machine))
         })
     };
@@ -700,14 +677,12 @@ fn cmd_debug(debug: DebugArgs) -> ExitCode {
 }
 
 fn cmd_timing(timing: TimingArgs) -> ExitCode {
-    if reject_fast_tier(timing.perf_tier, "the timing model") {
-        return ExitCode::from(2);
-    }
+    print_accel_notices(&timing.accel);
     let mut machine = match load_machine(&timing.elf, &timing.board) {
         Ok(machine) => machine,
         Err(code) => return code,
     };
-    machine.set_perf_tier(machine_perf_tier(timing.perf_tier));
+    machine.set_accel_leaves(timing.accel.leaves);
     let mut trace = EventTrace::new();
     let result = machine.run_observed(timing.max_steps, &mut trace);
     let report = match simulate(&trace, &timing.config) {
@@ -769,13 +744,29 @@ fn read_boot_asset(
     Ok(bytes)
 }
 
+/// Minimal valid newc cpio archive containing only the TRAILER!!! entry (110 bytes).
+fn empty_newc_archive() -> Vec<u8> {
+    let mut out = Vec::with_capacity(110);
+    let mut header = String::from("070701");
+    for value in [0u32, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 11, 0] {
+        header.push_str(&format!("{value:08x}"));
+    }
+    out.extend_from_slice(header.as_bytes());
+    out.extend_from_slice(b"TRAILER!!!\0");
+    while !out.len().is_multiple_of(4) {
+        out.push(0);
+    }
+    out
+}
+
 fn cmd_boot(boot: BootArgs) -> ExitCode {
-    if boot.perf_tier == PerfTier::Fast
-        && (boot.checkpoint_in.is_some()
-            || boot.checkpoint_out.is_some()
-            || boot.checkpoint_at.is_some())
-    {
-        eprintln!("simctl: --perf-tier fast is not supported with checkpoint options");
+    print_accel_notices(&boot.accel);
+    let plan = match backend_plan(&boot.backends) {
+        Ok(plan) => plan,
+        Err(code) => return code,
+    };
+    if plan.requires_shared_ram() {
+        eprintln!("simctl: boot supports canonical-blk backends only (vhost-user needs run)");
         return ExitCode::from(2);
     }
     let ram_limit = boot
@@ -792,9 +783,14 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
         Ok(v) => v,
         Err(code) => return code,
     };
-    let initrd = match read(&boot.initrd, "initrd") {
-        Ok(v) => v,
-        Err(code) => return code,
+    let initrd = match &boot.initrd {
+        Some(path) => match read(path, "initrd") {
+            Ok(v) => v,
+            Err(code) => return code,
+        },
+        // Disk-root workload (`initrd = none`): a valid empty newc archive keeps the boot
+        // layout's non-empty initrd contract while Linux falls through to root=/dev/vda.
+        None => empty_newc_archive(),
     };
     let (layout, dtb) = match prepare_boot(&boot.board, &fw, &kernel, &initrd, &boot.append) {
         Ok(v) => v,
@@ -809,14 +805,14 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
         initrd: &initrd,
         dtb: &dtb,
     };
-    let mut machine = match BootMachine::new(&boot.board, layout, &image) {
+    let mut machine = match BootMachine::with_backends(&boot.board, layout, &image, &plan) {
         Ok(m) => m,
         Err(error) => {
             eprintln!("simctl: cannot prepare boot: {error}");
             return ExitCode::from(2);
         }
     };
-    machine.set_perf_tier(machine_perf_tier(boot.perf_tier));
+    machine.set_accel_leaves(boot.accel.leaves);
     if let Some(path) = &boot.checkpoint_in {
         let started = Instant::now();
         let checkpoint = match std::fs::read(path) {
@@ -1024,6 +1020,16 @@ fn main() -> ExitCode {
         },
         None => None,
     };
+    if globals.accel_list {
+        if !args.is_empty() || globals.print_config {
+            eprintln!(
+                "simctl: --accel-list takes no command and cannot be combined with --print-config"
+            );
+            return ExitCode::from(2);
+        }
+        print!("{}", accel_list_text());
+        return ExitCode::SUCCESS;
+    }
     let config = loaded_config
         .as_ref()
         .map(|(_, config)| config.clone())

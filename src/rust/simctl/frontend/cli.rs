@@ -5,6 +5,9 @@ use std::path::PathBuf;
 
 use machine::board::BoardSpec;
 use machine::boot::{LINUX_BOOTARGS, RUN_INIT_MARKER};
+use machine::{AccelLeaves, Accuracy, LEAF_SPECS, Speed, leaf_by_name};
+
+use super::workloads::{DEFAULT_MANIFEST, load_workload};
 use timing::{BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfig, TimingConfig};
 
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -86,15 +89,142 @@ impl ProfileArg {
     }
 }
 
-/// Typed `--perf-tier` selection. L1 (`default`) is always available; L2 (`semantic`)
-/// enables the verified semantic-equivalent leaf; L3 (`fast`) is explicit opt-in
-/// speed-over-determinism and is accepted only with compatible CLI combinations.
+/// Legacy `--perf-tier` names kept as aliases of the two-axis model (ADR 0040):
+/// `default` = reference + timing, `semantic` = semantic + timing, `fast` = relaxed + state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum PerfTier {
     #[default]
     Default,
     Semantic,
     Fast,
+}
+
+impl PerfTier {
+    fn accuracy(self) -> Accuracy {
+        match self {
+            PerfTier::Default | PerfTier::Semantic => Accuracy::Timing,
+            PerfTier::Fast => Accuracy::State,
+        }
+    }
+
+    fn speed(self) -> Speed {
+        match self {
+            PerfTier::Default => Speed::Reference,
+            PerfTier::Semantic => Speed::Semantic,
+            PerfTier::Fast => Speed::Relaxed,
+        }
+    }
+}
+
+/// Resolved acceleration choice: accuracy floor, speed word and enabled leaf mask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AccelArgs {
+    pub accuracy: Accuracy,
+    pub speed: Speed,
+    pub leaves: AccelLeaves,
+    /// stderr notices for leaf-driven speed raises / accuracy lowering.
+    pub notices: Vec<String>,
+}
+
+impl Default for AccelArgs {
+    fn default() -> Self {
+        Self {
+            accuracy: Accuracy::Timing,
+            speed: Speed::Reference,
+            leaves: AccelLeaves::NONE,
+            notices: Vec::new(),
+        }
+    }
+}
+
+impl AccelArgs {
+    pub fn leaves_text(&self) -> String {
+        let names: Vec<&str> = LEAF_SPECS
+            .iter()
+            .filter(|spec| {
+                spec.available && !spec.flag.is_empty() && self.leaves.contains(spec.flag)
+            })
+            .map(|spec| spec.name)
+            .collect();
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(",")
+        }
+    }
+}
+
+/// Observation surface that constrains the accuracy floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Surface {
+    State,
+    Events,
+    Timing,
+}
+
+impl Surface {
+    fn name(self) -> &'static str {
+        match self {
+            Surface::State => "state",
+            Surface::Events => "events",
+            Surface::Timing => "timing",
+        }
+    }
+
+    fn required(self) -> Accuracy {
+        match self {
+            Surface::State => Accuracy::State,
+            Surface::Events => Accuracy::Events,
+            Surface::Timing => Accuracy::Timing,
+        }
+    }
+}
+
+fn native_speed_error() -> String {
+    "speed 'native' is unavailable: native leaves (dbt, intra-machine-mt) are spike-gated by ADR 0029".into()
+}
+
+fn max_accuracy_for_speed(speed: Speed) -> Accuracy {
+    match speed {
+        Speed::Reference | Speed::Semantic => Accuracy::Timing,
+        Speed::Relaxed | Speed::Native => Accuracy::State,
+    }
+}
+
+fn check_accuracy_speed(accuracy: Accuracy, speed: Speed) -> Result<(), String> {
+    if speed == Speed::Native {
+        return Err(native_speed_error());
+    }
+    if speed == Speed::Relaxed && accuracy > Accuracy::State {
+        return Err(format!(
+            "accuracy '{}' is incompatible with speed 'relaxed': relaxed cadence is state-only (use reference or semantic)",
+            accuracy.name()
+        ));
+    }
+    Ok(())
+}
+
+fn parse_accuracy(value: &str) -> Result<Accuracy, String> {
+    match value {
+        "timing" => Ok(Accuracy::Timing),
+        "events" => Ok(Accuracy::Events),
+        "state" => Ok(Accuracy::State),
+        other => Err(format!(
+            "--accuracy: expected timing|events|state, got '{other}'"
+        )),
+    }
+}
+
+fn parse_speed(value: &str) -> Result<Speed, String> {
+    match value {
+        "reference" => Ok(Speed::Reference),
+        "semantic" => Ok(Speed::Semantic),
+        "relaxed" => Ok(Speed::Relaxed),
+        "native" => Ok(Speed::Native),
+        other => Err(format!(
+            "--speed: expected reference|semantic|relaxed|native, got '{other}'"
+        )),
+    }
 }
 
 fn parse_perf_tier_value(value: &str) -> Result<PerfTier, String> {
@@ -108,12 +238,188 @@ fn parse_perf_tier_value(value: &str) -> Result<PerfTier, String> {
     }
 }
 
-fn accept_perf_tier(value: &str, seen: &mut bool) -> Result<PerfTier, String> {
-    if *seen {
-        return Err("--perf-tier may only be given once".into());
+#[derive(Debug, Default)]
+struct AccelParser {
+    legacy: Option<PerfTier>,
+    legacy_seen: bool,
+    accuracy: Option<Accuracy>,
+    speed: Option<Speed>,
+    accel: Vec<&'static machine::LeafSpec>,
+    no_accel: Vec<&'static machine::LeafSpec>,
+    new_seen: bool,
+}
+
+impl AccelParser {
+    fn mixed_error() -> String {
+        "--perf-tier cannot be combined with --accuracy/--speed/--accel/--no-accel".into()
     }
-    *seen = true;
-    parse_perf_tier_value(value)
+
+    fn set_legacy(&mut self, value: &str) -> Result<(), String> {
+        if self.legacy_seen {
+            return Err("--perf-tier may only be given once".into());
+        }
+        if self.new_seen {
+            return Err(Self::mixed_error());
+        }
+        self.legacy = Some(parse_perf_tier_value(value)?);
+        self.legacy_seen = true;
+        Ok(())
+    }
+
+    fn set_accuracy(&mut self, value: &str) -> Result<(), String> {
+        if self.legacy_seen {
+            return Err(Self::mixed_error());
+        }
+        if self.accuracy.is_some() {
+            return Err("--accuracy may only be given once".into());
+        }
+        self.accuracy = Some(parse_accuracy(value)?);
+        self.new_seen = true;
+        Ok(())
+    }
+
+    fn set_speed(&mut self, value: &str) -> Result<(), String> {
+        if self.legacy_seen {
+            return Err(Self::mixed_error());
+        }
+        if self.speed.is_some() {
+            return Err("--speed may only be given once".into());
+        }
+        self.speed = Some(parse_speed(value)?);
+        self.new_seen = true;
+        Ok(())
+    }
+
+    fn lookup_leaf(option: &str, name: &str) -> Result<&'static machine::LeafSpec, String> {
+        let spec = leaf_by_name(name)
+            .ok_or_else(|| format!("{option}: unknown leaf '{name}' (see --accel-list)"))?;
+        if !spec.available {
+            return Err(format!(
+                "{option}: leaf '{}' is unavailable: {}",
+                spec.name, spec.detail
+            ));
+        }
+        Ok(spec)
+    }
+
+    fn add_accel(&mut self, name: &str) -> Result<(), String> {
+        if self.legacy_seen {
+            return Err(Self::mixed_error());
+        }
+        let spec = Self::lookup_leaf("--accel", name)?;
+        self.new_seen = true;
+        self.accel.push(spec);
+        Ok(())
+    }
+
+    fn add_no_accel(&mut self, name: &str) -> Result<(), String> {
+        if self.legacy_seen {
+            return Err(Self::mixed_error());
+        }
+        let spec = Self::lookup_leaf("--no-accel", name)?;
+        self.new_seen = true;
+        self.no_accel.push(spec);
+        Ok(())
+    }
+
+    fn resolve(self, surface: Surface) -> Result<AccelArgs, String> {
+        let (mut accuracy, mut speed) = if let Some(tier) = self.legacy {
+            (tier.accuracy(), tier.speed())
+        } else {
+            match (self.accuracy, self.speed) {
+                (None, None) => (Accuracy::Timing, Speed::Reference),
+                (Some(accuracy), None) => (
+                    accuracy,
+                    match accuracy {
+                        Accuracy::Timing | Accuracy::Events => Speed::Semantic,
+                        Accuracy::State => Speed::Relaxed,
+                    },
+                ),
+                (None, Some(speed)) => {
+                    let accuracy = match speed {
+                        Speed::Reference | Speed::Semantic => Accuracy::Timing,
+                        Speed::Relaxed => Accuracy::State,
+                        Speed::Native => return Err(native_speed_error()),
+                    };
+                    (accuracy, speed)
+                }
+                (Some(accuracy), Some(speed)) => (accuracy, speed),
+            }
+        };
+        check_accuracy_speed(accuracy, speed)?;
+        let mut leaves = AccelLeaves::for_speed(speed);
+        for spec in &self.no_accel {
+            leaves = leaves.without(spec.flag);
+        }
+        let mut notices = Vec::new();
+        for spec in &self.accel {
+            leaves = leaves.union(spec.flag);
+            if spec.min_speed > speed {
+                let old_speed = speed;
+                speed = spec.min_speed;
+                let max_accuracy = max_accuracy_for_speed(speed);
+                if accuracy > max_accuracy {
+                    let old_accuracy = accuracy;
+                    accuracy = max_accuracy;
+                    notices.push(format!(
+                        "simctl: --accel {} raises speed {} -> {} (accuracy {} -> {})",
+                        spec.name,
+                        old_speed.name(),
+                        speed.name(),
+                        old_accuracy.name(),
+                        accuracy.name()
+                    ));
+                } else {
+                    notices.push(format!(
+                        "simctl: --accel {} raises speed {} -> {}",
+                        spec.name,
+                        old_speed.name(),
+                        speed.name()
+                    ));
+                }
+            }
+        }
+        check_accuracy_speed(accuracy, speed)?;
+        if accuracy < surface.required() {
+            return Err(format!(
+                "{} surface requires accuracy '{}', got '{}' (speed '{}')",
+                surface.name(),
+                surface.required().name(),
+                accuracy.name(),
+                speed.name()
+            ));
+        }
+        Ok(AccelArgs {
+            accuracy,
+            speed,
+            leaves,
+            notices,
+        })
+    }
+}
+
+fn accel_config_entries(accel: &AccelArgs, surface: Surface) -> Vec<(&'static str, String)> {
+    vec![
+        ("accuracy", accel.accuracy.name().to_string()),
+        ("speed", accel.speed.name().to_string()),
+        ("leaves", accel.leaves_text()),
+        ("surfaces", surface.name().to_string()),
+    ]
+}
+
+/// Human-readable leaf registry for `--accel-list`.
+pub(crate) fn accel_list_text() -> String {
+    let mut out = String::from("Acceleration leaves:\n");
+    for spec in LEAF_SPECS {
+        out.push_str(&format!(
+            "  {:<24} min_speed={:<9} available={:<3} {}\n",
+            spec.name,
+            spec.min_speed.name(),
+            if spec.available { "yes" } else { "no" },
+            spec.detail
+        ));
+    }
+    out
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -143,11 +449,13 @@ pub(crate) struct Config {
     pub append: Option<String>,
 }
 
-/// Global flags accepted before the subcommand: `--config FILE` and `--print-config`.
+/// Global flags accepted before the subcommand: `--config FILE`, `--print-config`, and
+/// `--accel-list`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct GlobalArgs {
     pub config: Option<PathBuf>,
     pub print_config: bool,
+    pub accel_list: bool,
 }
 
 /// Split leading global flags from the subcommand arguments. Global flags are only
@@ -172,6 +480,13 @@ pub(crate) fn split_globals(args: &[String]) -> Result<(GlobalArgs, Vec<String>)
                     return Err("--print-config may only be given once".into());
                 }
                 globals.print_config = true;
+                i += 1;
+            }
+            "--accel-list" => {
+                if globals.accel_list {
+                    return Err("--accel-list may only be given once".into());
+                }
+                globals.accel_list = true;
                 i += 1;
             }
             _ => break,
@@ -297,7 +612,11 @@ pub(crate) fn parse_config(text: &str) -> Result<Config, String> {
 pub(crate) struct BootArgs {
     pub bios: PathBuf,
     pub kernel: PathBuf,
-    pub initrd: PathBuf,
+    /// Initrd asset; `None` means a workload entry booted with an empty initramfs
+    /// (`initrd = none`, disk root via virtio-blk).
+    pub initrd: Option<PathBuf>,
+    /// Resolved workload manifest entry name (`--workload NAME`).
+    pub workload: Option<String>,
     pub append: String,
     pub board: BoardSpec,
     pub max_steps: u64,
@@ -308,8 +627,10 @@ pub(crate) struct BootArgs {
     pub checkpoint_out: Option<PathBuf>,
     /// Pause and save a checkpoint once cumulative steps reach this count.
     pub checkpoint_at: Option<u64>,
-    /// Performance tier (`default` L1, `semantic` L2, or `fast` L3 where supported).
-    pub perf_tier: PerfTier,
+    /// Cold backend bindings (canonical-blk disk images on `virt-full`).
+    pub backends: Vec<BackendArgBinding>,
+    /// Resolved acceleration choice (accuracy, speed, leaves).
+    pub accel: AccelArgs,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -331,8 +652,8 @@ pub(crate) struct RunArgs {
     pub rvfi_out: Option<PathBuf>,
     /// Render the readable event trace to this file after the run.
     pub events_out: Option<PathBuf>,
-    /// Performance tier (`default` L1, `semantic` L2, or `fast` L3 where supported).
-    pub perf_tier: PerfTier,
+    /// Resolved acceleration choice (accuracy, speed, leaves).
+    pub accel: AccelArgs,
 }
 
 /// `inspect dtb <file>`: verify + discovery summary, never executes a guest.
@@ -366,8 +687,8 @@ pub(crate) struct DebugArgs {
     pub checkpoint_in: Option<PathBuf>,
     /// Save an ELF or boot checkpoint when the debug session ends.
     pub checkpoint_out: Option<PathBuf>,
-    /// Performance tier (`default` L1, `semantic` L2, or `fast` L3 where supported).
-    pub perf_tier: PerfTier,
+    /// Resolved acceleration choice (accuracy, speed, leaves).
+    pub accel: AccelArgs,
 }
 
 /// Typed `--backend <selector>=<spec>` argument; file bytes are read by main.rs cold.
@@ -391,8 +712,8 @@ pub(crate) struct TimingArgs {
     pub config: TimingConfig,
     /// Render the readable event trace to this file after the run.
     pub events_out: Option<PathBuf>,
-    /// Performance tier (`default` L1, `semantic` L2, or `fast` L3 where supported).
-    pub perf_tier: PerfTier,
+    /// Resolved acceleration choice (accuracy, speed, leaves).
+    pub accel: AccelArgs,
 }
 
 #[cfg(test)]
@@ -593,8 +914,7 @@ fn parse_debug(args: &[String], config: &Config, print_config: bool) -> Result<C
     let mut harts_cli: Option<u32> = None;
     let mut port: u16 = 1234;
     let mut profile = config.profile.unwrap_or(ProfileArg::Base);
-    let mut perf_tier = PerfTier::default();
-    let mut perf_tier_seen = false;
+    let mut accel = AccelParser::default();
     let mut symbols: Vec<PathBuf> = Vec::new();
     let mut checkpoint_in: Option<PathBuf> = None;
     let mut checkpoint_out: Option<PathBuf> = None;
@@ -613,7 +933,23 @@ fn parse_debug(args: &[String], config: &Config, print_config: bool) -> Result<C
             "--profile" => profile = parse_profile(&next_value(args, &mut i, "--profile")?)?,
             "--perf-tier" => {
                 let value = next_value(args, &mut i, "--perf-tier")?;
-                perf_tier = accept_perf_tier(&value, &mut perf_tier_seen)?;
+                accel.set_legacy(&value)?;
+            }
+            "--accuracy" => {
+                let value = next_value(args, &mut i, "--accuracy")?;
+                accel.set_accuracy(&value)?;
+            }
+            "--speed" => {
+                let value = next_value(args, &mut i, "--speed")?;
+                accel.set_speed(&value)?;
+            }
+            "--accel" => {
+                let value = next_value(args, &mut i, "--accel")?;
+                accel.add_accel(&value)?;
+            }
+            "--no-accel" => {
+                let value = next_value(args, &mut i, "--no-accel")?;
+                accel.add_no_accel(&value)?;
             }
             "--symbols" => {
                 symbols.push(PathBuf::from(next_value(args, &mut i, "--symbols")?));
@@ -663,12 +999,15 @@ fn parse_debug(args: &[String], config: &Config, print_config: bool) -> Result<C
     }
     board.default_profile = profile.profile();
     board.validate().map_err(|error| error.to_string())?;
+    let accel = accel.resolve(Surface::State)?;
     if print_config {
-        return Ok(Command::PrintConfig(vec![
+        let mut entries = vec![
             ("board", board.name.to_string()),
             ("profile", profile.name().to_string()),
             ("harts", board.harts.to_string()),
-        ]));
+        ];
+        entries.extend(accel_config_entries(&accel, Surface::State));
+        return Ok(Command::PrintConfig(entries));
     }
     Ok(Command::Debug(DebugArgs {
         elf,
@@ -677,7 +1016,7 @@ fn parse_debug(args: &[String], config: &Config, print_config: bool) -> Result<C
         symbols,
         checkpoint_in,
         checkpoint_out,
-        perf_tier,
+        accel,
     }))
 }
 
@@ -694,8 +1033,7 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
     let mut checkpoint_out: Option<PathBuf> = None;
     let mut checkpoint_at: Option<u64> = None;
     let mut profile = config.profile.unwrap_or(ProfileArg::Base);
-    let mut perf_tier = PerfTier::default();
-    let mut perf_tier_seen = false;
+    let mut accel = AccelParser::default();
     let mut rvfi_out: Option<PathBuf> = None;
     let mut events_out: Option<PathBuf> = None;
     let mut i = 0;
@@ -711,7 +1049,27 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
         }
         if a == "--perf-tier" {
             let value = next_value(args, &mut i, "--perf-tier")?;
-            perf_tier = accept_perf_tier(&value, &mut perf_tier_seen)?;
+            accel.set_legacy(&value)?;
+            continue;
+        }
+        if a == "--accuracy" {
+            let value = next_value(args, &mut i, "--accuracy")?;
+            accel.set_accuracy(&value)?;
+            continue;
+        }
+        if a == "--speed" {
+            let value = next_value(args, &mut i, "--speed")?;
+            accel.set_speed(&value)?;
+            continue;
+        }
+        if a == "--accel" {
+            let value = next_value(args, &mut i, "--accel")?;
+            accel.add_accel(&value)?;
+            continue;
+        }
+        if a == "--no-accel" {
+            let value = next_value(args, &mut i, "--no-accel")?;
+            accel.add_no_accel(&value)?;
             continue;
         }
         if a == "--max-steps" {
@@ -838,13 +1196,21 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
             return Err("--checkpoint-at requires --checkpoint-out".into());
         }
     }
+    let surface = if rvfi_out.is_some() || events_out.is_some() {
+        Surface::Events
+    } else {
+        Surface::State
+    };
+    let accel = accel.resolve(surface)?;
     if print_config {
-        return Ok(Command::PrintConfig(vec![
+        let mut entries = vec![
             ("board", board.name.to_string()),
             ("profile", profile.name().to_string()),
             ("harts", board.harts.to_string()),
             ("max_steps", max_steps.to_string()),
-        ]));
+        ];
+        entries.extend(accel_config_entries(&accel, surface));
+        return Ok(Command::PrintConfig(entries));
     }
     Ok(Command::Run(RunArgs {
         elf,
@@ -858,7 +1224,7 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
         checkpoint_at,
         rvfi_out,
         events_out,
-        perf_tier,
+        accel,
     }))
 }
 
@@ -908,8 +1274,7 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     let mut l3_latency = 20u32;
     let mut memory_latency = 100u32;
     let mut profile = config.profile.unwrap_or(ProfileArg::Base);
-    let mut perf_tier = PerfTier::default();
-    let mut perf_tier_seen = false;
+    let mut accel = AccelParser::default();
     let mut events_out: Option<PathBuf> = None;
 
     let mut i = 0;
@@ -942,7 +1307,23 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             }
             "--perf-tier" => {
                 let value = next_value(args, &mut i, "--perf-tier")?;
-                perf_tier = accept_perf_tier(&value, &mut perf_tier_seen)?;
+                accel.set_legacy(&value)?;
+            }
+            "--accuracy" => {
+                let value = next_value(args, &mut i, "--accuracy")?;
+                accel.set_accuracy(&value)?;
+            }
+            "--speed" => {
+                let value = next_value(args, &mut i, "--speed")?;
+                accel.set_speed(&value)?;
+            }
+            "--accel" => {
+                let value = next_value(args, &mut i, "--accel")?;
+                accel.add_accel(&value)?;
+            }
+            "--no-accel" => {
+                let value = next_value(args, &mut i, "--no-accel")?;
+                accel.add_no_accel(&value)?;
             }
             "--max-steps" => {
                 let value = next_value(args, &mut i, "--max-steps")?;
@@ -1048,12 +1429,15 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     }
     board.default_profile = profile.profile();
     board.validate().map_err(|error| error.to_string())?;
+    let accel = accel.resolve(Surface::Timing)?;
     if print_config {
-        return Ok(Command::PrintConfig(vec![
+        let mut entries = vec![
             ("board", board.name.to_string()),
             ("profile", profile.name().to_string()),
             ("max_steps", max_steps.to_string()),
-        ]));
+        ];
+        entries.extend(accel_config_entries(&accel, Surface::Timing));
+        return Ok(Command::PrintConfig(entries));
     }
     Ok(Command::Timing(TimingArgs {
         elf,
@@ -1061,7 +1445,7 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
         board,
         config: timing_config,
         events_out,
-        perf_tier,
+        accel,
     }))
 }
 
@@ -1084,6 +1468,10 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
     let mut bios: Option<PathBuf> = None;
     let mut kernel: Option<PathBuf> = None;
     let mut initrd: Option<PathBuf> = None;
+    let mut workload: Option<String> = None;
+    let mut manifest: Option<PathBuf> = None;
+    let mut rootfs: Option<PathBuf> = None;
+    let mut append_cli = false;
     let mut append = config
         .append
         .clone()
@@ -1091,6 +1479,7 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
     let mut board = config.board.clone().unwrap_or_else(BoardSpec::virt_1g);
     let mut board_set = false;
     let mut max_steps = config.max_steps.unwrap_or(200_000_000u64);
+    let mut stop_marker_cli = false;
     let mut stop_marker = config
         .stop_marker
         .clone()
@@ -1099,9 +1488,10 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
     let mut checkpoint_in: Option<PathBuf> = None;
     let mut checkpoint_out: Option<PathBuf> = None;
     let mut checkpoint_at: Option<u64> = None;
+    let mut profile_cli = false;
     let mut profile = config.profile.unwrap_or(ProfileArg::Base);
-    let mut perf_tier = PerfTier::default();
-    let mut perf_tier_seen = false;
+    let mut accel = AccelParser::default();
+    let mut backends: Vec<BackendArgBinding> = Vec::new();
     let mut i = 1;
     while i < args.len() {
         let a = &args[i];
@@ -1118,15 +1508,59 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
             "--initrd" => {
                 initrd = Some(PathBuf::from(next_value(args, &mut i, "--initrd")?));
             }
-            "--append" => append = next_value(args, &mut i, "--append")?,
+            "--workload" => {
+                if workload.is_some() {
+                    return Err("--workload may only be given once".into());
+                }
+                workload = Some(next_value(args, &mut i, "--workload")?);
+            }
+            "--manifest" => {
+                if manifest.is_some() {
+                    return Err("--manifest may only be given once".into());
+                }
+                manifest = Some(PathBuf::from(next_value(args, &mut i, "--manifest")?));
+            }
+            "--rootfs" => {
+                if rootfs.is_some() {
+                    return Err("--rootfs may only be given once".into());
+                }
+                rootfs = Some(PathBuf::from(next_value(args, &mut i, "--rootfs")?));
+            }
+            "--append" => {
+                append = next_value(args, &mut i, "--append")?;
+                append_cli = true;
+            }
             "--board" => {
                 board = parse_board(&next_value(args, &mut i, "--board")?)?;
                 board_set = true;
             }
-            "--profile" => profile = parse_profile(&next_value(args, &mut i, "--profile")?)?,
+            "--profile" => {
+                profile = parse_profile(&next_value(args, &mut i, "--profile")?)?;
+                profile_cli = true;
+            }
             "--perf-tier" => {
                 let value = next_value(args, &mut i, "--perf-tier")?;
-                perf_tier = accept_perf_tier(&value, &mut perf_tier_seen)?;
+                accel.set_legacy(&value)?;
+            }
+            "--accuracy" => {
+                let value = next_value(args, &mut i, "--accuracy")?;
+                accel.set_accuracy(&value)?;
+            }
+            "--speed" => {
+                let value = next_value(args, &mut i, "--speed")?;
+                accel.set_speed(&value)?;
+            }
+            "--accel" => {
+                let value = next_value(args, &mut i, "--accel")?;
+                accel.add_accel(&value)?;
+            }
+            "--no-accel" => {
+                let value = next_value(args, &mut i, "--no-accel")?;
+                accel.add_no_accel(&value)?;
+            }
+            "--backend" => {
+                let value = next_value(args, &mut i, "--backend")?;
+                backends.push(parse_backend(&value)?);
             }
             "--max-steps" => {
                 let value = next_value(args, &mut i, "--max-steps")?;
@@ -1135,7 +1569,10 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
                     return Err("--max-steps must be > 0".into());
                 }
             }
-            "--stop-marker" => stop_marker = next_value(args, &mut i, "--stop-marker")?,
+            "--stop-marker" => {
+                stop_marker = next_value(args, &mut i, "--stop-marker")?;
+                stop_marker_cli = true;
+            }
             "--harts" => harts_cli = Some(parse_harts(&next_value(args, &mut i, "--harts")?)?),
             "--checkpoint-in" => {
                 let value = next_value(args, &mut i, "--checkpoint-in")?;
@@ -1170,7 +1607,65 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
     }
     let bios = bios.ok_or_else(|| "boot: missing --bios <firmware>".to_string())?;
     let kernel = kernel.ok_or_else(|| "boot: missing --kernel <image>".to_string())?;
-    let initrd = initrd.ok_or_else(|| "boot: missing --initrd <rootfs/initrd>".to_string())?;
+    if workload.is_none() {
+        if manifest.is_some() {
+            return Err("--manifest requires --workload NAME".into());
+        }
+        if rootfs.is_some() {
+            return Err("--rootfs requires --workload NAME".into());
+        }
+        if initrd.is_none() {
+            return Err("boot: missing --initrd <rootfs/initrd>".into());
+        }
+    }
+    let mut resolved_workload: Option<String> = None;
+    if let Some(name) = &workload {
+        let manifest_path = manifest
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_MANIFEST));
+        let entry = load_workload(&manifest_path, name)?;
+        if !board_set
+            && config.board.is_none()
+            && let Some(board_name) = &entry.board
+        {
+            board = parse_board(board_name)?;
+        }
+        if !profile_cli
+            && config.profile.is_none()
+            && let Some(profile_name) = &entry.profile
+        {
+            profile = parse_profile(profile_name)?;
+        }
+        if !append_cli && config.append.is_none() {
+            append = entry.append.clone();
+        }
+        if !stop_marker_cli && config.stop_marker.is_none() {
+            stop_marker = entry.stop_marker.clone();
+        }
+        if harts_cli.is_none()
+            && config.harts.is_none()
+            && let Some(harts) = entry.harts
+        {
+            harts_cli = Some(harts);
+        }
+        if entry.rootfs {
+            let rootfs = rootfs
+                .as_ref()
+                .ok_or_else(|| format!("boot --workload {name} requires --rootfs <image>"))?;
+            let binding = format!(
+                "{}=canonical-blk:{}",
+                entry.backend_selector,
+                rootfs.display()
+            );
+            backends.push(parse_backend(&binding)?);
+        } else if rootfs.is_some() {
+            return Err(format!("boot --workload {name} does not take --rootfs"));
+        }
+        if !entry.initrd_none && initrd.is_none() {
+            return Err(format!("boot --workload {name} requires --initrd <file>"));
+        }
+        resolved_workload = Some(entry.name);
+    }
     if stop_marker.is_empty() {
         return Err("--stop-marker must not be empty".into());
     }
@@ -1195,20 +1690,27 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
     let mut board = board.with_harts(harts);
     board.default_profile = profile.profile();
     board.validate().map_err(|error| error.to_string())?;
+    let accel = accel.resolve(Surface::State)?;
     if print_config {
-        return Ok(Command::PrintConfig(vec![
+        let mut entries = vec![
             ("board", board.name.to_string()),
             ("profile", profile.name().to_string()),
             ("harts", board.harts.to_string()),
             ("max_steps", max_steps.to_string()),
             ("stop_marker", stop_marker.clone()),
             ("append", append.clone()),
-        ]));
+        ];
+        if let Some(name) = &resolved_workload {
+            entries.push(("workload", name.clone()));
+        }
+        entries.extend(accel_config_entries(&accel, Surface::State));
+        return Ok(Command::PrintConfig(entries));
     }
     Ok(Command::Boot(BootArgs {
         bios,
         kernel,
         initrd,
+        workload: resolved_workload,
         append,
         board,
         max_steps,
@@ -1216,7 +1718,8 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
         checkpoint_in,
         checkpoint_out,
         checkpoint_at,
-        perf_tier,
+        backends,
+        accel,
     }))
 }
 
@@ -1228,6 +1731,7 @@ pub(crate) fn usage() -> String {
 Global options (before the command):
   --config FILE                      key=value config defaults (see Config keys below)
   --print-config                     print resolved key=value settings and exit 0
+  --accel-list                       print the acceleration leaf registry and exit 0
 
 Config keys (flat key=value, full-line # comments, no inline comments, no duplicates):
   board NAME, profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv, harts N, max_steps N,
@@ -1237,13 +1741,16 @@ Usage:
   simctl run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
                    [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
-                   [--perf-tier default|semantic|fast]
+                   [--accuracy timing|events|state] [--speed reference|semantic|relaxed|native]
+                   [--accel LEAF]... [--no-accel LEAF]... [--perf-tier default|semantic|fast]
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
                    [--rvfi-out FILE] [--events-out FILE]
   simctl timing <elf> [options] [--events-out FILE]   timing model over the same board
   simctl boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
   simctl boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
   simctl boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
+                  [--workload NAME] [--manifest FILE] [--rootfs FILE]
+                  [--backend SEL=SPEC]... [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
                   [--perf-tier default|semantic|fast] [--checkpoint-in FILE] [--checkpoint-out FILE]
                   [--checkpoint-at N]
   simctl inspect dtb <file>                         verify + discovery summary (no execution)
@@ -1251,6 +1758,7 @@ Usage:
   simctl doctor                                     host/toolchain/config diagnostics
   simctl debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
                  [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
+                 [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
                  [--perf-tier default|semantic|fast] [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
   simctl --version                                  print version, profile and build artifact
@@ -1279,12 +1787,23 @@ Profile options (ADR 0015/0017/0019/0020/0021/0025; base is the frozen default, 
                                     checkpoint's board and profile sections bind the
                                     chosen profile.
 
-Performance tier option:
-  --perf-tier default|semantic|fast L1 default deterministic path (default), L2 semantic-equivalent
-                                    optional acceleration, L3 speed-over-determinism (relaxed tick
-                                    cadence and WFI/idle fast-forward; never default). fast is
-                                    rejected with timing, trace, checkpoint and debug gdb.
-                                    Applies to run, timing, boot and debug gdb.
+Acceleration (two axes, ADR 0040; applies to run, timing, boot and debug gdb):
+  --accuracy timing|events|state    observation floor: timing (timing model + full trace),
+                                    events (deterministic event order, trace and checkpoint),
+                                    state (architectural state + final output)
+  --speed reference|semantic|relaxed|native  host acceleration: reference interpreter,
+                                    semantic (bit-exact leaves), relaxed (idle/tick
+                                    fast-forward; state accuracy only), native (unavailable:
+                                    spike-gated by ADR 0029)
+  --accel LEAF / --no-accel LEAF    tune one leaf (repeatable; see --accel-list); a leaf whose
+                                    minimum speed exceeds the choice raises speed (and lowers
+                                    accuracy when required) with a notice
+  --perf-tier default|semantic|fast legacy alias: default=reference+timing, semantic=semantic+
+                                    timing, fast=relaxed+state (relaxed keeps checkpoint and
+                                    debug gdb; rejects timing and trace)
+  Omitted flags default to reference+timing (L1). Timing accuracy rejects relaxed/native;
+  events accuracy rejects relaxed/native; relaxed keeps checkpoint and debug gdb and rejects
+  timing/trace surfaces. `--print-config` reports accuracy, speed, leaves and surfaces.
 
 Run platform options:
   --dtb FILE                        external DTB replaces the board preset (no --board/--harts)
@@ -1326,6 +1845,13 @@ Timing options (defaults in parentheses):
 Boot options (defaults in parentheses):
   --bios F --kernel F --initrd F    external OpenSBI fw_dynamic, Linux Image, initrd (required)
   --append S (console=ttyS0 rdinit=/init)  kernel command line
+  --workload NAME                   boot a workload manifest entry (default manifest
+                                    tests/linux/workloads.manifest); entry supplies board,
+                                    harts, profile, append, stop marker and root-disk binding
+  --manifest FILE                   workload manifest (requires --workload)
+  --rootfs FILE                     canonical-blk rootfs image for a rootfs=required workload
+  --backend SEL=SPEC                cold canonical-blk disk binding (virt-full; boot supports
+                                    canonical-blk only)
   --board NAME (virt-1g)       board with ACLINT/UART/RTC/syscon + PLIC or AIA
   --max-steps N (200000000)         deterministic step budget (1 step = 100 ns platform time)
   --stop-marker S (Run /init as init process)  serial marker that ends a successful boot
@@ -1370,7 +1896,7 @@ mod tests {
                 checkpoint_at: None,
                 rvfi_out: None,
                 events_out: None,
-                perf_tier: PerfTier::Default,
+                accel: AccelArgs::default(),
             })
         );
         assert_eq!(
@@ -1387,7 +1913,7 @@ mod tests {
                 checkpoint_at: None,
                 rvfi_out: None,
                 events_out: None,
-                perf_tier: PerfTier::Default,
+                accel: AccelArgs::default(),
             })
         );
     }
@@ -1622,7 +2148,7 @@ mod tests {
                 symbols: Vec::new(),
                 checkpoint_in: None,
                 checkpoint_out: None,
-                perf_tier: PerfTier::Default,
+                accel: AccelArgs::default(),
             })
         );
         let Command::Debug(debug) = parse(&args(&[
@@ -1708,7 +2234,7 @@ mod tests {
                 board: BoardSpec::virt(),
                 config: TimingConfig::default(),
                 events_out: None,
-                perf_tier: PerfTier::Default,
+                accel: AccelArgs::default(),
             })
         );
 
@@ -1827,7 +2353,8 @@ mod tests {
         };
         assert_eq!(boot.bios, PathBuf::from("fw.bin"));
         assert_eq!(boot.kernel, PathBuf::from("Image"));
-        assert_eq!(boot.initrd, PathBuf::from("rootfs.cpio.gz"));
+        assert_eq!(boot.initrd, Some(PathBuf::from("rootfs.cpio.gz")));
+        assert_eq!(boot.workload, None);
         assert_eq!(boot.append, "console=ttyS0 rdinit=/init");
         assert_eq!(boot.board, BoardSpec::virt_1g());
         assert_eq!(boot.max_steps, 200_000_000);
@@ -1936,6 +2463,172 @@ mod tests {
             panic!("expected boot");
         };
         assert_eq!(boot.board.harts, 1);
+    }
+
+    #[test]
+    fn boot_workload_manifest_resolves_entry() {
+        let dir = std::env::temp_dir().join(format!("simctl-manifest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("workloads.manifest");
+        std::fs::write(
+            &manifest,
+            "[base]\n\
+             append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=base\n\
+             stop_marker = SIMIR_BOOT_OK\n\
+             markers = SIMIR_BOOT_OK\n\
+             \n\
+             [kvm]\n\
+             board = virt-hypervisor-aia-1g\n\
+             profile = hypervisor-aia\n\
+             append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=kvm\n\
+             stop_marker = SIMIR_WORKLOAD_DONE kvm\n\
+             markers = SIMIR_KVM_HOST_DONE\n\
+             rootfs = none\n",
+        )
+        .unwrap();
+        let rootfs = dir.join("rootfs.ext4");
+        std::fs::write(&rootfs, b"x").unwrap();
+        let m = manifest.to_str().unwrap();
+        let r = rootfs.to_str().unwrap();
+
+        let Command::Boot(boot) = parse(&args(&[
+            "boot",
+            "linux",
+            "--bios",
+            "b",
+            "--kernel",
+            "k",
+            "--workload",
+            "base",
+            "--manifest",
+            m,
+            "--rootfs",
+            r,
+        ]))
+        .unwrap() else {
+            panic!("expected boot");
+        };
+        assert_eq!(boot.workload.as_deref(), Some("base"));
+        assert_eq!(boot.initrd, None);
+        assert_eq!(boot.board.name, "virt-1g");
+        assert_eq!(
+            boot.append,
+            "console=ttyS0 root=/dev/vda rw init=/init simir.workload=base"
+        );
+        assert_eq!(boot.stop_marker, "SIMIR_BOOT_OK");
+        assert_eq!(boot.backends.len(), 1);
+        assert_eq!(boot.backends[0].selector, "/soc/virtio_mmio@10001000");
+
+        let Command::Boot(kvm) = parse(&args(&[
+            "boot",
+            "linux",
+            "--bios",
+            "b",
+            "--kernel",
+            "k",
+            "--workload",
+            "kvm",
+            "--manifest",
+            m,
+        ]))
+        .unwrap() else {
+            panic!("expected boot");
+        };
+        assert_eq!(kvm.board.name, "virt-hypervisor-aia-1g");
+        assert_eq!(
+            kvm.board.default_profile,
+            ProfileArg::HypervisorAia.profile()
+        );
+        assert_eq!(kvm.stop_marker, "SIMIR_WORKLOAD_DONE kvm");
+        assert!(kvm.backends.is_empty());
+
+        let err = parse(&args(&[
+            "boot",
+            "linux",
+            "--bios",
+            "b",
+            "--kernel",
+            "k",
+            "--workload",
+            "base",
+            "--manifest",
+            m,
+        ]))
+        .unwrap_err();
+        assert!(err.contains("requires --rootfs"), "{err}");
+        let err = parse(&args(&[
+            "boot",
+            "linux",
+            "--bios",
+            "b",
+            "--kernel",
+            "k",
+            "--workload",
+            "nope",
+            "--manifest",
+            m,
+        ]))
+        .unwrap_err();
+        assert!(err.contains("unknown workload"), "{err}");
+        let err = parse(&args(&[
+            "boot",
+            "linux",
+            "--bios",
+            "b",
+            "--kernel",
+            "k",
+            "--manifest",
+            m,
+        ]))
+        .unwrap_err();
+        assert!(err.contains("--manifest requires --workload"), "{err}");
+        let err = parse(&args(&[
+            "boot", "linux", "--bios", "b", "--kernel", "k", "--rootfs", r,
+        ]))
+        .unwrap_err();
+        assert!(err.contains("--rootfs requires --workload"), "{err}");
+        let err = parse(&args(&[
+            "boot",
+            "linux",
+            "--bios",
+            "b",
+            "--kernel",
+            "k",
+            "--workload",
+            "kvm",
+            "--manifest",
+            m,
+            "--rootfs",
+            r,
+        ]))
+        .unwrap_err();
+        assert!(err.contains("does not take --rootfs"), "{err}");
+
+        // CLI explicit flags override manifest values.
+        let Command::Boot(boot) = parse(&args(&[
+            "boot",
+            "linux",
+            "--bios",
+            "b",
+            "--kernel",
+            "k",
+            "--workload",
+            "base",
+            "--manifest",
+            m,
+            "--rootfs",
+            r,
+            "--stop-marker",
+            "OVERRIDE",
+            "--append",
+            "custom",
+        ]))
+        .unwrap() else {
+            panic!("expected boot");
+        };
+        assert_eq!(boot.stop_marker, "OVERRIDE");
+        assert_eq!(boot.append, "custom");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2093,18 +2786,25 @@ mod tests {
         }
     }
 
+    fn accel_of(command: &Command) -> &AccelArgs {
+        match command {
+            Command::Run(a) => &a.accel,
+            Command::Timing(a) => &a.accel,
+            Command::Boot(a) => &a.accel,
+            Command::Debug(a) => &a.accel,
+            _ => panic!("unexpected command"),
+        }
+    }
+
     #[test]
-    fn perf_tier_option_accepts_three_names() {
+    fn perf_tier_legacy_alias_maps_to_two_axes() {
         let run = parse(&args(&["run", "guest.elf", "--perf-tier", "default"])).unwrap();
-        let Command::Run(run) = run else {
-            panic!("expected run")
-        };
-        assert_eq!(run.perf_tier, PerfTier::Default);
+        let accel = accel_of(&run);
+        assert_eq!(accel.accuracy, Accuracy::Timing);
+        assert_eq!(accel.speed, Speed::Reference);
+        assert_eq!(accel.leaves, AccelLeaves::NONE);
         let timing = parse(&args(&["timing", "guest.elf", "--perf-tier", "default"])).unwrap();
-        let Command::Timing(timing) = timing else {
-            panic!("expected timing")
-        };
-        assert_eq!(timing.perf_tier, PerfTier::Default);
+        assert_eq!(accel_of(&timing).speed, Speed::Reference);
         let boot = parse(&args(&[
             "boot",
             "linux",
@@ -2118,10 +2818,7 @@ mod tests {
             "default",
         ]))
         .unwrap();
-        let Command::Boot(boot) = boot else {
-            panic!("expected boot")
-        };
-        assert_eq!(boot.perf_tier, PerfTier::Default);
+        assert_eq!(accel_of(&boot).speed, Speed::Reference);
         let debug = parse(&args(&[
             "debug",
             "gdb",
@@ -2130,10 +2827,8 @@ mod tests {
             "default",
         ]))
         .unwrap();
-        let Command::Debug(debug) = debug else {
-            panic!("expected debug")
-        };
-        assert_eq!(debug.perf_tier, PerfTier::Default);
+        assert_eq!(accel_of(&debug).speed, Speed::Reference);
+
         for argv in [
             vec!["run", "guest.elf", "--perf-tier", "semantic"],
             vec!["timing", "guest.elf", "--perf-tier", "semantic"],
@@ -2152,18 +2847,13 @@ mod tests {
             vec!["debug", "gdb", "guest.elf", "--perf-tier", "semantic"],
         ] {
             let parsed = parse(&args(&argv)).unwrap();
-            let tier = match parsed {
-                Command::Run(a) => a.perf_tier,
-                Command::Timing(a) => a.perf_tier,
-                Command::Boot(a) => a.perf_tier,
-                Command::Debug(a) => a.perf_tier,
-                _ => panic!("unexpected command for {argv:?}"),
-            };
-            assert_eq!(tier, PerfTier::Semantic, "{argv:?}");
+            let accel = accel_of(&parsed);
+            assert_eq!(accel.accuracy, Accuracy::Timing, "{argv:?}");
+            assert_eq!(accel.speed, Speed::Semantic, "{argv:?}");
+            assert_eq!(accel.leaves, AccelLeaves::SEMANTIC, "{argv:?}");
         }
         for argv in [
             vec!["run", "guest.elf", "--perf-tier", "fast"],
-            vec!["timing", "guest.elf", "--perf-tier", "fast"],
             vec![
                 "boot",
                 "linux",
@@ -2179,15 +2869,25 @@ mod tests {
             vec!["debug", "gdb", "guest.elf", "--perf-tier", "fast"],
         ] {
             let parsed = parse(&args(&argv)).unwrap();
-            let tier = match parsed {
-                Command::Run(a) => a.perf_tier,
-                Command::Timing(a) => a.perf_tier,
-                Command::Boot(a) => a.perf_tier,
-                Command::Debug(a) => a.perf_tier,
-                _ => panic!("unexpected command for {argv:?}"),
-            };
-            assert_eq!(tier, PerfTier::Fast, "{argv:?}");
+            let accel = accel_of(&parsed);
+            assert_eq!(accel.accuracy, Accuracy::State, "{argv:?}");
+            assert_eq!(accel.speed, Speed::Relaxed, "{argv:?}");
+            assert_eq!(accel.leaves, AccelLeaves::RELAXED, "{argv:?}");
         }
+        // Timing accuracy rejects relaxed; trace requires events accuracy.
+        let err = parse(&args(&["timing", "guest.elf", "--perf-tier", "fast"])).unwrap_err();
+        assert!(err.contains("timing surface requires accuracy"), "{err}");
+        let err = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--perf-tier",
+            "fast",
+            "--rvfi-out",
+            "t",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("events surface requires accuracy"), "{err}");
+
         let err = parse(&args(&["run", "guest.elf", "--perf-tier", "nope"])).unwrap_err();
         assert!(err.contains("expected default|semantic|fast"), "{err}");
         let err = parse(&args(&[
@@ -2200,9 +2900,244 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(err.contains("only be given once"), "{err}");
+        let err = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--perf-tier",
+            "default",
+            "--speed",
+            "semantic",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("cannot be combined"), "{err}");
         let help = usage();
-        assert_eq!(help.matches("Performance tier option").count(), 1);
+        assert!(help.contains("Acceleration (two axes"));
         assert!(help.contains("[--perf-tier default|semantic|fast]"));
+    }
+
+    #[test]
+    fn accuracy_speed_words_auto_select_and_reject_impossible_pairs() {
+        // Omitted flags: canonical reference + timing (L1 byte-identical default).
+        let run = parse(&args(&["run", "guest.elf"])).unwrap();
+        let accel = accel_of(&run);
+        assert_eq!(
+            (accel.accuracy, accel.speed, accel.leaves),
+            (Accuracy::Timing, Speed::Reference, AccelLeaves::NONE)
+        );
+        // Only accuracy: fastest speed preserving the floor.
+        for (word, want_acc, want_speed) in [
+            ("timing", Accuracy::Timing, Speed::Semantic),
+            ("events", Accuracy::Events, Speed::Semantic),
+            ("state", Accuracy::State, Speed::Relaxed),
+        ] {
+            let parsed = parse(&args(&["run", "guest.elf", "--accuracy", word])).unwrap();
+            let accel = accel_of(&parsed);
+            assert_eq!(accel.accuracy, want_acc, "{word}");
+            assert_eq!(accel.speed, want_speed, "{word}");
+        }
+        // Only speed: strongest accuracy the speed supports.
+        for (word, want_acc, want_leaves) in [
+            ("reference", Accuracy::Timing, AccelLeaves::NONE),
+            ("semantic", Accuracy::Timing, AccelLeaves::SEMANTIC),
+            ("relaxed", Accuracy::State, AccelLeaves::RELAXED),
+        ] {
+            let parsed = parse(&args(&["run", "guest.elf", "--speed", word])).unwrap();
+            let accel = accel_of(&parsed);
+            assert_eq!(accel.accuracy, want_acc, "{word}");
+            assert_eq!(accel.leaves, want_leaves, "{word}");
+        }
+        // Impossible pairs and native speed fail with the reason.
+        for argv in [
+            vec![
+                "run",
+                "guest.elf",
+                "--accuracy",
+                "timing",
+                "--speed",
+                "relaxed",
+            ],
+            vec![
+                "run",
+                "guest.elf",
+                "--accuracy",
+                "events",
+                "--speed",
+                "relaxed",
+            ],
+            vec![
+                "run",
+                "guest.elf",
+                "--accuracy",
+                "timing",
+                "--speed",
+                "native",
+            ],
+            vec!["run", "guest.elf", "--speed", "native"],
+            vec![
+                "run",
+                "guest.elf",
+                "--accuracy",
+                "events",
+                "--speed",
+                "native",
+            ],
+        ] {
+            let err = parse(&args(&argv)).unwrap_err();
+            assert!(
+                err.contains("incompatible") || err.contains("unavailable"),
+                "{argv:?}: {err}"
+            );
+        }
+        // Timing command requires timing accuracy.
+        let err = parse(&args(&["timing", "guest.elf", "--accuracy", "state"])).unwrap_err();
+        assert!(err.contains("timing surface requires accuracy"), "{err}");
+        // Trace options require events accuracy.
+        let err = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--accuracy",
+            "state",
+            "--events-out",
+            "e",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("events surface requires accuracy"), "{err}");
+        // Relaxed keeps checkpoint and debug gdb.
+        for argv in [
+            vec![
+                "run",
+                "guest.elf",
+                "--speed",
+                "relaxed",
+                "--checkpoint-out",
+                "c",
+            ],
+            vec!["debug", "gdb", "guest.elf", "--speed", "relaxed"],
+            vec![
+                "boot", "linux", "--bios", "f", "--kernel", "k", "--initrd", "i", "--speed",
+                "relaxed",
+            ],
+        ] {
+            let parsed = parse(&args(&argv)).unwrap();
+            assert_eq!(accel_of(&parsed).speed, Speed::Relaxed, "{argv:?}");
+        }
+        // Unknown words/leaves fail closed.
+        for argv in [
+            vec!["run", "guest.elf", "--accuracy", "fast"],
+            vec!["run", "guest.elf", "--speed", "fast"],
+            vec!["run", "guest.elf", "--accel", "nope"],
+            vec!["run", "guest.elf", "--accel", "dbt"],
+            vec!["run", "guest.elf", "--no-accel", "nope"],
+        ] {
+            assert!(parse(&args(&argv)).is_err(), "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn leaf_tuning_raises_speed_and_lowers_accuracy_with_notice() {
+        // Semantic leaf on the reference default raises speed only.
+        let run = parse(&args(&["run", "guest.elf", "--accel", "ram-page-cache"])).unwrap();
+        let accel = accel_of(&run);
+        assert_eq!(accel.speed, Speed::Semantic);
+        assert_eq!(accel.accuracy, Accuracy::Timing);
+        assert!(accel.leaves.contains(AccelLeaves::RAM_PAGE_CACHE));
+        assert!(!accel.leaves.contains(AccelLeaves::IRQ_CACHE));
+        assert_eq!(accel.notices.len(), 1);
+        assert!(accel.notices[0].contains("raises speed reference -> semantic"));
+
+        // Relaxed leaf lowers timing accuracy to state with a notice.
+        let run = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--accel",
+            "wfi-idle-fast-forward",
+        ]))
+        .unwrap();
+        let accel = accel_of(&run);
+        assert_eq!(accel.speed, Speed::Relaxed);
+        assert_eq!(accel.accuracy, Accuracy::State);
+        assert!(accel.leaves.contains(AccelLeaves::WFI_IDLE));
+        assert!(accel.notices[0].contains("accuracy timing -> state"));
+
+        // --no-accel removes an individual leaf from the speed default set.
+        let run = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--speed",
+            "semantic",
+            "--no-accel",
+            "irq-cache",
+            "--no-accel",
+            "hostsimd",
+        ]))
+        .unwrap();
+        let accel = accel_of(&run);
+        assert_eq!(accel.speed, Speed::Semantic);
+        assert!(!accel.leaves.contains(AccelLeaves::IRQ_CACHE));
+        assert!(!accel.leaves.contains(AccelLeaves::HOST_SIMD));
+        assert!(accel.leaves.contains(AccelLeaves::RAM_PAGE_CACHE));
+        assert_eq!(
+            accel.leaves_text(),
+            "ram-page-cache,effects-fusion,direct-memory"
+        );
+
+        // A relaxed leaf on the timing command cannot lower below the timing surface.
+        let err = parse(&args(&[
+            "timing",
+            "guest.elf",
+            "--accel",
+            "wfi-idle-fast-forward",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("timing surface requires accuracy"), "{err}");
+    }
+
+    #[test]
+    fn print_config_reports_two_axis_fields() {
+        let config = Config::default();
+        let Command::PrintConfig(entries) = parse_with_config(
+            &args(&[
+                "run",
+                "guest.elf",
+                "--speed",
+                "semantic",
+                "--no-accel",
+                "irq-cache",
+                "--events-out",
+                "e",
+            ]),
+            &config,
+            true,
+        )
+        .unwrap() else {
+            panic!("expected print-config");
+        };
+        let get = |key: &str| {
+            entries
+                .iter()
+                .find_map(|(k, v)| (*k == key).then(|| v.clone()))
+                .unwrap()
+        };
+        assert_eq!(get("accuracy"), "timing");
+        assert_eq!(get("speed"), "semantic");
+        assert!(!get("leaves").contains("irq-cache"));
+        assert_eq!(get("surfaces"), "events");
+
+        let Command::PrintConfig(entries) =
+            parse_with_config(&args(&["timing", "guest.elf"]), &config, true).unwrap()
+        else {
+            panic!("expected print-config");
+        };
+        let get = |key: &str| {
+            entries
+                .iter()
+                .find_map(|(k, v)| (*k == key).then(|| v.clone()))
+                .unwrap()
+        };
+        assert_eq!(get("accuracy"), "timing");
+        assert_eq!(get("speed"), "reference");
+        assert_eq!(get("leaves"), "none");
+        assert_eq!(get("surfaces"), "timing");
     }
 
     #[test]
@@ -2765,6 +3700,10 @@ mod tests {
                 ("profile", "sstc".into()),
                 ("harts", "3".into()),
                 ("max_steps", "9".into()),
+                ("accuracy", "timing".into()),
+                ("speed", "reference".into()),
+                ("leaves", "none".into()),
+                ("surfaces", "state".into()),
             ])
         );
         assert_eq!(
@@ -2783,6 +3722,10 @@ mod tests {
                 ("max_steps", "123".into()),
                 ("stop_marker", "READY".into()),
                 ("append", "console=ttyS0".into()),
+                ("accuracy", "timing".into()),
+                ("speed", "reference".into()),
+                ("leaves", "none".into()),
+                ("surfaces", "state".into()),
             ])
         );
         assert_eq!(
@@ -2791,6 +3734,10 @@ mod tests {
                 ("board", "virt-1g".into()),
                 ("profile", "sstc".into()),
                 ("harts", "3".into()),
+                ("accuracy", "timing".into()),
+                ("speed", "reference".into()),
+                ("leaves", "none".into()),
+                ("surfaces", "state".into()),
             ])
         );
         assert_eq!(
@@ -2799,6 +3746,10 @@ mod tests {
                 ("board", "virt-1g".into()),
                 ("profile", "sstc".into()),
                 ("max_steps", "123".into()),
+                ("accuracy", "timing".into()),
+                ("speed", "reference".into()),
+                ("leaves", "none".into()),
+                ("surfaces", "timing".into()),
             ])
         );
         assert_eq!(

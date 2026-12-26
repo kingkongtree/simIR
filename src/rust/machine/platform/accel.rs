@@ -13,6 +13,10 @@ use hart::IrqLines;
 /// Typed acceleration tier. `Default` is L1 (baked-in deterministic fast path); `Semantic`
 /// is L2 (optional semantic-equivalent host acceleration); `Fast` is L3 (explicit opt-in
 /// speed-over-determinism: relaxed platform tick cadence and WFI/idle fast-forward).
+///
+/// `PerfTier` is the legacy three-value name of the two-axis model (ADR 0040):
+/// `Default` = reference speed + timing accuracy, `Semantic` = semantic speed + timing
+/// accuracy, `Fast` = relaxed speed + state accuracy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PerfTier {
     #[default]
@@ -37,6 +41,199 @@ impl PerfTier {
     pub const fn uses_caches(self) -> bool {
         matches!(self, Self::Semantic | Self::Fast)
     }
+
+    /// Leaf set implied by the legacy tier.
+    #[inline]
+    pub const fn leaves(self) -> AccelLeaves {
+        match self {
+            Self::Default => AccelLeaves::NONE,
+            Self::Semantic => AccelLeaves::SEMANTIC,
+            Self::Fast => AccelLeaves::RELAXED,
+        }
+    }
+}
+
+/// Accuracy floor (observation surfaces that stay valid), strongest first.
+///
+/// `Timing` keeps cycle/timing observations and full trace; `Events` keeps deterministic
+/// event order, trace and checkpoint identity; `State` keeps architectural state plus final
+/// output (relaxed cadence allowed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Accuracy {
+    State,
+    Events,
+    Timing,
+}
+
+impl Accuracy {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Timing => "timing",
+            Self::Events => "events",
+            Self::State => "state",
+        }
+    }
+}
+
+/// Host acceleration speed, fastest last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Speed {
+    Reference,
+    Semantic,
+    Relaxed,
+    Native,
+}
+
+impl Speed {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Reference => "reference",
+            Self::Semantic => "semantic",
+            Self::Relaxed => "relaxed",
+            Self::Native => "native",
+        }
+    }
+}
+
+/// Per-leaf acceleration enable mask (ADR 0040). Leaves are independent of the speed word;
+/// the speed word selects a default set and `--accel`/`--no-accel` tune individual leaves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AccelLeaves(u32);
+
+impl AccelLeaves {
+    pub const NONE: Self = Self(0);
+    pub const RAM_PAGE_CACHE: Self = Self(1 << 0);
+    pub const IRQ_CACHE: Self = Self(1 << 1);
+    pub const EFFECTS_FUSION: Self = Self(1 << 2);
+    pub const DIRECT_MEMORY: Self = Self(1 << 3);
+    pub const HOST_SIMD: Self = Self(1 << 4);
+    pub const WFI_IDLE: Self = Self(1 << 5);
+    pub const PARALLEL_BATCH: Self = Self(1 << 6);
+    /// Semantic-equivalent leaves (accuracy-neutral, bit-exact).
+    pub const SEMANTIC: Self = Self(
+        Self::RAM_PAGE_CACHE.0
+            | Self::IRQ_CACHE.0
+            | Self::EFFECTS_FUSION.0
+            | Self::DIRECT_MEMORY.0
+            | Self::HOST_SIMD.0,
+    );
+    /// Relaxed-cadence leaves.
+    pub const RELAXED: Self = Self(Self::SEMANTIC.0 | Self::WFI_IDLE.0 | Self::PARALLEL_BATCH.0);
+
+    #[inline]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    #[inline]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[inline]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Default leaf set for a speed word.
+    #[inline]
+    pub const fn for_speed(speed: Speed) -> Self {
+        match speed {
+            Speed::Reference => Self::NONE,
+            Speed::Semantic => Self::SEMANTIC,
+            Speed::Relaxed | Speed::Native => Self::RELAXED,
+        }
+    }
+}
+
+/// One acceleration leaf's registry metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeafSpec {
+    pub name: &'static str,
+    /// Minimum speed that can enable the leaf.
+    pub min_speed: Speed,
+    /// Leaf flag bit (or NONE for a spike-gated native leaf).
+    pub flag: AccelLeaves,
+    /// Whether the leaf is implemented in this release.
+    pub available: bool,
+    pub detail: &'static str,
+}
+
+/// All acceleration leaves in registry order (semantic, relaxed, then spike-gated native).
+pub const LEAF_SPECS: &[LeafSpec] = &[
+    LeafSpec {
+        name: "ram-page-cache",
+        min_speed: Speed::Semantic,
+        flag: AccelLeaves::RAM_PAGE_CACHE,
+        available: true,
+        detail: "bit-exact derived RAM page cache",
+    },
+    LeafSpec {
+        name: "irq-cache",
+        min_speed: Speed::Semantic,
+        flag: AccelLeaves::IRQ_CACHE,
+        available: true,
+        detail: "bit-exact per-hart interrupt-line cache",
+    },
+    LeafSpec {
+        name: "effects-fusion",
+        min_speed: Speed::Semantic,
+        flag: AccelLeaves::EFFECTS_FUSION,
+        available: true,
+        detail: "derived IR/dialect effects fusion cache",
+    },
+    LeafSpec {
+        name: "direct-memory",
+        min_speed: Speed::Semantic,
+        flag: AccelLeaves::DIRECT_MEMORY,
+        available: true,
+        detail: "shared-RAM direct memory adapter",
+    },
+    LeafSpec {
+        name: "hostsimd",
+        min_speed: Speed::Semantic,
+        flag: AccelLeaves::HOST_SIMD,
+        available: true,
+        detail: "runtime-probed host-SIMD integer kernels",
+    },
+    LeafSpec {
+        name: "wfi-idle-fast-forward",
+        min_speed: Speed::Relaxed,
+        flag: AccelLeaves::WFI_IDLE,
+        available: true,
+        detail: "batched platform tick and tight WFI/idle fast-forward",
+    },
+    LeafSpec {
+        name: "parallel-batch",
+        min_speed: Speed::Relaxed,
+        flag: AccelLeaves::PARALLEL_BATCH,
+        available: true,
+        detail: "independent-machine host-thread batch",
+    },
+    LeafSpec {
+        name: "dbt",
+        min_speed: Speed::Native,
+        flag: AccelLeaves::NONE,
+        available: false,
+        detail: "native DBT (spike-gated, ADR 0029)",
+    },
+    LeafSpec {
+        name: "intra-machine-mt",
+        min_speed: Speed::Native,
+        flag: AccelLeaves::NONE,
+        available: false,
+        detail: "native intra-machine hart threading (spike-gated, ADR 0029)",
+    },
+];
+
+/// Look up one leaf by its CLI name.
+pub fn leaf_by_name(name: &str) -> Option<&'static LeafSpec> {
+    LEAF_SPECS.iter().find(|spec| spec.name == name)
 }
 
 struct CachedPage {

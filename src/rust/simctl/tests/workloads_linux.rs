@@ -1,0 +1,333 @@
+//! WORK-01 W1–W2 Linux workload gate: unified base (OpenSBI v1.9 + clang/LLD Linux 7.3
+//! Image + ext4 base rootfs via virtio-blk root=/dev/vda) booted through
+//! `simctl boot --workload NAME`, compared against the QEMU oracle for markers and
+//! workload checksums, with deterministic steps/traps/checksums pinned per workload.
+//!
+//! Ignored by default (needs staged assets); env:
+//!   SIM_LINUX_FW       OpenSBI fw_dynamic.bin
+//!   SIM_LINUX_KERNEL   clang/LLD-built Linux 7.3 Image (lean base config)
+//!   SIM_WORKLOAD_ROOTFS ext4 base rootfs built by scripts/build-workload-rootfs.sh
+//!   SIM_QEMU           optional QEMU system binary (default staged path when present)
+//! Cached under evidence/log/workloads/<digest>/ keyed by asset content digests.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+struct Workload {
+    name: &'static str,
+    append: &'static str,
+    stop_marker: &'static str,
+    markers: &'static [&'static str],
+    kvm: bool,
+    /// Pinned deterministic results (reference/semantic cadence; bit-exact leaves).
+    steps: u64,
+    traps: u64,
+    checksum: &'static str,
+}
+
+const WORKLOADS: &[Workload] = &[
+    Workload {
+        name: "base",
+        append: "console=ttyS0 root=/dev/vda rw init=/init simir.workload=base",
+        stop_marker: "SIMIR_BOOT_OK",
+        markers: &["SIMIR_BOOT_OK"],
+        kvm: false,
+        steps: 153169141,
+        traps: 76363,
+        checksum: "",
+    },
+    Workload {
+        name: "llama2-int8",
+        append: "console=ttyS0 root=/dev/vda rw init=/init simir.workload=llama2-int8",
+        stop_marker: "SIMIR_BOOT_OK",
+        markers: &[
+            "SIMIR_WORKLOAD_BEGIN llama2-int8",
+            "SIMIR_WORKLOAD_DONE llama2-int8",
+            "SIMIR_BOOT_OK",
+        ],
+        kvm: false,
+        steps: 160930472,
+        traps: 77095,
+        checksum: "0f05a352f0a7d9a1",
+    },
+    Workload {
+        name: "isp-conv",
+        append: "console=ttyS0 root=/dev/vda rw init=/init simir.workload=isp-conv",
+        stop_marker: "SIMIR_BOOT_OK",
+        markers: &[
+            "SIMIR_WORKLOAD_BEGIN isp-conv",
+            "SIMIR_WORKLOAD_DONE isp-conv",
+            "SIMIR_BOOT_OK",
+        ],
+        kvm: false,
+        steps: 175122956,
+        traps: 78840,
+        checksum: "e57ec28a8a9c30ff",
+    },
+    Workload {
+        name: "crypto",
+        append: "console=ttyS0 root=/dev/vda rw init=/init simir.workload=crypto",
+        stop_marker: "SIMIR_BOOT_OK",
+        markers: &[
+            "SIMIR_WORKLOAD_BEGIN crypto",
+            "SIMIR_WORKLOAD_DONE crypto",
+            "SIMIR_BOOT_OK",
+        ],
+        kvm: false,
+        steps: 174370411,
+        traps: 79333,
+        checksum: "7180a0650a6d83a0",
+    },
+    Workload {
+        name: "kvm-guest",
+        append: "console=ttyS0 root=/dev/vda rw init=/init simir.workload=kvm-guest",
+        stop_marker: "SIMIR_KVM_HOST_DONE",
+        markers: &["SIMIR_KVM_GUEST_ENTRY_OK", "SIMIR_KVM_HOST_DONE"],
+        kvm: true,
+        steps: 150849477,
+        traps: 3975,
+        checksum: "",
+    },
+];
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .expect("repo root")
+}
+
+fn fnv_file(path: &Path, hash: &mut u64) {
+    let bytes = fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    for byte in bytes {
+        *hash ^= u64::from(byte);
+        *hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+}
+
+fn asset_env(name: &str) -> Option<PathBuf> {
+    std::env::var(name).ok().map(PathBuf::from)
+}
+
+fn parse_stop(stderr: &str) -> Option<(String, u64, u64, String)> {
+    let line = stderr
+        .lines()
+        .rev()
+        .find(|line| line.contains("simctl: boot stop="))?;
+    let after = line.split("simctl: boot stop=").nth(1)?;
+    let (stop, rest) = after.split_once(" steps=")?;
+    let stop = stop
+        .strip_prefix("Marker(\"")?
+        .strip_suffix("\")")?
+        .to_string();
+    let (steps, rest) = rest.split_once(" traps=")?;
+    let (traps, rest) = rest.split_once(" pc=0x")?;
+    let pc = rest.split_whitespace().next()?.to_string();
+    Some((stop, steps.parse().ok()?, traps.parse().ok()?, pc))
+}
+
+fn checksum_line(text: &str) -> Option<String> {
+    text.lines()
+        .find(|line| line.contains("checksum=0x"))
+        .map(|line| line.trim().to_string())
+}
+
+fn markers_ok(text: &str, markers: &[&str]) -> bool {
+    markers
+        .iter()
+        .all(|marker| text.lines().any(|line| line.trim().starts_with(marker)))
+}
+
+fn qemu_command(qemu: &Path, fw: &Path, kernel: &Path, rootfs: &Path, w: &Workload) -> Command {
+    let base_cpu = "rv64,h=false,sstc=false,svadu=false,zicbom=false,zicboz=false,zicntr=false,\
+zihpm=false,zicbop=false,zihintntl=false,zihintpause=false,zawrs=false,zfa=false,zbc=false,\
+svvptc=false,sdtrig=false,zba=true,zbb=true,zbs=true,zicsr=true,zifencei=true,a=true,f=true,d=true,c=true";
+    let hv_cpu = "rv64,h=true,sstc=true,svadu=true,zicbom=false,zicboz=false,zicntr=true,\
+zihpm=true,zicbop=false,zihintntl=false,zihintpause=false,zawrs=false,zfa=false,zbc=false,\
+svvptc=false,sdtrig=false,zba=true,zbb=true,zbs=true,zicsr=true,zifencei=true,a=true,f=true,d=true,c=true,\
+smaia=true,ssaia=true";
+    let mut cmd = Command::new("timeout");
+    cmd.arg("25")
+        .arg(qemu)
+        .args(["-nographic", "-serial", "mon:stdio"]);
+    if w.kvm {
+        cmd.args([
+            "-M",
+            "virt,aia=aplic-imsic,aia-guests=1",
+            "-cpu",
+            hv_cpu,
+            "-m",
+            "1G",
+        ]);
+    } else {
+        cmd.args(["-M", "virt", "-cpu", base_cpu, "-m", "128M"]);
+    }
+    cmd.args([
+        "-smp",
+        "1",
+        "-bios",
+        fw.to_str().unwrap(),
+        "-kernel",
+        kernel.to_str().unwrap(),
+        "-append",
+        w.append,
+        "-drive",
+        &format!("if=none,file={},format=raw,id=hd0", rootfs.display()),
+        "-device",
+        "virtio-blk-device,drive=hd0",
+        // Snapshot keeps the shared rootfs image clean so repeated boots neither replay
+        // the ext4 journal nor change the asset digest.
+        "-snapshot",
+    ]);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd
+}
+
+#[test]
+#[ignore = "needs SIM_LINUX_FW/SIM_LINUX_KERNEL/SIM_WORKLOAD_ROOTFS assets and QEMU"]
+fn workloads_boot_on_unified_base_and_match_qemu() {
+    let Some(fw) = asset_env("SIM_LINUX_FW") else {
+        eprintln!("SKIP workloads_linux: SIM_LINUX_FW not set");
+        return;
+    };
+    let Some(kernel) = asset_env("SIM_LINUX_KERNEL") else {
+        eprintln!("SKIP workloads_linux: SIM_LINUX_KERNEL not set");
+        return;
+    };
+    let Some(rootfs) = asset_env("SIM_WORKLOAD_ROOTFS") else {
+        eprintln!("SKIP workloads_linux: SIM_WORKLOAD_ROOTFS not set");
+        return;
+    };
+    let root = repo_root();
+    let manifest = root.join("tests/linux/workloads.manifest");
+    let qemu = asset_env("SIM_QEMU").unwrap_or_else(|| {
+        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64")
+    });
+    let simctl = PathBuf::from(env!("CARGO_BIN_EXE_simctl"));
+
+    let mut digest = 0xcbf2_9ce4_8422_2325u64;
+    for path in [&fw, &kernel, &rootfs, &manifest] {
+        fnv_file(path, &mut digest);
+    }
+    for byte in b"workloads-linux-gate-v1" {
+        digest ^= u64::from(*byte);
+        digest = digest.wrapping_mul(0x100_0000_01b3);
+    }
+    let cache_dir = root
+        .join("evidence/log/workloads")
+        .join(format!("{digest:016x}"));
+    fs::create_dir_all(&cache_dir).expect("cache dir");
+
+    let mut failures: Vec<String> = Vec::new();
+    for w in WORKLOADS {
+        let out_path = cache_dir.join(format!("{}.out", w.name));
+        let err_path = cache_dir.join(format!("{}.err", w.name));
+        let (stdout, stderr) = if out_path.is_file() && err_path.is_file() {
+            (
+                fs::read_to_string(&out_path).unwrap_or_default(),
+                fs::read_to_string(&err_path).unwrap_or_default(),
+            )
+        } else {
+            let output = Command::new(&simctl)
+                .args([
+                    "boot",
+                    "linux",
+                    "--bios",
+                    fw.to_str().unwrap(),
+                    "--kernel",
+                    kernel.to_str().unwrap(),
+                    "--workload",
+                    w.name,
+                    "--manifest",
+                    manifest.to_str().unwrap(),
+                    "--rootfs",
+                    rootfs.to_str().unwrap(),
+                    "--max-steps",
+                    "400000000",
+                    "--speed",
+                    "semantic",
+                    "--accuracy",
+                    "timing",
+                ])
+                .output()
+                .expect("spawn simctl boot");
+            let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+            let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+            if output.status.success() {
+                fs::write(&out_path, &stdout).expect("cache stdout");
+                fs::write(&err_path, &stderr).expect("cache stderr");
+            }
+            (stdout, stderr)
+        };
+        let Some((stop, steps, traps, pc)) = parse_stop(&stderr) else {
+            failures.push(format!(
+                "{}: no simctl boot stop line: {}",
+                w.name,
+                stderr.trim()
+            ));
+            continue;
+        };
+        if stop != w.stop_marker {
+            failures.push(format!(
+                "{}: stop marker {stop} != {}",
+                w.name, w.stop_marker
+            ));
+        }
+        if !markers_ok(&stdout, w.markers) {
+            failures.push(format!("{}: missing serial markers", w.name));
+        }
+        let simir_checksum = checksum_line(&stdout);
+        if w.steps != 0 && steps != w.steps {
+            failures.push(format!("{}: steps {steps} != pinned {}", w.name, w.steps));
+        }
+        if w.traps != 0 && traps != w.traps {
+            failures.push(format!("{}: traps {traps} != pinned {}", w.name, w.traps));
+        }
+        if !w.checksum.is_empty() {
+            match &simir_checksum {
+                Some(line) if line.ends_with(w.checksum) => {}
+                other => failures.push(format!(
+                    "{}: checksum {other:?} != pinned {}",
+                    w.name, w.checksum
+                )),
+            }
+        }
+
+        // QEMU oracle comparison (markers + checksum line).
+        let mut qemu_ok = false;
+        if qemu.is_file() {
+            let mut cmd = qemu_command(&qemu, &fw, &kernel, &rootfs, w);
+            let output = cmd.output().expect("spawn qemu");
+            let qtext = String::from_utf8_lossy(&output.stdout).to_string();
+            let qerr = String::from_utf8_lossy(&output.stderr).to_string();
+            let qtext_all = format!("{qtext}\n{qerr}");
+            if !markers_ok(&qtext_all, w.markers) {
+                failures.push(format!("{}: QEMU oracle missing markers", w.name));
+            } else if checksum_line(&qtext_all) != simir_checksum {
+                failures.push(format!(
+                    "{}: QEMU checksum {:?} != simIR {:?}",
+                    w.name,
+                    checksum_line(&qtext_all),
+                    simir_checksum
+                ));
+            } else {
+                qemu_ok = true;
+            }
+        }
+        println!(
+            "WORKLOAD_GATE workload={} steps={} traps={} pc=0x{} checksum={} qemu={}",
+            w.name,
+            steps,
+            traps,
+            pc,
+            simir_checksum.as_deref().unwrap_or("-"),
+            if qemu_ok { "match" } else { "skip" }
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "workload gate failures:\n{}",
+        failures.join("\n")
+    );
+}

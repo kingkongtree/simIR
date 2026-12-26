@@ -110,8 +110,8 @@ only (7.3); vendor forks/BSPs excluded. Harness and asset discipline: WORK-01.
 | R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Done | VEC-01, R1 contract |
 | R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Done | ACC-01 |
 | R1 | [PERF-06 O3b two-stage TLB/permission cache (plan only)](#perf-06--o3b-two-stage-tlbpermission-cache-plan-only) | P3 | Proposed | PERF-02, PERF-03, ADR 0013 |
-| R1 | [PERF-08 Speed and accuracy acceleration model, leaf control, and native leaves](#perf-08--speed-and-accuracy-acceleration-model-leaf-control-and-native-leaves) | P1 | Scoped | PERF-04, PERF-07, ADR 0027/0029 |
-| R1 | [WORK-01 Unified Linux workload harness and asset discipline](#work-01--unified-linux-workload-harness-and-asset-discipline) | P0 | Ready | PERF-08, PLAT-01 virtio-blk |
+| R1 | [PERF-08 Speed and accuracy acceleration model, leaf control, and native leaves](#perf-08--speed-and-accuracy-acceleration-model-leaf-control-and-native-leaves) | P1 | Done (N1–N2); N3–N4 gated | PERF-04, PERF-07, ADR 0027/0029 |
+| R1 | [WORK-01 Unified Linux workload harness and asset discipline](#work-01--unified-linux-workload-harness-and-asset-discipline) | P0 | W0–W2 Done; W3 Scoped | PERF-08, PLAT-01 virtio-blk |
 | R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Done | PERF-03, VEC-01 |
 | R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Done | ACC-01, ACC-02 |
 | R3 | [TIM-01 ROB and decoupled queue local timing](#tim-01--rob-and-decoupled-queue-local-timing) | P1 | Scoped | pre-R3 gate; ADR 0026; R2 event vocabulary |
@@ -141,10 +141,11 @@ bundles — tracked as PERF-08 (A) and WORK-01 (B, C) — are the R1→R3 releas
 
 | Bundle | Content | Exit |
 |---|---|---|
-| A — two-axis model | accuracy/speed intent words, auto-select fastest, `--accel`/`--no-accel`/`--accel-list`, surface rejection by binding class, cadence audit (PERF-08 N1–N2) | CLI and surface tests pass; reference and semantic contracts byte-unchanged |
-| B — toolchain verify | upstream clang 21 + lld, apt cross-glibc sysroot, LLVM=1 Linux 7.3 Image, QEMU rva23 ↔ clang 21 alignment (WORK-01 W0) | each probe logged and pinned in REFERENCES; a clang-built dynamic bin boots on the base |
-| C — workload matrix | unified base + `simctl boot --workload` manifest entry, virtio-blk `root=/dev/vda` gate, llama2.c int8 / ISP conv / software crypto / KVM-guest gates (WORK-01 W1–W2) | deterministic steps/traps and checksums per workload; speed×accuracy rows recorded |
+| A — two-axis model | accuracy/speed intent words, auto-select fastest, `--accel`/`--no-accel`/`--accel-list`, surface rejection by binding class, cadence audit (PERF-08 N1–N2) | Done: CLI/surface tests pass; reference and semantic contracts byte-unchanged (ADR 0040) |
+| B — toolchain verify | upstream clang 21 + lld, apt cross-glibc sysroot, LLVM=1 Linux 7.3 Image, QEMU rva23 ↔ clang 21 alignment (WORK-01 W0) | Done: probes logged and pinned in REFERENCES; clang-built dynamic workloads boot on the base |
+| C — workload matrix | unified base + `simctl boot --workload` manifest entry, virtio-blk `root=/dev/vda` gate, llama2.c int8 / ISP conv / software crypto / KVM-guest gates (WORK-01 W1–W2) | Done: deterministic steps/traps and checksums per workload; R2 speed×accuracy rows in [docs/performance/workloads.md](docs/performance/workloads.md) |
 
+The pre-R3 gate is closed: A, B, and C are complete and the R2 baseline matrix is recorded.
 Native leaves (PERF-08 N3–N4: DBT and intra-machine hart threading) stay spike-gated by
 ADR 0029 §4 and do not block this gate.
 
@@ -169,7 +170,7 @@ and WORK-01 (harness and assets), rephased ahead of R2/R5 breadth.
 
 - Priority: P1
 - Lane: R1
-- Status: Scoped
+- Status: Done (N1–N2; N3–N4 spike-gated)
 - Risk: relaxing accuracy beyond the declared floor; native DBT or intra-machine threading
   creates a second semantics path (ADR 0029 kill gate); two-axis options plus leaf control
   can sprawl the CLI surface.
@@ -194,7 +195,7 @@ and WORK-01 (harness and assets), rephased ahead of R2/R5 breadth.
 
 - Priority: P0
 - Lane: R1
-- Status: Ready
+- Status: W0–W2 Done; W3 Scoped
 - Risk: asset/toolchain drift breaks digest-cached gates; initramfs bloat; vendor fork
   contamination; touching testkit/linux_boot.rs invalidates existing gate caches.
 - Benefit: one pinned upstream base (OpenSBI v1.9 + Linux 7.3 LTS + base rootfs) serves

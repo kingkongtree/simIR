@@ -245,8 +245,8 @@ fn run_prints_captured_uart_output() {
 }
 
 #[test]
-fn perf_tier_values_parse_and_fast_guardrails_reject_unsupported_combinations() {
-    let dir = tmp_dir("fast-tier");
+fn two_axis_words_leaf_controls_and_relaxed_surface_rules() {
+    let dir = tmp_dir("two-axis");
     let elf = dir.join("guest.elf");
     fs::write(&elf, exit_guest_elf()).unwrap();
     let elf_path = elf.to_str().unwrap();
@@ -257,7 +257,127 @@ fn perf_tier_values_parse_and_fast_guardrails_reject_unsupported_combinations() 
     let events_path = events.to_str().unwrap();
     let ckpt_path = ckpt.to_str().unwrap();
 
-    let out = simctl(&["run", elf_path, "--perf-tier", "fast", "--max-steps", "100"]);
+    // Legacy alias and two-axis words both run the plain guest.
+    for argv in [
+        vec!["run", elf_path, "--perf-tier", "fast", "--max-steps", "100"],
+        vec![
+            "run",
+            elf_path,
+            "--perf-tier",
+            "semantic",
+            "--max-steps",
+            "100",
+        ],
+        vec![
+            "run",
+            elf_path,
+            "--accuracy",
+            "state",
+            "--speed",
+            "relaxed",
+            "--max-steps",
+            "100",
+        ],
+        vec![
+            "run",
+            elf_path,
+            "--accuracy",
+            "timing",
+            "--speed",
+            "semantic",
+            "--max-steps",
+            "100",
+        ],
+        vec![
+            "run",
+            elf_path,
+            "--accuracy",
+            "events",
+            "--max-steps",
+            "100",
+        ],
+    ] {
+        let out = simctl(&argv);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{argv:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Relaxed rejects cadence-bound surfaces: timing model and trace export.
+    for argv in [
+        vec![
+            "run",
+            elf_path,
+            "--perf-tier",
+            "fast",
+            "--rvfi-out",
+            trace_path,
+        ],
+        vec![
+            "run",
+            elf_path,
+            "--perf-tier",
+            "fast",
+            "--events-out",
+            events_path,
+        ],
+        vec!["timing", elf_path, "--perf-tier", "fast"],
+        vec![
+            "run",
+            elf_path,
+            "--accuracy",
+            "state",
+            "--speed",
+            "relaxed",
+            "--rvfi-out",
+            trace_path,
+        ],
+        vec!["timing", elf_path, "--accuracy", "events"],
+    ] {
+        let out = simctl(&argv);
+        assert_eq!(out.status.code(), Some(2), "{argv:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("requires accuracy") || err.contains("incompatible"),
+            "{argv:?}: {err}"
+        );
+    }
+    assert!(!trace.exists());
+    assert!(!events.exists());
+
+    // Relaxed keeps checkpoint save/restore and debug gdb (N2 cadence-independence audit).
+    let out = simctl(&[
+        "run",
+        elf_path,
+        "--perf-tier",
+        "fast",
+        "--max-steps",
+        "100",
+        "--checkpoint-out",
+        ckpt_path,
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(ckpt.is_file());
+    let out = simctl(&[
+        "run",
+        elf_path,
+        "--perf-tier",
+        "fast",
+        "--max-steps",
+        "100",
+        "--checkpoint-out",
+        ckpt_path,
+        "--checkpoint-at",
+        "1",
+    ]);
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -268,7 +388,96 @@ fn perf_tier_values_parse_and_fast_guardrails_reject_unsupported_combinations() 
         "run",
         elf_path,
         "--perf-tier",
+        "fast",
+        "--max-steps",
+        "100",
+        "--checkpoint-in",
+        ckpt_path,
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for argv in [
+        vec![
+            "--print-config",
+            "debug",
+            "gdb",
+            elf_path,
+            "--speed",
+            "relaxed",
+        ],
+        vec![
+            "--print-config",
+            "boot",
+            "linux",
+            "--bios",
+            "f",
+            "--kernel",
+            "k",
+            "--initrd",
+            "i",
+            "--speed",
+            "relaxed",
+        ],
+    ] {
+        let out = simctl(&argv);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{argv:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("accuracy=state"), "{argv:?}: {text}");
+        assert!(text.contains("speed=relaxed"), "{argv:?}: {text}");
+    }
+
+    // --accel-list prints the leaf registry.
+    let out = simctl(&["--accel-list"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    for leaf in [
+        "ram-page-cache",
+        "irq-cache",
+        "effects-fusion",
+        "direct-memory",
+        "hostsimd",
+        "wfi-idle-fast-forward",
+        "parallel-batch",
+        "dbt",
+        "intra-machine-mt",
+    ] {
+        assert!(text.contains(leaf), "missing leaf {leaf}: {text}");
+    }
+    assert!(text.contains("available=no"));
+    // Unavailable native leaves fail closed.
+    let out = simctl(&["run", elf_path, "--accel", "dbt"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("spike-gated"));
+
+    // Leaf-driven speed raise prints a notice; --no-accel removes a leaf.
+    let out = simctl(&[
+        "run",
+        elf_path,
+        "--accel",
+        "ram-page-cache",
+        "--max-steps",
+        "100",
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("raises speed reference -> semantic"));
+    let out = simctl(&[
+        "run",
+        elf_path,
+        "--speed",
         "semantic",
+        "--no-accel",
+        "ram-page-cache",
+        "--no-accel",
+        "irq-cache",
         "--max-steps",
         "100",
     ]);
@@ -279,88 +488,26 @@ fn perf_tier_values_parse_and_fast_guardrails_reject_unsupported_combinations() 
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let forbidden: Vec<Vec<String>> = vec![
-        vec![
-            "run".into(),
-            elf_path.into(),
-            "--perf-tier".into(),
-            "fast".into(),
-            "--rvfi-out".into(),
-            trace_path.into(),
-        ],
-        vec![
-            "run".into(),
-            elf_path.into(),
-            "--perf-tier".into(),
-            "fast".into(),
-            "--events-out".into(),
-            events_path.into(),
-        ],
-        vec![
-            "run".into(),
-            elf_path.into(),
-            "--perf-tier".into(),
-            "fast".into(),
-            "--checkpoint-out".into(),
-            ckpt_path.into(),
-        ],
-        vec![
-            "run".into(),
-            elf_path.into(),
-            "--perf-tier".into(),
-            "fast".into(),
-            "--checkpoint-out".into(),
-            ckpt_path.into(),
-            "--checkpoint-at".into(),
-            "1".into(),
-        ],
-        vec![
-            "run".into(),
-            elf_path.into(),
-            "--perf-tier".into(),
-            "fast".into(),
-            "--checkpoint-in".into(),
-            ckpt_path.into(),
-        ],
-        vec![
-            "timing".into(),
-            elf_path.into(),
-            "--perf-tier".into(),
-            "fast".into(),
-        ],
-        vec![
-            "boot".into(),
-            "linux".into(),
-            "--bios".into(),
-            "f".into(),
-            "--kernel".into(),
-            "k".into(),
-            "--initrd".into(),
-            "i".into(),
-            "--perf-tier".into(),
-            "fast".into(),
-            "--checkpoint-out".into(),
-            ckpt_path.into(),
-        ],
-        vec![
-            "debug".into(),
-            "gdb".into(),
-            elf_path.into(),
-            "--perf-tier".into(),
-            "fast".into(),
-        ],
-    ];
-    for argv in &forbidden {
-        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let out = simctl(&args);
-        assert_eq!(out.status.code(), Some(2), "{argv:?}");
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("--perf-tier fast"), "{argv:?}: {err}");
-        assert!(!err.contains("reserved"), "{argv:?}: {err}");
-    }
-    // The fast run itself must not have created trace/checkpoint side effects.
-    assert!(!trace.exists());
-    assert!(!events.exists());
-    assert!(!ckpt.exists());
+    // --print-config reports accuracy/speed/leaves/surfaces.
+    let out = simctl(&[
+        "--print-config",
+        "run",
+        elf_path,
+        "--speed",
+        "semantic",
+        "--no-accel",
+        "irq-cache",
+        "--events-out",
+        events_path,
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("accuracy=timing"), "{text}");
+    assert!(text.contains("speed=semantic"), "{text}");
+    assert!(
+        text.contains("leaves=ram-page-cache,effects-fusion,direct-memory,hostsimd"),
+        "{text}"
+    );
+    assert!(text.contains("surfaces=events"), "{text}");
     fs::remove_dir_all(&dir).unwrap();
 }

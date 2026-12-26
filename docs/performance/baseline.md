@@ -1,7 +1,7 @@
 ---
 kind: doc
 audience: user maintainer
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 # Performance baseline
 
@@ -14,10 +14,13 @@ The frozen machine-readable capture is [baseline-capture.json](baseline-capture.
 
 ## Tier contract
 
-Tier names and contracts are defined in [README.md](README.md). The CLI values are
-`default` (L1), `semantic` (L2), and `fast` (L3). All three are accepted by [CLI.md](../CLI.md);
-`fast` is explicit opt-in speed-over-determinism and rejects timing, trace, checkpoint and
-debug gdb combinations (ADR 0027).
+The two-axis accuracy × speed contract is defined in [README.md](README.md) and
+[ADR 0040](../adr/0040-two-axis-accuracy-speed-acceleration-model.md). Legacy tier names
+`default` (L1), `semantic` (L2), and `fast` (L3) remain CLI aliases for
+`reference+timing`, `semantic+timing`, and `relaxed+state`; new captures record the
+resolved `accuracy`, `speed`, and leaf set. `relaxed` speed is explicit opt-in
+speed-over-determinism, rejects timing and trace surfaces, and keeps state-bound checkpoint
+and debug gdb after the cadence-independence audit.
 
 ## Capture identity
 
@@ -134,7 +137,8 @@ the human-readable record; this file is the machine-readable comparison input.
 
 Every accepted optimization has before/after rows and a release-doc update in the same
 change. Captures are host- and build-specific; never compare wall metrics across hosts or
-builds without a paired capture. R2/R3/R5 workload coverage is tracked in
+builds without a paired capture. The R2 Linux workload matrix and its two-axis consistency
+rows are recorded in [workloads.md](workloads.md); R3/R5 coverage is tracked in
 [README.md](README.md#workload-coverage-roadmap-r2r3r5).
 
 ## Baseline records
@@ -170,3 +174,4 @@ rows remain append-only when a re-baseline is recorded.
 | ACC-04 SIMT device `simt_vec_mac` | `default` (device has no tier switch) | release profile with `x86-64-v3` host codegen; same host; `simt_kpis`; golden checksum asserted | direct `SimtDevice`, 500k `Run VecMac` commands, queue-depth batches, two reps | `1449.0 / 1448.7 ms` (`2898.0 / 2897.4 ns/cmd`) | `28.98 / 28.97` | `0.3451 / 0.3451` | [kpis.md](kpis.md) |
 | ACC-04 SIMT device `simt_dot_reduce` | `default` | same host; `simt_kpis`; golden checksum asserted | direct `SimtDevice`, 500k `Run DotReduce` commands, queue-depth batches, two reps | `1257.8 / 1257.7 ms` (`2515.7 / 2515.3 ns/cmd`) | `25.16 / 25.15` | `0.3975 / 0.3976` | [kpis.md](kpis.md) |
 | ACC-04 real Linux SIMT/SIMD gate | `default` + `semantic` (paired counters) | release profile; same host; `linux_simt_simd.rs`; Linux 6.12 Image + OpenSBI v1.9; `virt-simt-1g` rvv profile; single cold run per tier | initramfs `/init`: RVV Zve64x `vadd.vv` + SIMT mailbox `simt_warp8` via `/dev/mem`; QEMU SIMD-only oracle; identical L1/L2 logs | `152,365,494 steps / 2,888 traps`; wall `108.3 -> 97.5 s` (`710.8 -> 639.6 ns/dispatch`) | `7.11 -> 6.40` | `1.407 -> 1.563` | [boot.md](boot.md) |
+| 2026-12-27 R2 Linux workload matrix | `reference`/`semantic`/`relaxed` | release profile; clang/LLD Linux 7.3 lean Image + OpenSBI v1.9 + ext4 base rootfs; same host; 15 parallel jobs | 5 workloads (`base`, `llama2-int8`, `isp-conv`, `crypto`, `kvm-guest`) × 3 combinations; steps, traps, and checksums identical across combinations | wall `146.3-176.2 s`; speedup `0.96-1.00x` vs reference; steps/traps identical | `—` | `—` | [workloads.md](workloads.md) |

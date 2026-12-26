@@ -9,6 +9,7 @@
 
 use std::fmt;
 
+use fabric::BackendPlan;
 use hart::Hart;
 use isa::{Extension, Profile};
 
@@ -320,6 +321,26 @@ pub fn dtb_for_layout(
             ..PlicConfig::default()
         };
     }
+    // Platform devices beyond the base virt set (virt-full): fw_cfg and virtio-mmio
+    // transports are emitted from the board specs so a disk-backed Linux boot can probe
+    // the same windows the memory model lowers. Base boards emit nothing here.
+    for device in &board.devices {
+        match *device {
+            DeviceSpec::FwCfg { base, size } => {
+                cfg.fw_cfg = Some(crate::dtb::FwCfgConfig { base, size });
+            }
+            DeviceSpec::VirtioMmio { base, size } => {
+                let irq = board
+                    .irq_wires
+                    .iter()
+                    .find(|wire| wire.device == device.device_kind() && wire.base == base)
+                    .map_or(0, |wire| wire.source);
+                cfg.virtio_mmio
+                    .push(crate::dtb::VirtioMmioConfig { base, size, irq });
+            }
+            _ => {}
+        }
+    }
     // Profile-selected extensions beyond the base set are advertised in the CPU node; the
     // frozen base profile emits the default list byte-for-byte unchanged
     // (ADR 0015, ADR 0017, ADR 0019, ADR 0020).
@@ -599,6 +620,16 @@ impl BootMachine {
         layout: BootLayout,
         image: &BootImage<'_>,
     ) -> Result<Self, BootError> {
+        Self::with_backends(board, layout, image, &BackendPlan::default())
+    }
+
+    /// `new` plus explicit cold backend bindings (canonical-blk disks on `virt-full`).
+    pub fn with_backends(
+        board: &BoardSpec,
+        layout: BootLayout,
+        image: &BootImage<'_>,
+        backends: &BackendPlan,
+    ) -> Result<Self, BootError> {
         if image.firmware.len() as u64 != layout.firmware.size
             || image.kernel.len() as u64 != layout.kernel.size
             || image.initrd.len() as u64 != layout.initrd.size
@@ -612,11 +643,13 @@ impl BootMachine {
         let profile = board.default_profile;
         let engine = if board.harts == 1 {
             BootEngine::Up(Box::new(
-                Machine::from_boot(board, profile, &layout, image, &info).map_err(boot_error)?,
+                Machine::from_boot(board, profile, &layout, image, &info, backends)
+                    .map_err(boot_error)?,
             ))
         } else {
             BootEngine::Smp(Box::new(
-                SmpMachine::from_boot(board, profile, &layout, image, &info).map_err(boot_error)?,
+                SmpMachine::from_boot(board, profile, &layout, image, &info, backends)
+                    .map_err(boot_error)?,
             ))
         };
         Ok(Self {
@@ -684,10 +717,20 @@ impl BootMachine {
     }
 
     pub fn set_perf_tier(&mut self, tier: crate::PerfTier) {
+        self.set_accel_leaves(tier.leaves());
+    }
+
+    /// Enable an explicit acceleration leaf set (ADR 0040).
+    pub fn set_accel_leaves(&mut self, leaves: crate::AccelLeaves) {
         match &mut self.engine {
-            BootEngine::Up(machine) => machine.set_perf_tier(tier),
-            BootEngine::Smp(smp) => smp.set_perf_tier(tier),
+            BootEngine::Up(machine) => machine.set_accel_leaves(leaves),
+            BootEngine::Smp(smp) => smp.set_accel_leaves(leaves),
         }
+    }
+
+    /// Currently enabled acceleration leaves (host configuration).
+    pub fn accel_leaves(&self) -> crate::AccelLeaves {
+        self.memory().accel_leaves()
     }
 
     pub fn layout(&self) -> &BootLayout {
@@ -1204,6 +1247,19 @@ mod tests {
         assert!(h_dtb.len() > svadu_dtb.len());
     }
 
+    fn assert_same_devices(parsed: &BoardSpec, expected: &BoardSpec) {
+        let mut got = parsed.devices.clone();
+        got.sort_by_key(|d| format!("{d:?}"));
+        let mut want = expected.devices.clone();
+        want.sort_by_key(|d| format!("{d:?}"));
+        assert_eq!(got, want);
+        let mut got_paths = parsed.device_paths.clone();
+        got_paths.sort();
+        let mut want_paths = expected.device_paths.clone();
+        want_paths.sort();
+        assert_eq!(got_paths, want_paths);
+    }
+
     #[test]
     fn dtb_for_layout_encodes_aia_board_and_round_trips() {
         let fw = vec![0u8; 0x1000];
@@ -1227,8 +1283,7 @@ mod tests {
         let parsed = BoardSpec::from_dtb(&dtb).expect("AIA dtb parses");
         parsed.validate().unwrap();
         assert_eq!(parsed.harts, board.harts);
-        assert_eq!(parsed.devices, board.devices);
-        assert_eq!(parsed.device_paths, board.device_paths);
+        assert_same_devices(&parsed, &board);
         assert_eq!(parsed.default_profile, board.default_profile);
         assert_eq!(parsed.irq_wires, board.irq_wires);
         // Multi-hart AIA boards grow the IMSIC windows and expose each hart pair.
@@ -1236,7 +1291,7 @@ mod tests {
         let (_, two_dtb) = prepare_boot(&two, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
         let parsed_two = BoardSpec::from_dtb(&two_dtb).expect("2-hart AIA dtb parses");
         assert_eq!(parsed_two.harts, 2);
-        assert_eq!(parsed_two.devices, two.devices);
+        assert_same_devices(&parsed_two, &two);
         assert_eq!(parsed_two.irq_wires, two.irq_wires);
     }
 
@@ -1256,14 +1311,14 @@ mod tests {
         }
         let parsed = BoardSpec::from_dtb(&dtb).expect("hypervisor-aia dtb parses");
         parsed.validate().unwrap();
-        assert_eq!(parsed.devices, board.devices);
+        assert_same_devices(&parsed, &board);
         assert_eq!(parsed.default_profile, board.default_profile);
         assert_eq!(parsed.irq_wires, board.irq_wires);
         // Two harts grow the S IMSIC window to two pages per hart (0x4000).
         let two = board.clone().with_harts(2);
         let (_, two_dtb) = prepare_boot(&two, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
         let parsed_two = BoardSpec::from_dtb(&two_dtb).expect("2-hart hypervisor-aia dtb parses");
-        assert_eq!(parsed_two.devices, two.devices);
+        assert_same_devices(&parsed_two, &two);
         assert_eq!(parsed_two.default_profile, two.default_profile);
         for device in parsed_two.devices {
             if let DeviceSpec::Imsic {
@@ -1294,7 +1349,7 @@ mod tests {
             prepare_boot(&three_guests, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
         let parsed_three = BoardSpec::from_dtb(&three_dtb).expect("3-guest dtb parses");
         parsed_three.validate().unwrap();
-        assert_eq!(parsed_three.devices, three_guests.devices);
+        assert_same_devices(&parsed_three, &three_guests);
         assert_eq!(parsed_three.default_profile, three_guests.default_profile);
     }
 

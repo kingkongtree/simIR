@@ -12,7 +12,9 @@ mod runtime;
 mod state;
 
 pub use load::{boot, dtb, elf, fdt};
-pub use platform::accel::PerfTier;
+pub use platform::accel::{
+    AccelLeaves, Accuracy, LEAF_SPECS, LeafSpec, PerfTier, Speed, leaf_by_name,
+};
 pub use platform::direct::DirectMemory;
 pub use platform::{board, host, memory};
 pub(crate) use runtime::exit;

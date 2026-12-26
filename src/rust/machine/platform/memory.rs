@@ -302,6 +302,8 @@ pub struct Memory {
     irq_cache: Option<accel::IrqCache>,
     /// Selected host acceleration tier (host configuration, not checkpointed).
     perf_tier: crate::PerfTier,
+    /// Enabled acceleration leaves (host configuration, not checkpointed).
+    leaves: crate::AccelLeaves,
     /// Cached ACLINT `mtime`, advanced by [`Memory::tick`] and refreshed on guest writes and
     /// checkpoint restore.
     time: u64,
@@ -698,6 +700,7 @@ impl Memory {
             ram_cache: None,
             irq_cache: None,
             perf_tier: crate::PerfTier::Default,
+            leaves: crate::AccelLeaves::NONE,
             time: 0,
             clock_ticks: 1,
             harts,
@@ -742,21 +745,45 @@ impl Memory {
         }
     }
 
-    /// Select the host acceleration tier. `Default` keeps the L1 path with no cache;
-    /// `Semantic` enables the verified derived RAM page and interrupt-line caches; `Fast`
-    /// enables the same caches plus L3 relaxed tick/idle scheduling.
+    /// Select the legacy acceleration tier; sugar over [`Memory::set_accel_leaves`].
     pub fn set_perf_tier(&mut self, tier: crate::PerfTier) {
+        self.set_accel_leaves(tier.leaves());
         self.perf_tier = tier;
-        if tier.uses_caches() {
-            self.ram_cache = Some(accel::RamPageCache::default());
-            self.irq_cache = Some(accel::IrqCache::new());
+    }
+
+    /// Enable an explicit leaf set (ADR 0040). `RAM_PAGE_CACHE`/`IRQ_CACHE` install the
+    /// verified derived caches; `DIRECT_MEMORY` enables the shared-RAM direct path;
+    /// `HOST_SIMD` enables runtime-probed host-SIMD device kernels.
+    pub fn set_accel_leaves(&mut self, leaves: crate::AccelLeaves) {
+        self.leaves = leaves;
+        self.perf_tier = if leaves.contains(crate::AccelLeaves::WFI_IDLE)
+            || leaves.contains(crate::AccelLeaves::PARALLEL_BATCH)
+        {
+            crate::PerfTier::Fast
+        } else if leaves.is_empty() {
+            crate::PerfTier::Default
         } else {
-            self.ram_cache = None;
-            self.irq_cache = None;
-        }
+            crate::PerfTier::Semantic
+        };
+        self.ram_cache = if leaves.contains(crate::AccelLeaves::RAM_PAGE_CACHE) {
+            Some(accel::RamPageCache::default())
+        } else {
+            None
+        };
+        self.irq_cache = if leaves.contains(crate::AccelLeaves::IRQ_CACHE) {
+            Some(accel::IrqCache::new())
+        } else {
+            None
+        };
         if let Some(slot) = &mut self.accel {
-            slot.device.set_simd_enabled(tier.uses_caches());
+            slot.device
+                .set_simd_enabled(leaves.contains(crate::AccelLeaves::HOST_SIMD));
         }
+    }
+
+    #[inline]
+    pub fn accel_leaves(&self) -> crate::AccelLeaves {
+        self.leaves
     }
 
     #[inline]
@@ -1234,7 +1261,7 @@ impl Memory {
 
     /// One backing-store lookup for an in-page RAM read; unallocated pages read as zero.
     fn read_ram_in_page(&mut self, addr: u64, width: u32) -> u64 {
-        if self.perf_tier.uses_caches()
+        if self.leaves.contains(crate::AccelLeaves::DIRECT_MEMORY)
             && let Some(value) = super::direct::read_le_shared(&self.store, addr, width)
         {
             return value;
@@ -1272,7 +1299,7 @@ impl Memory {
         if output.is_empty() {
             return Ok(());
         }
-        if self.perf_tier.uses_caches()
+        if self.leaves.contains(crate::AccelLeaves::DIRECT_MEMORY)
             && let Some(bytes) = super::direct::shared_slice_at(&self.store, addr, output.len())
         {
             output.copy_from_slice(bytes);
@@ -1291,7 +1318,7 @@ impl Memory {
         if input.is_empty() {
             return Ok(());
         }
-        if self.perf_tier.uses_caches()
+        if self.leaves.contains(crate::AccelLeaves::DIRECT_MEMORY)
             && let Some(bytes) =
                 super::direct::shared_slice_at_mut(&mut self.store, addr, input.len())
         {
@@ -1330,7 +1357,7 @@ impl Memory {
 
     fn write_ram_path(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
         if Self::in_one_page(addr, width) {
-            if self.perf_tier.uses_caches()
+            if self.leaves.contains(crate::AccelLeaves::DIRECT_MEMORY)
                 && let Some(result) =
                     super::direct::write_le_shared(&mut self.store, addr, width, value)
             {
@@ -1983,7 +2010,8 @@ impl Memory {
         }
         if let (Some(slot), Some(device)) = (&mut self.accel, prepared.accel) {
             slot.device = device;
-            slot.device.set_simd_enabled(self.perf_tier.uses_caches());
+            slot.device
+                .set_simd_enabled(self.leaves.contains(crate::AccelLeaves::HOST_SIMD));
         }
         if let (Some(slot), Some(device)) = (&mut self.simt, prepared.simt) {
             slot.device = device;

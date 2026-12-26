@@ -22,7 +22,7 @@ Each fact has one home:
 | [CLI.md](CLI.md) | Command surface, options, boards, config, scripts, environment variables |
 | [FEATURES.md](FEATURES.md) | Feature/subfeature hierarchy, code homes, ISA contract links |
 | [VERIFICATION.md](VERIFICATION.md) | Evidence rules, test inventory, oracle/profile matrix, coverage, known limitations, exclusions |
-| [performance/](performance/README.md) | Performance baseline: cost KPIs, boot gates, host profiles, timing rows, acceleration-tier contract, and baseline-capture schema (`performance/baseline.md`) |
+| [performance/](performance/README.md) | Performance baseline: cost KPIs, boot gates, host profiles, timing rows, two-axis accuracy×speed contract, workload matrix (`performance/workloads.md`), and baseline-capture schema (`performance/baseline.md`) |
 | [architecture/](architecture/README.md) | Design rationale, invariants, and code walkthroughs |
 | [dev/](dev/README.md) | Third-party developer guide: code organization, control/data flow, data structures, interfaces, IR and dialects, with diagrams |
 | [adr/](adr/README.md) | Append-only historical decisions |

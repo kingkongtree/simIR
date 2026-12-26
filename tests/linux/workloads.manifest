@@ -1,0 +1,38 @@
+# WORK-01 workload manifest (simctl boot --workload NAME).
+# Flat INI: [name] sections, key = value, full-line # comments. Fail-closed.
+# Keys: board, harts, profile, append, stop_marker, markers (comma list),
+#       rootfs (required|none, default required), initrd (none|required, default none),
+#       backend_selector (virtio-mmio node path for the canonical-blk root disk).
+# Every entry boots the same base kernel with the base ext4 rootfs via root=/dev/vda.
+
+[base]
+board = virt-full
+append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=base
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_BOOT_OK
+
+[llama2-int8]
+board = virt-full
+append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=llama2-int8
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN llama2-int8,SIMIR_WORKLOAD_DONE llama2-int8,SIMIR_BOOT_OK
+
+[isp-conv]
+board = virt-full
+append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=isp-conv
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN isp-conv,SIMIR_WORKLOAD_DONE isp-conv,SIMIR_BOOT_OK
+
+[crypto]
+board = virt-full
+append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=crypto
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN crypto,SIMIR_WORKLOAD_DONE crypto,SIMIR_BOOT_OK
+
+[kvm-guest]
+board = virt-hypervisor-aia-1g
+harts = 1
+profile = hypervisor-aia
+append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=kvm-guest
+stop_marker = SIMIR_KVM_HOST_DONE
+markers = SIMIR_KVM_GUEST_ENTRY_OK,SIMIR_KVM_HOST_DONE

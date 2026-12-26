@@ -145,6 +145,7 @@ pub(crate) const SENVCFG_MASK: u64 = 0xf1;
 pub(crate) const MENVCFG_ADUE: u64 = 1 << 61;
 const MENVCFG_STCE: u64 = 1 << 63;
 const MIP_STIP: u64 = 1 << 5;
+const MIP_SEIP: u64 = 1 << 9;
 const MIP_VSSIP: u64 = 1 << 2;
 const MIP_VSTIP: u64 = 1 << 6;
 const MIP_VSEIP: u64 = 1 << 10;
@@ -861,6 +862,13 @@ impl State {
 
     /// Sample platform interrupt lines at a step boundary (ACLINT/PLIC).
     pub(crate) fn sync_irq_lines(&mut self, lines: IrqLines) {
+        // M-mode firmware (OpenSBI) read-modify-writes `mip`, latching the external SEIP
+        // line into the software-writable bit. Like QEMU's PLIC `set_irq(EXT, 0)`, a
+        // falling external line clears that latched software SEIP; otherwise the line
+        // would stay asserted forever after the PLIC deasserts.
+        if self.mip_hw & MIP_SEIP != 0 && !lines.seip {
+            self.mip_sw &= !MIP_SEIP;
+        }
         self.mip_hw = lines.mip_bits();
         self.hgeip = lines.hgeip;
     }

@@ -379,9 +379,13 @@ pub const fn aia_profile() -> Profile {
 /// Device list matching QEMU virt with `-machine virt,aia=aplic-imsic`: sifive_test + RTC +
 /// ACLINT + UART + M/S IMSIC + M/S APLIC (no PLIC), in frontend registry order.
 pub fn virt_aia_devices(harts: u32) -> Vec<DeviceSpec> {
+    use devices::virt::{
+        FW_CFG_BASE, FW_CFG_SIZE, VIRTIO_MMIO_BASE, VIRTIO_MMIO_COUNT, VIRTIO_MMIO_SIZE,
+        VIRTIO_MMIO_STRIDE,
+    };
     let harts = harts.clamp(1, MAX_HARTS);
     let imsic_size = VIRT_IMSIC_HART_SIZE * u64::from(harts);
-    vec![
+    let mut devices = vec![
         DeviceSpec::TestExit {
             base: VIRT_TEST_EXIT_BASE,
             size: VIRT_TEST_EXIT_SIZE,
@@ -430,11 +434,25 @@ pub fn virt_aia_devices(harts: u32) -> Vec<DeviceSpec> {
             mmode: false,
             children: false,
         },
-    ]
+    ];
+    // QEMU's AIA virt machine still exposes fw_cfg and the eight virtio-mmio transports;
+    // root-disk workloads (`root=/dev/vda`) need those transports on AIA boards too.
+    devices.push(DeviceSpec::FwCfg {
+        base: FW_CFG_BASE,
+        size: FW_CFG_SIZE,
+    });
+    for slot in 0..VIRTIO_MMIO_COUNT {
+        devices.push(DeviceSpec::VirtioMmio {
+            base: VIRTIO_MMIO_BASE + slot * VIRTIO_MMIO_STRIDE,
+            size: VIRTIO_MMIO_SIZE,
+        });
+    }
+    devices
 }
 
 pub fn virt_aia_device_paths() -> Vec<String> {
-    [
+    use devices::virt::{FW_CFG_BASE, VIRTIO_MMIO_BASE, VIRTIO_MMIO_COUNT, VIRTIO_MMIO_STRIDE};
+    let mut paths: Vec<String> = [
         "/soc/test@100000",
         "/soc/rtc@101000",
         "/soc/clint@2000000",
@@ -446,7 +464,33 @@ pub fn virt_aia_device_paths() -> Vec<String> {
     ]
     .into_iter()
     .map(str::to_string)
-    .collect()
+    .collect();
+    paths.push(format!("/fw-cfg@{FW_CFG_BASE:x}"));
+    for slot in 0..VIRTIO_MMIO_COUNT {
+        paths.push(format!(
+            "/soc/virtio_mmio@{:x}",
+            VIRTIO_MMIO_BASE + slot * VIRTIO_MMIO_STRIDE
+        ));
+    }
+    paths
+}
+
+/// IRQ wires for AIA boards: basic UART/RTC plus the eight virtio-mmio transports,
+/// sorted by source so a DTB round trip preserves the exact wire order.
+pub fn virt_aia_irq_wires() -> Vec<IrqWire> {
+    use devices::virt::{
+        VIRTIO_MMIO_BASE, VIRTIO_MMIO_COUNT, VIRTIO_MMIO_IRQ_BASE, VIRTIO_MMIO_STRIDE,
+    };
+    let mut wires = virt_irq_wires();
+    for slot in 0..VIRTIO_MMIO_COUNT {
+        wires.push(IrqWire {
+            device: DeviceKind::VirtioMmio,
+            base: VIRTIO_MMIO_BASE + slot * VIRTIO_MMIO_STRIDE,
+            source: VIRTIO_MMIO_IRQ_BASE + slot as u32,
+        });
+    }
+    wires.sort_by_key(|wire| wire.source);
+    wires
 }
 
 /// `hypervisor-aia` oracle profile: AIA plus the hypervisor extension H (ADR 0021).
@@ -616,7 +660,7 @@ impl BoardSpec {
             device_paths: virt_aia_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
-            irq_wires: virt_irq_wires(),
+            irq_wires: virt_aia_irq_wires(),
             accel: None,
             simt: None,
             default_profile: aia_profile(),
@@ -633,7 +677,7 @@ impl BoardSpec {
             device_paths: virt_aia_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
-            irq_wires: virt_irq_wires(),
+            irq_wires: virt_aia_irq_wires(),
             accel: None,
             simt: None,
             default_profile: aia_profile(),
@@ -650,7 +694,7 @@ impl BoardSpec {
             device_paths: virt_aia_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
-            irq_wires: virt_irq_wires(),
+            irq_wires: virt_aia_irq_wires(),
             accel: None,
             simt: None,
             default_profile: hypervisor_aia_profile(),
@@ -668,7 +712,7 @@ impl BoardSpec {
             device_paths: virt_aia_device_paths(),
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
-            irq_wires: virt_irq_wires(),
+            irq_wires: virt_aia_irq_wires(),
             accel: None,
             simt: None,
             default_profile: hypervisor_aia_profile(),
@@ -1215,9 +1259,9 @@ mod tests {
     #[test]
     fn aia_presets_validate_and_enforce_topology() {
         let aia = BoardSpec::virt_aia();
-        assert_eq!(aia.devices.len(), 8);
-        assert_eq!(aia.device_paths.len(), 8);
-        assert_eq!(aia.irq_wires.len(), 2);
+        assert_eq!(aia.devices.len(), 17);
+        assert_eq!(aia.device_paths.len(), 17);
+        assert_eq!(aia.irq_wires.len(), 10);
         assert_eq!(aia.default_profile, aia_profile());
         assert!(aia.default_profile.contains(Extension::Smaia));
         assert!(aia.default_profile.contains(Extension::Ssaia));

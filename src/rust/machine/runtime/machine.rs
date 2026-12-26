@@ -164,8 +164,9 @@ impl Machine {
         layout: &BootLayout,
         image: &BootImage<'_>,
         info: &[u8],
+        backends: &BackendPlan,
     ) -> Result<Self, MachineError> {
-        let memory = load_boot_memory(board, layout, image, info)?;
+        let memory = load_boot_memory(board, layout, image, info, backends)?;
         let mut hart = Hart::new(layout.firmware.base, profile);
         hart.set_geilen(board.s_imsic_geilen());
         hart.write_register(isa::Reg::X(10), 0);
@@ -208,10 +209,24 @@ impl Machine {
     }
 
     pub fn set_perf_tier(&mut self, tier: crate::PerfTier) {
-        self.memory.set_perf_tier(tier);
-        self.hart.set_idle_detect(tier.is_fast());
-        self.hart.set_effects_fusion(tier.uses_caches());
-        self.hart.set_simd_kernels(tier.uses_caches());
+        self.set_accel_leaves(tier.leaves());
+    }
+
+    /// Enable an explicit leaf set (ADR 0040); memory and hart leaves are derived from the
+    /// same mask so `--accel`/`--no-accel` control every host fast path independently.
+    pub fn set_accel_leaves(&mut self, leaves: crate::AccelLeaves) {
+        self.memory.set_accel_leaves(leaves);
+        self.hart
+            .set_idle_detect(leaves.contains(crate::AccelLeaves::WFI_IDLE));
+        self.hart
+            .set_effects_fusion(leaves.contains(crate::AccelLeaves::EFFECTS_FUSION));
+        self.hart
+            .set_simd_kernels(leaves.contains(crate::AccelLeaves::HOST_SIMD));
+    }
+
+    /// Currently enabled acceleration leaves (host configuration).
+    pub fn accel_leaves(&self) -> crate::AccelLeaves {
+        self.memory.accel_leaves()
     }
 
     pub fn steps(&self) -> u64 {
@@ -242,9 +257,6 @@ impl Machine {
     /// Fails closed when any memory component is not checkpointable (host-backed devices,
     /// shared RAM, IR frontends).
     pub fn save_checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
-        if self.memory.perf_tier().is_fast() {
-            return Err(CheckpointError::Unsupported("L3 fast tier"));
-        }
         let (boot, image) = match &self.source {
             ImageSource::Elf(digest) => (checkpoint::encode_boot_elf(), *digest),
             ImageSource::Boot(boot_identity) => (
@@ -269,9 +281,6 @@ impl Machine {
     /// Restore a checkpoint transactionally: every decode, board/profile/image, device,
     /// RAM, reservation and hart check runs before any live state changes.
     pub fn restore_checkpoint(&mut self, bytes: &[u8]) -> Result<(), CheckpointError> {
-        if self.memory.perf_tier().is_fast() {
-            return Err(CheckpointError::Unsupported("L3 fast tier"));
-        }
         let expected = match &self.source {
             ImageSource::Elf(digest) => checkpoint::RestoreIdentity::Elf(*digest),
             ImageSource::Boot(boot_identity) => {
@@ -368,7 +377,10 @@ impl Machine {
             }
         };
         if !observed
-            && self.memory.perf_tier().is_fast()
+            && self
+                .memory
+                .accel_leaves()
+                .contains(crate::AccelLeaves::WFI_IDLE)
             && matches!(hart_outcome, HartStep::Retired)
             && self.hart.take_idle_wfi_loop().is_some()
         {
@@ -465,6 +477,7 @@ fn load_boot_memory(
     layout: &BootLayout,
     image: &BootImage<'_>,
     info: &[u8],
+    backends: &BackendPlan,
 ) -> Result<Memory, MachineError> {
     board.validate().map_err(MachineError::Board)?;
     if board.ram.len() != 1 || board.ram[0] != layout.ram {
@@ -518,7 +531,7 @@ fn load_boot_memory(
             }
         }
     }
-    let mut memory = Memory::new(board).map_err(MachineError::Board)?;
+    let mut memory = Memory::with_backends(board, backends).map_err(MachineError::Board)?;
     let loads = [
         (layout.firmware.base, image.firmware, "firmware"),
         (layout.kernel.base, image.kernel, "kernel"),
@@ -700,8 +713,9 @@ impl SmpMachine {
         layout: &BootLayout,
         image: &BootImage<'_>,
         info: &[u8],
+        backends: &BackendPlan,
     ) -> Result<Self, MachineError> {
-        let memory = load_boot_memory(board, layout, image, info)?;
+        let memory = load_boot_memory(board, layout, image, info, backends)?;
         let geilen = board.s_imsic_geilen();
         let harts = (0..board.harts)
             .map(|hartid| {
@@ -767,12 +781,22 @@ impl SmpMachine {
     }
 
     pub fn set_perf_tier(&mut self, tier: crate::PerfTier) {
-        self.memory.set_perf_tier(tier);
+        self.set_accel_leaves(tier.leaves());
+    }
+
+    /// Enable an explicit leaf set (ADR 0040); see [`Machine::set_accel_leaves`].
+    pub fn set_accel_leaves(&mut self, leaves: crate::AccelLeaves) {
+        self.memory.set_accel_leaves(leaves);
         for hart in &mut self.harts {
-            hart.set_idle_detect(tier.is_fast());
-            hart.set_effects_fusion(tier.uses_caches());
-            hart.set_simd_kernels(tier.uses_caches());
+            hart.set_idle_detect(leaves.contains(crate::AccelLeaves::WFI_IDLE));
+            hart.set_effects_fusion(leaves.contains(crate::AccelLeaves::EFFECTS_FUSION));
+            hart.set_simd_kernels(leaves.contains(crate::AccelLeaves::HOST_SIMD));
         }
+    }
+
+    /// Currently enabled acceleration leaves (host configuration).
+    pub fn accel_leaves(&self) -> crate::AccelLeaves {
+        self.memory.accel_leaves()
     }
 
     /// Number of dispatches (one hart step each) attempted so far.
@@ -795,9 +819,6 @@ impl SmpMachine {
 
     /// Serialize the full machine state into a versioned checkpoint container (ADR 0011).
     pub fn save_checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
-        if self.memory.perf_tier().is_fast() {
-            return Err(CheckpointError::Unsupported("L3 fast tier"));
-        }
         let (boot, image) = match &self.source {
             ImageSource::Elf(digest) => (checkpoint::encode_boot_elf(), *digest),
             ImageSource::Boot(boot_identity) => (
@@ -823,9 +844,6 @@ impl SmpMachine {
 
     /// Restore a checkpoint transactionally; see [`Machine::restore_checkpoint`].
     pub fn restore_checkpoint(&mut self, bytes: &[u8]) -> Result<(), CheckpointError> {
-        if self.memory.perf_tier().is_fast() {
-            return Err(CheckpointError::Unsupported("L3 fast tier"));
-        }
         let expected = match &self.source {
             ImageSource::Elf(digest) => checkpoint::RestoreIdentity::Elf(*digest),
             ImageSource::Boot(boot_identity) => {
@@ -931,7 +949,12 @@ impl SmpMachine {
                 StepOutcome::Trapped
             }
         };
-        if self.memory.perf_tier().is_fast() && matches!(hart_outcome, HartStep::Retired) {
+        if self
+            .memory
+            .accel_leaves()
+            .contains(crate::AccelLeaves::WFI_IDLE)
+            && matches!(hart_outcome, HartStep::Retired)
+        {
             let skipped =
                 fast::fast_forward_smp(&mut self.memory, &self.harts, remaining.saturating_sub(1));
             self.steps = self.steps.saturating_add(skipped);

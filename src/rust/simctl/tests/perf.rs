@@ -17,7 +17,7 @@ use fabric::{
     BackendBinding, BackendError, BackendPlan, BackendSpec, Device, RouteSelector, VirtioBackend,
     VirtioDeviceInfo, VirtioQueue,
 };
-use machine::boot::{prepare_boot, BootImage, BootMachine, BootStop, LINUX_BOOTARGS};
+use machine::boot::{BootImage, BootMachine, BootStop, LINUX_BOOTARGS, prepare_boot};
 use machine::{BoardSpec, HostBinding, HostPlan, Machine, MemRegion, SmpMachine};
 
 /// Nanoseconds per platform tick at the 10 MHz timebase. Mirrors
@@ -605,17 +605,21 @@ fn fast_tier_wfi_idle_fast_forwards_and_preserves_guest_state() {
         let r = isa::Reg::X(reg);
         assert_eq!(default.state().read_x(r), fast.state().read_x(r));
     }
-    // Checkpoint APIs reject the relaxed tier; default remains checkpointable.
+    // Relaxed keeps checkpoint save/restore (state accuracy; cadence-independence audit):
+    // a reference checkpoint restores under relaxed and a relaxed checkpoint under reference.
     assert!(default.save_checkpoint().is_ok());
-    let err = fast
-        .save_checkpoint()
-        .expect_err("fast checkpoint rejected");
-    assert!(err.to_string().contains("L3 fast tier"), "{err}");
+    let fast_snapshot = fast.save_checkpoint().expect("relaxed checkpoint saved");
     let bytes = default.save_checkpoint().expect("default checkpoint");
-    let err = fast
+    let mut restored_relaxed = Machine::new(&elf, &board(1)).expect("load restored relaxed");
+    restored_relaxed.set_perf_tier(machine::PerfTier::Fast);
+    restored_relaxed
         .restore_checkpoint(&bytes)
-        .expect_err("fast restore rejected");
-    assert!(err.to_string().contains("L3 fast tier"), "{err}");
+        .expect("reference checkpoint restores under relaxed");
+    let mut restored_ref = Machine::new(&elf, &board(1)).expect("load restored reference");
+    restored_ref
+        .restore_checkpoint(&fast_snapshot)
+        .expect("relaxed checkpoint restores under reference");
+    assert_eq!(restored_ref.state().pc(), fast.state().pc());
 
     // Non-idle workloads keep bit-identical state under the fast tier.
     for (_, code) in WORKLOADS {
