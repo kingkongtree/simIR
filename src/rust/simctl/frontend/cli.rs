@@ -1253,6 +1253,7 @@ Boards: {boards} (default virt; virt-1g = 1 GiB for Linux boot tests;
 virt-full = fw_cfg + 8 virtio-mmio slots; virt-aia / virt-aia-1g =
 IMSIC+APLIC AIA controllers; virt-hypervisor-aia / virt-hypervisor-aia-1g = AIA with one
 IMSIC guest file per hart; virt-accel = virt + deterministic ACC-01 NPU mailbox (ADR 0036);
+virt-simt = virt + deterministic ACC-04 GPU SIMT mailbox (ADR 0039);
 bare = RAM only, no test-exit). The ELF
 must fit the board's RAM; --harts N (1..=8) selects the hart count (1 = Machine,
 2..=8 = deterministic round-robin SmpMachine).

@@ -1318,6 +1318,7 @@ pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
             .ok_or_else(|| missing("/cpus", "timebase-frequency"))?,
         irq_wires: discovery.irq_wires,
         accel: None,
+        simt: None,
         default_profile: match (has_aia, has_h) {
             (true, true) => crate::board::hypervisor_aia_profile(),
             (true, false) => crate::board::aia_profile(),

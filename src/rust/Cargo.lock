@@ -92,6 +92,7 @@ dependencies = [
  "ir",
  "isa",
  "platform-ir",
+ "simt",
  "vhost",
 ]
 
@@ -115,6 +116,15 @@ dependencies = [
  "testkit",
  "timing",
  "vhost",
+]
+
+[[package]]
+name = "simt"
+version = "0.2.0"
+dependencies = [
+ "fabric",
+ "ir",
+ "isa",
 ]
 
 [[package]]

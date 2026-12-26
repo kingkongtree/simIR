@@ -262,11 +262,21 @@ struct AccelSlot {
     device: ::accel::NpuDevice,
 }
 
+/// Deterministic GPU SIMT domain slot (ADR 0039); separate from ordinary device slots so
+/// SIMT MMIO/shared memory never changes the frozen DTB or device ordering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SimtSlot {
+    base: u64,
+    end: u64,
+    device: ::simt::SimtDevice,
+}
+
 pub struct Memory {
     ram: Vec<MemRegion>,
     store: RamStore,
     slots: Vec<DeviceSlot>,
     accel: Option<AccelSlot>,
+    simt: Option<SimtSlot>,
     routes: RouteTable,
     /// Slot indices of DMA-capable frontends (fw_cfg, virtio-mmio); empty on basic boards,
     /// so the pump costs nothing there.
@@ -318,6 +328,7 @@ pub(crate) struct PreparedMemory {
     store: RamStore,
     devices: Vec<NativeDevice>,
     accel: Option<::accel::NpuDevice>,
+    simt: Option<::simt::SimtDevice>,
     clock_ticks: u64,
     stats: KernelStats,
     reservations: [Option<(u64, u32)>; MAX_HARTS],
@@ -334,6 +345,7 @@ impl std::fmt::Debug for Memory {
             .field("allocated_pages", &self.store.allocated_pages())
             .field("host_backends", &self.hosts.len())
             .field("accel", &self.accel.is_some())
+            .field("simt", &self.simt.is_some())
             .field("test_exit", &self.test_exit())
             .field("clock_ticks", &self.clock_ticks)
             .field("harts", &self.harts)
@@ -649,11 +661,27 @@ impl Memory {
             }
             None => None,
         };
+        let simt = match board.simt {
+            Some(spec) => {
+                let device = ::simt::SimtDevice::new(spec.base, spec.size, spec.shared_bytes)
+                    .map_err(|_| BoardError::InvalidDeviceGeometry {
+                        index: board.devices.len(),
+                        detail: "SIMT geometry rejected by device model",
+                    })?;
+                Some(SimtSlot {
+                    base: spec.base,
+                    end: spec.base + spec.size,
+                    device,
+                })
+            }
+            None => None,
+        };
         let mut mem = Self {
             ram: board.ram.clone(),
             store,
             slots,
             accel,
+            simt,
             routes,
             dma_devices,
             clocked_devices,
@@ -837,9 +865,12 @@ impl Memory {
         }
         // Deterministic accelerator domain: one cooperative quantum per machine dispatch,
         // serviced by the same two-phase DMA pump before events are drained to the observer.
-        if self.accel.is_some() {
+        if self.accel.is_some() || self.simt.is_some() {
             for _ in 0..dispatches {
                 if let Some(slot) = &mut self.accel {
+                    slot.device.step_quantum();
+                }
+                if let Some(slot) = &mut self.simt {
                     slot.device.step_quantum();
                 }
                 self.pump_dma();
@@ -848,9 +879,15 @@ impl Memory {
                         if let Some(slot) = &mut self.accel {
                             slot.device.drain_events(Some(&mut *sink));
                         }
+                        if let Some(slot) = &mut self.simt {
+                            slot.device.drain_events(Some(&mut *sink));
+                        }
                     }
                     None => {
                         if let Some(slot) = &mut self.accel {
+                            slot.device.drain_events(None);
+                        }
+                        if let Some(slot) = &mut self.simt {
                             slot.device.drain_events(None);
                         }
                     }
@@ -899,7 +936,7 @@ impl Memory {
     /// failed closed on a short transfer.
     fn pump_dma(&mut self) {
         const MAX_DMA_TRANSFERS: usize = 4096;
-        if self.dma_devices.is_empty() && self.accel.is_none() {
+        if self.dma_devices.is_empty() && self.accel.is_none() && self.simt.is_none() {
             return;
         }
         for _ in 0..MAX_DMA_TRANSFERS {
@@ -915,6 +952,13 @@ impl Memory {
             if let Some(request) = self.accel.as_mut().and_then(|slot| slot.device.take_dma()) {
                 let data = self.dma_transfer(&request);
                 if let Some(slot) = &mut self.accel {
+                    let _ = slot.device.complete_dma(request, data);
+                }
+                progressed = true;
+            }
+            if let Some(request) = self.simt.as_mut().and_then(|slot| slot.device.take_dma()) {
+                let data = self.dma_transfer(&request);
+                if let Some(slot) = &mut self.simt {
                     let _ = slot.device.complete_dma(request, data);
                 }
                 progressed = true;
@@ -1135,6 +1179,12 @@ impl Memory {
         if let Some(accel) = &self.accel
             && addr < accel.end
             && accel.base < end
+        {
+            return true;
+        }
+        if let Some(simt) = &self.simt
+            && addr < simt.end
+            && simt.base < end
         {
             return true;
         }
@@ -1420,6 +1470,16 @@ impl Memory {
                     write: false,
                 });
             }
+            if let Some(simt) = &self.simt
+                && cur >= simt.base
+                && cur < simt.end
+            {
+                return Err(BusError::BadAccess {
+                    addr: cur,
+                    width: 1,
+                    write: false,
+                });
+            }
             if let Some(index) = self.device_slot_at(cur) {
                 let slot = &self.slots[index];
                 let offset = cur - slot.base;
@@ -1550,7 +1610,8 @@ impl Memory {
     /// Devices section: count plus length-prefixed canonical device state in board order.
     pub(crate) fn encode_devices_section(&self) -> Result<Vec<u8>, CheckpointError> {
         self.check_checkpointable()?;
-        let device_count = self.slots.len() + usize::from(self.accel.is_some());
+        let device_count =
+            self.slots.len() + usize::from(self.accel.is_some()) + usize::from(self.simt.is_some());
         let count = u32::try_from(device_count)
             .map_err(|_| CheckpointError::Unsupported("device count exceeds u32"))?;
         let mut out = Vec::new();
@@ -1581,6 +1642,20 @@ impl Memory {
             })?;
             let len = u32::try_from(payload.len())
                 .map_err(|_| CheckpointError::Unsupported("accelerator state exceeds u32"))?;
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&payload);
+        }
+        if let Some(slot) = &self.simt {
+            let index = self.slots.len() + usize::from(self.accel.is_some());
+            let mut payload = Vec::new();
+            slot.device.encode_state(&mut payload).map_err(|error| {
+                CheckpointError::DeviceState {
+                    index,
+                    error: simt_state_error(error),
+                }
+            })?;
+            let len = u32::try_from(payload.len())
+                .map_err(|_| CheckpointError::Unsupported("SIMT state exceeds u32"))?;
             out.extend_from_slice(&len.to_le_bytes());
             out.extend_from_slice(&payload);
         }
@@ -1716,7 +1791,8 @@ impl Memory {
 
         let mut device_reader = Reader::new(devices);
         let device_count = device_reader.u32("truncated devices section")? as usize;
-        let expected_devices = self.slots.len() + usize::from(self.accel.is_some());
+        let expected_devices =
+            self.slots.len() + usize::from(self.accel.is_some()) + usize::from(self.simt.is_some());
         if device_count != expected_devices {
             return Err(CheckpointError::Corrupt(
                 "device count does not match the board",
@@ -1747,6 +1823,21 @@ impl Memory {
                 .map_err(|error| CheckpointError::DeviceState {
                     index,
                     error: accel_state_error(error),
+                })?;
+            Some(restored)
+        } else {
+            None
+        };
+        let restored_simt = if let Some(slot) = &self.simt {
+            let index = self.slots.len() + usize::from(self.accel.is_some());
+            let len = device_reader.u32("truncated devices section")? as usize;
+            let payload = device_reader.take(len, "truncated SIMT state payload")?;
+            let mut restored = slot.device.clone();
+            restored
+                .restore_state(payload)
+                .map_err(|error| CheckpointError::DeviceState {
+                    index,
+                    error: simt_state_error(error),
                 })?;
             Some(restored)
         } else {
@@ -1874,6 +1965,7 @@ impl Memory {
             store,
             devices: restored_devices,
             accel: restored_accel,
+            simt: restored_simt,
             clock_ticks,
             stats,
             reservations,
@@ -1892,6 +1984,9 @@ impl Memory {
         if let (Some(slot), Some(device)) = (&mut self.accel, prepared.accel) {
             slot.device = device;
             slot.device.set_simd_enabled(self.perf_tier.uses_caches());
+        }
+        if let (Some(slot), Some(device)) = (&mut self.simt, prepared.simt) {
+            slot.device = device;
         }
         if let Some(index) = self.aclint {
             self.time = self.slots[index].device.mtime().unwrap_or(0);
@@ -1912,6 +2007,15 @@ fn accel_state_error(error: ::accel::AccelError) -> DeviceStateError {
         AccelError::StateVersion => DeviceStateError::ShapeMismatch("accelerator state version"),
         AccelError::StateCorrupt => DeviceStateError::Invalid("accelerator state corrupt"),
         _ => DeviceStateError::Invalid("accelerator state rejected"),
+    }
+}
+
+fn simt_state_error(error: ::simt::SimtError) -> DeviceStateError {
+    use ::simt::SimtError;
+    match error {
+        SimtError::StateVersion => DeviceStateError::ShapeMismatch("SIMT state version"),
+        SimtError::StateCorrupt => DeviceStateError::Invalid("SIMT state corrupt"),
+        _ => DeviceStateError::Invalid("SIMT state rejected"),
     }
 }
 
@@ -2070,6 +2174,21 @@ impl Bus for Memory {
             self.invalidate_irq_cache();
             return result;
         }
+        let simt_read = match self.simt.as_mut() {
+            Some(slot) if addr >= slot.base && addr < slot.end => Some(
+                slot.device
+                    .read(addr - slot.base, width)
+                    .map_err(fabric_error),
+            ),
+            _ => None,
+        };
+        if let Some(result) = simt_read {
+            self.pump_hosts();
+            self.pump_dma();
+            self.sync_plic();
+            self.invalidate_irq_cache();
+            return result;
+        }
         if let Some(index) = self.device_slot_at(addr) {
             let slot = &self.slots[index];
             let offset = addr - slot.base;
@@ -2136,6 +2255,24 @@ impl Bus for Memory {
             self.invalidate_irq_cache();
             return result;
         }
+        let simt_write = match self.simt.as_mut() {
+            Some(slot) if addr >= slot.base && addr < slot.end => Some(
+                slot.device
+                    .write(addr - slot.base, width, value)
+                    .map_err(fabric_error),
+            ),
+            _ => None,
+        };
+        if let Some(result) = simt_write {
+            if result.is_ok() {
+                self.invalidate_reservations(addr, width);
+            }
+            self.pump_hosts();
+            self.pump_dma();
+            self.sync_plic();
+            self.invalidate_irq_cache();
+            return result;
+        }
         if let Some(index) = self.device_slot_at(addr) {
             let slot = &self.slots[index];
             let offset = addr - slot.base;
@@ -2172,7 +2309,11 @@ impl Bus for Memory {
             .accel
             .as_ref()
             .is_some_and(|slot| addr >= slot.base && addr < slot.end);
-        if in_accel || self.device_slot_at(addr).is_some() {
+        let in_simt = self
+            .simt
+            .as_ref()
+            .is_some_and(|slot| addr >= slot.base && addr < slot.end);
+        if in_accel || in_simt || self.device_slot_at(addr).is_some() {
             MemoryAttrs::device()
         } else {
             MemoryAttrs::ram()
@@ -2297,6 +2438,7 @@ mod tests {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             accel: None,
+            simt: None,
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -2351,6 +2493,7 @@ mod tests {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             accel: None,
+            simt: None,
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
         let mut m = Memory::new(&adjacent).unwrap();

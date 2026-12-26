@@ -61,6 +61,10 @@ pub const VIRT_UART_SIZE: u64 = 0x100;
 pub const VIRT_ACCEL_BASE: u64 = 0x0010_2000;
 pub const VIRT_ACCEL_SIZE: u64 = 0x1000;
 pub const VIRT_ACCEL_TCM_BYTES: u64 = 0x1000;
+/// `virt-simt` GPU SIMT mailbox window (free gap after the accelerator) and shared-memory size.
+pub const VIRT_SIMT_BASE: u64 = 0x0010_3000;
+pub const VIRT_SIMT_SIZE: u64 = 0x1000;
+pub const VIRT_SIMT_SHARED_BYTES: u64 = 0x1000;
 
 /// Optional typed accelerator board descriptor (ADR 0036). The accelerator is not a DTB
 /// device and has no CPU-visible TCM window; it is bound into the board identity.
@@ -69,6 +73,15 @@ pub struct AccelBoardSpec {
     pub base: u64,
     pub size: u64,
     pub tcm_bytes: u64,
+}
+
+/// Optional typed SIMT board descriptor (ADR 0039). The SIMT domain is not a DTB device and
+/// its shared memory is device-local; it is bound into the board identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SimtBoardSpec {
+    pub base: u64,
+    pub size: u64,
+    pub shared_bytes: u64,
 }
 
 /// Contiguous RAM region.
@@ -311,6 +324,9 @@ pub struct BoardSpec {
     /// Optional deterministic accelerator domain (ADR 0036); `None` keeps the board
     /// byte-identical to the frozen QEMU-compatible presets.
     pub accel: Option<AccelBoardSpec>,
+    /// Optional deterministic GPU SIMT domain (ADR 0039); `None` keeps the board
+    /// byte-identical to the frozen QEMU-compatible presets.
+    pub simt: Option<SimtBoardSpec>,
     pub default_profile: Profile,
 }
 
@@ -473,6 +489,7 @@ impl BoardSpec {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
             accel: None,
+            simt: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -489,6 +506,7 @@ impl BoardSpec {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
             accel: None,
+            simt: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -502,6 +520,19 @@ impl BoardSpec {
             base: VIRT_ACCEL_BASE,
             size: VIRT_ACCEL_SIZE,
             tcm_bytes: VIRT_ACCEL_TCM_BYTES,
+        });
+        board
+    }
+
+    /// QEMU `virt` plus the deterministic ACC-04 GPU SIMT domain at [`VIRT_SIMT_BASE`].
+    /// This is a simIR extension board: QEMU has no oracle model for the SIMT domain.
+    pub fn virt_simt() -> Self {
+        let mut board = Self::virt();
+        board.name = "virt-simt";
+        board.simt = Some(SimtBoardSpec {
+            base: VIRT_SIMT_BASE,
+            size: VIRT_SIMT_SIZE,
+            shared_bytes: VIRT_SIMT_SHARED_BYTES,
         });
         board
     }
@@ -544,6 +575,7 @@ impl BoardSpec {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires,
             accel: None,
+            simt: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -561,6 +593,7 @@ impl BoardSpec {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             accel: None,
+            simt: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -577,6 +610,7 @@ impl BoardSpec {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
             accel: None,
+            simt: None,
             default_profile: aia_profile(),
         }
     }
@@ -593,6 +627,7 @@ impl BoardSpec {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
             accel: None,
+            simt: None,
             default_profile: aia_profile(),
         }
     }
@@ -609,6 +644,7 @@ impl BoardSpec {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
             accel: None,
+            simt: None,
             default_profile: hypervisor_aia_profile(),
         }
     }
@@ -626,6 +662,7 @@ impl BoardSpec {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
             accel: None,
+            simt: None,
             default_profile: hypervisor_aia_profile(),
         }
     }
@@ -656,6 +693,7 @@ impl BoardSpec {
             "virt-hypervisor-aia",
             "virt-hypervisor-aia-1g",
             "virt-accel",
+            "virt-simt",
             "bare",
         ]
     }
@@ -671,6 +709,7 @@ impl BoardSpec {
             "virt-hypervisor-aia" => Some(Self::virt_hypervisor_aia()),
             "virt-hypervisor-aia-1g" => Some(Self::virt_hypervisor_aia_1g()),
             "virt-accel" => Some(Self::virt_accel()),
+            "virt-simt" => Some(Self::virt_simt()),
             "bare" => Some(Self::bare()),
             _ => None,
         }
@@ -980,6 +1019,55 @@ impl BoardSpec {
                 }
             }
         }
+        if let Some(simt) = self.simt {
+            let index = self.devices.len();
+            if simt.size < ::simt::MIN_WINDOW_SIZE
+                || !simt.size.is_multiple_of(4)
+                || !simt.base.is_multiple_of(4)
+                || simt.base.checked_add(simt.size).is_none()
+            {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "SIMT window must be 4-byte aligned, >= 0x50 bytes and not overflow",
+                });
+            }
+            if simt.shared_bytes == 0
+                || !simt.shared_bytes.is_multiple_of(4)
+                || simt.shared_bytes > ::simt::SHARED_MAX_BYTES
+            {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "SIMT shared memory must be non-zero, 4-byte aligned and <= 1 MiB",
+                });
+            }
+            let end = simt.base + simt.size;
+            if let Some(accel) = self.accel
+                && accel.base < end
+                && simt.base < accel.base + accel.size
+            {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "SIMT window overlaps accelerator window",
+                });
+            }
+            for (j, r) in self.ram.iter().enumerate() {
+                if r.base < end && simt.base < r.end().unwrap_or(u64::MAX) {
+                    return Err(BoardError::DeviceOverlapRam {
+                        device: index,
+                        ram: j,
+                    });
+                }
+            }
+            for (j, other) in self.devices.iter().enumerate() {
+                let (ob, oe) = other.range();
+                if simt.base < oe && ob < end {
+                    return Err(BoardError::DeviceOverlapDevice {
+                        first: j,
+                        second: index,
+                    });
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1038,6 +1126,7 @@ mod tests {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             accel: None,
+            simt: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -1053,6 +1142,7 @@ mod tests {
             BoardSpec::virt_hypervisor_aia(),
             BoardSpec::virt_hypervisor_aia_1g(),
             BoardSpec::virt_accel(),
+            BoardSpec::virt_simt(),
             BoardSpec::bare(),
         ] {
             board.validate().unwrap();
@@ -1070,10 +1160,14 @@ mod tests {
         assert_eq!(BoardSpec::bare().test_exit(), None);
         assert_eq!(BoardSpec::by_name("virt-1g").unwrap(), g);
         assert!(BoardSpec::by_name("nope").is_none());
-        assert_eq!(BoardSpec::names().len(), 9);
+        assert_eq!(BoardSpec::names().len(), 10);
         assert_eq!(
             BoardSpec::by_name("virt-accel").unwrap(),
             BoardSpec::virt_accel()
+        );
+        assert_eq!(
+            BoardSpec::by_name("virt-simt").unwrap(),
+            BoardSpec::virt_simt()
         );
         let full = BoardSpec::virt_full();
         assert_eq!(full.devices.len(), 14);
@@ -1383,6 +1477,7 @@ mod tests {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             accel: None,
+            simt: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
         b.validate().unwrap();
@@ -1402,6 +1497,7 @@ mod tests {
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
             accel: None,
+            simt: None,
             default_profile: b.default_profile,
         };
         gapped.validate().unwrap();

@@ -1279,6 +1279,21 @@
         "docs/dev/architecture.md"
       ],
       "top_k": 10
+    },
+    {
+      "id": "q-accel-simt",
+      "question": "What is the ACC-04 GPU SIMT domain on virt-simt, what warp/lane kernels and shared memory model does it use, and how are its events and checkpoint state verified?",
+      "expect_paths": [
+        "docs/adr/0039-gpu-simt-domain.md",
+        "TODO.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md",
+        "docs/architecture/board-machine.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/architecture/extension-seams.md",
+        "docs/dev/data-structures.md"
+      ],
+      "top_k": 10
     }
   ]
 }

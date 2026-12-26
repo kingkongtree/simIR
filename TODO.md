@@ -76,7 +76,7 @@ at a release cut without changing capability IDs.
 | R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Done | ACC-01 |
 | R1 | [PERF-06 O3b two-stage TLB/permission cache (plan only)](#perf-06--o3b-two-stage-tlbpermission-cache-plan-only) | P3 | Proposed | PERF-02, PERF-03, ADR 0013 |
 | R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Done | PERF-03, VEC-01 |
-| R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Proposed | ACC-01, ACC-02 |
+| R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Done | ACC-01, ACC-02 |
 | R3 | [TIM-01 ROB and decoupled queue local timing](#tim-01--rob-and-decoupled-queue-local-timing) | P1 | Scoped | ADR 0026; R2 event vocabulary |
 | R3 | [TIM-02 GEM5 pipeline reference harness](#tim-02--gem5-pipeline-reference-harness) | P1 | Scoped | TIM-01 trace/config schema |
 | R3 | [TIM-03 Memory-system, multi-hart, and hazard timing](#tim-03--memory-system-multi-hart-and-hazard-timing) | P2 | Proposed | TIM-01, TIM-02 |
@@ -269,7 +269,7 @@ patterns. These are references and gates only, never vendored code.
 
 - Priority: P3
 - Lane: R2
-- Status: Proposed
+- Status: Done
 - Risk: huge scope, memory-model and scheduling complexity, and no concrete consumer in
   the current release.
 - Benefit: future SIMT execution domain behind the same accelerator contracts, added only
@@ -282,6 +282,25 @@ patterns. These are references and gates only, never vendored code.
 | G1 | Scenario and contract | Minimal SIMT workload, warp/lane model, memory model, determinism rule | ADR with measurable workload and oracle definition |
 | G2 | Reference execution | Deterministic lane/warp interpreter or model against a fixed kernel set | Golden results and replay checks |
 | G3 | Integration | Shared memory, event/timing integration, optional co-sim/RTL adapter | No regression in CPU/accelerator default suites; independent evidence package |
+
+- Result: safe `simt` leaf crate (`#![forbid(unsafe_code)]`) implements one 8-lane lockstep
+  warp (`Load`/`Store`/`StoreLane0`/wrapping `Add`/`Mul`/`Madd`/`ShflDown`/`Barrier`), the
+  fixed `vec_mac`/`dot_reduce` kernel set, bounded mailbox queue (depth 8), device-local
+  shared `fabric::Tcm` with explicit DMA ownership and two-phase DMA over shared board RAM,
+  and the deterministic `simt_warp8` workload (9 words, FNV-1a `0xf64dc49795f803a6`) with
+  replay and split/resume checks. Opt-in `virt-simt` board/CLI/config adds a non-DTB 4 KiB
+  mailbox at `0x0010_3000`; one machine quantum per dispatch runs the device before the
+  hart step with DMA pumped in the same tick; events use `DomainTag::accelerator(1)`
+  (RAM DMA access, device shared-memory access, per-command commits) and CPU traces/timing
+  skip non-Hart domains. `SIMT_STATE_VERSION=1` payload in the existing devices section
+  fails closed on corrupt, cross-board (`virt`/`virt-accel` <-> `virt-simt`) and
+  cross-profile restore; board identity appends SIMT geometry only for boards with `simt`.
+  Evidence: `simt` UTs, `machine/tests/simt.rs` (geometry, MMIO, trace/replay, L1/L2
+  equivalence, checkpoint split/resume), `tests/guest-simt/simt_warp.c` via
+  `simctl/tests/simt_guest.rs` on `virt-simt` (rejected on `virt`), and optional
+  `SIM_SIMT_PROBE`/`tools/simt_probe.py`. Optional co-sim/RTL adapter remains outside this
+  slice; no CPU ISA/profile, accelerator or default-suite change. Decision:
+  [ADR 0039](docs/adr/0039-gpu-simt-domain.md).
 
 ## R3 — Timing and pipeline simulation
 

@@ -662,6 +662,14 @@ pub(crate) fn encode_board(board: &BoardSpec) -> Vec<u8> {
         out.extend_from_slice(&accel.size.to_le_bytes());
         out.extend_from_slice(&accel.tcm_bytes.to_le_bytes());
     }
+    // Boards with a SIMT domain append its typed geometry; other boards keep the frozen
+    // board-identity bytes unchanged.
+    if let Some(simt) = board.simt {
+        out.push(1);
+        out.extend_from_slice(&simt.base.to_le_bytes());
+        out.extend_from_slice(&simt.size.to_le_bytes());
+        out.extend_from_slice(&simt.shared_bytes.to_le_bytes());
+    }
     out
 }
 

@@ -31,6 +31,7 @@ and back-edges are defects. Crate roots are linked from the table.
 | Co-sim protocol | [cosim-proto](../../src/rust/cosim-proto/lib.rs) | TLM/AMBA message dialect, wire codec/stream, loopback and env-gated probe | Host I/O in schema, simulator SDK types |
 | vhost leaf | [vhost](../../src/rust/vhost/lib.rs) | vhost-user-blk master subset with isolated Linux host I/O | Unsafe outside its host leaf, canonical semantics |
 | Host SIMD leaf | [hostsimd](../../src/rust/hostsimd/lib.rs) | Runtime-probed SSE2/AVX2 integer vector/matrix kernels with scalar fallback | Core dependency, FP kernels, unprobed dispatch |
+| Accelerator/SIMT leaves | [accel](../../src/rust/accel/lib.rs), [simt](../../src/rust/simt/lib.rs) | Deterministic NPU mailbox/TCM/matrix and GPU warp/shared-memory device models with typed state codecs | Core dependency, CPU ISA extension, host threads |
 | Test harness | [testkit](../../src/rust/testkit/lib.rs) | Guest discovery/build, QEMU/simctl runners, frozen oracle strings | Production runtime hooks |
 | CLI frontend | [simctl](../../src/rust/simctl/main.rs) | Typed CLI/config, command dispatch, traces, GDB stub, exit codes | ISA/device implementation details |
 
@@ -49,7 +50,11 @@ flowchart TD
     machine --> devir[devir]
     machine --> vhost[vhost]
     machine --> accel[accel]
+    machine --> simt[simt]
     accel --> hostsimd[hostsimd]
+    simt --> fabric
+    simt --> ir
+    simt --> isa
     hart --> hostsimd
     hart --> ir[ir]
     hart --> isa[isa]
