@@ -40,7 +40,7 @@ at a release cut without changing capability IDs.
 
 | Lane | Theme | Ordering rule |
 |---|---|---|
-| R1 | Performance optimization speed/accuracy tiers, workload harness, and baseline | First: improves every later lane and validates acceleration safety; measured data lives in [docs/performance/](docs/performance/README.md) |
+| R1 | Performance optimization speed/accuracy model, workload harness, and baseline | First: improves every later lane and validates acceleration safety; measured data lives in [docs/performance/](docs/performance/README.md) |
 | R2 | CPU vector, matrix, SIMD, and NPU domains | Uses IREE, Coral NPU, and NEMU as gates and reference patterns; builds on the R1 acceleration contract |
 | R3 | Timing and pipeline simulation | Uses GEM5 as the pipeline reference and gate; consumes R2 execution and event vocabulary |
 | R4 | Co-simulation, RTL, and DV | Uses the R2/R3 event and trace surfaces; each adapter justifies its own claim |
@@ -114,7 +114,7 @@ only (7.3); vendor forks/BSPs excluded. Harness and asset discipline: WORK-01.
 | R1 | [WORK-01 Unified Linux workload harness and asset discipline](#work-01--unified-linux-workload-harness-and-asset-discipline) | P0 | Ready | PERF-08, PLAT-01 virtio-blk |
 | R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Done | PERF-03, VEC-01 |
 | R2 | [ACC-04 GPU SIMT domain](#acc-04--gpu-simt-domain) | P3 | Done | ACC-01, ACC-02 |
-| R3 | [TIM-01 ROB and decoupled queue local timing](#tim-01--rob-and-decoupled-queue-local-timing) | P1 | Scoped | ADR 0026; R2 event vocabulary |
+| R3 | [TIM-01 ROB and decoupled queue local timing](#tim-01--rob-and-decoupled-queue-local-timing) | P1 | Scoped | pre-R3 gate; ADR 0026; R2 event vocabulary |
 | R3 | [TIM-02 GEM5 pipeline reference harness](#tim-02--gem5-pipeline-reference-harness) | P1 | Scoped | TIM-01 trace/config schema |
 | R3 | [TIM-03 Memory-system, multi-hart, and hazard timing](#tim-03--memory-system-multi-hart-and-hazard-timing) | P2 | Proposed | TIM-01, TIM-02 |
 | R3 | [TIM-04 Offline calibration and op-graph timing dialect](#tim-04--offline-calibration-and-op-graph-timing-dialect) | P2 | Proposed | TIM-01, TIM-02 |
@@ -131,6 +131,22 @@ only (7.3); vendor forks/BSPs excluded. Harness and asset discipline: WORK-01.
 | Continuous | [PROC-01 Official list and dependency change tracking](#proc-01--official-list-and-dependency-change-tracking) | P1 | Ready | pinned reference register |
 | Continuous | [PROC-02 Documentation drift and developer-experience gate](#proc-02--documentation-drift-and-developer-experience-gate) | P2 | Scoped | docs/dev and gate scripts |
 | Continuous | [TOOL-01 Hybrid knowledge-base retrieval](#tool-01--hybrid-knowledge-base-retrieval) | P3 | Proposed | KB corpus size or user need |
+
+### pre-R3 integration gate
+
+The R2 core (VEC-01, ACC-01..04) is delivered on the single mainline. R3 timing lanes
+(TIM-01, TIM-02) consume the R1 acceleration contract, the R2 event vocabulary, and
+real-workload measurement bases, so they do not open until this gate closes. Three
+bundles — tracked as PERF-08 (A) and WORK-01 (B, C) — are the R1→R3 release-cut condition:
+
+| Bundle | Content | Exit |
+|---|---|---|
+| A — two-axis model | accuracy/speed intent words, auto-select fastest, `--accel`/`--no-accel`/`--accel-list`, surface rejection by binding class, cadence audit (PERF-08 N1–N2) | CLI and surface tests pass; reference and semantic contracts byte-unchanged |
+| B — toolchain verify | upstream clang 21 + lld, apt cross-glibc sysroot, LLVM=1 Linux 7.3 Image, QEMU rva23 ↔ clang 21 alignment (WORK-01 W0) | each probe logged and pinned in REFERENCES; a clang-built dynamic bin boots on the base |
+| C — workload matrix | unified base + `simctl boot --workload` manifest entry, virtio-blk `root=/dev/vda` gate, llama2.c int8 / ISP conv / software crypto / KVM-guest gates (WORK-01 W1–W2) | deterministic steps/traps and checksums per workload; speed×accuracy rows recorded |
+
+Native leaves (PERF-08 N3–N4: DBT and intra-machine hart threading) stay spike-gated by
+ADR 0029 §4 and do not block this gate.
 
 ## R1 — Performance optimization and baseline
 
