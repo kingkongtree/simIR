@@ -1,7 +1,8 @@
 # 0025 — X-RVV: appended CPU vector profile (`rvv`, Zve64x integer-first, VLEN=128)
 
-Date: 2026-12-26. Status: accepted 2026-12-26 as direction and plan only (no code yet;
-staged plan in [docs/notes/x-rvv-profile-plan.md](../notes/x-rvv-profile-plan.md)).
+Date: 2026-12-26. Status: accepted and implemented 2026-12-26 (VEC-01: profile, CLI,
+checkpoint section, ISA decode/encode/format + MC corpus, hart execution, guests and
+differential gate; staged plan in [docs/notes/x-rvv-profile-plan.md](../notes/x-rvv-profile-plan.md)).
 Follows the append-only profile pattern of ADR 0014/0017/0019/0020/0021; amends the
 `docs/PLAN.md` standing scope line that kept CPU `V` out of scope (NPU `Zve/Zvt` stays
 Coral-NPU-only, A-track). Frozen profiles, `testkit::ORACLE_CPU`, guest harnesses,

@@ -13,7 +13,7 @@ mod extensions;
 mod metadata;
 mod syntax;
 
-pub use extensions::{fp, rvc};
+pub use extensions::{fp, rvc, vector};
 pub use metadata::csr;
 pub(crate) use metadata::profile;
 pub(crate) use syntax::{decode, encode, fields, format, types};
@@ -24,4 +24,7 @@ pub use encode::{EncodeError, encode};
 pub use format::format_instruction;
 pub use profile::{Extension, ExtensionSet, Profile};
 pub use rvc::decode_compressed;
-pub use types::{AtomicOrdering, CsrAddr, FenceSpec, Imm, Instruction, Op, RawInsn, Reg};
+pub use types::{
+    AtomicOrdering, CsrAddr, FenceSpec, Imm, Instruction, MemKind, Op, RawInsn, Reg, VecSrc,
+    VecWidth, VectorInsn, VectorOp,
+};

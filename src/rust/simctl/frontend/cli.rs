@@ -10,11 +10,11 @@ use timing::{BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfi
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const PROFILE_NAME: &str = "rv64imafdc_zicsr_zifencei_zba_zbb_zbs";
 
-/// Typed `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia`: base is the frozen
+/// Typed `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv`: base is the frozen
 /// profile, sstc adds Sstc/Zicntr/Zihpm (ADR 0015), svadu adds Svadu/ADUE (ADR 0017), aia
 /// adds Smaia/Ssaia on top of svadu (ADR 0019), hypervisor adds the hypervisor extension H
-/// on top of svadu (ADR 0020, non-AIA virt), and hypervisor-aia adds H on top of aia
-/// (ADR 0021, virt-hypervisor-aia).
+/// on top of svadu (ADR 0020, non-AIA virt), hypervisor-aia adds H on top of aia
+/// (ADR 0021, virt-hypervisor-aia), and rvv adds Zve64x on top of svadu (ADR 0025).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProfileArg {
     Base,
@@ -23,6 +23,7 @@ pub(crate) enum ProfileArg {
     Aia,
     Hypervisor,
     HypervisorAia,
+    Rvv,
 }
 
 fn parse_profile_value(value: &str) -> Result<ProfileArg, String> {
@@ -33,8 +34,9 @@ fn parse_profile_value(value: &str) -> Result<ProfileArg, String> {
         "aia" => Ok(ProfileArg::Aia),
         "hypervisor" => Ok(ProfileArg::Hypervisor),
         "hypervisor-aia" => Ok(ProfileArg::HypervisorAia),
+        "rvv" => Ok(ProfileArg::Rvv),
         other => Err(format!(
-            "expected base, sstc, svadu, aia, hypervisor or hypervisor-aia, got '{other}'"
+            "expected base, sstc, svadu, aia, hypervisor, hypervisor-aia or rvv, got '{other}'"
         )),
     }
 }
@@ -52,6 +54,7 @@ impl ProfileArg {
             ProfileArg::Aia => "aia",
             ProfileArg::Hypervisor => "hypervisor",
             ProfileArg::HypervisorAia => "hypervisor-aia",
+            ProfileArg::Rvv => "rvv",
         }
     }
 
@@ -69,6 +72,9 @@ impl ProfileArg {
                 isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_h()
             }
             ProfileArg::HypervisorAia => machine::board::hypervisor_aia_profile(),
+            ProfileArg::Rvv => {
+                isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x()
+            }
         }
     }
 }
@@ -1219,27 +1225,27 @@ Global options (before the command):
   --print-config                     print resolved key=value settings and exit 0
 
 Config keys (flat key=value, full-line # comments, no inline comments, no duplicates):
-  board NAME, profile base|sstc|svadu|aia|hypervisor|hypervisor-aia, harts N, max_steps N,
+  board NAME, profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv, harts N, max_steps N,
   stop_marker S, append S   (CLI flags override config; config overrides defaults)
 
 Usage:
   simctl run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
-                   [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia]
+                   [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
                    [--perf-tier default|semantic|fast]
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
                    [--rvfi-out FILE] [--events-out FILE]
   simctl timing <elf> [options] [--events-out FILE]   timing model over the same board
   simctl boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
   simctl boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
-  simctl boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia]
+  simctl boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
                   [--perf-tier default|semantic|fast] [--checkpoint-in FILE] [--checkpoint-out FILE]
                   [--checkpoint-at N]
   simctl inspect dtb <file>                         verify + discovery summary (no execution)
   simctl ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
   simctl doctor                                     host/toolchain/config diagnostics
   simctl debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
-                 [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia]
+                 [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
                  [--perf-tier default|semantic|fast] [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
   simctl --version                                  print version, profile and build artifact
@@ -1252,14 +1258,15 @@ IMSIC guest file per hart; bare = RAM only, no test-exit). The ELF
 must fit the board's RAM; --harts N (1..=8) selects the hart count (1 = Machine,
 2..=8 = deterministic round-robin SmpMachine).
 
-Profile options (ADR 0015/0017/0019/0020/0021; base is the frozen default, no runtime env switches):
-  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia (base)  base = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
+Profile options (ADR 0015/0017/0019/0020/0021/0025; base is the frozen default, no runtime env switches):
+  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv (base)  base = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
                                     sstc = base + Sstc/Zicntr/Zihpm; svadu = sstc + Svadu
                                     (hardware A/D gated by menvcfg.ADUE); aia = svadu + Smaia/Ssaia
                                     and defaults to virt-aia (boot: virt-aia-1g);
                                     hypervisor = svadu + H (hypervisor extension, non-AIA virt);
                                     hypervisor-aia = aia + H (VGEIN/hvien/guest interrupt files,
-                                    defaults to virt-hypervisor-aia, boot: virt-hypervisor-aia-1g).
+                                    defaults to virt-hypervisor-aia, boot: virt-hypervisor-aia-1g);
+                                    rvv = svadu + Zve64x (RVV 1.0 integer subset, VLEN=128).
                                     Applies to run, timing, boot and debug gdb; the
                                     checkpoint's board and profile sections bind the
                                     chosen profile.
@@ -1292,7 +1299,7 @@ Debug options (ADR 0012; minimal RSP leaf, zero external crates):
   --board NAME (virt)          board preset (same as run)
   --harts N (1)                     hart count 1..=8 (1 = Machine, 2..=8 = SmpMachine)
   --port N (1234)                   TCP port on 127.0.0.1; 0 asks the OS for a free port
-  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia (base)  ISA profile (same as run)
+  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv (base)  ISA profile (same as run)
   --symbols FILE                    extra ELF symbols layered over the target ELF (repeatable;
                                     ADR 0016); target ELF symtab is loaded automatically
   --checkpoint-in FILE              restore FILE before serving (after ELF + board load)
@@ -2516,6 +2523,39 @@ mod tests {
                 "virt",
             ]))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn parses_rvv_profile_for_all_commands() {
+        let rvv =
+            isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x();
+        assert!(rvv.contains(isa::Extension::Zve64x));
+        assert_eq!(rvv.bits(), 0x47fff);
+        for argv in [
+            vec!["run", "guest.elf", "--profile", "rvv"],
+            vec!["timing", "guest.elf", "--profile", "rvv"],
+            vec!["debug", "gdb", "guest.elf", "--profile", "rvv"],
+        ] {
+            let parsed = parse(&args(&argv)).unwrap();
+            let board = match &parsed {
+                Command::Run(a) => &a.board,
+                Command::Timing(a) => &a.board,
+                Command::Debug(a) => &a.board,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            // rvv keeps the non-AIA virt board (PLIC, no IMSIC/APLIC).
+            assert_eq!(board.name, "virt", "--profile rvv for {argv:?}");
+            assert_eq!(board.default_profile, rvv, "--profile rvv for {argv:?}");
+            assert!(!board.devices.iter().any(|d| matches!(
+                d,
+                machine::board::DeviceSpec::Imsic { .. } | machine::board::DeviceSpec::Aplic { .. }
+            )));
+            board.validate().unwrap();
+        }
+        assert_eq!(
+            parse_config("profile = rvv\n").unwrap().profile,
+            Some(ProfileArg::Rvv)
         );
     }
 

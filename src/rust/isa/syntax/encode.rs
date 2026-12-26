@@ -228,6 +228,7 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
             Ok((funct7 << 25) | (r2 << 20) | (r1 << 15) | 0x73)
         }
         Op::Wfi => Ok(0x1050_0073),
+        Op::Vector(v) => crate::vector::encode_insn(&v),
         Op::Csrrw | Op::Csrrs | Op::Csrrc | Op::Csrrwi | Op::Csrrsi | Op::Csrrci => encode_csr(ins),
         Op::Mul => muldiv(ins, 0, 0x33, 0x01),
         Op::Mulh => muldiv(ins, 1, 0x33, 0x01),

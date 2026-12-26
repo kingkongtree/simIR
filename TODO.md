@@ -75,7 +75,7 @@ at a release cut without changing capability IDs.
 | R1 | [PERF-03 L2 semantic-equivalent optional acceleration](#perf-03--l2-semantic-equivalent-optional-acceleration) | P1 | Scoped | PERF-01, PERF-02 |
 | R1 | [PERF-04 L3 speed-over-determinism tier](#perf-04--l3-speed-over-determinism-tier) | P2 | Proposed | PERF-02, PERF-03 |
 | R2 | [PERF-05 Direct-memory, JIT, and C ABI surfaces](#perf-05--direct-memory-jit-and-c-abi-surfaces) | P3 | Proposed | PERF-03 |
-| R2 | [VEC-01 CPU vector profile rvv](#vec-01--cpu-vector-profile-rvv-zve64x-integer-first) | P1 | Scoped | R1 evidence; ADR 0025 |
+| R2 | [VEC-01 CPU vector profile rvv](#vec-01--cpu-vector-profile-rvv-zve64x-integer-first) | P1 | Done | R1 evidence; ADR 0025 |
 | R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Proposed | VEC-01 |
 | R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Scoped | VEC-01, R1 contract |
 | R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Proposed | ACC-01 |
@@ -224,7 +224,7 @@ patterns. These are references and gates only, never vendored code.
 
 - Priority: P1
 - Lane: R2
-- Status: Scoped
+- Status: Done
 - Official status: Ratified (V 1.0, official ISA manual snapshot 20260120).
 - Risk: vector edge semantics (`vstart`, tail/mask policies, `vill`, fault-only-first) are
   subtle; large opcode tables can sprawl; checkpoint growth can disturb frozen profile
@@ -245,6 +245,13 @@ patterns. These are references and gates only, never vendored code.
 | S2 | ISA decode/encode/format and CSRs | Vector CSRs and instruction table with typed operands and fail-closed reserved decoding | MC cross-check and exhaustive/negative encoding tests; profile gating tests |
 | S3 | Execution semantics in `hart` | Integer vector arithmetic, mask, permute, reduction, fixed-point, load/store and precise trap behaviour | Per-op unit tests and edge-case matrix pass; vector events are normal typed events |
 | S4 | Guests and differential gate | `tests/guest-rvv/` and `rvv_guest.rs` differential with checkpoint split/resume | QEMU differential green; full check green; docs and KB updated |
+
+- Result: `rvv` profile bits `0x47fff` (Zve64x bit 18) with CLI/DTB/checkpoint binding;
+  vector CSRs and Zve64x decode/encode/format with `+zve64x` MC corpus; hart vector state,
+  integer execution, precise `vstart` traps and typed events; `tests/guest-rvv/` (2 guests)
+  plus `simctl/tests/rvv_guest.rs` QEMU 11.1.3 differential, profile gating and checkpoint
+  split/resume at step 100 (byte-identical); ISA/CLI/FEATURES/VERIFICATION docs and KB
+  question updated.
 
 ### VEC-02 — CPU vector floating point and full V
 

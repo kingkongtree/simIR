@@ -168,6 +168,16 @@ and adding an extension does not change an existing profile.
   VGEIN mapping, guest interrupt files, and `hgeip`/`SGEIP`/`VSEIP` views.
 - Profile: `hypervisor-aia`.
 
+### Zve64x — Integer vector subset
+
+- Fixed VLEN=128, ELEN=64, LMUL 1/8..8, SEW 8/16/32/64; synchronous precise execution.
+- Adds vector CSRs (`vstart`, `vxsat`, `vxrm`, `vcsr`, `vl`, `vtype`, `vlenb`), `mstatus.VS`
+  gating and `SD` derivation, vector instruction decode/encode/format, and integer
+  arithmetic, mask, permute, reduction, fixed-point, and load/store execution.
+- Vector state is checkpointed only for this profile; all earlier profiles keep their
+  frozen bitmasks and payload lengths.
+- Profiles: `rvv`. Vector FP (`Zve64f`/`Zve64d`) and full V stay out of this release.
+
 ## 5. Runtime profiles
 
 A profile is a named ISA composition. It is selected at the command line (see
@@ -182,11 +192,11 @@ development phases.
 | `aia` | `svadu` + Smaia + Ssaia | Supervisor AIA profile |
 | `hypervisor` | `svadu` + H | Hypervisor profile without AIA |
 | `hypervisor-aia` | `hypervisor` + Smaia + Ssaia | Hypervisor with AIA virtual interrupts |
+| `rvv` | `svadu` + Zve64x | RVV 1.0 integer vector subset (VLEN=128) |
 
-The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, and all other
-extensions not listed in the table. Profiles append extensions to the frozen base. A
-profile that is not listed, including the vector profile described by ADR 0025, is not
-available in this release.
+The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, Zve64x, and all
+other extensions not listed in the table. Profiles append extensions to the frozen base. A
+profile that is not listed is not available in this release.
 
 ## 6. Not included in this release
 
@@ -196,15 +206,16 @@ the contract is implemented and evidenced.
 
 - **CMO** — `Zicbom`/`Zicboz`/`Zicbop` (Ratified, manual Chapter 20) are not implemented;
   TODO `ISA-01` gates on a concrete consumer (ADR 0018).
-- **CPU vector** — `Zve64x`/RVV 1.0 is not implemented; the appended `rvv` profile contract
-  is defined by ADR 0025 and TODO `VEC-01`/`VEC-02`.
+- **CPU vector FP and full V** — `Zve64x` integer vector is available only under the
+  appended `rvv` profile (ADR 0025, TODO `VEC-01`); vector floating point
+  (`Zve64f`/`Zve64d`) and full `V` are not implemented and stay in TODO `VEC-02`.
 - **Security and isolation** — Smmtt, CoVE/AP-TEE, and IOMMU/IOPMP are not implemented;
   `PROC-01` records each official stage and only Ratified candidates enter contract
   scope; TODO `ISA-02`/`ISA-04`.
 - **Additional unprivileged breadth** — RV32/RV32E/RV64E, V, CFI, hints
   (Zihintntl/Zihintpause), Zimop/Zicond, Zawrs/Zacas/Zabha/Zalasr, Ztso, Q/Zfh/BF16/Zfa,
   Zfinx family, Zc*, B subextensions beyond Zba/Zbb/Zbs, scalar/vector crypto, and
-  Zilsd/Zclsd are outside this release; TODO `ISA-03` (V: `VEC-01`/`VEC-02`; CMO: `ISA-01`).
+  Zilsd/Zclsd are outside this release; TODO `ISA-03` (V: `VEC-02`; CMO: `ISA-01`).
 - **Additional privileged/system breadth** — Smstateen/Ssstateen, Smcsrind/Sscsrind,
   Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer
   masking (Zpm), CFI privileged controls, Svpbmt/Svnapot/Svinval/Svvptc/Svade, and debug
@@ -258,7 +269,7 @@ official catalogue remains exhaustive; an entry not named here stays `Excluded` 
 | Unprivileged: CMO 1.0.0 (`Zicbom`, `Zicboz`, `Zicbop`) | Ratified | Excluded | ISA-01 |
 | Unprivileged: Q 2.2, Zfh/Zfhmin 1.0, BF16 1.0, Zfa 1.0, Zfinx/Zdinx/Zhinx/Zhinxmin 1.0 | Ratified | Excluded | ISA-03 |
 | Unprivileged: Zc* 1.0.0; scalar crypto 1.0.1; vector crypto 1.0; Zilsd/Zclsd 1.0 | Ratified | Excluded | ISA-03 |
-| Unprivileged: V 1.0 | Ratified | Excluded | VEC-01, VEC-02 |
+| Unprivileged: V 1.0 | Ratified | Partial: Zve64x integer subset profile-gated (`rvv`) | VEC-02 for vector FP and full V |
 | Unprivileged: CFI (`Zicfilp`/`Zicfiss`) | Ratified | Excluded | ISA-04 |
 | Privileged: Machine-level 1.13; Supervisor-level 1.13 | Ratified | Base | — |
 | Privileged: Sstc 1.0; Svadu (separate spec) | Ratified | Profile-gated (`sstc` onward; `svadu` onward) | — |

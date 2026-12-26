@@ -48,6 +48,7 @@ Ownership rules:
 | `Extension` / `ExtensionSet` | [isa/metadata/profile.rs](../../src/rust/isa/metadata/profile.rs) | Named extension bit and typed set used to compose profiles, checkpoints, and oracle strings. |
 | CSR metadata | [isa/metadata/csr.rs](../../src/rust/isa/metadata/csr.rs) | Address, privilege, read/write rules, WARL masks, and profile gating for CSRs. |
 | Decode / encode entry points | [decode.rs](../../src/rust/isa/syntax/decode.rs), [encode.rs](../../src/rust/isa/syntax/encode.rs) | Fail-closed conversion between `RawInsn` and typed `Instruction`; invalid encodings return typed errors. |
+| Vector instructions | [vector/mod.rs](../../src/rust/isa/extensions/vector/mod.rs), [vector/table.rs](../../src/rust/isa/extensions/vector/table.rs), [syntax/types.rs](../../src/rust/isa/syntax/types.rs) | Typed `VectorInsn`/`VectorOp`/`VecWidth`/`VecSrc`/`MemKind` operands for Zve64x decode/encode/format and execution. |
 
 Invariant: execution semantics exist once, on typed `Instruction`. Text rendering is a
 presentation projection and is never parsed back.
@@ -56,7 +57,8 @@ presentation projection and is never parsed back.
 
 | Type / field group | Source | Meaning and invariants |
 |---|---|---|
-| `State` | [state.rs](../../src/rust/hart/arch/state.rs) | Architectural state: `pc`, integer/FP registers, `fcsr`, privilege, traps, CSRs, PMP, counters, reservation, AIA and hypervisor banks, `profile`, `hartid`. |
+| `State` | [state.rs](../../src/rust/hart/arch/state.rs) | Architectural state: `pc`, integer/FP registers, `fcsr`, privilege, traps, CSRs, PMP, counters, reservation, AIA/hypervisor banks, vector registers/CSRs under `rvv`, `profile`, `hartid`. |
+| Vector state | [state.rs](../../src/rust/hart/arch/state.rs), [execution/vector.rs](../../src/rust/hart/execution/vector.rs) | Present only when the profile contains Zve64x: 32 x 16 B registers plus `vl`/`vtype`/`vstart`/`vxrm`/`vxsat`; `vtype.vill` and `mstatus.VS` gate execution and checkpoint encoding. |
 | `State::reservation` | [state.rs](../../src/rust/hart/arch/state.rs) | LR/SC reservation tuple (virtual, physical, width, observed value); cleared by SC or any overlapping store. |
 | Hypervisor/VS state | [state.rs](../../src/rust/hart/arch/state.rs) | Active S CSRs switch between HS and VS banks while `virtual_enabled`; `_hs` fields retain host values. Checkpoint codec serializes the complete architectural bank set. |
 | `Hart` | [hart.rs](../../src/rust/hart/execution/hart.rs) | Owns `State`, immutable `Profile`, observation sequence, and derived cold-start `Tlb`. Exposes step, state snapshots, MMU and observation helpers. |

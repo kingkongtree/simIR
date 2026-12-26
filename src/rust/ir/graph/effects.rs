@@ -5,7 +5,7 @@
 //! is read or written, and how control can leave the instruction. x0 is excluded from the
 //! register sets because reads are constant zero and writes are discarded.
 
-use isa::{AtomicOrdering, CsrAddr, Imm, Instruction, Op, Reg};
+use isa::{AtomicOrdering, CsrAddr, Imm, Instruction, MemKind, Op, Reg, VecSrc, VectorInsn};
 
 /// A set of architectural registers (X and F) represented as a 64-bit mask: bits 0..31 are
 /// x0..x31 and bits 32..63 are f0..f31. x0 is never present (writes are dropped); f0 is an
@@ -167,6 +167,66 @@ pub fn effects(ins: &Instruction) -> Effects {
     }
     out.atomic_ordering = ins.atomic_ordering();
 
+    // Vector instructions carry their operands in the Op::Vector payload. Vector registers
+    // are not part of RegSet (which models X/F); scalar operands and memory effects are.
+    if let Op::Vector(v) = ins.op {
+        let mut read_x = |n: u8| {
+            if let Some(r) = Reg::x(n) {
+                out.reg_reads.insert(r);
+            }
+        };
+        let mut write_x = |n: u8| {
+            if let Some(r) = Reg::x(n) {
+                out.reg_writes.insert(r);
+            }
+        };
+        match v {
+            VectorInsn::Vsetvli { rd, rs1, .. } => {
+                read_x(rs1);
+                write_x(rd);
+            }
+            VectorInsn::Vsetivli { rd, .. } => write_x(rd),
+            VectorInsn::Vsetvl { rd, rs1, rs2 } => {
+                read_x(rs1);
+                read_x(rs2);
+                write_x(rd);
+            }
+            VectorInsn::Arith { src, .. } => {
+                if let VecSrc::X(n) = src {
+                    read_x(n);
+                }
+            }
+            VectorInsn::ToX { rd, .. } => write_x(rd),
+            VectorInsn::FromX { rs1, .. } => read_x(rs1),
+            VectorInsn::MoveWhole { .. } => {}
+            VectorInsn::WholeMem { is_store, rs1, .. } => {
+                read_x(rs1);
+                if is_store {
+                    out.mem_write = true;
+                } else {
+                    out.mem_read = true;
+                }
+            }
+            VectorInsn::Mem {
+                is_store,
+                kind,
+                rs1,
+                rs2,
+                ..
+            } => {
+                read_x(rs1);
+                if kind == MemKind::Strided {
+                    read_x(rs2);
+                }
+                if is_store {
+                    out.mem_write = true;
+                } else {
+                    out.mem_read = true;
+                }
+            }
+        }
+    }
+
     match ins.op {
         Op::Lb
         | Op::Lh
@@ -255,6 +315,7 @@ fn writes_rd(op: Op) -> bool {
             | Op::HfenceVvma
             | Op::HfenceGvma
             | Op::Wfi
+            | Op::Vector(_)
     )
 }
 

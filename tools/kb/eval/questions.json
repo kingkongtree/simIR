@@ -1231,6 +1231,16 @@
         "docs/REFERENCES.md"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-rvv-profile",
+      "question": "Which profile enables the Zve64x integer vector subset, what VLEN and ELEN does it use, and how is vector execution verified?",
+      "expect_paths": [
+        "docs/ISA.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md"
+      ],
+      "top_k": 5
     }
   ]
 }

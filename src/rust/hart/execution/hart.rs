@@ -272,7 +272,8 @@ impl Hart {
                 );
             }
         };
-        if !self.profile.allows(&ins) {
+        let required = Profile::required_extension(ins.op);
+        if !self.profile.contains(required) {
             return self.take_trap(
                 Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
                 Some(raw),
@@ -281,11 +282,15 @@ impl Hart {
         }
         // FP instructions require mstatus.FS != Off (QEMU REQUIRE_FPU); FP CSR accesses are
         // checked inside State::csr_read/csr_write.
-        if matches!(
-            Profile::required_extension(ins.op),
-            Extension::F | Extension::D
-        ) && !self.state.fp_enabled()
-        {
+        if matches!(required, Extension::F | Extension::D) && !self.state.fp_enabled() {
+            return self.take_trap(
+                Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
+                Some(raw),
+                &mut obs,
+            );
+        }
+        // Vector instructions require mstatus.VS != Off (QEMU REQUIRE_RVV).
+        if required == Extension::Zve64x && !self.state.vector_enabled() {
             return self.take_trap(
                 Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
                 Some(raw),

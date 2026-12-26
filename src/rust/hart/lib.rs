@@ -27,6 +27,6 @@ pub use hooks::{HfenceKind, TranslationContext, TranslationStage, VirtualInterru
 pub use ir::event::AccessKind;
 pub use mmu::MmuError;
 pub use pmp::{Pmp, PmpAccess, PmpDecodeError};
-pub use state::{State, StateError, TrapInfo};
+pub use state::{State, StateError, TrapInfo, VLENB};
 pub use tlb::{Tlb, TlbStats};
 pub use trap::{Trap, TrapCause};

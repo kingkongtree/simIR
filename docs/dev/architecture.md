@@ -18,14 +18,14 @@ and back-edges are defects. Crate roots are linked from the table.
 
 | Layer | Crate | Owns | Must not own |
 |---|---|---|---|
-| ISA contract | [isa](../../src/rust/isa/lib.rs) | Typed instruction model, decode/encode/format, profile bits, CSR metadata | State, memory, files, environment |
+| ISA contract | [isa](../../src/rust/isa/lib.rs) | Typed instruction model, decode/encode/format, profile bits, CSR metadata, Zve64x vector types | State, memory, files, environment |
 | Instruction IR | [ir](../../src/rust/ir/lib.rs) | Typed instruction-level graph/CFG, effect summaries, observation events | Execution, host time, random state |
 | Dialect spine | [dialect](../../src/rust/dialect/lib.rs) | Dialect identity, schema version, verification errors, deterministic rendering | Concrete schemas, execution |
 | Platform/device schemas | [platform-ir](../../src/rust/platform-ir/lib.rs) | `device`, `platform`, `passthrough` dialect models and verification | Physical addresses in `DeviceIr`, execution, SDK handles |
 | Schema lowering | [devir](../../src/rust/devir/lib.rs) | Construction-time lowering of `DeviceIr` to compact executable device data | Runtime schema traversal, topology |
 | Device/memory contracts | [fabric](../../src/rust/fabric/lib.rs) | `Device` contract, windows, DMA request, memory stores, typed backend routes | Concrete device behavior, ISA semantics |
 | Native devices | [devices](../../src/rust/devices/lib.rs) | ACLINT, PLIC, IMSIC/APLIC, UART8250, RTC, virtio, test-exit, registry | Board topology, ELF, CLI, host transports |
-| Hart execution | [hart](../../src/rust/hart/lib.rs) | Architectural `State`, CSR/trap/privilege/MMU/PMP logic, one step, `Bus` contract | RAM allocation, ELF, files, timing, test-exit policy |
+| Hart execution | [hart](../../src/rust/hart/lib.rs) | Architectural `State`, CSR/trap/privilege/MMU/PMP logic, vector execution, one step, `Bus` contract | RAM allocation, ELF, files, timing, test-exit policy |
 | Machine runtime | [machine](../../src/rust/machine/lib.rs) | `BoardSpec`, loaders, memory wiring, boot, SMP scheduler, checkpoints, identity | Instruction decoding, device register semantics, CLI parsing |
 | Timing model | [timing](../../src/rust/timing/lib.rs) | Typed timing config/report and deterministic trace-driven pipeline/cache simulation | Mutating functional state, reading host clocks in model math |
 | Co-sim protocol | [cosim-proto](../../src/rust/cosim-proto/lib.rs) | TLM/AMBA message dialect, wire codec/stream, loopback and env-gated probe | Host I/O in schema, simulator SDK types |

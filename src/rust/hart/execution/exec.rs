@@ -47,6 +47,7 @@ impl Hart {
             ))
         };
         match ins.op {
+            Op::Vector(v) => self.execute_vector(&v, ins, pc, next, bus, obs),
             Op::Lui => {
                 self.state.write_x(rd, imm as u64);
                 Exec::Next(next)
@@ -563,7 +564,7 @@ impl Hart {
         }
     }
 
-    fn translate_data(
+    pub(super) fn translate_data(
         &mut self,
         va: u64,
         size: u64,
@@ -595,7 +596,7 @@ impl Hart {
     /// split per byte (each page checked/updated); aligned/within-page accesses use one
     /// translation and one Bus operation. The emitted access event carries the effective VA
     /// and the physical region's memory attributes.
-    fn read_data(
+    pub(super) fn read_data(
         &mut self,
         va: u64,
         width: u32,
@@ -651,7 +652,7 @@ impl Hart {
 
     /// Store to an effective (virtual) address; mirrors `read_data` (paging split, PMP and
     /// A/D updates via `translate_data`).
-    fn write_data(
+    pub(super) fn write_data(
         &mut self,
         va: u64,
         width: u32,

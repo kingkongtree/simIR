@@ -67,6 +67,13 @@ impl CsrSpec {
 pub const FFLAGS: CsrAddr = CsrAddr(0x001);
 pub const FRM: CsrAddr = CsrAddr(0x002);
 pub const FCSR: CsrAddr = CsrAddr(0x003);
+pub const VSTART: CsrAddr = CsrAddr(0x008);
+pub const VXSAT: CsrAddr = CsrAddr(0x009);
+pub const VXRM: CsrAddr = CsrAddr(0x00a);
+pub const VCSR: CsrAddr = CsrAddr(0x00f);
+pub const VL: CsrAddr = CsrAddr(0xc20);
+pub const VTYPE: CsrAddr = CsrAddr(0xc21);
+pub const VLENB: CsrAddr = CsrAddr(0xc22);
 pub const SSTATUS: CsrAddr = CsrAddr(0x100);
 pub const SIE: CsrAddr = CsrAddr(0x104);
 pub const STVEC: CsrAddr = CsrAddr(0x105);
@@ -880,6 +887,51 @@ static H_SPECS: &[CsrSpec] = &[
     },
 ];
 
+// Vector CSRs (ADR 0025): user-level; vl/vtype/vlenb are read-only. Read/write legality
+// also requires mstatus.VS != Off, which is enforced in the hart CSR layer.
+static VSTART_SPEC: CsrSpec = CsrSpec {
+    addr: 0x008,
+    name: "vstart",
+    min_priv: Privilege::User,
+    read_only: false,
+};
+static VXSAT_SPEC: CsrSpec = CsrSpec {
+    addr: 0x009,
+    name: "vxsat",
+    min_priv: Privilege::User,
+    read_only: false,
+};
+static VXRM_SPEC: CsrSpec = CsrSpec {
+    addr: 0x00a,
+    name: "vxrm",
+    min_priv: Privilege::User,
+    read_only: false,
+};
+static VCSR_SPEC: CsrSpec = CsrSpec {
+    addr: 0x00f,
+    name: "vcsr",
+    min_priv: Privilege::User,
+    read_only: false,
+};
+static VL_SPEC: CsrSpec = CsrSpec {
+    addr: 0xc20,
+    name: "vl",
+    min_priv: Privilege::User,
+    read_only: true,
+};
+static VTYPE_SPEC: CsrSpec = CsrSpec {
+    addr: 0xc21,
+    name: "vtype",
+    min_priv: Privilege::User,
+    read_only: true,
+};
+static VLENB_SPEC: CsrSpec = CsrSpec {
+    addr: 0xc22,
+    name: "vlenb",
+    min_priv: Privilege::User,
+    read_only: true,
+};
+
 /// Profile-aware CSR lookup (ADR 0015). The frozen table (`lookup`) is the base profile
 /// view; extensions add their CSRs only when enabled by `profile`:
 ///
@@ -891,6 +943,8 @@ static H_SPECS: &[CsrSpec] = &[
 /// - `Sstc`: `stimecmp` (0x14d).
 /// - `Smaia`: `miselect`/`mireg`/`mtopei` (0x350/0x351/0x35c) and `mtopi` (0xfb0).
 /// - `Ssaia`: `siselect`/`sireg`/`stopei` (0x150/0x151/0x15c) and `stopi` (0xdb0).
+/// - `Zve64x`: `vstart`/`vxsat`/`vxrm`/`vcsr` (0x008/0x009/0x00a/0x00f) and read-only
+///   `vl`/`vtype`/`vlenb` (0xc20/0xc21/0xc22).
 /// - `H` + `Ssaia`: `hvien`/`hvictl`/`hviprio1`/`hviprio2`/`vstopei`/`vstopi`
 ///   (0x608/0x609/0x646/0x647/0x25c/0xeb0); `H` + (`Smaia` or `Ssaia`):
 ///   `vsiselect`/`vsireg` (0x250/0x251). The `hypervisor` profile has no AIA, so these are absent
@@ -900,6 +954,18 @@ pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpe
         return Some(spec);
     }
     let bits = addr.bits();
+    if profile.contains(Extension::Zve64x) {
+        match bits {
+            0x008 => return Some(&VSTART_SPEC),
+            0x009 => return Some(&VXSAT_SPEC),
+            0x00a => return Some(&VXRM_SPEC),
+            0x00f => return Some(&VCSR_SPEC),
+            0xc20 => return Some(&VL_SPEC),
+            0xc21 => return Some(&VTYPE_SPEC),
+            0xc22 => return Some(&VLENB_SPEC),
+            _ => {}
+        }
+    }
     if profile.contains(Extension::Zicntr) && (0xc00..=0xc02).contains(&bits) {
         return Some(&ZICNTR_SPECS[(bits - 0xc00) as usize]);
     }
@@ -971,6 +1037,37 @@ pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vector_csrs_are_gated_by_zve64x() {
+        let rvv = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x();
+        let svadu = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let addrs = [0x008u16, 0x009, 0x00a, 0x00f, 0xc20, 0xc21, 0xc22];
+        for bits in addrs {
+            let addr = CsrAddr(bits);
+            assert!(
+                lookup(addr).is_none(),
+                "frozen view must stay closed: {addr:?}"
+            );
+            assert!(lookup_profile(addr, svadu).is_none());
+            assert!(lookup_profile(addr, rvv).is_some());
+        }
+        let names = [
+            (0x008, "vstart"),
+            (0x009, "vxsat"),
+            (0x00a, "vxrm"),
+            (0x00f, "vcsr"),
+            (0xc20, "vl"),
+            (0xc21, "vtype"),
+            (0xc22, "vlenb"),
+        ];
+        for (bits, name) in names {
+            let spec = lookup_profile(CsrAddr(bits), rvv).unwrap();
+            assert_eq!(spec.name, name);
+            assert_eq!(spec.min_priv, Privilege::User);
+            assert_eq!(spec.read_only, matches!(bits, 0xc20..=0xc22));
+        }
+    }
 
     #[test]
     fn lookup_finds_known_and_rejects_unknown() {

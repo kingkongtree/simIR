@@ -12,6 +12,66 @@ use isa::{Imm, Instruction, Op, RawInsn};
 
 const MATTR_32: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h";
 const MATTR_RVC: &str = "+m,+a,+f,+d,+c,+zba,+zbb,+zbs,+zicsr,+zifencei,+h";
+const MATTR_VEC: &str = "+m,+a,+f,+d,+c,+zba,+zbb,+zbs,+zicsr,+zifencei,+zve64x";
+
+const CORPUS_VEC: &[&str] = &[
+    "vsetvli a0, a1, e32, m1, ta, ma",
+    "vsetivli a0, 3, e8, m1",
+    "vsetvl a0, a1, a2",
+    "vadd.vv v1, v2, v3",
+    "vsub.vx v1, v2, a0",
+    "vrsub.vi v1, v2, -1",
+    "vmslt.vv v1, v2, v3",
+    "vsaddu.vv v1, v2, v3",
+    "vsmul.vx v1, v2, a0",
+    "vssrl.vi v1, v2, 3",
+    "vdiv.vv v1, v2, v3",
+    "vmacc.vv v1, v2, v3",
+    "vwaddu.vv v1, v2, v3",
+    "vwaddu.wv v1, v2, v3",
+    "vwmacc.vv v1, v2, v3",
+    "vwmaccus.vx v1, a0, v2",
+    "vnsrl.wv v1, v2, v3",
+    "vnclip.wi v1, v2, 3",
+    "vredsum.vs v1, v2, v3",
+    "vwredsum.vs v1, v2, v3",
+    "vslideup.vx v1, v2, a0",
+    "vslidedown.vi v1, v2, 2",
+    "vrgather.vv v1, v2, v3",
+    "vrgatherei16.vv v1, v2, v3",
+    "vcompress.vm v1, v2, v3",
+    "vmsbf.m v1, v2",
+    "viota.m v1, v2",
+    "vid.v v1",
+    "vmand.mm v1, v2, v3",
+    "vzext.vf2 v1, v2",
+    "vsext.vf4 v1, v2",
+    "vmseq.vv v1, v2, v3",
+    "vadc.vvm v1, v2, v3, v0",
+    "vmadc.vvm v1, v2, v3, v0",
+    "vmerge.vim v1, v2, -1, v0",
+    "vmv.v.i v1, -1",
+    "vmv.s.x v1, a0",
+    "vmv.x.s a0, v2",
+    "vcpop.m a0, v2",
+    "vfirst.m a0, v2",
+    "vmv1r.v v4, v8",
+    "vmv2r.v v4, v8",
+    "vle32.v v1, (a0)",
+    "vse32.v v1, (a0)",
+    "vle32ff.v v1, (a0)",
+    "vlm.v v1, (a0)",
+    "vsm.v v1, (a0)",
+    "vl1re32.v v1, (a0)",
+    "vs2r.v v2, (a0)",
+    "vlse32.v v1, (a0), a1",
+    "vssseg2e32.v v2, (a0), a1",
+    "vluxei32.v v1, (a0), v2",
+    "vloxei8.v v1, (a0), v2",
+    "vsuxei16.v v1, (a0), v2",
+    "vlseg2e32.v v2, (a0)",
+    "vsseg2e32.v v2, (a0)",
+];
 
 const CORPUS_32: &[&str] = &[
     "lui a0, 0x12345",
@@ -484,6 +544,17 @@ fn llvm_mc_assembles_simir_decodes_and_reassembles_identically() {
         .collect();
     let reassembled16 = assemble(&mc, MATTR_RVC, &sim_texts16, &out.join("sim16.s"));
     assert_roundtrip(CORPUS_RVC, &encoded16, &reassembled16, &sim_texts16);
+
+    let linesvec: Vec<String> = CORPUS_VEC.iter().map(|line| line.to_string()).collect();
+    let encodedvec = assemble(&mc, MATTR_VEC, &linesvec, &out.join("corpusvec.s"));
+    let sim_textsvec: Vec<String> = CORPUS_VEC
+        .iter()
+        .zip(encodedvec.iter())
+        .enumerate()
+        .map(|(index, (case, original))| check_32bit_case(case, index, original))
+        .collect();
+    let reassembledvec = assemble(&mc, MATTR_VEC, &sim_textsvec, &out.join("simvec.s"));
+    assert_roundtrip(CORPUS_VEC, &encodedvec, &reassembledvec, &sim_textsvec);
 }
 
 #[test]

@@ -336,6 +336,12 @@ pub fn dtb_for_layout(
             cfg.isa_extensions.push(ext.1.to_string());
         }
     }
+    // Zve64x implies Zve32x; advertise both (matching the QEMU 11.1.3 DT for
+    // `-cpu ...,zve64x=true`, probed at ADR 0025 slice S0).
+    if board.default_profile.contains(Extension::Zve64x) {
+        cfg.isa_extensions.push("zve32x".to_string());
+        cfg.isa_extensions.push("zve64x".to_string());
+    }
     Ok(build_dtb(&cfg))
 }
 
@@ -1096,6 +1102,40 @@ mod tests {
             );
         }
         assert!(svadu_dtb.len() > sstc_dtb.len());
+    }
+
+    #[test]
+    fn dtb_advertises_zve64x_only_for_rvv_profile() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let mut svadu_board = BoardSpec::virt();
+        svadu_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu();
+        let (_, svadu_dtb) =
+            prepare_boot(&svadu_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        for ext in [b"zve32x\0".as_slice(), b"zve64x\0".as_slice()] {
+            assert!(
+                svadu_dtb.windows(ext.len()).all(|w| w != ext),
+                "svadu dtb must not advertise {ext:?}"
+            );
+        }
+
+        let mut rvv_board = BoardSpec::virt();
+        rvv_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x();
+        let (_, rvv_dtb) = prepare_boot(&rvv_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        // Zve64x implies Zve32x; QEMU 11.1.3 advertises both in that order (S0 probe).
+        let both = b"zve32x\0zve64x\0";
+        assert!(
+            rvv_dtb.windows(both.len()).any(|w| w == both),
+            "rvv dtb must advertise zve32x then zve64x"
+        );
+        let rvv_isa =
+            b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve32x_zve64x\0";
+        assert!(rvv_dtb.windows(rvv_isa.len()).any(|w| w == rvv_isa));
+        assert!(rvv_dtb.windows(6).any(|w| w == b"svadu\0"));
+        assert!(rvv_dtb.len() > svadu_dtb.len());
     }
 
     #[test]

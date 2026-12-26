@@ -10,6 +10,9 @@ Evidence rules, counts, profile/oracle identities, and known limitations are def
   expected-negative case.
 - `tests/guest-{sstc,svadu,aia,hypervisor,hypervisor-aia}/` — per-profile guest suites with their own frozen
   `ORACLE_*` CPU strings, `--profile` selection, and differential tests.
+- `tests/guest-rvv/` — `rvv` (Zve64x integer vector, VLEN=128) guests built with
+  `-march=..._zve64x` and driven by `simctl/tests/rvv_guest.rs` with the local
+  `ORACLE_RVV_CPU`.
 - `tests/guest-uart-parity/` — UART8250 QEMU 11.1.3 multi-byte and lane parity guest,
   driven by `simctl/tests/uart_parity_guest.rs`.
 - `tests/cosim/` — co-simulation probe guests outside the auto-discovered guest tree.

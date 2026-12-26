@@ -15,7 +15,7 @@ use isa::Reg;
 use isa::csr::{self, Privilege};
 
 use crate::bus::IrqLines;
-use crate::state::State;
+use crate::state::{State, VLENB, VSTART_MAX};
 use crate::trap::TrapCause;
 
 /// True for pmpcfg0-15 (0x3a0-0x3af) and pmpaddr0-63 (0x3b0-0x3ef): the CSRs whose writes
@@ -81,7 +81,7 @@ pub(crate) const MSTATUS_MPRV: u64 = 1 << 17;
 pub(crate) const MSTATUS_SUM: u64 = 1 << 18;
 pub(crate) const MSTATUS_MXR: u64 = 1 << 19;
 const MSTATUS_SDT: u64 = 1 << 24;
-const MSTATUS_VS: u64 = 0x600;
+pub(crate) const MSTATUS_VS: u64 = 0x600;
 pub(crate) const MSTATUS_TVM: u64 = 1 << 20;
 pub(crate) const MSTATUS_TW: u64 = 1 << 21;
 pub(crate) const MSTATUS_TSR: u64 = 1 << 22;
@@ -389,12 +389,22 @@ impl fmt::Display for CsrError {
 
 impl std::error::Error for CsrError {}
 
-fn with_sd(mstatus: u64) -> u64 {
-    if mstatus & MSTATUS_FS_MASK == MSTATUS_FS_MASK {
+fn with_sd(mstatus: u64, vs: bool) -> u64 {
+    let dirty =
+        mstatus & MSTATUS_FS_MASK == MSTATUS_FS_MASK || (vs && mstatus & MSTATUS_VS == MSTATUS_VS);
+    if dirty {
         mstatus | MSTATUS_SD
     } else {
         mstatus & !MSTATUS_SD
     }
+}
+
+/// True for the seven Zve64x vector CSRs (vstart/vxsat/vxrm/vcsr/vl/vtype/vlenb).
+fn is_vector_csr(addr: CsrAddr) -> bool {
+    matches!(
+        addr,
+        csr::VSTART | csr::VXSAT | csr::VXRM | csr::VCSR | csr::VL | csr::VTYPE | csr::VLENB
+    )
 }
 
 /// Move VS-level interrupt bits (2/6/10) up by one to their S-level positions (1/5/9).
@@ -461,6 +471,9 @@ impl State {
         if self.mode < spec.min_priv {
             return Err(CsrError::Privilege(addr));
         }
+        if is_vector_csr(addr) && !self.vector_enabled() {
+            return Err(CsrError::Illegal(addr));
+        }
         if matches!(addr, csr::FFLAGS | csr::FRM | csr::FCSR) && !self.fp_enabled() {
             return Err(CsrError::FpDisabled(addr));
         }
@@ -495,14 +508,23 @@ impl State {
 
     fn read_csr_value(&self, addr: CsrAddr) -> Result<u64, CsrError> {
         let value = match addr {
-            csr::MSTATUS => with_sd(self.mstatus),
+            csr::MSTATUS => with_sd(self.mstatus, self.profile.contains(Extension::Zve64x)),
             csr::SSTATUS => {
-                let mut v = self.mstatus & SSTATUS_READ_MASK;
-                if self.mstatus & MSTATUS_FS_MASK == MSTATUS_FS_MASK {
+                let mut v = self.mstatus & self.sstatus_read_mask();
+                let vs_dirty = self.profile.contains(Extension::Zve64x)
+                    && self.mstatus & MSTATUS_VS == MSTATUS_VS;
+                if self.mstatus & MSTATUS_FS_MASK == MSTATUS_FS_MASK || vs_dirty {
                     v |= MSTATUS_SD;
                 }
                 v
             }
+            csr::VSTART => self.vstart,
+            csr::VXSAT => u64::from(self.vxsat),
+            csr::VXRM => u64::from(self.vxrm),
+            csr::VCSR => (u64::from(self.vxrm) << 1) | u64::from(self.vxsat),
+            csr::VL => self.vl,
+            csr::VTYPE => self.vtype,
+            csr::VLENB => VLENB as u64,
             csr::MISA => self.misa,
             csr::MEDELEG => self.medeleg,
             csr::MIDELEG => self.mideleg,
@@ -575,6 +597,9 @@ impl State {
         if spec.read_only {
             return Err(CsrError::ReadOnly(addr));
         }
+        if is_vector_csr(addr) && !self.vector_enabled() {
+            return Err(CsrError::Illegal(addr));
+        }
         if matches!(addr, csr::FFLAGS | csr::FRM | csr::FCSR) && !self.fp_enabled() {
             return Err(CsrError::FpDisabled(addr));
         }
@@ -626,7 +651,7 @@ impl State {
             csr::SSTATUS => {
                 // sstatus writes only the sstatus-visible mask; SXL/MPP/MIE/... untouched.
                 let old = self.mstatus;
-                let mut mask = SSTATUS_READ_MASK;
+                let mut mask = self.sstatus_read_mask();
                 // UXL: QEMU includes UXL only when the written value has a non-zero field;
                 // otherwise the old UXL is preserved.
                 if value & MSTATUS_UXL_MASK == 0 {
@@ -756,6 +781,23 @@ impl State {
                 self.fcsr = (value as u32) & 0xff;
                 self.mstatus |= MSTATUS_FS_MASK;
             }
+            csr::VSTART => {
+                self.vstart = value & VSTART_MAX;
+                self.mark_vs_dirty_active();
+            }
+            csr::VXSAT => {
+                self.vxsat = value & 1 != 0;
+                self.mark_vs_dirty_active();
+            }
+            csr::VXRM => {
+                self.vxrm = (value & 3) as u8;
+                self.mark_vs_dirty_active();
+            }
+            csr::VCSR => {
+                self.vxsat = value & 1 != 0;
+                self.vxrm = ((value >> 1) & 3) as u8;
+                self.mark_vs_dirty_active();
+            }
             csr::MISELECT => self.miselect = (value as u16) & ISELECT_MASK_AIA,
             csr::SISELECT => self.siselect = (value as u16) & ISELECT_MASK_AIA,
             // MTOPI/STOPI are read-only (no write handler in QEMU).
@@ -770,6 +812,14 @@ impl State {
     /// Legalize and write mstatus (shared by mstatus and sstatus writes). Matches QEMU's
     /// write mask: MPP is WARL over {U,S,M}; SXL/UXL are legalized to 2 (RV64) when written
     /// non-zero; SD is derived on read and never stored; FS=3 sets SD on reads.
+    fn sstatus_read_mask(&self) -> u64 {
+        if self.profile.contains(Extension::Zve64x) {
+            SSTATUS_READ_MASK | MSTATUS_VS
+        } else {
+            SSTATUS_READ_MASK
+        }
+    }
+
     fn write_mstatus_value(&mut self, value: u64) {
         let old = self.mstatus;
         let mut val = value;
@@ -779,6 +829,9 @@ impl State {
             val = (val & !MSTATUS_MPP_MASK) | (old & MSTATUS_MPP_MASK);
         }
         let mut mask = MSTATUS_WRITE_MASK;
+        if self.profile.contains(Extension::Zve64x) {
+            mask |= MSTATUS_VS;
+        }
         // SXL/UXL: QEMU includes the field in the write mask only when written non-zero.
         if val & MSTATUS_UXL_MASK != 0 {
             mask |= MSTATUS_UXL_MASK;
@@ -883,6 +936,11 @@ impl State {
             csr::FFLAGS | csr::FRM | csr::FCSR => {
                 if !self.fp_enabled() {
                     return Err(CsrError::Illegal(addr));
+                }
+            }
+            a if is_vector_csr(a) => {
+                if !self.vector_enabled() {
+                    return Err(CsrError::Illegal(a));
                 }
             }
             csr::SATP => {

@@ -206,6 +206,370 @@ impl RawInsn {
     }
 }
 
+/// Vector element width encoding (funct3 for vector loads/stores, eew for operations).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VecWidth {
+    E8,
+    E16,
+    E32,
+    E64,
+}
+
+impl VecWidth {
+    pub const fn bytes(self) -> u32 {
+        match self {
+            VecWidth::E8 => 1,
+            VecWidth::E16 => 2,
+            VecWidth::E32 => 4,
+            VecWidth::E64 => 8,
+        }
+    }
+
+    pub const fn log2(self) -> u32 {
+        match self {
+            VecWidth::E8 => 0,
+            VecWidth::E16 => 1,
+            VecWidth::E32 => 2,
+            VecWidth::E64 => 3,
+        }
+    }
+
+    /// Width suffix used in vector mnemonics (e.g. `vle32.v`).
+    pub const fn suffix(self) -> &'static str {
+        match self {
+            VecWidth::E8 => "8",
+            VecWidth::E16 => "16",
+            VecWidth::E32 => "32",
+            VecWidth::E64 => "64",
+        }
+    }
+
+    /// Decode the load/store funct3 field (0/5/6/7); other values are reserved.
+    pub const fn from_funct3(funct3: u32) -> Option<Self> {
+        match funct3 {
+            0 => Some(VecWidth::E8),
+            5 => Some(VecWidth::E16),
+            6 => Some(VecWidth::E32),
+            7 => Some(VecWidth::E64),
+            _ => None,
+        }
+    }
+
+    pub const fn funct3(self) -> u32 {
+        match self {
+            VecWidth::E8 => 0,
+            VecWidth::E16 => 5,
+            VecWidth::E32 => 6,
+            VecWidth::E64 => 7,
+        }
+    }
+}
+
+/// Vector scalar-source form encoded by the funct3 field of OP-V instructions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VecSrc {
+    /// Vector register `vs1` (funct3 0 or 2).
+    Vs(u8),
+    /// Integer register `rs1` (funct3 4 or 6).
+    X(u8),
+    /// 5-bit unsigned immediate `uimm` (funct3 3).
+    Imm(u8),
+}
+
+/// Vector load/store addressing kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MemKind {
+    /// Unit-stride (segment when `nf > 1`).
+    Unit,
+    /// Unit-stride fault-only-first load.
+    FaultOnlyFirst,
+    /// Mask load/store (`vlm`/`vsm`).
+    Mask,
+    /// Strided (segment when `nf > 1`).
+    Strided,
+    /// Unordered indexed.
+    IndexedUnordered,
+    /// Ordered indexed.
+    IndexedOrdered,
+}
+
+/// One Zve64x integer vector operation (base mnemonic without source-form suffix).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VectorOp {
+    Vadd,
+    Vsub,
+    Vrsub,
+    Vminu,
+    Vmin,
+    Vmaxu,
+    Vmax,
+    Vand,
+    Vor,
+    Vxor,
+    Vrgather,
+    Vrgatherei16,
+    Vslideup,
+    Vslide1up,
+    Vslidedown,
+    Vslide1down,
+    Vadc,
+    Vmadc,
+    Vsbc,
+    Vmsbc,
+    Vmv,
+    Vmerge,
+    Vmseq,
+    Vmsne,
+    Vmsltu,
+    Vmslt,
+    Vmsleu,
+    Vmsle,
+    Vmsgtu,
+    Vmsgt,
+    Vsaddu,
+    Vsadd,
+    Vssubu,
+    Vssub,
+    Vsll,
+    Vsrl,
+    Vsra,
+    Vsmul,
+    Vssrl,
+    Vssra,
+    Vnsrl,
+    Vnsra,
+    Vnclipu,
+    Vnclip,
+    Vwredsumu,
+    Vwredsum,
+    Vredsum,
+    Vredand,
+    Vredor,
+    Vredxor,
+    Vredminu,
+    Vredmin,
+    Vredmaxu,
+    Vredmax,
+    Vaaddu,
+    Vaadd,
+    Vasubu,
+    Vasub,
+    VzextVf2,
+    VzextVf4,
+    VzextVf8,
+    VsextVf2,
+    VsextVf4,
+    VsextVf8,
+    Vmsbf,
+    Vmsif,
+    Vmsof,
+    Viota,
+    Vid,
+    Vcompress,
+    Vmand,
+    Vmnand,
+    Vmandn,
+    Vmor,
+    Vmxor,
+    Vmorn,
+    Vmnor,
+    Vmxnor,
+    Vdivu,
+    Vdiv,
+    Vremu,
+    Vrem,
+    Vmulhu,
+    Vmul,
+    Vmulhsu,
+    Vmulh,
+    Vmadd,
+    Vnmsub,
+    Vmacc,
+    Vnmsac,
+    Vwmulu,
+    Vwmulsu,
+    Vwmul,
+    Vwmaccu,
+    Vwmacc,
+    Vwmaccus,
+    Vwmaccsu,
+    Vwaddu,
+    Vwadd,
+    Vwsubu,
+    Vwsub,
+    VwadduW,
+    VwaddW,
+    VwsubuW,
+    VwsubW,
+    Vcpop,
+    Vfirst,
+    VmvX,
+}
+
+impl VectorOp {
+    /// Base mnemonic; source-form suffixes are added by the vector formatter.
+    pub const fn mnemonic(self) -> &'static str {
+        match self {
+            VectorOp::Vadd => "vadd",
+            VectorOp::Vsub => "vsub",
+            VectorOp::Vrsub => "vrsub",
+            VectorOp::Vminu => "vminu",
+            VectorOp::Vmin => "vmin",
+            VectorOp::Vmaxu => "vmaxu",
+            VectorOp::Vmax => "vmax",
+            VectorOp::Vand => "vand",
+            VectorOp::Vor => "vor",
+            VectorOp::Vxor => "vxor",
+            VectorOp::Vrgather => "vrgather",
+            VectorOp::Vrgatherei16 => "vrgatherei16",
+            VectorOp::Vslideup => "vslideup",
+            VectorOp::Vslide1up => "vslide1up",
+            VectorOp::Vslidedown => "vslidedown",
+            VectorOp::Vslide1down => "vslide1down",
+            VectorOp::Vadc => "vadc",
+            VectorOp::Vmadc => "vmadc",
+            VectorOp::Vsbc => "vsbc",
+            VectorOp::Vmsbc => "vmsbc",
+            VectorOp::Vmv => "vmv",
+            VectorOp::Vmerge => "vmerge",
+            VectorOp::Vmseq => "vmseq",
+            VectorOp::Vmsne => "vmsne",
+            VectorOp::Vmsltu => "vmsltu",
+            VectorOp::Vmslt => "vmslt",
+            VectorOp::Vmsleu => "vmsleu",
+            VectorOp::Vmsle => "vmsle",
+            VectorOp::Vmsgtu => "vmsgtu",
+            VectorOp::Vmsgt => "vmsgt",
+            VectorOp::Vsaddu => "vsaddu",
+            VectorOp::Vsadd => "vsadd",
+            VectorOp::Vssubu => "vssubu",
+            VectorOp::Vssub => "vssub",
+            VectorOp::Vsll => "vsll",
+            VectorOp::Vsrl => "vsrl",
+            VectorOp::Vsra => "vsra",
+            VectorOp::Vsmul => "vsmul",
+            VectorOp::Vssrl => "vssrl",
+            VectorOp::Vssra => "vssra",
+            VectorOp::Vnsrl => "vnsrl",
+            VectorOp::Vnsra => "vnsra",
+            VectorOp::Vnclipu => "vnclipu",
+            VectorOp::Vnclip => "vnclip",
+            VectorOp::Vwredsumu => "vwredsumu",
+            VectorOp::Vwredsum => "vwredsum",
+            VectorOp::Vredsum => "vredsum",
+            VectorOp::Vredand => "vredand",
+            VectorOp::Vredor => "vredor",
+            VectorOp::Vredxor => "vredxor",
+            VectorOp::Vredminu => "vredminu",
+            VectorOp::Vredmin => "vredmin",
+            VectorOp::Vredmaxu => "vredmaxu",
+            VectorOp::Vredmax => "vredmax",
+            VectorOp::Vaaddu => "vaaddu",
+            VectorOp::Vaadd => "vaadd",
+            VectorOp::Vasubu => "vasubu",
+            VectorOp::Vasub => "vasub",
+            VectorOp::VzextVf2 => "vzext",
+            VectorOp::VzextVf4 => "vzext",
+            VectorOp::VzextVf8 => "vzext",
+            VectorOp::VsextVf2 => "vsext",
+            VectorOp::VsextVf4 => "vsext",
+            VectorOp::VsextVf8 => "vsext",
+            VectorOp::Vmsbf => "vmsbf",
+            VectorOp::Vmsif => "vmsif",
+            VectorOp::Vmsof => "vmsof",
+            VectorOp::Viota => "viota",
+            VectorOp::Vid => "vid",
+            VectorOp::Vcompress => "vcompress",
+            VectorOp::Vmand => "vmand",
+            VectorOp::Vmnand => "vmnand",
+            VectorOp::Vmandn => "vmandn",
+            VectorOp::Vmor => "vmor",
+            VectorOp::Vmxor => "vmxor",
+            VectorOp::Vmorn => "vmorn",
+            VectorOp::Vmnor => "vmnor",
+            VectorOp::Vmxnor => "vmxnor",
+            VectorOp::Vdivu => "vdivu",
+            VectorOp::Vdiv => "vdiv",
+            VectorOp::Vremu => "vremu",
+            VectorOp::Vrem => "vrem",
+            VectorOp::Vmulhu => "vmulhu",
+            VectorOp::Vmul => "vmul",
+            VectorOp::Vmulhsu => "vmulhsu",
+            VectorOp::Vmulh => "vmulh",
+            VectorOp::Vmadd => "vmadd",
+            VectorOp::Vnmsub => "vnmsub",
+            VectorOp::Vmacc => "vmacc",
+            VectorOp::Vnmsac => "vnmsac",
+            VectorOp::Vwmulu => "vwmulu",
+            VectorOp::Vwmulsu => "vwmulsu",
+            VectorOp::Vwmul => "vwmul",
+            VectorOp::Vwmaccu => "vwmaccu",
+            VectorOp::Vwmacc => "vwmacc",
+            VectorOp::Vwmaccus => "vwmaccus",
+            VectorOp::Vwmaccsu => "vwmaccsu",
+            VectorOp::Vwaddu | VectorOp::VwadduW => "vwaddu",
+            VectorOp::Vwadd | VectorOp::VwaddW => "vwadd",
+            VectorOp::Vwsubu | VectorOp::VwsubuW => "vwsubu",
+            VectorOp::Vwsub | VectorOp::VwsubW => "vwsub",
+            VectorOp::Vcpop => "vcpop",
+            VectorOp::Vfirst => "vfirst",
+            VectorOp::VmvX => "vmv.x.s",
+        }
+    }
+}
+
+/// Decoded vector instruction payload carried by `Op::Vector`. All operands are validated
+/// by the decoder; encoders re-check them. Vector register numbers are raw 0..=31.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VectorInsn {
+    /// `vsetvli rd, rs1, vtypei`.
+    Vsetvli { rd: u8, rs1: u8, vtypei: u16 },
+    /// `vsetivli rd, avl, vtypei` (5-bit unsigned AVL).
+    Vsetivli { rd: u8, avl: u8, vtypei: u16 },
+    /// `vsetvl rd, rs1, rs2`.
+    Vsetvl { rd: u8, rs1: u8, rs2: u8 },
+    /// Vector ALU/compare/mask/permute/reduction instruction: `vd, vs2, src`.
+    Arith {
+        op: VectorOp,
+        vd: u8,
+        vs2: u8,
+        src: VecSrc,
+        /// True when the `vm` bit is 1 (unmasked); false means masked by `v0`.
+        vm: bool,
+    },
+    /// Vector-to-scalar result: `vmv.x.s`/`vcpop.m`/`vfirst.m` writing `rd`.
+    ToX {
+        op: VectorOp,
+        rd: u8,
+        vs2: u8,
+        vm: bool,
+    },
+    /// Scalar insertion `vmv.s.x vd, rs1`.
+    FromX { vd: u8, rs1: u8 },
+    /// Whole-register move `vmv<nf>r.v vd, vs2` with nf in {1,2,4,8}.
+    MoveWhole { vd: u8, vs2: u8, nf: u8 },
+    /// Whole-register load/store `vl<nf>re<w>.v`/`vs<nf>r.v` with nf in {1,2,4,8}.
+    WholeMem {
+        is_store: bool,
+        vd: u8,
+        rs1: u8,
+        nf: u8,
+        width: VecWidth,
+    },
+    /// Vector load/store. `vd` is the load destination or the store source vs3; `rs2` is
+    /// the scalar stride register (Strided) or vector index register (Indexed*).
+    Mem {
+        is_store: bool,
+        kind: MemKind,
+        width: VecWidth,
+        nf: u8,
+        vd: u8,
+        rs1: u8,
+        rs2: u8,
+        vm: bool,
+    },
+}
+
 /// Semantic operation. One variant per architectural operation; pseudo-instructions
 /// (li/mv/ret/...) are resolved by the decoder into these operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -416,6 +780,8 @@ pub enum Op {
     FcvtDLu,
     FcvtSD,
     FcvtDS,
+    // Zve64x integer vector instructions (payload carries all vector operands).
+    Vector(VectorInsn),
 }
 
 impl Op {
@@ -624,6 +990,7 @@ impl Op {
             Op::FcvtDLu => "fcvt.d.lu",
             Op::FcvtSD => "fcvt.s.d",
             Op::FcvtDS => "fcvt.d.s",
+            Op::Vector(_) => "vector",
         }
     }
 }

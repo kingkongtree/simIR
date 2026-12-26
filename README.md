@@ -13,7 +13,8 @@ its boundaries.
 
 - RV64IMAFDC with Zicsr, Zifencei, and Zba/Zbb/Zbs.
 - M/S/U privilege, Sv39/Sv48/Sv57, PMP, and deterministic SMP.
-- Profile-selected Sstc, Zicntr, Zihpm, Svadu, AIA, H, and H+AIA virtual interrupts.
+- Profile-selected Sstc, Zicntr, Zihpm, Svadu, AIA, H, H+AIA virtual interrupts, and the
+  Zve64x integer vector subset (`rvv`).
 - Virt-compatible platform (golden-gated against QEMU 11.1.3), ACLINT, PLIC, IMSIC/APLIC,
   UART8250, RTC, fw_cfg, virtio-mmio, and virtio-blk.
 - Deterministic timing model, typed event/IR layer, checkpoints, GDB RSP leaf, RVFI-style
@@ -37,7 +38,7 @@ target/release/simctl --help
 
 ## Interfaces
 
-- Profiles: `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia`, default `base`. Composition and extension
+- Profiles: `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv`, default `base`. Composition and extension
   dependencies are defined in [docs/ISA.md](docs/ISA.md#5-runtime-profiles).
 - Boards: `virt`, `virt-1g`, `virt-full`, `virt-aia`,
   `virt-aia-1g`, `virt-hypervisor-aia`, `virt-hypervisor-aia-1g`, and `bare`.

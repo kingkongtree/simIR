@@ -19,7 +19,7 @@ const FREG: [&str; 32] = [
     "fs10", "fs11", "ft8", "ft9", "ft10", "ft11",
 ];
 
-fn reg(r: Reg) -> &'static str {
+pub(crate) fn reg_name(r: Reg) -> &'static str {
     match r {
         Reg::X(i) => REGS[i as usize],
         Reg::F(i) => FREG[i as usize],
@@ -99,15 +99,15 @@ fn format_fence(spec: FenceSpec) -> String {
 }
 
 fn rd(ins: &Instruction) -> &'static str {
-    reg(ins.rd.unwrap_or(Reg::ZERO))
+    reg_name(ins.rd.unwrap_or(Reg::ZERO))
 }
 
 fn rs1(ins: &Instruction) -> &'static str {
-    reg(ins.rs1.unwrap_or(Reg::ZERO))
+    reg_name(ins.rs1.unwrap_or(Reg::ZERO))
 }
 
 fn rs2(ins: &Instruction) -> &'static str {
-    reg(ins.rs2.unwrap_or(Reg::ZERO))
+    reg_name(ins.rs2.unwrap_or(Reg::ZERO))
 }
 
 fn mem(ins: &Instruction) -> String {
@@ -124,6 +124,9 @@ fn imm_op(ins: &Instruction, m: &str) -> String {
 
 /// Render a decoded instruction as canonical assembly-like text.
 pub fn format_instruction(ins: &Instruction) -> String {
+    if let Op::Vector(v) = ins.op {
+        return crate::vector::format::format_vector(&v);
+    }
     let suffix = match ins.atomic_ordering() {
         Some(order) => match (order.aq, order.rl) {
             (true, true) => ".aqrl",
@@ -287,7 +290,7 @@ pub fn format_instruction(ins: &Instruction) -> String {
             rd(ins),
             rs1(ins),
             rs2(ins),
-            reg(ins.rs3.unwrap_or(Reg::f(0).unwrap())),
+            reg_name(ins.rs3.unwrap_or(Reg::f(0).unwrap())),
             rm_suffix(ins)
         ),
         Op::FeqS | Op::FltS | Op::FleS | Op::FeqD | Op::FltD | Op::FleD => {
@@ -341,6 +344,7 @@ pub fn format_instruction(ins: &Instruction) -> String {
                 imm_operand(ins.imm)
             )
         }
+        Op::Vector(_) => unreachable!("vector instructions format through the vector path"),
     }
 }
 

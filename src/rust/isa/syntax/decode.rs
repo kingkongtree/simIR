@@ -288,12 +288,40 @@ pub fn decode(word: u32) -> Result<Instruction, DecodeError> {
         0x0f => decode_misc_mem(&f),
         0x73 => decode_system(&f),
         0x2f => decode_atomic(&f),
-        0x07 => decode_fload(&f),
-        0x27 => decode_fstore(&f),
+        0x07 => {
+            if matches!(f.funct3, 0 | 5 | 6 | 7) {
+                decode_vector_word(&f)
+            } else {
+                decode_fload(&f)
+            }
+        }
+        0x27 => {
+            if matches!(f.funct3, 0 | 5 | 6 | 7) {
+                decode_vector_word(&f)
+            } else {
+                decode_fstore(&f)
+            }
+        }
+        0x57 => decode_vector_word(&f),
         0x43 | 0x47 | 0x4b | 0x4f => decode_fma(&f),
         0x53 => decode_op_fp(&f),
         _ => Err(DecodeError::new(word, "unknown opcode")),
     }
+}
+
+fn decode_vector_word(f: &Fields) -> Result<Instruction, DecodeError> {
+    crate::vector::decode_insn(f.word)
+        .map(|v| Instruction {
+            raw: f.raw(),
+            op: Op::Vector(v),
+            rd: None,
+            rs1: None,
+            rs2: None,
+            rs3: None,
+            imm: None,
+            csr: None,
+        })
+        .map_err(|reason| DecodeError::new(f.word, reason))
 }
 
 fn decode_jalr(f: &Fields) -> Result<Instruction, DecodeError> {
