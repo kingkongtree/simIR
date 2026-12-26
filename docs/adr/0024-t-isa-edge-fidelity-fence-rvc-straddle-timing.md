@@ -32,8 +32,9 @@ Three verification/ISA fidelity seams remained after T-VERIFY-TOOLING:
      and `Imm::Fence(FenceSpec)` in `isa::syntax::types`; export `FenceSpec`.
    - `decode_misc_mem` rejects nonzero FENCE rd/rs1 (reserved fields) and constructs
      `Instruction { op: Op::Fence, imm: Some(Imm::Fence(FenceSpec::from_word(word))), .. }`.
-   - `encode` requires `Some(Imm::Fence(spec))` and no rd/rs1/rs2/rs3/csr, returning
-     `spec.bits() | 0x0000_000f` (bit layout fm 31:28, pred 27:24, succ 23:20), so
+   - `encode` requires `Some(Imm::Fence(spec))` and no rd/rs1/rs2/rs3/csr, validates
+     `fm/pred/succ < 16`, and returns `spec.bits() | 0x0000_000f` (bit layout fm 31:28,
+     pred 27:24, succ 23:20), so
      decode/encode preserve any FENCE word. The sampled-word roundtrip test no longer excludes
      `Op::Fence`.
    - `format_instruction` renders `fence` for fm=0/pred=succ=iorw, `fence.tso` for

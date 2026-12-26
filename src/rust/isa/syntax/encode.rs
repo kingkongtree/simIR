@@ -199,7 +199,12 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
                 return Err(EncodeError::BadOperand("fence csr"));
             }
             match ins.imm {
-                Some(Imm::Fence(spec)) => Ok(spec.bits() | 0x0000_000f),
+                Some(Imm::Fence(spec)) => {
+                    if spec.fm >= 16 || spec.pred >= 16 || spec.succ >= 16 {
+                        return Err(EncodeError::BadOperand("fence field range"));
+                    }
+                    Ok(spec.bits() | 0x0000_000f)
+                }
                 Some(_) => Err(EncodeError::BadOperand("fence fields")),
                 None => Err(EncodeError::MissingOperand("fence fields")),
             }
@@ -474,6 +479,7 @@ fn encode_csr(ins: &Instruction) -> Result<u32, EncodeError> {
 mod tests {
     use super::*;
     use crate::decode::decode;
+    use crate::types::FenceSpec;
 
     fn roundtrip(word: u32) {
         let ins = decode(word).unwrap_or_else(|e| panic!("decode 0x{word:08x}: {e}"));
@@ -567,9 +573,41 @@ mod tests {
         let mut bad = fence.clone();
         bad.rd = Some(crate::types::Reg::X(1));
         assert!(matches!(encode(&bad), Err(EncodeError::BadOperand(_))));
-        let mut bad = fence;
+        let mut bad = fence.clone();
         bad.rs1 = Some(crate::types::Reg::X(1));
         assert!(matches!(encode(&bad), Err(EncodeError::BadOperand(_))));
+
+        for bad_spec in [
+            FenceSpec {
+                fm: 16,
+                pred: 0,
+                succ: 0,
+            },
+            FenceSpec {
+                fm: 0,
+                pred: 0x13,
+                succ: 0,
+            },
+            FenceSpec {
+                fm: 0,
+                pred: 0,
+                succ: 0x20,
+            },
+        ] {
+            let mut bad = fence.clone();
+            bad.imm = Some(Imm::Fence(bad_spec));
+            assert!(matches!(
+                encode(&bad),
+                Err(EncodeError::BadOperand("fence field range"))
+            ));
+        }
+        let mut max = fence;
+        max.imm = Some(Imm::Fence(FenceSpec {
+            fm: 15,
+            pred: 15,
+            succ: 15,
+        }));
+        assert_eq!(encode(&max).unwrap(), 0xfff0_000f);
     }
 
     #[test]
