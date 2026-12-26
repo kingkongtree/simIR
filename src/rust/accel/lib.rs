@@ -1296,7 +1296,12 @@ impl NpuDevice {
         u64::from_le_bytes(buf)
     }
 
-    fn finish_dma_in(&mut self, active: ActiveDma, data: Vec<u8>) -> Result<(), FabricError> {
+    fn finish_dma_in(
+        &mut self,
+        active: ActiveDma,
+        request: DmaRequest,
+        data: Vec<u8>,
+    ) -> Result<(), FabricError> {
         let Command::DmaIn {
             shared,
             tcm,
@@ -1307,7 +1312,11 @@ impl NpuDevice {
             self.fault(AccelError::InvalidCommand);
             return Ok(());
         };
-        if data.len() != len as usize {
+        if request.addr != shared
+            || request.write
+            || request.bytes.len() != len as usize
+            || data.len() != len as usize
+        {
             self.fault(AccelError::DmaFault);
             return Ok(());
         }
@@ -1732,7 +1741,7 @@ impl Device for NpuDevice {
         };
         self.pending_request = None;
         match active.command {
-            Command::DmaIn { .. } => self.finish_dma_in(active, data),
+            Command::DmaIn { .. } => self.finish_dma_in(active, request, data),
             Command::DmaOut { .. } => self.finish_dma_out(active, request, data),
             _ => {
                 self.fault(AccelError::InvalidCommand);
@@ -2296,6 +2305,32 @@ mod tests {
         assert_eq!(recovered.error(), None);
         assert_eq!(recovered.timeline().issued(), 0);
         assert!(recovered.push_command(Command::Fence { target: 0 }).is_ok());
+    }
+
+    #[test]
+    fn incoming_dma_mismatched_completion_faults() {
+        for case in 0..3 {
+            let mut device = NpuDevice::new(0x102000, 0x1000, 4096).unwrap();
+            device
+                .push_command(Command::DmaIn {
+                    shared: 0x8000_1000,
+                    tcm: TcmId::Itcm,
+                    tcm_offset: 0,
+                    len: 4,
+                })
+                .unwrap();
+            device.step_quantum();
+            let mut request = device.take_dma().unwrap();
+            match case {
+                0 => request.addr += 4,
+                1 => request.write = true,
+                _ => request.bytes.clear(),
+            }
+            device.complete_dma(request, vec![0xAA; 4]).unwrap();
+            assert_eq!(device.error(), Some(AccelError::DmaFault));
+            assert_eq!(device.itcm().owner(), TcmOwner::Accelerator);
+            assert!(device.queue().is_empty());
+        }
     }
 
     #[test]
