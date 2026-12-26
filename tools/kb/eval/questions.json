@@ -1149,6 +1149,33 @@
         "src/rust/timing/model/pipeline.rs"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-note-a-coral-spike",
+      "question": "What are the A-track design and borrowing boundaries from Coral NPU and IREE for a future accel domain, and what does the A-CORAL-SPIKE note say about command queues, DMA descriptors, TCMs, IREE HAL vocabulary and the demand gate?",
+      "expect_paths": [
+        "docs/notes/a-coral-spike.md",
+        "docs/architecture/future-tracks.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-adr-x-rvv-profile",
+      "question": "What does the X-RVV appended CPU vector profile decision specify: profile bits, Zve64x integer-first scope, VLEN, ORACLE_RVV_CPU, checkpoint section, non-goals and staged slices?",
+      "expect_paths": [
+        "docs/adr/0025-x-rvv-appended-cpu-vector-profile.md",
+        "docs/notes/x-rvv-profile-plan.md"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-adr-timing-rob-offline-feedback",
+      "question": "What does the timing/ROB local model decision specify for determinism, decoupled vector queueing vocabulary, IREE offline feedback and offline-only AI calibration?",
+      "expect_paths": [
+        "docs/adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md",
+        "docs/notes/timing-rob-plan.md"
+      ],
+      "top_k": 5
     }
   ]
 }
