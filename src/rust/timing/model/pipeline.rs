@@ -2,9 +2,10 @@
 //!
 //! Model v1 (single issue, in-order IF/ID/EX/MEM/WB):
 //! - Operand hazards: with forwarding, ALU results come from EX/MEM or MEM/WB and an
-//!   immediately following consumer of a load stalls one cycle; without forwarding, consumers
-//!   wait until the producer reaches WB (same-cycle WB-to-ID read is allowed). A branch
-//!   resolved in ID also reads its operands in ID and waits for in-flight producers.
+//!   immediately following consumer of a load or AMO stalls one cycle (the AMO's result comes
+//!   from its memory read/write stage); without forwarding, consumers wait until the producer
+//!   reaches WB (same-cycle WB-to-ID read is allowed). A branch resolved in ID also reads its
+//!   operands in ID and waits for in-flight producers.
 //! - Branches/jumps: the trace contains only executed instructions, so a taken transfer
 //!   blocks fetching of the next trace instruction until it resolves in ID (1 bubble relative
 //!   to sequential fetch) or EX (2 bubbles). Traps always resolve in EX and do not retire.
@@ -114,7 +115,9 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
                     .as_ref()
                     .map_or(RegSet::empty(), |mem| steps[mem.step].effects.reg_writes);
                 let id_ex_is_load = id_ex.is_some_and(|index| {
-                    steps[index].kind == StepKind::Retired && steps[index].effects.is_load()
+                    steps[index].kind == StepKind::Retired
+                        && (steps[index].effects.is_load()
+                            || (steps[index].effects.mem_read && steps[index].effects.mem_write))
                 });
                 let id_resolved_control = current_step.kind == StepKind::Retired
                     && matches!(
@@ -759,6 +762,50 @@ mod tests {
         let far_report = simulate(&far, &config).unwrap();
         assert_eq!(near_report.instructions, 3);
         assert_eq!(far_report.instructions, 3);
+        assert_eq!(near_report.stalls.load_use, 1);
+        assert_eq!(far_report.stalls.load_use, 0);
+        assert_eq!(near_report.cycles, far_report.cycles + 1);
+    }
+
+    #[test]
+    fn amo_rd_consumer_stalls_like_a_load_and_distance_two_does_not() {
+        let near = {
+            let mut trace = EventTrace::new();
+            push_retired(
+                &mut trace,
+                0,
+                0x8000_0000,
+                ins(Op::AmoAddD, Some(reg(1)), Some(reg(2)), Some(reg(3)), None),
+                0x8000_0004,
+                &[
+                    (AccessKind::Load, 0x2000, MemoryAttrs::ram()),
+                    (AccessKind::Store, 0x2000, MemoryAttrs::ram()),
+                ],
+            );
+            push_retired(&mut trace, 1, 0x8000_0004, add(4, 1, 5), 0x8000_0008, &[]);
+            push_retired(&mut trace, 2, 0x8000_0008, addi(6, 0, 1), 0x8000_000c, &[]);
+            trace
+        };
+        let far = {
+            let mut trace = EventTrace::new();
+            push_retired(
+                &mut trace,
+                0,
+                0x8000_0000,
+                ins(Op::AmoAddD, Some(reg(1)), Some(reg(2)), Some(reg(3)), None),
+                0x8000_0004,
+                &[
+                    (AccessKind::Load, 0x2000, MemoryAttrs::ram()),
+                    (AccessKind::Store, 0x2000, MemoryAttrs::ram()),
+                ],
+            );
+            push_retired(&mut trace, 1, 0x8000_0004, addi(6, 0, 1), 0x8000_0008, &[]);
+            push_retired(&mut trace, 2, 0x8000_0008, add(4, 1, 5), 0x8000_000c, &[]);
+            trace
+        };
+        let config = base_config(true, BranchResolution::Ex);
+        let near_report = simulate(&near, &config).unwrap();
+        let far_report = simulate(&far, &config).unwrap();
         assert_eq!(near_report.stalls.load_use, 1);
         assert_eq!(far_report.stalls.load_use, 0);
         assert_eq!(near_report.cycles, far_report.cycles + 1);

@@ -94,6 +94,12 @@ command (`simctl doctor`). The owner fixed the config representation as a **flat
 - **Silently excluding `fence` from the cross-check.** The limitation is pinned by a test
   (`fence_pred_succ_bits_are_not_modeled`) so future modeling changes are visible.
 
+## Later note (2026-12-26, [0024](0024-t-isa-edge-fidelity-fence-rvc-straddle-timing.md))
+The FENCE pred/succ/fm limitation described in §1 is superseded: FENCE fields are now typed
+(`Imm::Fence(FenceSpec)`), `fence` and ordered atomics are in the MC roundtrip corpus, and
+`fence_pred_succ_bits_are_not_modeled` is replaced by
+`fence_fields_and_atomic_ordering_are_modeled`.
+
 ## Consequences
 - I-066 T-track seams are closed (T-RVFI-TRACE, T-TIMING-TEXT, T-TRACE-GOLDEN,
   T-MC-XCHECK, T-CONFIG-DOCTOR); remaining documented P3 limits (GDB/checkpoint limits,

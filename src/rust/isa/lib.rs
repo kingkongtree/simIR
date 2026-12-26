@@ -24,4 +24,4 @@ pub use encode::{EncodeError, encode};
 pub use format::format_instruction;
 pub use profile::{Extension, ExtensionSet, Profile};
 pub use rvc::decode_compressed;
-pub use types::{AtomicOrdering, CsrAddr, Imm, Instruction, Op, RawInsn, Reg};
+pub use types::{AtomicOrdering, CsrAddr, FenceSpec, Imm, Instruction, Op, RawInsn, Reg};

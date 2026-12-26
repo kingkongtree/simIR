@@ -191,7 +191,19 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
         Op::Sllw => op_r(ins, 0x00, 1, 0x3b),
         Op::Srlw => op_r(ins, 0x00, 5, 0x3b),
         Op::Sraw => op_r(ins, 0x20, 5, 0x3b),
-        Op::Fence => Ok(0x0000_000f),
+        Op::Fence => {
+            if ins.rd.is_some() || ins.rs1.is_some() || ins.rs2.is_some() || ins.rs3.is_some() {
+                return Err(EncodeError::BadOperand("fence operands"));
+            }
+            if ins.csr.is_some() {
+                return Err(EncodeError::BadOperand("fence csr"));
+            }
+            match ins.imm {
+                Some(Imm::Fence(spec)) => Ok(spec.bits() | 0x0000_000f),
+                Some(_) => Err(EncodeError::BadOperand("fence fields")),
+                None => Err(EncodeError::MissingOperand("fence fields")),
+            }
+        }
         Op::FenceI => Ok(0x0000_100f),
         Op::Ecall => Ok(0x0000_0073),
         Op::Ebreak => Ok(0x0010_0073),
@@ -486,6 +498,9 @@ mod tests {
             0x3400_5073, // csrrwi x0, mscratch, 0
             0x02c5_8533, // mul a0, a1, a2
             0x02c5_d53b, // divuw a0, a1, a2
+            0x0ff0_000f, // fence
+            0x0330_000f, // fence rw, rw
+            0x8330_000f, // fence.tso
             0x0000_100f, // fence.i
         ] {
             roundtrip(word);
@@ -538,6 +553,26 @@ mod tests {
     }
 
     #[test]
+    fn fence_requires_fence_fields_and_no_registers() {
+        let fence = decode(0x0330_000f).unwrap();
+        let mut bad = fence.clone();
+        bad.imm = None;
+        assert!(matches!(
+            encode(&bad),
+            Err(EncodeError::MissingOperand("fence fields"))
+        ));
+        let mut bad = fence.clone();
+        bad.imm = Some(Imm::I(0));
+        assert!(matches!(encode(&bad), Err(EncodeError::BadOperand(_))));
+        let mut bad = fence.clone();
+        bad.rd = Some(crate::types::Reg::X(1));
+        assert!(matches!(encode(&bad), Err(EncodeError::BadOperand(_))));
+        let mut bad = fence;
+        bad.rs1 = Some(crate::types::Reg::X(1));
+        assert!(matches!(encode(&bad), Err(EncodeError::BadOperand(_))));
+    }
+
+    #[test]
     fn roundtrip_sampled_words() {
         let mut x = 0x9e37_79b9u32;
         let mut checked = 0;
@@ -546,12 +581,9 @@ mod tests {
             x ^= x >> 17;
             x ^= x << 5;
             if let Ok(ins) = decode(x) {
-                // FENCE accepts arbitrary pred/succ/fm bits but encodes canonically; atomic
-                // aq/rl bits are preserved by encode and are part of the roundtrip.
-                if ins.op != Op::Fence {
-                    let w = encode(&ins).unwrap_or_else(|e| panic!("encode 0x{x:08x}: {e}"));
-                    assert_eq!(w, x, "roundtrip sample 0x{x:08x}");
-                }
+                // FENCE fm/pred/succ fields and atomic aq/rl bits are preserved in the word.
+                let w = encode(&ins).unwrap_or_else(|e| panic!("encode 0x{x:08x}: {e}"));
+                assert_eq!(w, x, "roundtrip sample 0x{x:08x}");
                 checked += 1;
             }
         }

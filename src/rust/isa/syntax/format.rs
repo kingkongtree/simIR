@@ -5,7 +5,7 @@
 //! internal representation remains typed Instruction + raw bytes.
 
 use crate::csr;
-use crate::types::{CsrAddr, Imm, Instruction, Op, Reg};
+use crate::types::{CsrAddr, FenceSpec, Imm, Instruction, Op, Reg};
 
 const REGS: [&str; 32] = [
     "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4",
@@ -69,7 +69,32 @@ fn imm_operand(imm: Option<Imm>) -> String {
         Some(Imm::Shamt(v)) => v.to_string(),
         Some(Imm::Zimm(v)) => v.to_string(),
         Some(Imm::Rm(v)) => rm_name(v).to_string(),
+        Some(Imm::Fence(_)) => "?".to_string(),
         None => "?".to_string(),
+    }
+}
+
+/// Render a FENCE predecessor/successor set as `iorw` letters (empty set renders as `0`).
+fn fence_set(bits: u8) -> String {
+    let mut text = String::new();
+    for (mask, letter) in [(8, 'i'), (4, 'o'), (2, 'r'), (1, 'w')] {
+        if bits & mask != 0 {
+            text.push(letter);
+        }
+    }
+    if text.is_empty() {
+        text.push('0');
+    }
+    text
+}
+
+fn format_fence(spec: FenceSpec) -> String {
+    if spec.fm == 8 && spec.pred == 3 && spec.succ == 3 {
+        "fence.tso".to_string()
+    } else if spec.fm == 0 && spec.pred == 0xf && spec.succ == 0xf {
+        "fence".to_string()
+    } else {
+        format!("fence {}, {}", fence_set(spec.pred), fence_set(spec.succ))
     }
 }
 
@@ -99,7 +124,16 @@ fn imm_op(ins: &Instruction, m: &str) -> String {
 
 /// Render a decoded instruction as canonical assembly-like text.
 pub fn format_instruction(ins: &Instruction) -> String {
-    let m = ins.op.mnemonic();
+    let suffix = match ins.atomic_ordering() {
+        Some(order) => match (order.aq, order.rl) {
+            (true, true) => ".aqrl",
+            (true, false) => ".aq",
+            (false, true) => ".rl",
+            (false, false) => "",
+        },
+        None => "",
+    };
+    let m = format!("{}{suffix}", ins.op.mnemonic());
     match ins.op {
         Op::Lui | Op::Auipc => format!("{m} {}, {}", rd(ins), imm_operand(ins.imm)),
         Op::Jal => format!("{m} {}, {}", rd(ins), imm_operand(ins.imm)),
@@ -124,7 +158,7 @@ pub fn format_instruction(ins: &Instruction) -> String {
         | Op::Bexti
         | Op::Binvi
         | Op::Bseti
-        | Op::SlliUw => imm_op(ins, m),
+        | Op::SlliUw => imm_op(ins, &m),
         Op::Slli
         | Op::Srli
         | Op::Srai
@@ -132,7 +166,7 @@ pub fn format_instruction(ins: &Instruction) -> String {
         | Op::Srliw
         | Op::Sraiw
         | Op::Rori
-        | Op::Roriw => imm_op(ins, m),
+        | Op::Roriw => imm_op(ins, &m),
         Op::Add
         | Op::Sub
         | Op::Sll
@@ -182,7 +216,7 @@ pub fn format_instruction(ins: &Instruction) -> String {
         | Op::Bclr
         | Op::Bext
         | Op::Binv
-        | Op::Bset => three_op(ins, m),
+        | Op::Bset => three_op(ins, &m),
         Op::Clz
         | Op::Ctz
         | Op::Cpop
@@ -283,9 +317,11 @@ pub fn format_instruction(ins: &Instruction) -> String {
         | Op::FcvtDS => {
             format!("{m} {}, {}{}", rd(ins), rs1(ins), rm_suffix(ins))
         }
-        Op::Fence | Op::FenceI | Op::Ecall | Op::Ebreak | Op::Mret | Op::Sret | Op::Wfi => {
-            m.to_string()
-        }
+        Op::Fence => match ins.imm {
+            Some(Imm::Fence(spec)) => format_fence(spec),
+            _ => "fence".to_string(),
+        },
+        Op::FenceI | Op::Ecall | Op::Ebreak | Op::Mret | Op::Sret | Op::Wfi => m.to_string(),
         Op::SfenceVma | Op::HfenceVvma | Op::HfenceGvma => {
             format!("{m} {}, {}", rs1(ins), rs2(ins))
         }
@@ -335,5 +371,18 @@ mod tests {
         assert_eq!(text(0x0000_0073), "ecall");
         assert_eq!(text(0x3020_0073), "mret");
         assert_eq!(text(0x02c5_8533), "mul a0, a1, a2");
+    }
+
+    #[test]
+    fn formats_fence_and_atomic_ordering() {
+        assert_eq!(text(0x0ff0_000f), "fence");
+        assert_eq!(text(0x0330_000f), "fence rw, rw");
+        assert_eq!(text(0x0210_000f), "fence r, w");
+        assert_eq!(text(0x0120_000f), "fence w, r");
+        assert_eq!(text(0x0300_000f), "fence rw, 0");
+        assert_eq!(text(0x8330_000f), "fence.tso");
+        assert_eq!(text(0x1405_a52f), "lr.w.aq a0, (a1)");
+        assert_eq!(text(0x1ab6_352f), "sc.d.rl a0, a1, (a2)");
+        assert_eq!(text(0x06b6_252f), "amoadd.w.aqrl a0, a1, (a2)");
     }
 }

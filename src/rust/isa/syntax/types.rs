@@ -85,6 +85,42 @@ impl CsrAddr {
     }
 }
 
+/// FENCE predecessor/successor sets and fm field (bits 31:28 fm, 27:24 pred, 23:20 succ).
+///
+/// The RISC-V ordering sets use bit 3 = I, bit 2 = O, bit 1 = R, bit 0 = W. All three fields
+/// are retained from the encoded word so decode/encode preserve any fm/pred/succ combination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FenceSpec {
+    pub fm: u8,
+    pub pred: u8,
+    pub succ: u8,
+}
+
+impl FenceSpec {
+    /// Extract the raw fence fields from a FENCE instruction word.
+    pub const fn from_word(word: u32) -> Self {
+        Self {
+            fm: ((word >> 28) & 0x0f) as u8,
+            pred: ((word >> 24) & 0x0f) as u8,
+            succ: ((word >> 20) & 0x0f) as u8,
+        }
+    }
+
+    /// Construct fields from values in 0..=15.
+    pub const fn new(fm: u8, pred: u8, succ: u8) -> Option<Self> {
+        if fm < 16 && pred < 16 && succ < 16 {
+            Some(Self { fm, pred, succ })
+        } else {
+            None
+        }
+    }
+
+    /// Encode the fields into bits 31:20 of a FENCE instruction word.
+    pub const fn bits(self) -> u32 {
+        ((self.fm as u32) << 28) | ((self.pred as u32) << 24) | ((self.succ as u32) << 20)
+    }
+}
+
 /// Decoded immediate, already sign-extended / shifted to its architectural value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Imm {
@@ -104,6 +140,8 @@ pub enum Imm {
     Zimm(u8),
     /// 3-bit floating-point rounding mode (0 RNE, 1 RTZ, 2 RDN, 3 RUP, 4 RMM, 7 dynamic).
     Rm(u8),
+    /// FENCE fm/pred/succ fields.
+    Fence(FenceSpec),
 }
 
 impl Imm {
@@ -113,6 +151,14 @@ impl Imm {
             Imm::Shamt(v) => Some(v as i64),
             Imm::Zimm(v) => Some(v as i64),
             Imm::Rm(v) => Some(v as i64),
+            Imm::Fence(_) => None,
+        }
+    }
+
+    pub const fn fence(self) -> Option<FenceSpec> {
+        match self {
+            Imm::Fence(spec) => Some(spec),
+            _ => None,
         }
     }
 

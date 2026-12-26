@@ -7,7 +7,7 @@
 use std::fmt;
 
 use crate::fields::{imm_b, imm_i, imm_j, imm_s, imm_u, reg_field};
-use crate::types::{CsrAddr, Imm, Instruction, Op, RawInsn, Reg};
+use crate::types::{CsrAddr, FenceSpec, Imm, Instruction, Op, RawInsn, Reg};
 
 /// A rejected instruction word. Every error maps to an illegal-instruction trap (cause 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -522,7 +522,21 @@ fn decode_op_32(f: &Fields) -> Result<Instruction, DecodeError> {
 
 fn decode_misc_mem(f: &Fields) -> Result<Instruction, DecodeError> {
     match f.funct3 {
-        0 => Ok(f.system(Op::Fence)),
+        0 => {
+            if f.rd_bits != 0 || f.rs1_bits != 0 {
+                return Err(DecodeError::new(f.word, "fence reserved fields"));
+            }
+            Ok(Instruction {
+                raw: f.raw(),
+                op: Op::Fence,
+                rd: None,
+                rs1: None,
+                rs2: None,
+                rs3: None,
+                imm: Some(Imm::Fence(FenceSpec::from_word(f.word))),
+                csr: None,
+            })
+        }
         1 => {
             if f.rd_bits != 0 || f.rs1_bits != 0 || (f.word >> 20) != 0 {
                 return Err(DecodeError::new(f.word, "fence.i reserved fields"));
@@ -600,7 +614,7 @@ fn decode_atomic(f: &Fields) -> Result<Instruction, DecodeError> {
         _ => return Err(DecodeError::new(f.word, "reserved atomic width funct3")),
     };
     match funct5 {
-        // LR.W/LR.D: rs2 must be zero; aq/rl bits (26:25) are ordering hints, not modeled.
+        // LR.W/LR.D: rs2 must be zero; aq/rl bits (26:25) are exposed via atomic_ordering().
         0x02 => {
             if f.rs2_bits != 0 {
                 return Err(DecodeError::new(f.word, "lr requires rs2=0"));
@@ -977,12 +991,60 @@ mod tests {
     }
 
     #[test]
+    fn decodes_fence_fields_and_atomic_ordering() {
+        let i = ins(0x0ff0_000f);
+        assert_eq!(i.op, Op::Fence);
+        assert_eq!(
+            i.imm,
+            Some(Imm::Fence(FenceSpec {
+                fm: 0,
+                pred: 0xf,
+                succ: 0xf
+            }))
+        );
+        let i = ins(0x0330_000f);
+        assert_eq!(
+            i.imm,
+            Some(Imm::Fence(FenceSpec {
+                fm: 0,
+                pred: 3,
+                succ: 3
+            }))
+        );
+        let i = ins(0x8330_000f);
+        assert_eq!(
+            i.imm,
+            Some(Imm::Fence(FenceSpec {
+                fm: 8,
+                pred: 3,
+                succ: 3
+            }))
+        );
+        let lr = ins(0x1405_a52f); // lr.w.aq a0, (a1)
+        assert_eq!(
+            lr.atomic_ordering(),
+            Some(crate::types::AtomicOrdering {
+                aq: true,
+                rl: false
+            })
+        );
+        let amo = ins(0x06b6_252f); // amoadd.w.aqrl a0, a1, (a2)
+        assert_eq!(
+            amo.atomic_ordering(),
+            Some(crate::types::AtomicOrdering { aq: true, rl: true })
+        );
+    }
+
+    #[test]
     fn rejects_reserved_encodings() {
         assert!(decode(0x0000_0000).is_err());
         assert!(decode(0x0000_2000 | (7 << 12) | 0x03).is_err());
         assert!(decode((0x02 << 12) | 0x63).is_err());
         assert!(decode(0x4205_1513).is_err());
         assert!(decode(0x0000_0073 | (1 << 15)).is_err());
+        // FENCE rd/rs1 are reserved and must be zero.
+        assert!(decode(0x0ff0_000f | (1 << 7)).is_err());
+        assert!(decode(0x0ff0_000f | (1 << 15)).is_err());
     }
 
     #[test]

@@ -63,8 +63,12 @@ const CORPUS_32: &[&str] = &[
     "sllw a0, a1, a2",
     "srlw a0, a1, a2",
     "sraw a0, a1, a2",
-    // `fence` is excluded: simIR's typed Instruction does not retain pred/succ/fm, and
-    // encode canonicalizes to 0x0000_000f (pinned in fence_pred_succ_bits_are_not_modeled).
+    "fence",
+    "fence rw, rw",
+    "fence r, w",
+    "fence w, r",
+    "fence rw, 0",
+    "fence.tso",
     "fence.i",
     "ecall",
     "ebreak",
@@ -97,6 +101,10 @@ const CORPUS_32: &[&str] = &[
     "lr.d a0, (a1)",
     "sc.w a0, a1, (a2)",
     "sc.d a0, a1, (a2)",
+    "lr.w.aq a0, (a1)",
+    "lr.d.rl a0, (a1)",
+    "sc.w.rl a0, a1, (a2)",
+    "sc.d.aqrl a0, a1, (a2)",
     "amoswap.w a0, a1, (a2)",
     "amoadd.w a0, a1, (a2)",
     "amoxor.w a0, a1, (a2)",
@@ -106,6 +114,9 @@ const CORPUS_32: &[&str] = &[
     "amomax.w a0, a1, (a2)",
     "amominu.w a0, a1, (a2)",
     "amomaxu.w a0, a1, (a2)",
+    "amoadd.w.aq a0, a1, (a2)",
+    "amoxor.w.rl a0, a1, (a2)",
+    "amoadd.w.aqrl a0, a1, (a2)",
     "amoswap.d a0, a1, (a2)",
     "amoadd.d a0, a1, (a2)",
     "amoxor.d a0, a1, (a2)",
@@ -115,6 +126,9 @@ const CORPUS_32: &[&str] = &[
     "amomax.d a0, a1, (a2)",
     "amominu.d a0, a1, (a2)",
     "amomaxu.d a0, a1, (a2)",
+    "amoswap.d.aq a0, a1, (a2)",
+    "amoor.d.rl a0, a1, (a2)",
+    "amomaxu.d.aqrl a0, a1, (a2)",
     "sh1add a0, a1, a2",
     "sh2add a0, a1, a2",
     "sh3add a0, a1, a2",
@@ -391,9 +405,13 @@ fn check_32bit_case(case: &str, index: usize, original: &Encoded) -> String {
     let ins = isa::decode(word)
         .unwrap_or_else(|error| panic!("simIR decode failed for {case:?} ({word:#010x}): {error}"));
     assert_eq!(ins.raw, RawInsn::word(word), "raw bits for {case:?}");
+    let sim_text = sim_text_for_llvm(&ins);
+    let sim_mnemonic = sim_text
+        .split_whitespace()
+        .next()
+        .expect("formatted instruction has mnemonic");
     assert_eq!(
-        ins.op.mnemonic(),
-        original.mnemonic,
+        sim_mnemonic, original.mnemonic,
         "mnemonic mismatch for {case:?} (llvm canonical: {:?})",
         original.text
     );
@@ -404,7 +422,7 @@ fn check_32bit_case(case: &str, index: usize, original: &Encoded) -> String {
         "simIR re-encode mismatch for {case:?} (llvm canonical: {:?})",
         original.text
     );
-    sim_text_for_llvm(&ins)
+    sim_text
 }
 
 fn check_rvc_case(case: &str, index: usize, original: &Encoded) -> String {
@@ -469,13 +487,30 @@ fn llvm_mc_assembles_simir_decodes_and_reassembles_identically() {
 }
 
 #[test]
-fn fence_pred_succ_bits_are_not_modeled() {
-    // simIR's typed Instruction does not retain fence pred/succ/fm; decode accepts any
-    // fence word as Op::Fence and encode emits the canonical 0x0000_000f. This pins the
-    // limitation (also why `fence` is absent from the MC roundtrip corpus).
-    let ins = isa::decode(0x0ff0_000f).expect("decode fence");
-    assert_eq!(ins.op, Op::Fence);
-    assert_eq!(isa::encode(&ins).unwrap(), 0x0000_000f);
+fn fence_fields_and_atomic_ordering_are_modeled() {
+    // FENCE fm/pred/succ are retained as typed Imm::Fence fields and atomics carry the
+    // aq/rl bits; encode preserves both and the formatter renders the ordering suffix.
+    let fence = isa::decode(0x8330_000f).expect("decode fence.tso");
+    assert_eq!(fence.op, Op::Fence);
+    assert_eq!(
+        fence.imm,
+        Some(Imm::Fence(isa::FenceSpec {
+            fm: 8,
+            pred: 3,
+            succ: 3
+        }))
+    );
+    assert_eq!(isa::format_instruction(&fence), "fence.tso");
+    assert_eq!(isa::encode(&fence).unwrap(), 0x8330_000f);
+
+    let rw_rw = isa::decode(0x0330_000f).expect("decode fence rw, rw");
+    assert_eq!(isa::format_instruction(&rw_rw), "fence rw, rw");
+    assert_eq!(isa::encode(&rw_rw).unwrap(), 0x0330_000f);
+
+    let amo = isa::decode(0x06b6_252f).expect("decode amoadd.w.aqrl");
+    assert_eq!(amo.op, Op::AmoAddW);
+    assert_eq!(isa::format_instruction(&amo), "amoadd.w.aqrl a0, a1, (a2)");
+    assert_eq!(isa::encode(&amo).unwrap(), 0x06b6_252f);
 }
 
 #[test]

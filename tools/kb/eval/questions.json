@@ -1086,6 +1086,69 @@
         "scripts/env.sh"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-code-fence-model",
+      "question": "Where are typed FENCE fm/pred/succ fields modeled and where do decode, encode and format validate and preserve them alongside LR/SC/AMO aq/rl ordering suffixes?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "isa"
+      },
+      "expect_paths": [
+        "src/rust/isa/syntax/types.rs",
+        "src/rust/isa/syntax/decode.rs",
+        "src/rust/isa/syntax/encode.rs",
+        "src/rust/isa/syntax/format.rs"
+      ],
+      "top_k": 6
+    },
+    {
+      "id": "q-code-mc-xcheck-fence",
+      "question": "Which llvm-mc cross-check test covers fence variants and ordered LR/SC/AMO instructions and pins typed fence fields and ordering preservation?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "simctl"
+      },
+      "expect_paths": [
+        "src/rust/simctl/tests/mc_xcheck.rs"
+      ],
+      "top_k": 5
+    },
+    {
+      "id": "q-rvc-straddle-guest",
+      "question": "How does the guest-level RVC page-straddle oracle place a 32-bit instruction at page offset 0xffe and a compressed instruction at pc mod 4 equal to 2, and where is it documented?",
+      "expect_paths": [
+        "tests/guest/isa/c/rvc_page_straddle.S",
+        "docs/track/ISA.md",
+        "docs/adr/0024-t-isa-edge-fidelity-fence-rvc-straddle-timing.md"
+      ],
+      "top_k": 8
+    },
+    {
+      "id": "q-code-rvc-amo-timing-guests",
+      "question": "Where are the RVC compressed timing chain and ordered AMO read-modify-write timing guest microbenchmarks and their exact cycle, cache, load-use and memory-busy assertions defined?",
+      "expect_paths": [
+        "tests/guest/timing/rvc_chain.S",
+        "tests/guest/timing/amo_chain.S",
+        "src/rust/simctl/tests/timing.rs",
+        "docs/track/PERF.md"
+      ],
+      "top_k": 10
+    },
+    {
+      "id": "q-code-amo-load-use-hazard",
+      "question": "Where does the in-order pipeline timing model treat an AMO read-modify-write result as a late-value load-use producer for an immediately following rd consumer, and where is that unit-tested?",
+      "filters": {
+        "kind": "code",
+        "lang": "rust",
+        "crate": "timing"
+      },
+      "expect_paths": [
+        "src/rust/timing/model/pipeline.rs"
+      ],
+      "top_k": 5
     }
   ]
 }
