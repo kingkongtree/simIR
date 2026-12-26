@@ -71,17 +71,16 @@ impl AccessKind {
     }
 }
 
-/// Execution-domain family. CPU harts emit Hart events; `Accelerator` is reserved for
-/// future accelerator domains, which would reuse the same typed event envelope.
+/// Execution-domain family. CPU harts emit Hart events; accelerator domains (for example
+/// the `rvv-fp`-independent NPU domain) reuse the same typed event envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DomainKind {
     Hart,
     Accelerator,
 }
 
-/// Identity/security context of an event. `asid`/`vmid`/`dma_id` are reserved and stay
-/// `None` (`DomainTag::hart` fills none of them); privilege is the architectural mode at
-/// the access/commit.
+/// Identity/security context of an event. Hart events keep `asid`/`vmid`/`dma_id` `None`;
+/// accelerator events carry `kind = Accelerator`, `privilege = None` and `dma_id = Some(id)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DomainTag {
     pub kind: DomainKind,
@@ -100,6 +99,17 @@ impl DomainTag {
             asid: None,
             vmid: None,
             dma_id: None,
+        }
+    }
+
+    /// An accelerator domain identified by a stable 16-bit DMA/instance id.
+    pub const fn accelerator(dma_id: u16) -> Self {
+        Self {
+            kind: DomainKind::Accelerator,
+            privilege: None,
+            asid: None,
+            vmid: None,
+            dma_id: Some(dma_id),
         }
     }
 }
@@ -190,6 +200,14 @@ impl Event {
             Event::Trap(e) => e.seq,
         }
     }
+
+    pub const fn domain(&self) -> DomainTag {
+        match self {
+            Event::Access(e) => e.domain,
+            Event::Commit(e) => e.domain,
+            Event::Trap(e) => e.domain,
+        }
+    }
 }
 
 /// Optional observer sink. Implementations must not mutate hart/machine state.
@@ -266,6 +284,11 @@ mod tests {
         let domain = tag.domain_tag();
         assert_eq!(domain.kind, DomainKind::Hart);
         assert_eq!(domain.privilege, Some(Privilege::Machine));
+        let accel = DomainTag::accelerator(3);
+        assert_eq!(accel.kind, DomainKind::Accelerator);
+        assert_eq!(accel.privilege, None);
+        assert_eq!(accel.dma_id, Some(3));
+        assert_eq!(accel.domain_tag(), accel);
     }
 
     #[test]

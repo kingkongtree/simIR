@@ -16,7 +16,7 @@
 //!   holds the IF stage. No speculation, OOO, branch prediction, store-load forwarding,
 //!   multi-issue, or coherent/shared-cache MP effects are modeled.
 
-use ir::event::{AccessEvent, AccessKind, CommitEvent, Event, EventTrace, TrapEvent};
+use ir::event::{AccessEvent, AccessKind, CommitEvent, DomainKind, Event, EventTrace, TrapEvent};
 use ir::{Control, Effects, RegSet};
 use isa::Op;
 
@@ -321,6 +321,11 @@ fn parse_trace(trace: &EventTrace) -> Result<Vec<StepTrace>, TimingError> {
     let mut closed: Vec<StepTrace> = Vec::new();
     let mut current: Option<StepTrace> = None;
     for event in trace.events() {
+        // Accelerator-domain events share the typed envelope but are not hart steps; the
+        // in-order CPU timing model consumes only Hart-domain events.
+        if event.domain().kind != DomainKind::Hart {
+            continue;
+        }
         let seq = event.seq();
         if let Some(step) = current.as_ref()
             && seq < step.seq
@@ -1241,6 +1246,55 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn accelerator_domain_events_are_ignored_by_cpu_timing() {
+        let mut hart_only = EventTrace::new();
+        push_retired(
+            &mut hart_only,
+            0,
+            0x8000_0000,
+            addi(1, 0, 1),
+            0x8000_0004,
+            &[],
+        );
+        push_retired(
+            &mut hart_only,
+            1,
+            0x8000_0004,
+            addi(1, 0, 1),
+            0x8000_0008,
+            &[],
+        );
+        let config = base_config(true, BranchResolution::Ex);
+        let expected = simulate(&hart_only, &config).unwrap();
+
+        let mut mixed = EventTrace::new();
+        mixed.on_event(Event::Access(AccessEvent {
+            seq: 0,
+            pc: 0,
+            kind: AccessKind::Load,
+            addr: 0x8000_1000,
+            width: 4,
+            value: Some(7),
+            attrs: ir::event::MemoryAttrs::ram(),
+            domain: ir::event::DomainTag::accelerator(0),
+        }));
+        for event in hart_only.events() {
+            mixed.on_event(event.clone());
+        }
+        mixed.on_event(Event::Access(AccessEvent {
+            seq: 1,
+            pc: 1,
+            kind: AccessKind::Store,
+            addr: 0x8000_2000,
+            width: 4,
+            value: None,
+            attrs: ir::event::MemoryAttrs::ram(),
+            domain: ir::event::DomainTag::accelerator(0),
+        }));
+        assert_eq!(simulate(&mixed, &config).unwrap(), expected);
     }
 
     #[test]

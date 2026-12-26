@@ -39,7 +39,7 @@
 
 use std::fmt::Write as _;
 
-use ir::event::{AccessKind, DomainTag, Event, EventTrace};
+use ir::event::{AccessKind, DomainKind, DomainTag, Event, EventTrace};
 use isa::{Privilege, RawInsn, Reg};
 
 /// Byte-enable mask for a memory access of the given width (little-endian low lanes; the
@@ -187,8 +187,16 @@ fn zero_operand() -> Operand {
     Operand::split(None, 0)
 }
 
+fn domain_suffix(domain: DomainTag) -> String {
+    match domain.kind {
+        DomainKind::Hart => String::new(),
+        DomainKind::Accelerator => format!(" domain=accel:{}", domain.dma_id.unwrap_or(0)),
+    }
+}
+
 /// Render the full event stream as readable text: one line per event, in `seq` order.
-/// Presentation only; deterministic.
+/// Presentation only; deterministic. Hart events keep their historical format; accelerator
+/// events carry an explicit `domain=accel:<id>` marker.
 pub fn render_events(trace: &EventTrace) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "; simIR event trace v1 (render only; never parsed)");
@@ -206,22 +214,37 @@ pub fn render_events(trace: &EventTrace) -> String {
                     .unwrap_or_default();
                 let _ = writeln!(
                     out,
-                    "seq={} {kind} pc=0x{:x} addr=0x{:x} width={}{}",
-                    access.seq, access.pc, access.addr, access.width, value
+                    "seq={}{} {kind} pc=0x{:x} addr=0x{:x} width={}{}",
+                    access.seq,
+                    domain_suffix(access.domain),
+                    access.pc,
+                    access.addr,
+                    access.width,
+                    value
                 );
             }
             Event::Commit(commit) => {
                 let _ = writeln!(
                     out,
-                    "seq={} commit pc=0x{:x} next=0x{:x} insn=0x{:08x}",
-                    commit.seq, commit.pc, commit.next_pc, commit.instruction.raw.bits
+                    "seq={}{} commit pc=0x{:x} next=0x{:x} insn=0x{:08x}",
+                    commit.seq,
+                    domain_suffix(commit.domain),
+                    commit.pc,
+                    commit.next_pc,
+                    commit.instruction.raw.bits
                 );
             }
             Event::Trap(trap) => {
                 let _ = writeln!(
                     out,
-                    "seq={} trap pc=0x{:x} cause={} tval=0x{:x} epc=0x{:x} next=0x{:x}",
-                    trap.seq, trap.pc, trap.cause, trap.tval, trap.epc, trap.next_pc
+                    "seq={}{} trap pc=0x{:x} cause={} tval=0x{:x} epc=0x{:x} next=0x{:x}",
+                    trap.seq,
+                    domain_suffix(trap.domain),
+                    trap.pc,
+                    trap.cause,
+                    trap.tval,
+                    trap.epc,
+                    trap.next_pc
                 );
             }
         }
@@ -243,6 +266,11 @@ pub fn render_rvfi(trace: &EventTrace) -> String {
     let mut pending_intr = false;
 
     for event in trace.events() {
+        // RVFI is a hart retire trace; accelerator-domain events are skipped so CPU RVFI
+        // output is identical whether or not an accelerator shares the event stream.
+        if event.domain().kind != DomainKind::Hart {
+            continue;
+        }
         match event {
             Event::Access(access) => match access.kind {
                 AccessKind::Fetch => {}
@@ -399,6 +427,46 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.contains("seq=0 commit pc=0x1000 next=0x1004"));
         assert!(a.contains("seq=0 fetch pc=0x1000"));
+    }
+
+    #[test]
+    fn accelerator_events_are_rendered_and_skipped_by_rvfi() {
+        let hart_only = golden_trace(0x17);
+        let mut mixed = EventTrace::new();
+        mixed.on_event(Event::Access(AccessEvent {
+            seq: 7,
+            pc: 3,
+            kind: AccessKind::Load,
+            addr: 0x8000_1000,
+            width: 4,
+            value: Some(0xdead_beef),
+            attrs: MemoryAttrs::ram(),
+            domain: DomainTag::accelerator(0),
+        }));
+        for event in hart_only.events() {
+            mixed.on_event(event.clone());
+        }
+        mixed.on_event(Event::Commit(CommitEvent {
+            seq: 8,
+            pc: 4,
+            instruction: decode(0x0000_0013).unwrap(),
+            next_pc: 8,
+            effects: ir::effects(&decode(0x0000_0013).unwrap()),
+            domain: DomainTag::accelerator(0),
+            rs1_rdata: 0,
+            rs2_rdata: 0,
+            rs3_rdata: 0,
+            rd_wdata: 0,
+        }));
+        let events = render_events(&mixed);
+        assert!(
+            events.contains(
+                "seq=7 domain=accel:0 load pc=0x3 addr=0x80001000 width=4 value=0xdeadbeef"
+            )
+        );
+        assert!(events.contains("seq=8 domain=accel:0 commit pc=0x4"));
+        assert!(events.contains("seq=0 fetch pc=0x1000"));
+        assert_eq!(render_rvfi(&mixed), render_rvfi(&hart_only));
     }
 
     #[test]

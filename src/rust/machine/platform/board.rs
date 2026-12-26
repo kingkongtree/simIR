@@ -57,6 +57,19 @@ pub const VIRT_APLIC_PRIO_BITS: u32 = 3;
 /// QEMU virt NS16550A UART (PLIC source 10).
 pub const VIRT_UART_BASE: u64 = 0x1000_0000;
 pub const VIRT_UART_SIZE: u64 = 0x100;
+/// `virt-accel` NPU mailbox window (free gap after the RTC) and per-region TCM size.
+pub const VIRT_ACCEL_BASE: u64 = 0x0010_2000;
+pub const VIRT_ACCEL_SIZE: u64 = 0x1000;
+pub const VIRT_ACCEL_TCM_BYTES: u64 = 0x1000;
+
+/// Optional typed accelerator board descriptor (ADR 0036). The accelerator is not a DTB
+/// device and has no CPU-visible TCM window; it is bound into the board identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccelBoardSpec {
+    pub base: u64,
+    pub size: u64,
+    pub tcm_bytes: u64,
+}
 
 /// Contiguous RAM region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +308,9 @@ pub struct BoardSpec {
     pub timebase_hz: u64,
     /// Static external-device to PLIC wiring derived from devicetree interrupt properties.
     pub irq_wires: Vec<IrqWire>,
+    /// Optional deterministic accelerator domain (ADR 0036); `None` keeps the board
+    /// byte-identical to the frozen QEMU-compatible presets.
+    pub accel: Option<AccelBoardSpec>,
     pub default_profile: Profile,
 }
 
@@ -456,6 +472,7 @@ impl BoardSpec {
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
+            accel: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -471,8 +488,22 @@ impl BoardSpec {
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
+            accel: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
+    }
+
+    /// QEMU `virt` plus the deterministic ACC-01 NPU domain at [`VIRT_ACCEL_BASE`].
+    /// This is a simIR extension board: QEMU has no oracle model for the accelerator.
+    pub fn virt_accel() -> Self {
+        let mut board = Self::virt();
+        board.name = "virt-accel";
+        board.accel = Some(AccelBoardSpec {
+            base: VIRT_ACCEL_BASE,
+            size: VIRT_ACCEL_SIZE,
+            tcm_bytes: VIRT_ACCEL_TCM_BYTES,
+        });
+        board
     }
 
     /// QEMU `virt` with the full platform devices: fw_cfg plus eight virtio-mmio slots
@@ -512,6 +543,7 @@ impl BoardSpec {
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires,
+            accel: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -528,6 +560,7 @@ impl BoardSpec {
             console_path: None,
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
+            accel: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -543,6 +576,7 @@ impl BoardSpec {
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
+            accel: None,
             default_profile: aia_profile(),
         }
     }
@@ -558,6 +592,7 @@ impl BoardSpec {
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
+            accel: None,
             default_profile: aia_profile(),
         }
     }
@@ -573,6 +608,7 @@ impl BoardSpec {
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
+            accel: None,
             default_profile: hypervisor_aia_profile(),
         }
     }
@@ -589,6 +625,7 @@ impl BoardSpec {
             console_path: Some("/soc/serial@10000000".to_string()),
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: virt_irq_wires(),
+            accel: None,
             default_profile: hypervisor_aia_profile(),
         }
     }
@@ -618,6 +655,7 @@ impl BoardSpec {
             "virt-aia-1g",
             "virt-hypervisor-aia",
             "virt-hypervisor-aia-1g",
+            "virt-accel",
             "bare",
         ]
     }
@@ -632,6 +670,7 @@ impl BoardSpec {
             "virt-aia-1g" => Some(Self::virt_aia_1g()),
             "virt-hypervisor-aia" => Some(Self::virt_hypervisor_aia()),
             "virt-hypervisor-aia-1g" => Some(Self::virt_hypervisor_aia_1g()),
+            "virt-accel" => Some(Self::virt_accel()),
             "bare" => Some(Self::bare()),
             _ => None,
         }
@@ -901,6 +940,46 @@ impl BoardSpec {
         {
             return Err(BoardError::AiaRequiresImsic);
         }
+        if let Some(accel) = self.accel {
+            let index = self.devices.len();
+            if accel.size < 0x48
+                || !accel.size.is_multiple_of(4)
+                || !accel.base.is_multiple_of(4)
+                || accel.base.checked_add(accel.size).is_none()
+            {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "accelerator window must be 4-byte aligned, >= 0x48 bytes and not overflow",
+                });
+            }
+            if accel.tcm_bytes == 0
+                || !accel.tcm_bytes.is_multiple_of(4)
+                || accel.tcm_bytes > ::accel::TCM_MAX_BYTES
+            {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "accelerator TCM size must be non-zero, 4-byte aligned and <= 1 MiB",
+                });
+            }
+            let end = accel.base + accel.size;
+            for (j, r) in self.ram.iter().enumerate() {
+                if r.base < end && accel.base < r.end().unwrap_or(u64::MAX) {
+                    return Err(BoardError::DeviceOverlapRam {
+                        device: index,
+                        ram: j,
+                    });
+                }
+            }
+            for (j, other) in self.devices.iter().enumerate() {
+                let (ob, oe) = other.range();
+                if accel.base < oe && ob < end {
+                    return Err(BoardError::DeviceOverlapDevice {
+                        first: j,
+                        second: index,
+                    });
+                }
+            }
+        }
         Ok(())
     }
 
@@ -958,6 +1037,7 @@ mod tests {
             console_path: None,
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
+            accel: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -972,6 +1052,7 @@ mod tests {
             BoardSpec::virt_aia_1g(),
             BoardSpec::virt_hypervisor_aia(),
             BoardSpec::virt_hypervisor_aia_1g(),
+            BoardSpec::virt_accel(),
             BoardSpec::bare(),
         ] {
             board.validate().unwrap();
@@ -989,7 +1070,11 @@ mod tests {
         assert_eq!(BoardSpec::bare().test_exit(), None);
         assert_eq!(BoardSpec::by_name("virt-1g").unwrap(), g);
         assert!(BoardSpec::by_name("nope").is_none());
-        assert_eq!(BoardSpec::names().len(), 8);
+        assert_eq!(BoardSpec::names().len(), 9);
+        assert_eq!(
+            BoardSpec::by_name("virt-accel").unwrap(),
+            BoardSpec::virt_accel()
+        );
         let full = BoardSpec::virt_full();
         assert_eq!(full.devices.len(), 14);
         assert_eq!(full.device_paths.len(), 14);
@@ -1297,6 +1382,7 @@ mod tests {
             console_path: None,
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
+            accel: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
         b.validate().unwrap();
@@ -1315,6 +1401,7 @@ mod tests {
             console_path: None,
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
+            accel: None,
             default_profile: b.default_profile,
         };
         gapped.validate().unwrap();

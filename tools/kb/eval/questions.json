@@ -1241,6 +1241,18 @@
         "docs/VERIFICATION.md"
       ],
       "top_k": 5
+    },
+    {
+      "id": "q-accel-domain",
+      "question": "What is the deterministic NPU accelerator domain on virt-accel, how are its TCM/DMA, events and checkpoint state verified?",
+      "expect_paths": [
+        "docs/architecture/board-machine.md",
+        "docs/architecture/core-system-runtime.md",
+        "docs/FEATURES.md",
+        "docs/VERIFICATION.md",
+        "docs/CLI.md"
+      ],
+      "top_k": 10
     }
   ]
 }

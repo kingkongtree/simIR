@@ -73,15 +73,17 @@ presentation projection and is never parsed back.
 
 | Type | Source | Meaning and invariants |
 |---|---|---|
-| `BoardSpec` / board presets | [board.rs](../../src/rust/machine/platform/board.rs) | Data-driven board definition: name, hart counts, RAM region, device specs/windows, IRQ wires, console/timebase policy, default profile, DTB/UART parameters. No board addresses in hart. |
+| `BoardSpec` / board presets | [board.rs](../../src/rust/machine/platform/board.rs) | Data-driven board definition: name, hart counts, RAM region, device specs/windows, IRQ wires, console/timebase policy, default profile, optional `accel: AccelBoardSpec`, DTB/UART parameters. No board addresses in hart. |
 | `Machine` | [machine.rs](../../src/rust/machine/runtime/machine.rs) | One hart + `Memory` + `BoardSpec` + `Profile` + source identity + step/trap counters. Owns run loop, stop conditions, observed run, checkpoint save/load. |
 | `SmpMachine` | [machine.rs](../../src/rust/machine/runtime/machine.rs) | Multi-hart machine with deterministic cooperative scheduling and shared memory/device topology. |
 | Boot/runtime models | [boot.rs](../../src/rust/machine/load/boot.rs), [dtb.rs](../../src/rust/machine/load/dtb.rs) | Boot asset identity, firmware handoff layout, generated DTB parameters. |
-| `Memory` | [memory.rs](../../src/rust/machine/platform/memory.rs) | RAM pages + device windows + test-exit policy; implements the hart `Bus` contract and routes accesses fail closed. |
+| `Memory` | [memory.rs](../../src/rust/machine/platform/memory.rs) | RAM pages + device windows + test-exit policy + optional accelerator slot; implements the hart `Bus` contract, pumps two-phase DMA and routes accesses fail closed. |
 | `FrontendPlan` / host bindings | [host.rs](../../src/rust/machine/platform/host.rs) | Typed console/backend bindings resolved from CLI/config; no env switches in core. |
 | `Device` trait | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Native or lowered device contract: window bounds, MMIO read/write, IRQ level, tick, pending effect/DMA, DMA completion. |
 | `Window` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Half-open MMIO window `[base, base + size)`. |
 | `DmaRequest` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Typed DMA request issued by a device to the bus/machine. |
+| `Tcm` / `TcmOwner` / `TcmSnapshot` | [tcm.rs](../../src/rust/fabric/memory/tcm.rs) | Device-local accelerator TCM (ITCM/DTCM) backed by sparse fabric RAM, 4-byte aligned and range-checked with explicit accelerator/DMA ownership and versioned snapshots. |
+| `NpuDevice` / `CommandQueue` / `Command` | [accel/lib.rs](../../src/rust/accel/lib.rs) | Deterministic accelerator device: bounded command FIFO, dispatch/executable descriptors, timeline/fence counters, ITCM/DTCM, two-phase DMA, MMIO mailbox and versioned state codec. |
 | `FabricError` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Typed access/route/protocol errors; never panics on guest accesses. |
 | RAM stores | [ram.rs](../../src/rust/fabric/memory/ram.rs) | Sparse/shared RAM stores and reservation/PTE watch hooks used by machine memory. |
 | Routes and backends | [route.rs](../../src/rust/fabric/device/route.rs), [backend.rs](../../src/rust/fabric/device/backend.rs) | Typed backend selection and fail-closed external route decisions. |
@@ -100,7 +102,7 @@ Invariant: a device window is data on the board. The hart sees only `Bus`; no cr
 | `SectionInfo` | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Section key, offset, length, checksum metadata used for validation and diagnostics. |
 | `CheckpointError` | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Typed rejection reasons for format, identity, section, codec, or validation failures. |
 | Identity | [identity.rs](../../src/rust/machine/state/identity.rs) | Artifact/boot-asset identity bound into checkpoints; validates source compatibility. |
-| Device sections | [devices/model/codec.rs](../../src/rust/devices/model/codec.rs) | Versioned device state codecs; each device section names its ABI and validates before restore. |
+| Device sections | [devices/model/codec.rs](../../src/rust/devices/model/codec.rs) | Versioned device state codecs; each device section names its ABI and validates before restore. Boards with an accelerator append a versioned `accel` payload inside the devices section. |
 
 Invariants:
 
@@ -123,7 +125,7 @@ Invariants:
 | `AccessEvent` / `MemoryAttrs` | [event.rs](../../src/rust/ir/schema/event.rs) | Memory access observation: sequence, PC, address/width/value, typed attributes (cacheable, shareable, device, secure). |
 | `CommitEvent` | [event.rs](../../src/rust/ir/schema/event.rs) | Retired instruction observation including typed effects, next PC, and destination data. |
 | `TrapEvent` | [event.rs](../../src/rust/ir/schema/event.rs) | Trap observation including cause, `tval`, `epc`, next PC, and optional raw instruction. |
-| `DomainTag` / `DomainKind` / `ExecutionDomain` | [event.rs](../../src/rust/ir/schema/event.rs) | Execution-domain identity for hart, privilege, ASID, VMID, DMA, and future accelerators. |
+| `DomainTag` / `DomainKind` / `ExecutionDomain` | [event.rs](../../src/rust/ir/schema/event.rs) | Execution-domain identity for hart, privilege, ASID, VMID, DMA, and the active accelerator domain (`DomainTag::accelerator`). |
 | `EventSink` / `EventTrace` | [event.rs](../../src/rust/ir/schema/event.rs) | Optional typed observation sink and owned deterministic trace consumed by timing/trace. |
 | Text render | [render.rs](../../src/rust/ir/text/render.rs) | LLVM-IR-style presentation only; never parsed back or used by execution. |
 

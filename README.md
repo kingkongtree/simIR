@@ -19,10 +19,13 @@ its boundaries.
   UART8250, RTC, fw_cfg, virtio-mmio, and virtio-blk.
 - Deterministic timing model, typed event/IR layer, checkpoints, GDB RSP leaf, RVFI-style
   trace export, and an indexed knowledge base.
+- Opt-in deterministic NPU accelerator domain (`virt-accel`, ADR 0036): mailbox/command
+  queue, ITCM/DTCM, two-phase DMA, shared-domain events, checkpoint split/resume, and
+  golden/guest/probe evidence.
 - Guest-binary differential evidence against frozen QEMU profiles, plus Linux boot and
   KVM-host gates.
-- Extension seams for device IR, vhost-user-blk, co-simulation protocol, and future
-  accelerator and host-backend work.
+- Extension seams for device IR, vhost-user-blk, co-simulation protocol, the accelerator
+  domain, and host-backend work.
 
 ## Quick start
 
@@ -41,7 +44,8 @@ target/release/simctl --help
 - Profiles: `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv`, default `base`. Composition and extension
   dependencies are defined in [docs/ISA.md](docs/ISA.md#5-runtime-profiles).
 - Boards: `virt`, `virt-1g`, `virt-full`, `virt-aia`,
-  `virt-aia-1g`, `virt-hypervisor-aia`, `virt-hypervisor-aia-1g`, and `bare`.
+  `virt-aia-1g`, `virt-hypervisor-aia`, `virt-hypervisor-aia-1g`, `virt-accel`, and
+  `bare`.
 - Performance tiers: `--perf-tier default|semantic|fast` reserves L1 default, L2
   semantic-equivalent, and L3 speed-over-determinism acceleration; only `default` is available
   in this release (see [docs/performance/README.md](docs/performance/README.md)).
@@ -74,8 +78,8 @@ target/release/simctl --help
 ## Layout
 
 - `src/rust` — workspace crates: `isa`, `ir`, `hart`, `fabric`, `devices`, `timing`,
-  `machine`, `platform-ir`, `devir`, `dialect`, `vhost`, `cosim-proto`, `testkit`, and
-  `simctl`.
+  `machine`, `accel`, `platform-ir`, `devir`, `dialect`, `vhost`, `cosim-proto`,
+  `testkit`, and `simctl`.
 - `tests/guest*/` — self-checking guest binaries for the base and per-profile harnesses.
 - `tests/linux/` — Linux boot-gate assets, including the KVM host init and flat VS guest.
 - `docs/` — release references, architecture, ADRs, and design appendices.

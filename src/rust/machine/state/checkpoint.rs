@@ -654,6 +654,14 @@ pub(crate) fn encode_board(board: &BoardSpec) -> Vec<u8> {
         out.extend_from_slice(&wire.source.to_le_bytes());
     }
     out.extend_from_slice(&board.default_profile.bits().to_le_bytes());
+    // Boards with an accelerator append its typed geometry; boards without one keep the
+    // frozen board-identity bytes unchanged.
+    if let Some(accel) = board.accel {
+        out.push(1);
+        out.extend_from_slice(&accel.base.to_le_bytes());
+        out.extend_from_slice(&accel.size.to_le_bytes());
+        out.extend_from_slice(&accel.tcm_bytes.to_le_bytes());
+    }
     out
 }
 

@@ -72,7 +72,7 @@ at a release cut without changing capability IDs.
 |---|---|---|---|---|
 | R2 | [VEC-01 CPU vector profile rvv](#vec-01--cpu-vector-profile-rvv-zve64x-integer-first) | P1 | Done | R1 evidence; ADR 0025 |
 | R2 | [VEC-02 CPU vector floating point and full V](#vec-02--cpu-vector-floating-point-and-full-v) | P3 | Proposed | VEC-01 |
-| R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Scoped | VEC-01, R1 contract |
+| R2 | [ACC-01 NPU accelerator execution domain](#acc-01--npu-accelerator-execution-domain) | P2 | Done | VEC-01, R1 contract |
 | R2 | [ACC-02 Matrix tile accelerator domain](#acc-02--matrix-tile-accelerator-domain) | P3 | Proposed | ACC-01 |
 | R1 | [PERF-06 O3b two-stage TLB/permission cache (plan only)](#perf-06--o3b-two-stage-tlbpermission-cache-plan-only) | P3 | Proposed | PERF-02, PERF-03, ADR 0013 |
 | R2 | [ACC-03 Host-SIMD vector and matrix kernels](#acc-03--host-simd-vector-and-matrix-kernels) | P2 | Proposed | PERF-03, VEC-01 |
@@ -169,7 +169,7 @@ patterns. These are references and gates only, never vendored code.
 
 - Priority: P2
 - Lane: R2
-- Status: Scoped
+- Status: Done (ADR 0036)
 - Risk: a second execution domain can leak into CPU semantics, create non-deterministic
   scheduling, or grow into an unpinned compiler project. External implementations are
   licensed or evolving.
@@ -189,6 +189,19 @@ patterns. These are references and gates only, never vendored code.
 | A4 | Execution and observation | Deterministic cooperative dispatch steps, typed events on the shared trace, timing consumer reuse | Workload checksum passes; replay produces identical event traces; CPU traces unchanged |
 | A5 | Checkpoint and CLI/board surface | Versioned accelerator state section and typed board/CLI option | Restore roundtrip and fail-closed cross-profile tests; no runtime environment switches |
 | A6 | Reference and gate | Optional Tier-1 Spike/MPACT-style probe; IREE HAL/Flow mapping checked offline; Coral NPU patterns documented | Probe skips cleanly when absent; pinned probe log matches workload semantics; no vendored IREE or RTL |
+
+- Result (2026-12-26, ADR 0036): implemented the CoreMini fallback minimal vertical slice
+  (`npu_mac8`: mailbox MMIO + bounded 8-entry command queue + 4 KiB ITCM/DTCM + two-phase
+  DMA + 8-lane integer MAC/add/mul + timeline/fence) in the safe `accel` leaf crate,
+  `fabric::Tcm` ownership rules, deterministic one-quantum machine dispatch and event
+  drain, `DomainTag::accelerator(0)` events skipped by CPU timing/RVFI, opt-in
+  `virt-accel` board/CLI/config surface, versioned accelerator state payload inside the
+  checkpoint devices section with split/resume equivalence and cross-board/profile
+  rejection, guest `tests/guest-accel/npu_mac.c` + `simctl/tests/accel_guest.rs`,
+  independent `tools/accel_probe.py` optional Tier-1 probe, and IREE HAL/Flow/Coral NPU
+  mapping in ADR 0036. No third-party crates, no `unsafe`, no runtime `SIMIR_*` switch,
+  no vendored IREE/RTL; full `RvvCoreMini` RVV execution, interrupts/MSI, matrix/GPU and
+  IOMMU remain A-track follow-ups (ACC-02/ACC-04).
 
 ### ACC-02 — Matrix tile accelerator domain
 

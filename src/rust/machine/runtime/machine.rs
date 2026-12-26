@@ -346,12 +346,18 @@ impl Machine {
     ) -> StepOutcome {
         let observed = sink.is_some();
         self.steps += 1;
-        // Deterministic platform clock: advance ACLINT/RTC and refresh PLIC gateways before
-        // the hart samples IRQ lines at its step boundary.
-        self.memory.tick();
+        // Deterministic platform clock: advance ACLINT/RTC, accelerator quantum and PLIC
+        // gateways before the hart samples IRQ lines at its step boundary. Accelerator
+        // observation events are drained to the same sink before the hart step events.
         let hart_outcome = match sink {
-            Some(sink) => self.hart.step_observed(&mut self.memory, sink),
-            None => self.hart.step(&mut self.memory),
+            Some(sink) => {
+                self.memory.tick_observed(Some(&mut *sink));
+                self.hart.step_observed(&mut self.memory, &mut *sink)
+            }
+            None => {
+                self.memory.tick_observed(None);
+                self.hart.step(&mut self.memory)
+            }
         };
         let outcome = match hart_outcome {
             HartStep::Retired => StepOutcome::Retired,
@@ -1009,6 +1015,7 @@ mod tests {
             console_path: None,
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
+            accel: None,
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
         let mut m = Machine::new(&elf, &board).expect("load custom board");
@@ -1038,6 +1045,7 @@ mod tests {
             console_path: None,
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
+            accel: None,
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
         let elf = tiny_elf(0x8000_0f00, &[0u8; 0x200]);
@@ -1055,6 +1063,7 @@ mod tests {
             console_path: None,
             timebase_hz: devices::virt::TIMEBASE_HZ,
             irq_wires: Vec::new(),
+            accel: None,
             default_profile: board.default_profile,
         };
         assert!(matches!(

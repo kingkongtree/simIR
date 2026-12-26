@@ -38,7 +38,11 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | Commit / access / trap event | Retired-instruction record / successful memory access record / trap-entry record, ordered per step sequence number. |
 | EventSink / EventTrace | Observer interface and in-memory collector for typed events; optional and read-only. |
 | Memory attributes | Access properties (cacheable/shareable/device/secure) supplied by the platform (e.g., test-exit is device). |
-| Domain tag | Event identity: execution domain kind, privilege and optional ASID/VMID/DMA IDs; `DomainTag::hart` leaves `asid`/`vmid`/`dma_id` unset (reserved) and `Accelerator` is a reserved domain kind. |
+| Domain tag | Event identity: execution domain kind, privilege and optional ASID/VMID/DMA IDs; `DomainTag::hart` leaves `asid`/`vmid`/`dma_id` unset, and `DomainTag::accelerator(dma_id)` tags accelerator DMA/commit events. |
+| Accelerator domain | Separate deterministic execution domain (`accel` crate) with its own command queue, local memory and DMA; never a CPU hart ISA extension. |
+| `virt-accel` | Opt-in board preset adding the NPU mailbox window at `0x0010_2000` to `virt`; selected with `--board virt-accel` or config `board = virt-accel`. |
+| TCM (ITCM/DTCM) | Device-local accelerator memory (`fabric::Tcm`) backed by sparse fabric RAM with explicit accelerator/DMA ownership; not CPU-addressable system RAM. |
+| Command queue / timeline-fence | Bounded accelerator command FIFO with issued/completed/fence counters and deterministic fence targets. |
 | ExecutionDomain | Trait pre-embedding execution-domain identity (hart now, accelerators later) for event producers. |
 | CFG | Control-flow graph: basic blocks and their branch edges. |
 | Step | One fetch + decode + execute + commit/trap unit in the core. |
