@@ -31,8 +31,8 @@ blocking defects. This is an append-only verification record; baseline hashes li
 
 - Profile contracts and ISA completeness rows are present in [ISA.md](../ISA.md);
   profile/board bindings and capability status are in the documentation map.
-- CI/CD: [.github/workflows/ci.yml](../../.github/workflows/ci.yml) runs `scripts/check.sh`
-  on push/PR to `main`; the Linux ignored workload gate remains asset-gated and uses the
+- CI/CD: no automatic CI is configured; the local `scripts/check.sh` gate was run for this
+  verification, and the Linux ignored workload gate remains asset-gated and uses the
   pinned upstream table in [cli-config-testing.md §6](../dev/cli-config-testing.md#6-pinned-upstream-assets-and-references).
 - Dependency state: Cargo lockfile and pinned upstream assets are unchanged; no new
   third-party dependency was introduced by R2.

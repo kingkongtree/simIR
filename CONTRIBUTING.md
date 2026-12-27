@@ -13,8 +13,8 @@ Every commit in a pull request must carry a sign-off line certifying the
 Signed-off-by: Your Name <you@example.com>
 ```
 
-Use `git commit -s` to add it; the sign-off identity must match the commit author. CI runs
-`scripts/check-dco.sh` on pull request commits and fails when a sign-off is missing.
+Use `git commit -s` to add it; the sign-off identity must match the commit author. Run
+`scripts/check-dco.sh <base> <head>` locally before opening a pull request.
 
 ## Workflow
 
@@ -26,8 +26,8 @@ Use `git commit -s` to add it; the sign-off identity must match the commit autho
    ```
 
    The gate covers formatting, clippy, the documentation gate, unit and integration tests,
-   and knowledge-base ingest and evaluation; CI additionally runs the cargo-deny license and
-   supply-chain check and the SBOM self-check.
+   and knowledge-base ingest and evaluation. For dependency changes also run the cargo-deny
+   license and supply-chain check against `deny.toml` and the `scripts/gen-sbom.py` self-check.
 3. Open the pull request against `main` and state the contract change and the evidence
    (test, gate, or trace) that supports it.
 

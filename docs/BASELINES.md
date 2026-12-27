@@ -44,7 +44,7 @@ timestamp, scope, and lifecycle state for an iteration.
 |---|---|---|
 | Branch | `main` only (local and origin) | single-branch policy confirmed |
 | Documentation | DOCS.md, README maps, baselines, audits | `scripts/check-docs.sh` OK |
-| CI/CD | `.github/workflows/ci.yml` runs `scripts/check.sh` on push/PR to main | workflow syntax and gate parity checked |
+| CI/CD | no automatic CI workflow; local `scripts/check.sh` is the gate | workflow absent |
 | Dependencies | Cargo lockfile and pinned asset table | `scripts/check.sh` passes |
 | Issue/TODO | single register plus R0/R1/R2/R3 execution plan | open-work links resolve and match |
 
