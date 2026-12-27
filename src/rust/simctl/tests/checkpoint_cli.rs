@@ -14,7 +14,7 @@ fn tmp_dir(tag: &str) -> PathBuf {
 }
 
 fn simctl(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_simctl"))
+    Command::new(env!("CARGO_BIN_EXE_simir"))
         .args(args)
         .output()
         .expect("spawn simctl")

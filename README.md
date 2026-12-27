@@ -1,7 +1,7 @@
 ---
 kind: doc
 audience: user maintainer
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 # simIR — RISC-V simulator
 
@@ -18,17 +18,17 @@ its boundaries.
 - Virt-compatible platform (golden-gated against QEMU 11.1.3), ACLINT, PLIC, IMSIC/APLIC,
   UART8250, RTC, fw_cfg, virtio-mmio, and virtio-blk.
 - Deterministic timing model, typed event/IR layer, checkpoints, GDB RSP leaf, RVFI-style
-  trace export, and an indexed knowledge base.
+  trace export, optional filterable IR/dialect dump log (`--dump`), and an indexed
+  knowledge base.
 - Opt-in deterministic NPU accelerator domain (`virt-accel`, ADR 0036): mailbox/command
   queue, ITCM/DTCM, two-phase DMA, shared-domain events, checkpoint split/resume, and
-  golden/guest/probe evidence; additive matrix tile submodule (`mt0..mt15`,
+  golden-model evidence; additive matrix tile submodule (`mt0..mt15`,
   INT8/BF16/FP32 GEMM, ADR 0037).
 - Opt-in deterministic GPU SIMT domain (`virt-simt`/`virt-simt-1g`, ADR 0039): one 8-lane
   lockstep warp, fixed `vec_mac`/`dot_reduce` kernels, shared-memory TCM, two-phase DMA,
-  typed events, checkpoint split/resume, golden/guest/probe evidence, and a real Linux
-  SIMT/SIMD boot gate with baseline rows.
-- Guest-binary differential evidence against frozen QEMU profiles, plus Linux boot and
-  KVM-host gates.
+  typed events, and checkpoint split/resume.
+- Unified Linux workload gate: OpenSBI v1.9 + clang/LLD Linux 7.3 Image + freestanding
+  ext4 rootfs, pinned and compared against the frozen QEMU 11.1.3 oracle.
 - Extension seams for device IR, vhost-user-blk, co-simulation protocol, the accelerator
   domain, and host-backend work.
 
@@ -36,12 +36,13 @@ its boundaries.
 
 ```text
 source scripts/env.sh          # toolchain locations only (cargo, clang, lld, qemu)
-scripts/build.sh --release     # -> target/release/simctl
-scripts/test.sh                # Rust unit tests, guests, integration tests
+scripts/setup-toolchain.sh     # verify tools/assets and write .stage/workload-env.sh
+scripts/build.sh --release     # -> target/release/simir
+scripts/test.sh                # Rust unit and hermetic integration tests
 scripts/check.sh               # fmt, clippy, docs gate, tests, KB ingest and eval
 scripts/kb.sh ingest           # rebuild code and documentation index
 scripts/kb.sh query "how does trap entry update mstatus" --limit 5
-target/release/simctl --help
+target/release/simir --help
 ```
 
 ## Interfaces
@@ -51,11 +52,13 @@ target/release/simctl --help
 - Boards: `virt`, `virt-1g`, `virt-full`, `virt-aia`,
   `virt-aia-1g`, `virt-hypervisor-aia`, `virt-hypervisor-aia-1g`, `virt-accel`,
   `virt-simt`, `virt-simt-1g`, and `bare`.
-- Performance tiers: `--perf-tier default|semantic|fast` reserves L1 default, L2
-  semantic-equivalent, and L3 speed-over-determinism acceleration; only `default` is available
-  in this release (see [docs/performance/README.md](docs/performance/README.md)).
+- Two-axis acceleration: `--accuracy timing|events|state` and
+  `--speed reference|semantic|relaxed|native` (see
+  [docs/performance/README.md](docs/performance/README.md)); long options only, no aliases.
+- Observation logs: `--events-out`, `--rvfi-out`, and filterable `--dump FILE`
+  (`--dump-layer`, `--dump-category`, `--dump-from`, `--dump-to`) on `run`/`timing`.
 - Configuration: global `--config FILE` in flat `key=value` form, `--print-config`, and
-  read-only `simctl doctor`. Tool lookup uses environment variables; there are no runtime
+  read-only `simir doctor`. Tool lookup uses environment variables; there are no runtime
   environment switches.
 - Full command reference: [docs/CLI.md](docs/CLI.md).
 
@@ -84,9 +87,9 @@ target/release/simctl --help
 
 - `src/rust` — workspace crates: `isa`, `ir`, `hart`, `fabric`, `devices`, `timing`,
   `machine`, `accel`, `platform-ir`, `devir`, `dialect`, `vhost`, `cosim-proto`,
-  `testkit`, and `simctl`.
-- `tests/guest*/` — self-checking guest binaries for the base and per-profile harnesses.
-- `tests/linux/` — Linux boot-gate assets, including the KVM host init and flat VS guest.
+  `simt`, `hostsimd`, `ffi`, and `simctl` (binary `simir`).
+- `tests/linux/workloads/` — freestanding static Linux workloads, runtime, KVM host init,
+  and flat VS guest; `tests/linux/workloads.manifest` lists the unified gate entries.
 - `docs/` — release references, architecture, ADRs, and design appendices.
 - `tools/kb/` — knowledge-base indexing, query, and evaluation.
 - Scratch files are written to gitignored `.stage/`. Run evidence is written to gitignored

@@ -1,6 +1,6 @@
 //! WORK-01 W1–W2 Linux workload gate: unified base (OpenSBI v1.9 + clang/LLD Linux 7.3
 //! Image + ext4 base rootfs via virtio-blk root=/dev/vda) booted through
-//! `simctl boot --workload NAME`, compared against the QEMU oracle for markers and
+//! `simir boot --workload NAME`, compared against the QEMU oracle for markers and
 //! workload checksums, with deterministic steps/traps/checksums pinned per workload.
 //!
 //! Ignored by default (needs staged assets); env:
@@ -33,8 +33,8 @@ const WORKLOADS: &[Workload] = &[
         stop_marker: "SIMIR_BOOT_OK",
         markers: &["SIMIR_BOOT_OK"],
         kvm: false,
-        steps: 153169141,
-        traps: 76363,
+        steps: 185529942,
+        traps: 98687,
         checksum: "",
     },
     Workload {
@@ -47,8 +47,8 @@ const WORKLOADS: &[Workload] = &[
             "SIMIR_BOOT_OK",
         ],
         kvm: false,
-        steps: 160930472,
-        traps: 77095,
+        steps: 193771428,
+        traps: 100022,
         checksum: "0f05a352f0a7d9a1",
     },
     Workload {
@@ -61,8 +61,8 @@ const WORKLOADS: &[Workload] = &[
             "SIMIR_BOOT_OK",
         ],
         kvm: false,
-        steps: 175122956,
-        traps: 78840,
+        steps: 212457841,
+        traps: 106108,
         checksum: "e57ec28a8a9c30ff",
     },
     Workload {
@@ -75,8 +75,8 @@ const WORKLOADS: &[Workload] = &[
             "SIMIR_BOOT_OK",
         ],
         kvm: false,
-        steps: 174370411,
-        traps: 79333,
+        steps: 212600372,
+        traps: 105885,
         checksum: "7180a0650a6d83a0",
     },
     Workload {
@@ -85,8 +85,8 @@ const WORKLOADS: &[Workload] = &[
         stop_marker: "SIMIR_KVM_HOST_DONE",
         markers: &["SIMIR_KVM_GUEST_ENTRY_OK", "SIMIR_KVM_HOST_DONE"],
         kvm: true,
-        steps: 150849477,
-        traps: 3975,
+        steps: 176043788,
+        traps: 5865,
         checksum: "",
     },
 ];
@@ -114,8 +114,8 @@ fn parse_stop(stderr: &str) -> Option<(String, u64, u64, String)> {
     let line = stderr
         .lines()
         .rev()
-        .find(|line| line.contains("simctl: boot stop="))?;
-    let after = line.split("simctl: boot stop=").nth(1)?;
+        .find(|line| line.contains("simir: boot stop="))?;
+    let after = line.split("simir: boot stop=").nth(1)?;
     let (stop, rest) = after.split_once(" steps=")?;
     let stop = stop
         .strip_prefix("Marker(\"")?
@@ -204,7 +204,7 @@ fn workloads_boot_on_unified_base_and_match_qemu() {
     let qemu = asset_env("SIM_QEMU").unwrap_or_else(|| {
         root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64")
     });
-    let simctl = PathBuf::from(env!("CARGO_BIN_EXE_simctl"));
+    let simctl = PathBuf::from(env!("CARGO_BIN_EXE_simir"));
 
     let mut digest = 0xcbf2_9ce4_8422_2325u64;
     for path in [&fw, &kernel, &rootfs, &manifest] {

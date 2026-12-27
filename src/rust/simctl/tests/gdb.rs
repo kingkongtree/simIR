@@ -458,7 +458,7 @@ struct Server {
 
 impl Server {
     fn spawn(elf: &Path, extra: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_simctl"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_simir"))
             .arg("debug")
             .arg("gdb")
             .arg(elf)
@@ -981,7 +981,7 @@ fn gdb_checkpoint_out_and_in_reproduce_breakpoint_stop() {
     server.finish();
 
     // A checkpoint bound to another ELF (or a missing file) fails closed before binding.
-    let output = Command::new(env!("CARGO_BIN_EXE_simctl"))
+    let output = Command::new(env!("CARGO_BIN_EXE_simir"))
         .args([
             "debug",
             "gdb",
@@ -998,7 +998,7 @@ fn gdb_checkpoint_out_and_in_reproduce_breakpoint_stop() {
     assert!(stderr.contains("cannot restore"), "{stderr}");
     assert!(stderr.contains("image mismatch"), "{stderr}");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_simctl"))
+    let output = Command::new(env!("CARGO_BIN_EXE_simir"))
         .args([
             "debug",
             "gdb",
@@ -1122,7 +1122,7 @@ fn gdb_debug_symbols_flag_fails_closed_on_bad_or_missing_files() {
         (&bad, "cannot parse symbols"),
         (&missing, "cannot read symbols"),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_simctl"))
+        let output = Command::new(env!("CARGO_BIN_EXE_simir"))
             .args([
                 "debug",
                 "gdb",

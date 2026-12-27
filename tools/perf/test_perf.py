@@ -139,7 +139,7 @@ class ParseAndNoiseTest(unittest.TestCase):
 
     def test_parse_build_identity(self):
         identity = perf.parse_build_identity(
-            "simctl 0.2.0 profile=rv64imafdc artifact=abc123 source=def456"
+            "simir 0.2.0 profile=rv64imafdc artifact=abc123 source=def456"
         )
         self.assertEqual(identity["version"], "0.2.0")
         self.assertEqual(identity["profile"], "rv64imafdc")

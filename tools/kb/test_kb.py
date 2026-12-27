@@ -37,8 +37,8 @@ class KbTest(unittest.TestCase):
         (self.root / "src/rust/demo/lib.rs").write_text(
             "//! Demo crate.\n\n/// Decode a demo word.\npub fn decode_demo(word: u32) -> u32 {\n    word & 0xff\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn decodes() {\n        assert_eq!(decode_demo(0sstc23), 0svadu3);\n    }\n}\n",
             encoding="utf-8")
-        (self.root / "tests/guest").mkdir(parents=True)
-        (self.root / "tests/guest/demo.c").write_text(
+        (self.root / "tests/linux/workloads").mkdir(parents=True)
+        (self.root / "tests/linux/workloads/demo.c").write_text(
             "#include \"test.h\"\n\nint test_main(void) {\n    return 0;\n}\n", encoding="utf-8")
         (self.root / "tools/kb/eval/questions.json").write_text(json.dumps({"questions": [
             {"id": "q1", "question": "own decoder LLVM oracle", "expect_paths": ["docs/architecture/isa-ir.md"], "top_k": 3},
@@ -104,9 +104,9 @@ class KbTest(unittest.TestCase):
         self.assertTrue(all(h["kind"] == "code" and h["lang"] == "rust" and h["crate"] == "demo" for h in hits))
         self.assertTrue(any(h["path"] == "src/rust/demo/lib.rs" for h in hits))
         self.assertRegex(hits[0]["citation"], r"^src/rust/demo/lib.rs#L\d+-L\d+$")
-        r = self.run_kb("query", "test_main guest", "--kind", "code", "--crate", "guest", "--json")
+        r = self.run_kb("query", "test_main workload", "--kind", "code", "--crate", "workload", "--json")
         hits = json.loads(r.stdout)
-        self.assertTrue(any(h["path"] == "tests/guest/demo.c" for h in hits))
+        self.assertTrue(any(h["path"] == "tests/linux/workloads/demo.c" for h in hits))
         self.assertRegex(hits[0]["citation"], r"#L\d+-L\d+$")
         r = self.run_kb("query", "reading order walkthrough notes", "--kind", "note", "--json")
         hits = json.loads(r.stdout)

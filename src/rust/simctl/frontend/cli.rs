@@ -8,6 +8,9 @@ use machine::boot::{LINUX_BOOTARGS, RUN_INIT_MARKER};
 use machine::{AccelLeaves, Accuracy, LEAF_SPECS, Speed, leaf_by_name};
 
 use super::workloads::{DEFAULT_MANIFEST, load_workload};
+use crate::dump::{
+    ALL_CATEGORIES, ALL_LAYERS, DumpArgs, DumpFilter, parse_categories, parse_layers,
+};
 use timing::{BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfig, TimingConfig};
 
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -85,33 +88,6 @@ impl ProfileArg {
                 isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v(
                 )
             }
-        }
-    }
-}
-
-/// Legacy `--perf-tier` names kept as aliases of the two-axis model (ADR 0040):
-/// `default` = reference + timing, `semantic` = semantic + timing, `fast` = relaxed + state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum PerfTier {
-    #[default]
-    Default,
-    Semantic,
-    Fast,
-}
-
-impl PerfTier {
-    fn accuracy(self) -> Accuracy {
-        match self {
-            PerfTier::Default | PerfTier::Semantic => Accuracy::Timing,
-            PerfTier::Fast => Accuracy::State,
-        }
-    }
-
-    fn speed(self) -> Speed {
-        match self {
-            PerfTier::Default => Speed::Reference,
-            PerfTier::Semantic => Speed::Semantic,
-            PerfTier::Fast => Speed::Relaxed,
         }
     }
 }
@@ -227,66 +203,28 @@ fn parse_speed(value: &str) -> Result<Speed, String> {
     }
 }
 
-fn parse_perf_tier_value(value: &str) -> Result<PerfTier, String> {
-    match value {
-        "default" => Ok(PerfTier::Default),
-        "semantic" => Ok(PerfTier::Semantic),
-        "fast" => Ok(PerfTier::Fast),
-        other => Err(format!(
-            "--perf-tier: expected default|semantic|fast, got '{other}'"
-        )),
-    }
-}
-
 #[derive(Debug, Default)]
 struct AccelParser {
-    legacy: Option<PerfTier>,
-    legacy_seen: bool,
     accuracy: Option<Accuracy>,
     speed: Option<Speed>,
     accel: Vec<&'static machine::LeafSpec>,
     no_accel: Vec<&'static machine::LeafSpec>,
-    new_seen: bool,
 }
 
 impl AccelParser {
-    fn mixed_error() -> String {
-        "--perf-tier cannot be combined with --accuracy/--speed/--accel/--no-accel".into()
-    }
-
-    fn set_legacy(&mut self, value: &str) -> Result<(), String> {
-        if self.legacy_seen {
-            return Err("--perf-tier may only be given once".into());
-        }
-        if self.new_seen {
-            return Err(Self::mixed_error());
-        }
-        self.legacy = Some(parse_perf_tier_value(value)?);
-        self.legacy_seen = true;
-        Ok(())
-    }
-
     fn set_accuracy(&mut self, value: &str) -> Result<(), String> {
-        if self.legacy_seen {
-            return Err(Self::mixed_error());
-        }
         if self.accuracy.is_some() {
             return Err("--accuracy may only be given once".into());
         }
         self.accuracy = Some(parse_accuracy(value)?);
-        self.new_seen = true;
         Ok(())
     }
 
     fn set_speed(&mut self, value: &str) -> Result<(), String> {
-        if self.legacy_seen {
-            return Err(Self::mixed_error());
-        }
         if self.speed.is_some() {
             return Err("--speed may only be given once".into());
         }
         self.speed = Some(parse_speed(value)?);
-        self.new_seen = true;
         Ok(())
     }
 
@@ -303,48 +241,36 @@ impl AccelParser {
     }
 
     fn add_accel(&mut self, name: &str) -> Result<(), String> {
-        if self.legacy_seen {
-            return Err(Self::mixed_error());
-        }
         let spec = Self::lookup_leaf("--accel", name)?;
-        self.new_seen = true;
         self.accel.push(spec);
         Ok(())
     }
 
     fn add_no_accel(&mut self, name: &str) -> Result<(), String> {
-        if self.legacy_seen {
-            return Err(Self::mixed_error());
-        }
         let spec = Self::lookup_leaf("--no-accel", name)?;
-        self.new_seen = true;
         self.no_accel.push(spec);
         Ok(())
     }
 
     fn resolve(self, surface: Surface) -> Result<AccelArgs, String> {
-        let (mut accuracy, mut speed) = if let Some(tier) = self.legacy {
-            (tier.accuracy(), tier.speed())
-        } else {
-            match (self.accuracy, self.speed) {
-                (None, None) => (Accuracy::Timing, Speed::Reference),
-                (Some(accuracy), None) => (
-                    accuracy,
-                    match accuracy {
-                        Accuracy::Timing | Accuracy::Events => Speed::Semantic,
-                        Accuracy::State => Speed::Relaxed,
-                    },
-                ),
-                (None, Some(speed)) => {
-                    let accuracy = match speed {
-                        Speed::Reference | Speed::Semantic => Accuracy::Timing,
-                        Speed::Relaxed => Accuracy::State,
-                        Speed::Native => return Err(native_speed_error()),
-                    };
-                    (accuracy, speed)
-                }
-                (Some(accuracy), Some(speed)) => (accuracy, speed),
+        let (mut accuracy, mut speed) = match (self.accuracy, self.speed) {
+            (None, None) => (Accuracy::Timing, Speed::Reference),
+            (Some(accuracy), None) => (
+                accuracy,
+                match accuracy {
+                    Accuracy::Timing | Accuracy::Events => Speed::Semantic,
+                    Accuracy::State => Speed::Relaxed,
+                },
+            ),
+            (None, Some(speed)) => {
+                let accuracy = match speed {
+                    Speed::Reference | Speed::Semantic => Accuracy::Timing,
+                    Speed::Relaxed => Accuracy::State,
+                    Speed::Native => return Err(native_speed_error()),
+                };
+                (accuracy, speed)
             }
+            (Some(accuracy), Some(speed)) => (accuracy, speed),
         };
         check_accuracy_speed(accuracy, speed)?;
         let mut leaves = AccelLeaves::for_speed(speed);
@@ -362,7 +288,7 @@ impl AccelParser {
                     let old_accuracy = accuracy;
                     accuracy = max_accuracy;
                     notices.push(format!(
-                        "simctl: --accel {} raises speed {} -> {} (accuracy {} -> {})",
+                        "simir: --accel {} raises speed {} -> {} (accuracy {} -> {})",
                         spec.name,
                         old_speed.name(),
                         speed.name(),
@@ -371,7 +297,7 @@ impl AccelParser {
                     ));
                 } else {
                     notices.push(format!(
-                        "simctl: --accel {} raises speed {} -> {}",
+                        "simir: --accel {} raises speed {} -> {}",
                         spec.name,
                         old_speed.name(),
                         speed.name()
@@ -395,6 +321,86 @@ impl AccelParser {
             leaves,
             notices,
         })
+    }
+}
+
+#[derive(Debug, Default)]
+struct DumpParser {
+    path: Option<PathBuf>,
+    layers: Option<u8>,
+    categories: Option<u16>,
+    from: Option<u64>,
+    to: Option<u64>,
+}
+
+impl DumpParser {
+    fn set_path(&mut self, value: &str) -> Result<(), String> {
+        if self.path.is_some() {
+            return Err("--dump may only be given once".into());
+        }
+        self.path = Some(PathBuf::from(value));
+        Ok(())
+    }
+
+    fn set_layers(&mut self, value: &str) -> Result<(), String> {
+        if self.layers.is_some() {
+            return Err("--dump-layer may only be given once".into());
+        }
+        self.layers = Some(parse_layers(value)?);
+        Ok(())
+    }
+
+    fn set_categories(&mut self, value: &str) -> Result<(), String> {
+        if self.categories.is_some() {
+            return Err("--dump-category may only be given once".into());
+        }
+        self.categories = Some(parse_categories(value)?);
+        Ok(())
+    }
+
+    fn set_from(&mut self, value: &str) -> Result<(), String> {
+        if self.from.is_some() {
+            return Err("--dump-from may only be given once".into());
+        }
+        self.from = Some(parse_u64(value, "--dump-from")?);
+        Ok(())
+    }
+
+    fn set_to(&mut self, value: &str) -> Result<(), String> {
+        if self.to.is_some() {
+            return Err("--dump-to may only be given once".into());
+        }
+        self.to = Some(parse_u64(value, "--dump-to")?);
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Option<DumpArgs>, String> {
+        let Some(path) = self.path else {
+            if self.layers.is_some()
+                || self.categories.is_some()
+                || self.from.is_some()
+                || self.to.is_some()
+            {
+                return Err(
+                    "--dump-layer/--dump-category/--dump-from/--dump-to require --dump FILE".into(),
+                );
+            }
+            return Ok(None);
+        };
+        if let (Some(from), Some(to)) = (self.from, self.to)
+            && from > to
+        {
+            return Err(format!("--dump-from {from} exceeds --dump-to {to}"));
+        }
+        Ok(Some(DumpArgs {
+            path,
+            filter: DumpFilter {
+                layers: self.layers.unwrap_or(ALL_LAYERS),
+                categories: self.categories.unwrap_or(ALL_CATEGORIES),
+                from: self.from,
+                to: self.to,
+            },
+        }))
     }
 }
 
@@ -652,6 +658,8 @@ pub(crate) struct RunArgs {
     pub rvfi_out: Option<PathBuf>,
     /// Render the readable event trace to this file after the run.
     pub events_out: Option<PathBuf>,
+    /// Optional streaming IR/dialect/event dump log.
+    pub dump: Option<DumpArgs>,
     /// Resolved acceleration choice (accuracy, speed, leaves).
     pub accel: AccelArgs,
 }
@@ -712,6 +720,8 @@ pub(crate) struct TimingArgs {
     pub config: TimingConfig,
     /// Render the readable event trace to this file after the run.
     pub events_out: Option<PathBuf>,
+    /// Optional streaming IR/dialect/event dump log.
+    pub dump: Option<DumpArgs>,
     /// Resolved acceleration choice (accuracy, speed, leaves).
     pub accel: AccelArgs,
 }
@@ -735,13 +745,13 @@ pub(crate) fn parse_with_config(
         return Ok(Command::Help);
     };
     match first.as_str() {
-        "-h" | "--help" | "help" => {
+        "--help" => {
             if print_config {
                 return Err("--print-config cannot be combined with help".into());
             }
             Ok(Command::Help)
         }
-        "-V" | "--version" => {
+        "--version" => {
             if print_config {
                 return Err("--print-config cannot be combined with --version".into());
             }
@@ -784,7 +794,7 @@ fn sub_help(print_config: bool) -> Result<Command, String> {
 fn parse_doctor(args: &[String]) -> Result<Command, String> {
     match args.first().map(String::as_str) {
         None => Ok(Command::Doctor),
-        Some("-h") | Some("--help") => Ok(Command::Help),
+        Some("--help") => Ok(Command::Help),
         Some(other) => Err(format!("unknown option for doctor: {other}")),
     }
 }
@@ -864,7 +874,7 @@ fn parse_backend(value: &str) -> Result<BackendArgBinding, String> {
 
 fn parse_inspect(args: &[String]) -> Result<Command, String> {
     match args {
-        [mode, ..] if mode == "-h" || mode == "--help" => Ok(Command::Help),
+        [mode, ..] if mode == "--help" => Ok(Command::Help),
         [what, file] if what == "dtb" => Ok(Command::Inspect(InspectArgs {
             dtb: PathBuf::from(file),
         })),
@@ -878,7 +888,7 @@ fn parse_inspect(args: &[String]) -> Result<Command, String> {
 
 fn parse_ckpt(args: &[String]) -> Result<Command, String> {
     match args {
-        [mode, ..] if mode == "-h" || mode == "--help" => Ok(Command::Help),
+        [mode, ..] if mode == "--help" => Ok(Command::Help),
         [mode, file] if mode == "read" => Ok(Command::Ckpt(CkptArgs {
             mode: CkptMode::Read,
             file: PathBuf::from(file),
@@ -902,7 +912,7 @@ fn parse_debug(args: &[String], config: &Config, print_config: bool) -> Result<C
         return Err("debug: missing mode (expected: gdb <elf>)".into());
     };
     match mode.as_str() {
-        "-h" | "--help" => return sub_help(print_config),
+        "--help" => return sub_help(print_config),
         "gdb" => {}
         other => {
             return Err(format!("debug: unknown mode '{other}' (expected: gdb)"));
@@ -921,7 +931,7 @@ fn parse_debug(args: &[String], config: &Config, print_config: bool) -> Result<C
     let mut i = 1;
     while i < args.len() {
         let a = &args[i];
-        if a == "-h" || a == "--help" {
+        if a == "--help" {
             return sub_help(print_config);
         }
         match a.as_str() {
@@ -931,10 +941,6 @@ fn parse_debug(args: &[String], config: &Config, print_config: bool) -> Result<C
             }
             "--harts" => harts_cli = Some(parse_harts(&next_value(args, &mut i, "--harts")?)?),
             "--profile" => profile = parse_profile(&next_value(args, &mut i, "--profile")?)?,
-            "--perf-tier" => {
-                let value = next_value(args, &mut i, "--perf-tier")?;
-                accel.set_legacy(&value)?;
-            }
             "--accuracy" => {
                 let value = next_value(args, &mut i, "--accuracy")?;
                 accel.set_accuracy(&value)?;
@@ -1036,20 +1042,16 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
     let mut accel = AccelParser::default();
     let mut rvfi_out: Option<PathBuf> = None;
     let mut events_out: Option<PathBuf> = None;
+    let mut dump = DumpParser::default();
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
-        if a == "-h" || a == "--help" {
+        if a == "--help" {
             return sub_help(print_config);
         }
         if a == "--profile" {
             let value = next_value(args, &mut i, "--profile")?;
             profile = parse_profile(&value)?;
-            continue;
-        }
-        if a == "--perf-tier" {
-            let value = next_value(args, &mut i, "--perf-tier")?;
-            accel.set_legacy(&value)?;
             continue;
         }
         if a == "--accuracy" {
@@ -1156,6 +1158,31 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
             events_out = Some(PathBuf::from(value));
             continue;
         }
+        if a == "--dump" {
+            let value = next_value(args, &mut i, "--dump")?;
+            dump.set_path(&value)?;
+            continue;
+        }
+        if a == "--dump-layer" {
+            let value = next_value(args, &mut i, "--dump-layer")?;
+            dump.set_layers(&value)?;
+            continue;
+        }
+        if a == "--dump-category" {
+            let value = next_value(args, &mut i, "--dump-category")?;
+            dump.set_categories(&value)?;
+            continue;
+        }
+        if a == "--dump-from" {
+            let value = next_value(args, &mut i, "--dump-from")?;
+            dump.set_from(&value)?;
+            continue;
+        }
+        if a == "--dump-to" {
+            let value = next_value(args, &mut i, "--dump-to")?;
+            dump.set_to(&value)?;
+            continue;
+        }
         if a.starts_with('-') {
             return Err(format!("unknown option for run: {a}"));
         }
@@ -1196,7 +1223,8 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
             return Err("--checkpoint-at requires --checkpoint-out".into());
         }
     }
-    let surface = if rvfi_out.is_some() || events_out.is_some() {
+    let dump = dump.finish()?;
+    let surface = if rvfi_out.is_some() || events_out.is_some() || dump.is_some() {
         Surface::Events
     } else {
         Surface::State
@@ -1224,6 +1252,7 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
         checkpoint_at,
         rvfi_out,
         events_out,
+        dump,
         accel,
     }))
 }
@@ -1276,12 +1305,13 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     let mut profile = config.profile.unwrap_or(ProfileArg::Base);
     let mut accel = AccelParser::default();
     let mut events_out: Option<PathBuf> = None;
+    let mut dump = DumpParser::default();
 
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
         match a.as_str() {
-            "-h" | "--help" => return sub_help(print_config),
+            "--help" => return sub_help(print_config),
             "--no-forwarding" => {
                 forwarding = false;
                 i += 1;
@@ -1304,10 +1334,6 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             "--profile" => {
                 let value = next_value(args, &mut i, "--profile")?;
                 profile = parse_profile(&value)?;
-            }
-            "--perf-tier" => {
-                let value = next_value(args, &mut i, "--perf-tier")?;
-                accel.set_legacy(&value)?;
             }
             "--accuracy" => {
                 let value = next_value(args, &mut i, "--accuracy")?;
@@ -1375,6 +1401,26 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 }
                 events_out = Some(PathBuf::from(value));
             }
+            "--dump" => {
+                let value = next_value(args, &mut i, "--dump")?;
+                dump.set_path(&value)?;
+            }
+            "--dump-layer" => {
+                let value = next_value(args, &mut i, "--dump-layer")?;
+                dump.set_layers(&value)?;
+            }
+            "--dump-category" => {
+                let value = next_value(args, &mut i, "--dump-category")?;
+                dump.set_categories(&value)?;
+            }
+            "--dump-from" => {
+                let value = next_value(args, &mut i, "--dump-from")?;
+                dump.set_from(&value)?;
+            }
+            "--dump-to" => {
+                let value = next_value(args, &mut i, "--dump-to")?;
+                dump.set_to(&value)?;
+            }
             _ if a.starts_with('-') => {
                 return Err(format!("unknown option for timing: {a}"));
             }
@@ -1429,6 +1475,7 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     }
     board.default_profile = profile.profile();
     board.validate().map_err(|error| error.to_string())?;
+    let dump = dump.finish()?;
     let accel = accel.resolve(Surface::Timing)?;
     if print_config {
         let mut entries = vec![
@@ -1445,6 +1492,7 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
         board,
         config: timing_config,
         events_out,
+        dump,
         accel,
     }))
 }
@@ -1454,7 +1502,7 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
         return Err("boot: missing mode (expected: linux or smp)".into());
     };
     let default_harts = match mode.as_str() {
-        "-h" | "--help" => return sub_help(print_config),
+        "--help" => return sub_help(print_config),
         // linux defaults to one hart; smp defaults to two. Both accept an explicit
         // --harts 1..=8 override.
         "linux" => 1,
@@ -1495,7 +1543,7 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
     let mut i = 1;
     while i < args.len() {
         let a = &args[i];
-        if a == "-h" || a == "--help" {
+        if a == "--help" {
             return sub_help(print_config);
         }
         match a.as_str() {
@@ -1537,10 +1585,6 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
             "--profile" => {
                 profile = parse_profile(&next_value(args, &mut i, "--profile")?)?;
                 profile_cli = true;
-            }
-            "--perf-tier" => {
-                let value = next_value(args, &mut i, "--perf-tier")?;
-                accel.set_legacy(&value)?;
             }
             "--accuracy" => {
                 let value = next_value(args, &mut i, "--accuracy")?;
@@ -1726,7 +1770,7 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
 pub(crate) fn usage() -> String {
     let boards = BoardSpec::names().join(", ");
     format!(
-        "simctl {PKG_VERSION} - simIR CLI ({PROFILE_NAME}; board slice)
+        "simir {PKG_VERSION} - simIR CLI ({PROFILE_NAME}; board slice)
 
 Global options (before the command):
   --config FILE                      key=value config defaults (see Config keys below)
@@ -1738,31 +1782,33 @@ Config keys (flat key=value, full-line # comments, no inline comments, no duplic
   stop_marker S, append S   (CLI flags override config; config overrides defaults)
 
 Usage:
-  simctl run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
+  simir run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
                    [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
                    [--accuracy timing|events|state] [--speed reference|semantic|relaxed|native]
-                   [--accel LEAF]... [--no-accel LEAF]... [--perf-tier default|semantic|fast]
+                   [--accel LEAF]... [--no-accel LEAF]...
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
                    [--rvfi-out FILE] [--events-out FILE]
-  simctl timing <elf> [options] [--events-out FILE]   timing model over the same board
-  simctl boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
-  simctl boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
-  simctl boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
+                   [--dump FILE] [--dump-layer LIST] [--dump-category LIST]
+                   [--dump-from N] [--dump-to N]
+  simir timing <elf> [options] [--events-out FILE] [--dump FILE]  timing model over the same board
+  simir boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
+  simir boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
+  simir boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
                   [--workload NAME] [--manifest FILE] [--rootfs FILE]
                   [--backend SEL=SPEC]... [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
-                  [--perf-tier default|semantic|fast] [--checkpoint-in FILE] [--checkpoint-out FILE]
+                  [--checkpoint-in FILE] [--checkpoint-out FILE]
                   [--checkpoint-at N]
-  simctl inspect dtb <file>                         verify + discovery summary (no execution)
-  simctl ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
-  simctl doctor                                     host/toolchain/config diagnostics
-  simctl debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
+  simir inspect dtb <file>                         verify + discovery summary (no execution)
+  simir ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
+  simir doctor                                     host/toolchain/config diagnostics
+  simir debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
                  [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
                  [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
-                 [--perf-tier default|semantic|fast] [--symbols FILE]...
+                 [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
-  simctl --version                                  print version, profile and build artifact
-  simctl --help                                     print this help
+  simir --version                                  print version, profile and build artifact
+  simir --help                                     print this help
 
 Boards: {boards} (default virt; virt-1g = 1 GiB for Linux boot tests;
 virt-full = fw_cfg + 8 virtio-mmio slots; virt-aia / virt-aia-1g =
@@ -1798,12 +1844,17 @@ Acceleration (two axes, ADR 0040; applies to run, timing, boot and debug gdb):
   --accel LEAF / --no-accel LEAF    tune one leaf (repeatable; see --accel-list); a leaf whose
                                     minimum speed exceeds the choice raises speed (and lowers
                                     accuracy when required) with a notice
-  --perf-tier default|semantic|fast legacy alias: default=reference+timing, semantic=semantic+
-                                    timing, fast=relaxed+state (relaxed keeps checkpoint and
-                                    debug gdb; rejects timing and trace)
   Omitted flags default to reference+timing (L1). Timing accuracy rejects relaxed/native;
   events accuracy rejects relaxed/native; relaxed keeps checkpoint and debug gdb and rejects
   timing/trace surfaces. `--print-config` reports accuracy, speed, leaves and surfaces.
+
+Dump log options (run and timing; observation-only, attached only when --dump is given):
+  --dump FILE                       stream IR/dialect/event dump lines to FILE ('-' = stderr)
+  --dump-layer LIST                 comma list: ir,dialect,event or all (default all)
+  --dump-category LIST              comma list: decode,effects,memory,csr,control,device,trap,commit
+                                    or all (default all)
+  --dump-from N / --dump-to N       inclusive event seq (0-based step) range
+  A dump requires events accuracy (like trace export); single-hart run only.
 
 Run platform options:
   --dtb FILE                        external DTB replaces the board preset (no --board/--harts)
@@ -1896,6 +1947,7 @@ mod tests {
                 checkpoint_at: None,
                 rvfi_out: None,
                 events_out: None,
+                dump: None,
                 accel: AccelArgs::default(),
             })
         );
@@ -1913,6 +1965,7 @@ mod tests {
                 checkpoint_at: None,
                 rvfi_out: None,
                 events_out: None,
+                dump: None,
                 accel: AccelArgs::default(),
             })
         );
@@ -2234,6 +2287,7 @@ mod tests {
                 board: BoardSpec::virt(),
                 config: TimingConfig::default(),
                 events_out: None,
+                dump: None,
                 accel: AccelArgs::default(),
             })
         );
@@ -2467,7 +2521,7 @@ mod tests {
 
     #[test]
     fn boot_workload_manifest_resolves_entry() {
-        let dir = std::env::temp_dir().join(format!("simctl-manifest-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("simir-manifest-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let manifest = dir.join("workloads.manifest");
         std::fs::write(
@@ -2794,125 +2848,6 @@ mod tests {
             Command::Debug(a) => &a.accel,
             _ => panic!("unexpected command"),
         }
-    }
-
-    #[test]
-    fn perf_tier_legacy_alias_maps_to_two_axes() {
-        let run = parse(&args(&["run", "guest.elf", "--perf-tier", "default"])).unwrap();
-        let accel = accel_of(&run);
-        assert_eq!(accel.accuracy, Accuracy::Timing);
-        assert_eq!(accel.speed, Speed::Reference);
-        assert_eq!(accel.leaves, AccelLeaves::NONE);
-        let timing = parse(&args(&["timing", "guest.elf", "--perf-tier", "default"])).unwrap();
-        assert_eq!(accel_of(&timing).speed, Speed::Reference);
-        let boot = parse(&args(&[
-            "boot",
-            "linux",
-            "--bios",
-            "f",
-            "--kernel",
-            "k",
-            "--initrd",
-            "i",
-            "--perf-tier",
-            "default",
-        ]))
-        .unwrap();
-        assert_eq!(accel_of(&boot).speed, Speed::Reference);
-        let debug = parse(&args(&[
-            "debug",
-            "gdb",
-            "guest.elf",
-            "--perf-tier",
-            "default",
-        ]))
-        .unwrap();
-        assert_eq!(accel_of(&debug).speed, Speed::Reference);
-
-        for argv in [
-            vec!["run", "guest.elf", "--perf-tier", "semantic"],
-            vec!["timing", "guest.elf", "--perf-tier", "semantic"],
-            vec![
-                "boot",
-                "linux",
-                "--bios",
-                "f",
-                "--kernel",
-                "k",
-                "--initrd",
-                "i",
-                "--perf-tier",
-                "semantic",
-            ],
-            vec!["debug", "gdb", "guest.elf", "--perf-tier", "semantic"],
-        ] {
-            let parsed = parse(&args(&argv)).unwrap();
-            let accel = accel_of(&parsed);
-            assert_eq!(accel.accuracy, Accuracy::Timing, "{argv:?}");
-            assert_eq!(accel.speed, Speed::Semantic, "{argv:?}");
-            assert_eq!(accel.leaves, AccelLeaves::SEMANTIC, "{argv:?}");
-        }
-        for argv in [
-            vec!["run", "guest.elf", "--perf-tier", "fast"],
-            vec![
-                "boot",
-                "linux",
-                "--bios",
-                "f",
-                "--kernel",
-                "k",
-                "--initrd",
-                "i",
-                "--perf-tier",
-                "fast",
-            ],
-            vec!["debug", "gdb", "guest.elf", "--perf-tier", "fast"],
-        ] {
-            let parsed = parse(&args(&argv)).unwrap();
-            let accel = accel_of(&parsed);
-            assert_eq!(accel.accuracy, Accuracy::State, "{argv:?}");
-            assert_eq!(accel.speed, Speed::Relaxed, "{argv:?}");
-            assert_eq!(accel.leaves, AccelLeaves::RELAXED, "{argv:?}");
-        }
-        // Timing accuracy rejects relaxed; trace requires events accuracy.
-        let err = parse(&args(&["timing", "guest.elf", "--perf-tier", "fast"])).unwrap_err();
-        assert!(err.contains("timing surface requires accuracy"), "{err}");
-        let err = parse(&args(&[
-            "run",
-            "guest.elf",
-            "--perf-tier",
-            "fast",
-            "--rvfi-out",
-            "t",
-        ]))
-        .unwrap_err();
-        assert!(err.contains("events surface requires accuracy"), "{err}");
-
-        let err = parse(&args(&["run", "guest.elf", "--perf-tier", "nope"])).unwrap_err();
-        assert!(err.contains("expected default|semantic|fast"), "{err}");
-        let err = parse(&args(&[
-            "run",
-            "guest.elf",
-            "--perf-tier",
-            "default",
-            "--perf-tier",
-            "default",
-        ]))
-        .unwrap_err();
-        assert!(err.contains("only be given once"), "{err}");
-        let err = parse(&args(&[
-            "run",
-            "guest.elf",
-            "--perf-tier",
-            "default",
-            "--speed",
-            "semantic",
-        ]))
-        .unwrap_err();
-        assert!(err.contains("cannot be combined"), "{err}");
-        let help = usage();
-        assert!(help.contains("Acceleration (two axes"));
-        assert!(help.contains("[--perf-tier default|semantic|fast]"));
     }
 
     #[test]
@@ -3766,5 +3701,103 @@ mod tests {
         assert!(parse_with_config(&args(&["doctor"]), &cfg, true).is_err());
         assert!(parse_with_config(&args(&["inspect", "dtb", "x"]), &cfg, true).is_err());
         assert!(parse_with_config(&args(&["--help"]), &cfg, true).is_err());
+    }
+    #[test]
+    fn parses_dump_options_and_filters() {
+        let run = parse(&args(&["run", "guest.elf", "--dump", "out.log"])).unwrap();
+        let Command::Run(run) = run else {
+            panic!("expected run");
+        };
+        assert_eq!(
+            run.dump,
+            Some(DumpArgs {
+                path: PathBuf::from("out.log"),
+                filter: DumpFilter {
+                    layers: ALL_LAYERS,
+                    categories: ALL_CATEGORIES,
+                    from: None,
+                    to: None,
+                },
+            })
+        );
+        let filtered = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--dump",
+            "-",
+            "--dump-layer",
+            "ir,dialect",
+            "--dump-category",
+            "decode,device",
+            "--dump-from",
+            "10",
+            "--dump-to",
+            "20",
+        ]))
+        .unwrap();
+        let Command::Run(run) = filtered else {
+            panic!("expected run");
+        };
+        let dump = run.dump.unwrap();
+        assert_eq!(dump.path, PathBuf::from("-"));
+        assert_eq!(
+            dump.filter.layers,
+            crate::dump::LAYER_IR | crate::dump::LAYER_DIALECT
+        );
+        assert_eq!(
+            dump.filter.categories,
+            crate::dump::CAT_DECODE | crate::dump::CAT_DEVICE
+        );
+        assert_eq!(dump.filter.from, Some(10));
+        assert_eq!(dump.filter.to, Some(20));
+
+        let timing = parse(&args(&["timing", "guest.elf", "--dump", "t.log"])).unwrap();
+        let Command::Timing(timing) = timing else {
+            panic!("expected timing");
+        };
+        assert!(timing.dump.is_some());
+
+        for bad in [
+            vec!["run", "guest.elf", "--dump-layer", "ir"],
+            vec!["run", "guest.elf", "--dump-category", "all"],
+            vec!["run", "guest.elf", "--dump-from", "1"],
+            vec!["run", "guest.elf", "--dump", "a", "--dump", "b"],
+            vec!["run", "guest.elf", "--dump", "a", "--dump-layer", "bogus"],
+            vec![
+                "run",
+                "guest.elf",
+                "--dump",
+                "a",
+                "--dump-category",
+                "bogus",
+            ],
+            vec![
+                "run",
+                "guest.elf",
+                "--dump",
+                "a",
+                "--dump-from",
+                "5",
+                "--dump-to",
+                "4",
+            ],
+        ] {
+            assert!(parse(&args(&bad)).is_err(), "must reject {bad:?}");
+        }
+        let err = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--speed",
+            "relaxed",
+            "--dump",
+            "a",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("events surface requires accuracy"), "{err}");
+        let help = usage();
+        assert!(help.contains("--dump FILE"));
+        assert!(help.contains("--dump-layer LIST"));
+        assert!(help.contains("--dump-category LIST"));
+        assert!(help.contains("--dump-from N"));
     }
 }

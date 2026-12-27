@@ -1,4 +1,4 @@
-//! Workload manifest parser for `simctl boot --workload NAME` (WORK-01 W1).
+//! Workload manifest parser for `simir boot --workload NAME` (WORK-01 W1).
 //!
 //! Flat INI-style file: `[name]` sections with `key = value` lines, full-line `#`
 //! comments, no inline comments. Unknown keys/sections, duplicates, empty values and

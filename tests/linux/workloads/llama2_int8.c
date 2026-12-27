@@ -3,7 +3,8 @@
  * int8 matvec (int32 accumulate), SwiGLU-style gate/up, and a residual add.
  * Prints SIMIR_WORKLOAD_BEGIN/DONE markers with a 64-bit checksum. */
 #include <stdint.h>
-#include <stdio.h>
+
+#include "runtime.h"
 
 #define DIM 64
 #define HIDDEN 128
@@ -90,9 +91,9 @@ int run_llama2_int8(void) {
         }
         mix(res, DIM);
     }
-    printf("SIMIR_WORKLOAD_BEGIN llama2-int8\n");
-    printf("SIMIR_WORKLOAD_DONE llama2-int8 checksum=0x%016llx\n",
-           (unsigned long long)checksum_state);
-    printf("SIMIR_BOOT_OK\n");
+    wl_puts("SIMIR_WORKLOAD_BEGIN llama2-int8\n");
+    wl_puts("SIMIR_WORKLOAD_DONE llama2-int8 checksum=0x");
+    wl_put_hex16(checksum_state);
+    wl_puts("\nSIMIR_BOOT_OK\n");
     return 0;
 }

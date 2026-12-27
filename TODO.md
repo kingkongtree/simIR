@@ -91,7 +91,7 @@ The CLI takes accuracy and speed intent as words (not numbers), auto-selects the
 speed preserving the required accuracy, and rejects an impossible pair with the reason;
 `--accel`/`--no-accel`/`--accel-list` tune leaves individually, and a leaf whose minimum
 speed exceeds the choice raises speed (lowering accuracy) with a notice. Cycle-approx
-u-arch is `timing` accuracy at reference/semantic speed via `simctl timing`.
+u-arch is `timing` accuracy at reference/semantic speed via `simir timing`.
 Legacy contract names in existing ADRs and docs map once: L1=`reference`, L2=`semantic`,
 L3=`relaxed`; `native` is new. Existing entries keep their names until the rename lands.
 
@@ -143,7 +143,7 @@ bundles — tracked as PERF-08 (A) and WORK-01 (B, C) — are the R1→R3 releas
 |---|---|---|
 | A — two-axis model | accuracy/speed intent words, auto-select fastest, `--accel`/`--no-accel`/`--accel-list`, surface rejection by binding class, cadence audit (PERF-08 N1–N2) | Done: CLI/surface tests pass; reference and semantic contracts byte-unchanged (ADR 0040) |
 | B — toolchain verify | upstream clang 21 + lld, apt cross-glibc sysroot, LLVM=1 Linux 7.3 Image, QEMU rva23 ↔ clang 21 alignment (WORK-01 W0) | Done: probes logged and pinned in REFERENCES; clang-built dynamic workloads boot on the base |
-| C — workload matrix | unified base + `simctl boot --workload` manifest entry, virtio-blk `root=/dev/vda` gate, llama2.c int8 / ISP conv / software crypto / KVM-guest gates (WORK-01 W1–W2) | Done: deterministic steps/traps and checksums per workload; R2 speed×accuracy rows in [docs/performance/workloads.md](docs/performance/workloads.md) |
+| C — workload matrix | unified base + `simir boot --workload` manifest entry, virtio-blk `root=/dev/vda` gate, llama2.c int8 / ISP conv / software crypto / KVM-guest gates (WORK-01 W1–W2) | Done: deterministic steps/traps and checksums per workload; R2 speed×accuracy rows in [docs/performance/workloads.md](docs/performance/workloads.md) |
 
 The pre-R3 gate is closed: A, B, and C are complete and the R2 baseline matrix is recorded.
 Native leaves (PERF-08 N3–N4: DBT and intra-machine hart threading) stay spike-gated by
@@ -203,7 +203,7 @@ and WORK-01 (harness and assets), rephased ahead of R2/R5 breadth.
   deltas via initramfs overlay / virtio-blk disk / `.ko`; LLVM-preferred toolchain; boot
   checkpoint residency for demo iteration. Measurement base for PERF-08 native spikes.
 - Impact: new `tools/` harness + independent test files (no testkit/linux_boot.rs edits),
-  `simctl boot --workload` manifest entry, virtio-blk Linux gate, asset digests; REFERENCES
+  `simir boot --workload` manifest entry, virtio-blk Linux gate, asset digests; REFERENCES
   pins for clang/lld/sysroot/kernel.
 - Phased plan:
 
@@ -243,7 +243,7 @@ reference-accuracy baseline or profiles.
   per-op unit coverage.
 - Impact: `isa` (profile bit, decode/encode/format, CSRs), `hart` (vector state and
   execution), `machine` (checkpoint section), `testkit` and `simctl` tests, guest suite
-  `tests/guest-rvv/`; no host SIMD in core.
+  `tests/README.md/`; no host SIMD in core.
 - Phased plan:
 
 | Phase | Module boundary | Deliverable | Measurable exit |
@@ -252,11 +252,11 @@ reference-accuracy baseline or profiles.
 | S1 | Profile plumbing and checkpoint section | Appended `Zve64x` bit, `rvv` profile, CLI profile selection, profile-bound checkpoint section | Existing profile bitmasks and golden payload lengths unchanged; cross-profile restore fails closed; roundtrip passes |
 | S2 | ISA decode/encode/format and CSRs | Vector CSRs and instruction table with typed operands and fail-closed reserved decoding | MC cross-check and exhaustive/negative encoding tests; profile gating tests |
 | S3 | Execution semantics in `hart` | Integer vector arithmetic, mask, permute, reduction, fixed-point, load/store and precise trap behaviour | Per-op unit tests and edge-case matrix pass; vector events are normal typed events |
-| S4 | Guests and differential gate | `tests/guest-rvv/` and `rvv_guest.rs` differential with checkpoint split/resume | QEMU differential green; full check green; docs and KB updated |
+| S4 | Guests and differential gate | `tests/README.md/` and `rvv_guest.rs` differential with checkpoint split/resume | QEMU differential green; full check green; docs and KB updated |
 
 - Result: `rvv` profile bits `0x47fff` (Zve64x bit 18) with CLI/DTB/checkpoint binding;
   vector CSRs and Zve64x decode/encode/format with `+zve64x` MC corpus; hart vector state,
-  integer execution, precise `vstart` traps and typed events; `tests/guest-rvv/` (2 guests)
+  integer execution, precise `vstart` traps and typed events; `tests/README.md/` (2 guests)
   plus `simctl/tests/rvv_guest.rs` QEMU 11.1.3 differential, profile gating and checkpoint
   split/resume at step 100 (byte-identical); ISA/CLI/FEATURES/VERIFICATION docs and KB
   question updated.
@@ -287,7 +287,7 @@ reference-accuracy baseline or profiles.
   scalar integer-only `isa::vector_fp` reference with edge unit tests (rounding modes,
   NaN/sNaN/flags, FMA, ROD, conversions, `frec7`/`frsqrt7`, compares, reductions, masks);
   hart vector FP execution with FS/VS gating, dynamic `frm < 5` validation, flag accrual
-  and precise traps; `tests/guest-rvv-fp/` (4 guests: digest, illegal matrix, `rvv`
+  and precise traps; `tests/README.md/` (4 guests: digest, illegal matrix, `rvv`
   gate, checkpoint) plus `simctl/tests/rvv_fp_guest.rs` QEMU 11.1.3
   `ORACLE_RVV_FP_CPU` differential, profile/config gating, checkpoint split/resume at
   step 100 byte-identical and bidirectional cross-profile rejection; frozen profiles,
@@ -326,8 +326,8 @@ reference-accuracy baseline or profiles.
   drain, `DomainTag::accelerator(0)` events skipped by CPU timing/RVFI, opt-in
   `virt-accel` board/CLI/config surface, versioned accelerator state payload inside the
   checkpoint devices section with split/resume equivalence and cross-board/profile
-  rejection, guest `tests/guest-accel/npu_mac.c` + `simctl/tests/accel_guest.rs`,
-  independent `tools/accel_probe.py` optional Tier-1 probe, and IREE HAL/Flow/Coral NPU
+  rejection, guest `tests/README.md` + `simctl/tests/accel_guest.rs`,
+  independent `docs/VERIFICATION.md` optional Tier-1 probe, and IREE HAL/Flow/Coral NPU
   mapping in ADR 0036. No third-party crates, no `unsafe`, no runtime `SIMIR_*` switch,
   no vendored IREE/RTL; full `RvvCoreMini` RVV execution, interrupts/MSI, matrix/GPU and
   IOMMU remain A-track follow-ups (ACC-02/ACC-04).
@@ -425,10 +425,10 @@ reference-accuracy baseline or profiles.
   fails closed on corrupt, cross-board (`virt`/`virt-accel` <-> `virt-simt`) and
   cross-profile restore; board identity appends SIMT geometry only for boards with `simt`.
   Evidence: `simt` UTs, `machine/tests/simt.rs` (geometry, MMIO, trace/replay, L1/L2
-  equivalence, checkpoint split/resume), `tests/guest-simt/simt_warp.c` via
+  equivalence, checkpoint split/resume), `tests/README.md` via
   `simctl/tests/simt_guest.rs` on `virt-simt` (rejected on `virt`), and optional
-  `SIM_SIMT_PROBE`/`tools/simt_probe.py`. Real Linux SIMT/SIMD gate
-  (`simctl/tests/linux_simt_simd.rs` + `tests/linux/simt_simd_init.c`) boots OpenSBI +
+  `SIM_SIMT_PROBE`/`docs/VERIFICATION.md`. Real Linux SIMT/SIMD gate
+  (`simctl/tests/linux_simt_simd.rs` + `tests/linux/workloads/init.c`) boots OpenSBI +
   Linux 6.12 on `virt-simt-1g`/`rvv`, runs RVV `vadd.vv` and the SIMT mailbox via `/dev/mem`,
   matches the QEMU SIMD-only oracle and byte-identical L1/L2 logs (152,365,494 steps /
   2,888 traps); baseline perf rows are in `docs/performance/kpis.md`, `baseline.md` and

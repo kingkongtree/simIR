@@ -18,7 +18,7 @@ fn out_dir(name: &str) -> PathBuf {
 }
 
 fn simctl_bin() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_simctl")).to_path_buf()
+    Path::new(env!("CARGO_BIN_EXE_simir")).to_path_buf()
 }
 
 struct Run {
@@ -328,5 +328,92 @@ fn timing_events_match_run_events() {
         fs::read_to_string(&run_events).expect("run events"),
         fs::read_to_string(&timing_events).expect("timing events"),
         "timing observation must match run event stream"
+    );
+}
+
+#[test]
+fn dump_log_filters_by_layer_category_and_step_range() {
+    let out = out_dir("dump_log");
+    let elf = out.join("guest.elf");
+    fs::write(&elf, golden_guest_elf()).expect("write elf");
+    let elf_s = elf.to_str().unwrap();
+    let dump = out.join("dump.log");
+
+    let result = run(&[
+        "run",
+        elf_s,
+        "--max-steps",
+        "100",
+        "--dump",
+        dump.to_str().unwrap(),
+        "--dump-layer",
+        "ir,event",
+        "--dump-category",
+        "decode,memory,commit",
+        "--dump-from",
+        "2",
+        "--dump-to",
+        "4",
+    ]);
+    assert_eq!(result.code, 0, "dump run must PASS: {}", result.stderr);
+    let text = fs::read_to_string(&dump).expect("read dump");
+    assert!(text.contains("layer=ir category=decode seq=2"), "{text}");
+    assert!(text.contains("layer=event category=commit seq=4"), "{text}");
+    assert!(
+        text.contains("layer=event category=memory seq=2 fetch"),
+        "{text}"
+    );
+    assert!(!text.contains("seq=0"), "{text}");
+    assert!(!text.contains("seq=1"), "{text}");
+    assert!(!text.contains("seq=5"), "{text}");
+    assert!(!text.contains("layer=dialect"), "{text}");
+    assert!(!text.contains("category=effects"), "{text}");
+
+    // Timing keeps the full trace and streams the selected dialect layer.
+    let timing_dump = out.join("timing.dump");
+    let timing = run(&[
+        "timing",
+        elf_s,
+        "--max-steps",
+        "100",
+        "--dump",
+        timing_dump.to_str().unwrap(),
+        "--dump-layer",
+        "dialect",
+        "--dump-category",
+        "memory",
+    ]);
+    assert_eq!(timing.code, 0, "timing dump must PASS: {}", timing.stderr);
+    assert!(
+        timing.stdout.contains("timing: cycles="),
+        "{}",
+        timing.stdout
+    );
+    let text = fs::read_to_string(&timing_dump).expect("read timing dump");
+    assert!(
+        text.contains("layer=dialect dialect=platform-ir category=memory"),
+        "{text}"
+    );
+    assert!(text.contains("kind=fetch"), "{text}");
+    assert!(!text.contains("layer=event"), "{text}");
+
+    // `--dump -` streams to stderr without changing guest output.
+    let stderr_dump = run(&[
+        "run",
+        elf_s,
+        "--max-steps",
+        "100",
+        "--dump",
+        "-",
+        "--dump-layer",
+        "ir",
+        "--dump-category",
+        "decode",
+    ]);
+    assert_eq!(stderr_dump.code, 0, "{}", stderr_dump.stderr);
+    assert!(
+        stderr_dump
+            .stderr
+            .contains("layer=ir category=decode seq=0")
     );
 }

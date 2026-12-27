@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Quality gate: fmt, clippy -D warnings, docs gate, Rust UTs + guest/QEMU differential,
-# KB ingest/tests/eval.
+# Quality gate: fmt, clippy -D warnings, docs gate, Rust UTs, KB ingest/tests/eval.
+
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/env.sh"
@@ -15,13 +15,11 @@ echo "[check] docs gate self-test"
 "$ROOT/scripts/test-check-docs.sh"
 echo "[check] perf tool tests"
 python3 "$ROOT/tools/perf/test_perf.py"
-echo "[check] jit spike prototype tests"
-python3 "$ROOT/tools/jit_spike/test_jit_spike.py"
 echo "[check] perf drift gate (optional)"
 "$ROOT/scripts/check-perf.sh"
 echo "[check] ffi external caller fixture (optional)"
 "$ROOT/scripts/check-ffi.sh"
-echo "[check] cargo test (Rust UTs + guest/QEMU differential)"
+echo "[check] cargo test (Rust UTs + hermetic integration tests)"
 cargo test --workspace --release
 echo "[check] kb ingest"
 python3 "$ROOT/tools/kb/kb.py" ingest

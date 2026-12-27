@@ -59,11 +59,11 @@ def _target_dir(root: Path) -> Path:
 
 def parse_build_identity(version_line: str) -> dict[str, str]:
     match = re.match(
-        r"^simctl (\S+) profile=(\S+) artifact=([0-9a-f]+) source=([0-9a-f]+)$",
+        r"^simir (\S+) profile=(\S+) artifact=([0-9a-f]+) source=([0-9a-f]+)$",
         version_line.strip(),
     )
     if not match:
-        raise ValueError(f"unrecognized simctl --version line: {version_line!r}")
+        raise ValueError(f"unrecognized simir --version line: {version_line!r}")
     version, profile, artifact, source = match.groups()
     return {"version": version, "profile": profile, "artifact": artifact, "source": source}
 
@@ -322,10 +322,10 @@ def capture(args: argparse.Namespace) -> int:
         )
         if build.returncode != 0:
             raise RuntimeError(f"build failed: {build.stdout}{build.stderr}")
-    binary = _target_dir(root) / "release" / "simctl"
+    binary = _target_dir(root) / "release" / "simir"
     version = subprocess.run([str(binary), "--version"], text=True, capture_output=True)
     if version.returncode != 0:
-        raise RuntimeError(f"simctl --version failed: {version.stdout}{version.stderr}")
+        raise RuntimeError(f"simir --version failed: {version.stdout}{version.stderr}")
     build_identity = parse_build_identity(version.stdout)
 
     all_rows: list[dict] = []
@@ -456,7 +456,7 @@ def render_markdown(capture_data: dict) -> str:
     lines = [
         "# Performance baseline summary",
         "",
-        f"- Build: `simctl {build.get('version')}` profile={build.get('profile')} "
+        f"- Build: `simir {build.get('version')}` profile={build.get('profile')} "
         f"artifact={build.get('artifact')} source={build.get('source')}",
         f"- Tier: `{capture_data.get('tier')}`; profile: `{capture_data.get('profile')}`; "
         f"board: `{capture_data.get('board')}`",
@@ -833,7 +833,7 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_NOISE_BOUND_PCT,
         help=f"host noise bound in percent (default: {DEFAULT_NOISE_BOUND_PCT})",
     )
-    cap.add_argument("--no-build", action="store_true", help="use the existing release simctl binary")
+    cap.add_argument("--no-build", action="store_true", help="use the existing release simir binary")
     cap.add_argument("--root", default=None, help="repository root (default: resolved from script path)")
 
     reb = sub.add_parser(
@@ -863,7 +863,7 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_NOISE_BOUND_PCT,
         help=f"host noise bound in percent (default: {DEFAULT_NOISE_BOUND_PCT})",
     )
-    reb.add_argument("--no-build", action="store_true", help="use the existing release simctl binary")
+    reb.add_argument("--no-build", action="store_true", help="use the existing release simir binary")
     reb.add_argument("--root", default=None, help="repository root (default: resolved from script path)")
 
     rep = sub.add_parser("report", help="render Markdown and JSON summaries from a capture")

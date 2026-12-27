@@ -28,11 +28,10 @@
     },
     {
       "id": "q-guest-tests",
-      "question": "How are guest RISC-V binaries used as evidence, and how do Rust unit tests differ?",
+      "question": "How are the Linux workloads used as final evidence, and how do Rust unit tests differ?",
       "expect_paths": [
-        "tests/guest/README.md",
-        "docs/VERIFICATION.md",
-        "docs/architecture/cli-config-testing.md"
+        "tests/README.md",
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
@@ -151,15 +150,15 @@
     },
     {
       "id": "q-code-testkit",
-      "question": "How are guest binaries discovered, built and compared with QEMU?",
+      "question": "How are Linux workloads built, listed in the manifest, and compared with the frozen QEMU oracle?",
       "filters": {
         "kind": "code",
-        "crate": "testkit"
+        "crate": "workload"
       },
       "expect_paths": [
-        "src/rust/testkit/lib.rs",
-        "tests/guest/README.md",
-        "docs/architecture/cli-config-testing.md"
+        "tests/linux/workloads/runtime.c",
+        "scripts/build-workload-rootfs.sh",
+        "src/rust/simctl/tests/workloads_linux.rs"
       ],
       "top_k": 5
     },
@@ -325,14 +324,15 @@
     },
     {
       "id": "q-code-linux-boot",
-      "question": "How does the Linux boot gate build QEMU arguments, cache boot logs and assert firmware/kernel/init markers?",
+      "question": "How does the unified Linux workload gate build QEMU arguments, cache boot logs and assert markers and checksums?",
       "filters": {
         "kind": "code",
         "lang": "rust",
         "crate": "simctl"
       },
       "expect_paths": [
-        "src/rust/simctl/tests/linux_boot.rs"
+        "src/rust/simctl/tests/workloads_linux.rs",
+        "docs/performance/workloads.md"
       ],
       "top_k": 5
     },
@@ -386,21 +386,19 @@
     },
     {
       "id": "q-c4-harness",
-      "question": "How are the privilege/MMU/PMP guest tests built and run, what does the priv harness do, and which oracle/testing caveats apply?",
+      "question": "Which Rust tests cover privilege, MMU and PMP behaviour, and what oracle/testing caveats apply?",
       "expect_paths": [
-        "tests/guest/README.md",
-        "docs/architecture/core-system-runtime.md",
-        "tests/guest/common/priv_harness.S"
+        "docs/VERIFICATION.md",
+        "docs/REFERENCES.md"
       ],
       "top_k": 10
     },
     {
       "id": "q-c4-trap-matrix",
-      "question": "Which trap causes, delegation cases and trap priority rules do the priv trap-matrix guests cover (ecall, ebreak, misaligned atomics, page faults)?",
+      "question": "Which trap causes, delegation cases and trap priority rules are covered, and where is the evidence documented?",
       "expect_paths": [
-        "docs/ISA.md",
-        "tests/guest/priv/trap_matrix.c",
-        "docs/architecture/core-system-runtime.md"
+        "docs/VERIFICATION.md",
+        "src/rust/isa/metadata/csr.rs"
       ],
       "top_k": 10
     },
@@ -469,12 +467,10 @@
     },
     {
       "id": "q-base-smp-reservation",
-      "question": "How does base SMP invalidate cross-hart LR/SC reservations, and what does the smp/reservation guest check against QEMU?",
+      "question": "How does base SMP invalidate cross-hart LR/SC reservations, and how is it covered by tests?",
       "expect_paths": [
-        "docs/adr/0006-c5-smp-multi-hart.md",
-        "docs/architecture/core-system-runtime.md",
-        "tests/guest/smp/reservation.c",
-        "tests/guest/README.md"
+        "src/rust/machine/platform/memory.rs",
+        "docs/adr/0006-c5-smp-multi-hart.md"
       ],
       "top_k": 5
     },
@@ -591,13 +587,10 @@
     },
     {
       "id": "q-c6-cosim-chardev-probe",
-      "question": "What does the ignored QEMU chardev-socket adapter probe prove end to end with the uart_stream probe guest, what does it deliberately not prove about MMIO/IRQ forwarding, and how does the framed codec keep decode fail-closed?",
+      "question": "What does the co-simulation stream codec and loopback session prove, and what does it deliberately not prove about MMIO/IRQ forwarding?",
       "expect_paths": [
-        "docs/architecture/extension-seams.md",
-        "docs/adr/0009-c6-cosim-probe-gated.md",
-        "src/rust/cosim-proto/tests/qemu_chardev_probe.rs",
-        "src/rust/cosim-proto/wire/codec.rs",
-        "tests/cosim/uart_stream.c"
+        "src/rust/cosim-proto/lib.rs",
+        "src/rust/cosim-proto/tests/loopback_session.rs"
       ],
       "top_k": 5
     },
@@ -803,13 +796,9 @@
     },
     {
       "id": "q-t-uart-parity",
-      "question": "How did UART parity fix what are QEMU serial-mm multi-byte piece/lane rules (widths 1/2/4/8, ctz splitting, fault past offset 8) and how are they tested against QEMU?",
+      "question": "How does UART8250 handle multi-byte and lane rules (widths 1/2/4/8, ctz splitting, fault past offset 8) and where is parity pinned?",
       "expect_paths": [
-        "src/rust/devices/serial/uart8250.rs",
-        "tests/guest-uart-parity/uart_parity.c",
-        "docs/adr/0019-x-aia-smaia-ssaia-profile-aia-devices-linux.md",
-        "docs/FEATURES.md",
-        "docs/VERIFICATION.md"
+        "src/rust/devices/serial/uart8250.rs"
       ],
       "top_k": 5
     },
@@ -972,14 +961,16 @@
     },
     {
       "id": "q-code-h-kvm-boot-gate",
-      "question": "Where is the ignored Linux 7.3 LTS CONFIG_KVM=y host gate implemented: guest ELF to flat image extraction, KVM initramfs builder, oracle_hypervisor_aia_cpu copy, required and forbidden markers, and the KVM_RUN / KVM_EXIT_MMIO loop?",
+      "question": "Where is the unified KVM host Linux workload gate implemented: guest ELF to flat image extraction, host init, markers, and the KVM_RUN / KVM_EXIT_MMIO loop?",
       "filters": {
         "kind": "code",
         "lang": "rust",
         "crate": "simctl"
       },
       "expect_paths": [
-        "src/rust/simctl/tests/kvm_host_boot.rs"
+        "src/rust/simctl/tests/workloads_linux.rs",
+        "tests/linux/workloads/kvm_init.c",
+        "tests/linux/workloads.manifest"
       ],
       "top_k": 5
     },
@@ -1000,7 +991,7 @@
     },
     {
       "id": "q-code-rvfi-trace-export",
-      "question": "Where is the RVFI-style retired-instruction trace renderer and readable event-text dump implemented, including the CLI flags, per-retire register fields, trap/interrupt records and the observer-invariance/determinism integration gate?",
+      "question": "Where is the RVFI-style retired-instruction trace renderer and readable event-text dump implemented, including CLI flags, observer invariance and determinism?",
       "filters": {
         "kind": "code",
         "lang": "rust",
@@ -1008,7 +999,7 @@
       },
       "expect_paths": [
         "src/rust/simctl/trace.rs",
-        "src/rust/simctl/tests/trace_export.rs"
+        "src/rust/simctl/tests/trace_golden.rs"
       ],
       "top_k": 5
     },
@@ -1104,22 +1095,18 @@
     },
     {
       "id": "q-rvc-straddle-guest",
-      "question": "How does the guest-level RVC page-straddle oracle place a 32-bit instruction at page offset 0xffe and a compressed instruction at pc mod 4 equal to 2, and where is it documented?",
+      "question": "How does the decoder/validator handle RVC page-straddle and where is the contract documented?",
       "expect_paths": [
-        "tests/guest/isa/c/rvc_page_straddle.S",
-        "docs/ISA.md",
         "docs/adr/0024-t-isa-edge-fidelity-fence-rvc-straddle-timing.md"
       ],
       "top_k": 8
     },
     {
       "id": "q-code-rvc-amo-timing-guests",
-      "question": "Where are the RVC compressed timing chain and ordered AMO read-modify-write timing guest microbenchmarks and their exact cycle, cache, load-use and memory-busy assertions defined?",
+      "question": "Where are the timing microbenchmark rows and exact cycle, cache, load-use and memory-busy assertions defined?",
       "expect_paths": [
-        "tests/guest/timing/rvc_chain.S",
-        "tests/guest/timing/amo_chain.S",
-        "src/rust/simctl/tests/timing.rs",
-        "docs/performance/timing.md"
+        "docs/performance/timing.md",
+        "src/rust/timing/model/pipeline.rs"
       ],
       "top_k": 10
     },
@@ -1305,6 +1292,41 @@
         "docs/adr/0035-vector-fp-full-v-softfloat-determinism.md"
       ],
       "top_k": 5
+    },
+    {
+      "id": "added-118",
+      "question": "How do you enable and filter the IR/dialect dump log, and how is zero overhead kept when disabled?",
+      "expect_paths": [
+        "src/rust/simctl/dump.rs",
+        "docs/CLI.md",
+        "docs/FEATURES.md"
+      ]
+    },
+    {
+      "id": "added-119",
+      "question": "How do you deploy and verify the same-host toolchain and workload assets with one script?",
+      "expect_paths": [
+        "scripts/setup-toolchain.sh",
+        "README.md",
+        "docs/REFERENCES.md"
+      ]
+    },
+    {
+      "id": "added-120",
+      "question": "What is the main executable called and which CLI aliases were removed?",
+      "expect_paths": [
+        "docs/CLI.md",
+        "docs/architecture/cli-config-testing.md"
+      ]
+    },
+    {
+      "id": "added-121",
+      "question": "How is the freestanding workload rootfs built without libc, glibc sysroot or libgcc?",
+      "expect_paths": [
+        "scripts/build-workload-rootfs.sh",
+        "tests/linux/workloads/runtime.c",
+        "tests/README.md"
+      ]
     }
   ]
 }

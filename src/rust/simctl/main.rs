@@ -1,10 +1,11 @@
-//! simctl - thin CLI for the board slice (run/timing a guest ELF on a board, version, help).
+//! simir - thin CLI for the board slice (run/timing a guest ELF on a board, version, help).
 //!
 //! Argument parsing and usage text live in frontend/cli.rs; this file only dispatches
 //! and maps the machine outcome to process exit codes. No environment switches, no test
 //! hooks in core.
 
 mod debugger;
+mod dump;
 mod frontend;
 mod trace;
 
@@ -21,6 +22,7 @@ use machine::boot::{BootImage, BootMachine, BootStop, LINUX_FORBIDDEN, prepare_b
 use machine::{AccelLeaves, Machine, RunResult, SmpMachine, StepOutcome};
 use timing::{CacheStats, TimingReport, simulate};
 
+use crate::dump::{DumpArgs, DumpSink, TeeSink};
 use crate::frontend::cli::{
     AccelArgs, BackendArg, BackendArgBinding, BootArgs, CkptArgs, CkptMode, Command, Config,
     DebugArgs, InspectArgs, PKG_VERSION, PROFILE_NAME, RunArgs, TimingArgs, accel_list_text,
@@ -37,7 +39,7 @@ fn read_elf(path: &PathBuf) -> Result<Vec<u8>, ExitCode> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(bytes),
         Err(error) => {
-            eprintln!("simctl: cannot read {}: {error}", path.display());
+            eprintln!("simir: cannot read {}: {error}", path.display());
             Err(ExitCode::from(2))
         }
     }
@@ -48,7 +50,7 @@ fn load_machine(path: &PathBuf, board: &BoardSpec) -> Result<Machine, ExitCode> 
     match Machine::new(&bytes, board) {
         Ok(machine) => Ok(machine),
         Err(error) => {
-            eprintln!("simctl: cannot load {}: {error}", path.display());
+            eprintln!("simir: cannot load {}: {error}", path.display());
             Err(ExitCode::from(2))
         }
     }
@@ -58,21 +60,21 @@ fn finish_guest(result: RunResult, max_steps: u64, pc: u64) -> ExitCode {
     match result.exit {
         Some(0) => {
             eprintln!(
-                "simctl: guest PASS (steps={} traps={})",
+                "simir: guest PASS (steps={} traps={})",
                 result.steps, result.traps
             );
             ExitCode::SUCCESS
         }
         Some(code) => {
             eprintln!(
-                "simctl: guest FAIL code={code} (steps={} traps={})",
+                "simir: guest FAIL code={code} (steps={} traps={})",
                 result.steps, result.traps
             );
             ExitCode::from(1)
         }
         None => {
             eprintln!(
-                "simctl: guest did not exit within {max_steps} steps (pc=0x{pc:x} traps={})",
+                "simir: guest did not exit within {max_steps} steps (pc=0x{pc:x} traps={})",
                 result.traps
             );
             ExitCode::from(2)
@@ -132,10 +134,33 @@ fn write_trace_file(path: &PathBuf, text: &str) -> Result<(), ExitCode> {
     match std::fs::write(path, text) {
         Ok(()) => Ok(()),
         Err(error) => {
-            eprintln!("simctl: cannot write trace {}: {error}", path.display());
+            eprintln!("simir: cannot write trace {}: {error}", path.display());
             Err(ExitCode::from(2))
         }
     }
+}
+
+fn open_dump(dump: &Option<DumpArgs>) -> Result<Option<DumpSink>, ExitCode> {
+    match dump {
+        Some(args) => match DumpSink::open(&args.path, args.filter) {
+            Ok(sink) => Ok(Some(sink)),
+            Err(error) => {
+                eprintln!("simir: {error}");
+                Err(ExitCode::from(2))
+            }
+        },
+        None => Ok(None),
+    }
+}
+
+fn finish_dump(sink: Option<DumpSink>) -> Result<(), ExitCode> {
+    if let Some(sink) = sink
+        && let Err(error) = sink.finish()
+    {
+        eprintln!("simir: {error}");
+        return Err(ExitCode::from(2));
+    }
+    Ok(())
 }
 
 /// Stop a multi-hart run at guest exit, `checkpoint_at` or `max_steps`.
@@ -165,7 +190,7 @@ fn write_checkpoint_file(path: &PathBuf, bytes: &[u8]) -> Result<(), ExitCode> {
     match std::fs::write(path, bytes) {
         Ok(()) => Ok(()),
         Err(error) => {
-            eprintln!("simctl: cannot write {}: {error}", path.display());
+            eprintln!("simir: cannot write {}: {error}", path.display());
             Err(ExitCode::from(2))
         }
     }
@@ -182,7 +207,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             let dtb = match std::fs::read(path) {
                 Ok(dtb) => dtb,
                 Err(error) => {
-                    eprintln!("simctl: cannot read {}: {error}", path.display());
+                    eprintln!("simir: cannot read {}: {error}", path.display());
                     return ExitCode::from(2);
                 }
             };
@@ -194,7 +219,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
                     board
                 }
                 Err(error) => {
-                    eprintln!("simctl: cannot parse {}: {error}", path.display());
+                    eprintln!("simir: cannot parse {}: {error}", path.display());
                     return ExitCode::from(2);
                 }
             }
@@ -213,7 +238,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
         Some(path) => match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                eprintln!("simctl: cannot read {}: {error}", path.display());
+                eprintln!("simir: cannot read {}: {error}", path.display());
                 return ExitCode::from(2);
             }
         },
@@ -223,7 +248,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
         Some(path) => match std::fs::read(path) {
             Ok(bytes) => Some((path, bytes)),
             Err(error) => {
-                eprintln!("simctl: cannot read {}: {error}", path.display());
+                eprintln!("simir: cannot read {}: {error}", path.display());
                 return ExitCode::from(2);
             }
         },
@@ -231,34 +256,59 @@ fn cmd_run(run: RunArgs) -> ExitCode {
     };
     if board.harts != 1 && (run.rvfi_out.is_some() || run.events_out.is_some()) {
         eprintln!(
-            "simctl: --rvfi-out/--events-out require a single-hart run (got --harts {})",
+            "simir: --rvfi-out/--events-out require a single-hart run (got --harts {})",
             board.harts
         );
         return ExitCode::from(2);
     }
+    if board.harts != 1 && run.dump.is_some() {
+        eprintln!(
+            "simir: --dump requires a single-hart run (got --harts {})",
+            board.harts
+        );
+        return ExitCode::from(2);
+    }
+    let mut dump_sink = match open_dump(&run.dump) {
+        Ok(sink) => sink,
+        Err(code) => return code,
+    };
     let loaded = if board.harts == 1 {
         Machine::with_hosts(&bytes, &board, &plan, hosts, backing).map(|mut machine| {
             machine.set_accel_leaves(run.accel.leaves);
             if let Some((path, checkpoint)) = &checkpoint_in
                 && let Err(error) = machine.restore_checkpoint(checkpoint)
             {
-                eprintln!("simctl: cannot restore {}: {error}", path.display());
+                eprintln!("simir: cannot restore {}: {error}", path.display());
                 return Err(ExitCode::from(2));
             }
             if !serial.is_empty() {
                 machine.memory_mut().push_uart_input(&serial);
             }
-            // Trace export is an optional observer on the same step path: with or without
-            // --rvfi-out/--events-out, the guest exit code/steps/traps are identical.
+            // Trace export and dump are optional observers on the same step path: with or
+            // without --rvfi-out/--events-out/--dump, the guest exit code/steps/traps are
+            // identical. The plain step path stays untouched when no observer is requested.
             let wants_trace = run.rvfi_out.is_some() || run.events_out.is_some();
             let mut trace = EventTrace::new();
             let (exit, paused) = if wants_trace {
-                let (exit, paused) = run_observed_steps_single(
-                    &mut machine,
-                    run.max_steps,
-                    run.checkpoint_at,
-                    &mut trace,
-                );
+                let (exit, paused) = if let Some(dump) = dump_sink.as_mut() {
+                    let mut tee = TeeSink {
+                        trace: &mut trace,
+                        dump,
+                    };
+                    run_observed_steps_single(
+                        &mut machine,
+                        run.max_steps,
+                        run.checkpoint_at,
+                        &mut tee,
+                    )
+                } else {
+                    run_observed_steps_single(
+                        &mut machine,
+                        run.max_steps,
+                        run.checkpoint_at,
+                        &mut trace,
+                    )
+                };
                 // Render after the run; register values come from each commit event, not
                 // from the final machine state.
                 if let Some(path) = &run.events_out {
@@ -270,6 +320,8 @@ fn cmd_run(run: RunArgs) -> ExitCode {
                     write_trace_file(path, &text)?;
                 }
                 (exit, paused)
+            } else if let Some(dump) = dump_sink.as_mut() {
+                run_observed_steps_single(&mut machine, run.max_steps, run.checkpoint_at, dump)
             } else {
                 run_steps_single(&mut machine, run.max_steps, run.checkpoint_at)
             };
@@ -280,7 +332,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             };
             if let Some(path) = &run.checkpoint_out {
                 let saved = machine.save_checkpoint().map_err(|error| {
-                    eprintln!("simctl: cannot save checkpoint {}: {error}", path.display());
+                    eprintln!("simir: cannot save checkpoint {}: {error}", path.display());
                     ExitCode::from(2)
                 })?;
                 write_checkpoint_file(path, &saved)?;
@@ -295,7 +347,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             if let Some((path, checkpoint)) = &checkpoint_in
                 && let Err(error) = machine.restore_checkpoint(checkpoint)
             {
-                eprintln!("simctl: cannot restore {}: {error}", path.display());
+                eprintln!("simir: cannot restore {}: {error}", path.display());
                 return Err(ExitCode::from(2));
             }
             if !serial.is_empty() {
@@ -309,7 +361,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             };
             if let Some(path) = &run.checkpoint_out {
                 let saved = machine.save_checkpoint().map_err(|error| {
-                    eprintln!("simctl: cannot save checkpoint {}: {error}", path.display());
+                    eprintln!("simir: cannot save checkpoint {}: {error}", path.display());
                     ExitCode::from(2)
                 })?;
                 write_checkpoint_file(path, &saved)?;
@@ -319,6 +371,9 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             Ok::<_, ExitCode>((result, pc, output, paused))
         })
     };
+    if let Err(code) = finish_dump(dump_sink) {
+        return code;
+    }
     match loaded {
         Ok(Ok((result, pc, output, paused))) => {
             if !output.is_empty() {
@@ -326,7 +381,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             }
             if paused {
                 eprintln!(
-                    "simctl: checkpoint saved at step {} (pc=0x{:x} traps={})",
+                    "simir: checkpoint saved at step {} (pc=0x{:x} traps={})",
                     result.steps, pc, result.traps
                 );
                 return ExitCode::SUCCESS;
@@ -335,7 +390,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
         }
         Ok(Err(code)) => code,
         Err(error) => {
-            eprintln!("simctl: cannot load {}: {error}", run.elf.display());
+            eprintln!("simir: cannot load {}: {error}", run.elf.display());
             ExitCode::from(2)
         }
     }
@@ -355,7 +410,7 @@ fn backend_plan(bindings: &[BackendArgBinding]) -> Result<BackendPlan, ExitCode>
             BackendArg::CanonicalBlk(path) => match std::fs::read(path) {
                 Ok(image) => BackendSpec::CanonicalVirtioBlk { image },
                 Err(error) => {
-                    eprintln!("simctl: cannot read {}: {error}", path.display());
+                    eprintln!("simir: cannot read {}: {error}", path.display());
                     return Err(ExitCode::from(2));
                 }
             },
@@ -383,14 +438,14 @@ fn host_setup(
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         if board.ram.len() != 1 {
-            eprintln!("simctl: vhost-user needs a single contiguous RAM region");
+            eprintln!("simir: vhost-user needs a single contiguous RAM region");
             return Err(ExitCode::from(2));
         }
         let region = board.ram[0];
         let mem = match vhost::Memfd::new(region.size) {
             Ok(mem) => mem,
             Err(error) => {
-                eprintln!("simctl: vhost-user shared RAM failed: {error}");
+                eprintln!("simir: vhost-user shared RAM failed: {error}");
                 return Err(ExitCode::from(2));
             }
         };
@@ -403,7 +458,7 @@ fn host_setup(
                 Ok(master) => master,
                 Err(error) => {
                     eprintln!(
-                        "simctl: vhost-user connect {} failed: {error}",
+                        "simir: vhost-user connect {} failed: {error}",
                         socket.display()
                     );
                     return Err(ExitCode::from(2));
@@ -412,13 +467,13 @@ fn host_setup(
             let fd = match mem.dup_fd() {
                 Ok(fd) => fd,
                 Err(error) => {
-                    eprintln!("simctl: vhost-user shared RAM failed: {error}");
+                    eprintln!("simir: vhost-user shared RAM failed: {error}");
                     return Err(ExitCode::from(2));
                 }
             };
             if let Err(error) = master.set_mem_table(fd, region.base, mem.host_base(), region.size)
             {
-                eprintln!("simctl: vhost-user mem table failed: {error}");
+                eprintln!("simir: vhost-user mem table failed: {error}");
                 return Err(ExitCode::from(2));
             }
             hosts.bindings.push(machine::HostBinding {
@@ -431,7 +486,7 @@ fn host_setup(
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     {
         let _ = (board, plan);
-        eprintln!("simctl: vhost-user requires an x86_64 Linux host (ADR 0008)");
+        eprintln!("simir: vhost-user requires an x86_64 Linux host (ADR 0008)");
         Err(ExitCode::from(2))
     }
 }
@@ -440,20 +495,20 @@ fn cmd_inspect(inspect: InspectArgs) -> ExitCode {
     let bytes = match std::fs::read(&inspect.dtb) {
         Ok(bytes) => bytes,
         Err(error) => {
-            eprintln!("simctl: cannot read {}: {error}", inspect.dtb.display());
+            eprintln!("simir: cannot read {}: {error}", inspect.dtb.display());
             return ExitCode::from(2);
         }
     };
     let board = match machine::board_from_dtb(&bytes) {
         Ok(board) => board,
         Err(error) => {
-            eprintln!("simctl: dtb verify failed: {error}");
+            eprintln!("simir: dtb verify failed: {error}");
             return ExitCode::from(2);
         }
     };
     // Prove the cold lowering succeeds; never executes a guest instruction.
     if let Err(error) = machine::Memory::new(&board) {
-        eprintln!("simctl: dtb lowering failed: {error}");
+        eprintln!("simir: dtb lowering failed: {error}");
         return ExitCode::from(2);
     }
     println!("dtb: {} bytes, verify OK", bytes.len());
@@ -530,7 +585,7 @@ fn cmd_ckpt(ckpt: CkptArgs) -> ExitCode {
     let bytes = match std::fs::read(&ckpt.file) {
         Ok(bytes) => bytes,
         Err(error) => {
-            eprintln!("simctl: cannot read {}: {error}", ckpt.file.display());
+            eprintln!("simir: cannot read {}: {error}", ckpt.file.display());
             return ExitCode::from(2);
         }
     };
@@ -541,7 +596,7 @@ fn cmd_ckpt(ckpt: CkptArgs) -> ExitCode {
     let info = match info {
         Ok(info) => info,
         Err(error) => {
-            eprintln!("simctl: checkpoint {}: {error}", ckpt.file.display());
+            eprintln!("simir: checkpoint {}: {error}", ckpt.file.display());
             return ExitCode::from(2);
         }
     };
@@ -590,14 +645,14 @@ fn load_symbols(
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                eprintln!("simctl: cannot read symbols {}: {error}", path.display());
+                eprintln!("simir: cannot read symbols {}: {error}", path.display());
                 return Err(ExitCode::from(2));
             }
         };
         match debugger::elfsym::SymbolTable::parse(&bytes) {
             Ok(table) => symbols.push(table),
             Err(error) => {
-                eprintln!("simctl: cannot parse symbols {}: {error}", path.display());
+                eprintln!("simir: cannot parse symbols {}: {error}", path.display());
                 return Err(ExitCode::from(2));
             }
         }
@@ -629,7 +684,7 @@ fn cmd_debug(debug: DebugArgs) -> ExitCode {
     let mut target = match loaded {
         Ok(target) => target,
         Err(error) => {
-            eprintln!("simctl: cannot load {}: {error}", debug.elf.display());
+            eprintln!("simir: cannot load {}: {error}", debug.elf.display());
             return ExitCode::from(2);
         }
     };
@@ -637,19 +692,19 @@ fn cmd_debug(debug: DebugArgs) -> ExitCode {
         let checkpoint = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                eprintln!("simctl: cannot read {}: {error}", path.display());
+                eprintln!("simir: cannot read {}: {error}", path.display());
                 return ExitCode::from(2);
             }
         };
         if let Err(error) = target.restore_checkpoint(&checkpoint) {
-            eprintln!("simctl: cannot restore {}: {error}", path.display());
+            eprintln!("simir: cannot restore {}: {error}", path.display());
             return ExitCode::from(2);
         }
     }
     let target = match gdb::serve(target, debug.port, symbols) {
         Ok(target) => target,
         Err(error) => {
-            eprintln!("simctl: gdb server failed: {error}");
+            eprintln!("simir: gdb server failed: {error}");
             return ExitCode::from(2);
         }
     };
@@ -657,7 +712,7 @@ fn cmd_debug(debug: DebugArgs) -> ExitCode {
         let saved = match target.save_checkpoint() {
             Ok(saved) => saved,
             Err(error) => {
-                eprintln!("simctl: cannot save checkpoint {}: {error}", path.display());
+                eprintln!("simir: cannot save checkpoint {}: {error}", path.display());
                 return ExitCode::from(2);
             }
         };
@@ -666,7 +721,7 @@ fn cmd_debug(debug: DebugArgs) -> ExitCode {
         }
         let (steps, traps, pc) = target.position();
         eprintln!(
-            "simctl: gdb checkpoint saved: {} bytes at step {} (pc=0x{:x} traps={})",
+            "simir: gdb checkpoint saved: {} bytes at step {} (pc=0x{:x} traps={})",
             saved.len(),
             steps,
             pc,
@@ -683,12 +738,27 @@ fn cmd_timing(timing: TimingArgs) -> ExitCode {
         Err(code) => return code,
     };
     machine.set_accel_leaves(timing.accel.leaves);
+    let mut dump_sink = match open_dump(&timing.dump) {
+        Ok(sink) => sink,
+        Err(code) => return code,
+    };
     let mut trace = EventTrace::new();
-    let result = machine.run_observed(timing.max_steps, &mut trace);
+    let result = if let Some(dump) = dump_sink.as_mut() {
+        let mut tee = TeeSink {
+            trace: &mut trace,
+            dump,
+        };
+        machine.run_observed(timing.max_steps, &mut tee)
+    } else {
+        machine.run_observed(timing.max_steps, &mut trace)
+    };
+    if let Err(code) = finish_dump(dump_sink) {
+        return code;
+    }
     let report = match simulate(&trace, &timing.config) {
         Ok(report) => report,
         Err(error) => {
-            eprintln!("simctl: timing failed: {error}");
+            eprintln!("simir: timing failed: {error}");
             return ExitCode::from(5);
         }
     };
@@ -710,17 +780,17 @@ fn read_boot_asset(
     let meta = match std::fs::metadata(path) {
         Ok(meta) => meta,
         Err(error) => {
-            eprintln!("simctl: cannot read {what} {}: {error}", path.display());
+            eprintln!("simir: cannot read {what} {}: {error}", path.display());
             return Err(ExitCode::from(2));
         }
     };
     if !meta.is_file() {
-        eprintln!("simctl: {what} {} is not a regular file", path.display());
+        eprintln!("simir: {what} {} is not a regular file", path.display());
         return Err(ExitCode::from(2));
     }
     if meta.len() > max_bytes {
         eprintln!(
-            "simctl: {what} {} is {} bytes, exceeds board RAM limit {max_bytes}",
+            "simir: {what} {} is {} bytes, exceeds board RAM limit {max_bytes}",
             path.display(),
             meta.len()
         );
@@ -729,14 +799,14 @@ fn read_boot_asset(
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) => {
-            eprintln!("simctl: cannot read {what} {}: {error}", path.display());
+            eprintln!("simir: cannot read {what} {}: {error}", path.display());
             return Err(ExitCode::from(2));
         }
     };
     // Re-check after reading in case the file grew between metadata and read.
     if bytes.len() as u64 > max_bytes {
         eprintln!(
-            "simctl: {what} {} grew past board RAM limit {max_bytes}",
+            "simir: {what} {} grew past board RAM limit {max_bytes}",
             path.display()
         );
         return Err(ExitCode::from(2));
@@ -766,7 +836,7 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
         Err(code) => return code,
     };
     if plan.requires_shared_ram() {
-        eprintln!("simctl: boot supports canonical-blk backends only (vhost-user needs run)");
+        eprintln!("simir: boot supports canonical-blk backends only (vhost-user needs run)");
         return ExitCode::from(2);
     }
     let ram_limit = boot
@@ -795,7 +865,7 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
     let (layout, dtb) = match prepare_boot(&boot.board, &fw, &kernel, &initrd, &boot.append) {
         Ok(v) => v,
         Err(error) => {
-            eprintln!("simctl: boot layout failed: {error}");
+            eprintln!("simir: boot layout failed: {error}");
             return ExitCode::from(2);
         }
     };
@@ -808,7 +878,7 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
     let mut machine = match BootMachine::with_backends(&boot.board, layout, &image, &plan) {
         Ok(m) => m,
         Err(error) => {
-            eprintln!("simctl: cannot prepare boot: {error}");
+            eprintln!("simir: cannot prepare boot: {error}");
             return ExitCode::from(2);
         }
     };
@@ -818,16 +888,16 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
         let checkpoint = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                eprintln!("simctl: cannot read {}: {error}", path.display());
+                eprintln!("simir: cannot read {}: {error}", path.display());
                 return ExitCode::from(2);
             }
         };
         if let Err(error) = machine.restore_checkpoint(&checkpoint) {
-            eprintln!("simctl: cannot restore {}: {error}", path.display());
+            eprintln!("simir: cannot restore {}: {error}", path.display());
             return ExitCode::from(2);
         }
         eprintln!(
-            "simctl: boot checkpoint restored: {} bytes in {} us",
+            "simir: boot checkpoint restored: {} bytes in {} us",
             checkpoint.len(),
             started.elapsed().as_micros()
         );
@@ -863,7 +933,7 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
         let saved = match machine.save_checkpoint() {
             Ok(saved) => saved,
             Err(error) => {
-                eprintln!("simctl: cannot save checkpoint {}: {error}", path.display());
+                eprintln!("simir: cannot save checkpoint {}: {error}", path.display());
                 return ExitCode::from(2);
             }
         };
@@ -871,7 +941,7 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
             return code;
         }
         eprintln!(
-            "simctl: boot checkpoint saved: {} bytes at step {} (pc=0x{:x} traps={}) in {} us",
+            "simir: boot checkpoint saved: {} bytes at step {} (pc=0x{:x} traps={}) in {} us",
             saved.len(),
             steps,
             pc,
@@ -879,7 +949,7 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
             started.elapsed().as_micros()
         );
     }
-    eprintln!("simctl: boot stop={stop:?} steps={steps} traps={traps} pc=0x{pc:x}");
+    eprintln!("simir: boot stop={stop:?} steps={steps} traps={traps} pc=0x{pc:x}");
     if paused {
         return ExitCode::SUCCESS;
     }
@@ -916,7 +986,7 @@ fn is_executable(path: &PathBuf) -> bool {
     }
 }
 
-/// `simctl doctor`: host/toolchain/config self-diagnostics. Missing optional tools are
+/// `simir doctor`: host/toolchain/config self-diagnostics. Missing optional tools are
 /// SKIP; a configured-but-unusable tool or config is FAIL (exit 2). Read-only, no files
 /// written.
 fn cmd_doctor(config_path: Option<&PathBuf>) -> ExitCode {
@@ -924,7 +994,7 @@ fn cmd_doctor(config_path: Option<&PathBuf>) -> ExitCode {
         status: "OK",
         name: "build",
         detail: format!(
-            "simctl {PKG_VERSION} profile={PROFILE_NAME} artifact={} source={}",
+            "simir {PKG_VERSION} profile={PROFILE_NAME} artifact={} source={}",
             machine::artifact_hex(),
             machine::SOURCE_DIGEST_HEX
         ),
@@ -983,7 +1053,7 @@ fn cmd_doctor(config_path: Option<&PathBuf>) -> ExitCode {
     let ok = checks.iter().filter(|c| c.status == "OK").count();
     let skip = checks.iter().filter(|c| c.status == "SKIP").count();
     let fail = checks.iter().filter(|c| c.status == "FAIL").count();
-    println!("simctl doctor: {ok} ok, {skip} skip, {fail} fail");
+    println!("simir doctor: {ok} ok, {skip} skip, {fail} fail");
     for check in &checks {
         println!("[{}] {}: {}", check.status, check.name, check.detail);
     }
@@ -999,8 +1069,8 @@ fn main() -> ExitCode {
     let (globals, args) = match split_globals(&raw) {
         Ok(split) => split,
         Err(error) => {
-            eprintln!("simctl: {error}");
-            eprintln!("Try: simctl --help");
+            eprintln!("simir: {error}");
+            eprintln!("Try: simir --help");
             return ExitCode::from(2);
         }
     };
@@ -1009,12 +1079,12 @@ fn main() -> ExitCode {
             Ok(text) => match parse_config(&text) {
                 Ok(config) => Some((path.clone(), config)),
                 Err(error) => {
-                    eprintln!("simctl: config {}: {error}", path.display());
+                    eprintln!("simir: config {}: {error}", path.display());
                     return ExitCode::from(2);
                 }
             },
             Err(error) => {
-                eprintln!("simctl: cannot read config {}: {error}", path.display());
+                eprintln!("simir: cannot read config {}: {error}", path.display());
                 return ExitCode::from(2);
             }
         },
@@ -1023,7 +1093,7 @@ fn main() -> ExitCode {
     if globals.accel_list {
         if !args.is_empty() || globals.print_config {
             eprintln!(
-                "simctl: --accel-list takes no command and cannot be combined with --print-config"
+                "simir: --accel-list takes no command and cannot be combined with --print-config"
             );
             return ExitCode::from(2);
         }
@@ -1041,7 +1111,7 @@ fn main() -> ExitCode {
         }
         Ok(Command::Version) => {
             println!(
-                "simctl {PKG_VERSION} profile={PROFILE_NAME} artifact={} source={}",
+                "simir {PKG_VERSION} profile={PROFILE_NAME} artifact={} source={}",
                 machine::artifact_hex(),
                 machine::SOURCE_DIGEST_HEX
             );
@@ -1061,8 +1131,8 @@ fn main() -> ExitCode {
         Ok(Command::Ckpt(ckpt)) => cmd_ckpt(ckpt),
         Ok(Command::Debug(debug)) => cmd_debug(debug),
         Err(e) => {
-            eprintln!("simctl: {e}");
-            eprintln!("Try: simctl --help");
+            eprintln!("simir: {e}");
+            eprintln!("Try: simir --help");
             ExitCode::from(2)
         }
     }
@@ -1074,8 +1144,7 @@ mod tests {
 
     #[test]
     fn boot_asset_reader_rejects_non_files_and_oversized_assets() {
-        let dir =
-            std::env::temp_dir().join(format!("simir-simctl-boot-asset-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("simir-boot-asset-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("asset.bin");
         std::fs::write(&file, b"abc").unwrap();

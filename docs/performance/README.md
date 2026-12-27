@@ -33,14 +33,13 @@ Acceleration is two independent words ([ADR 0040](../adr/0040-two-axis-accuracy-
 | Speed | `relaxed` | Adds WFI/idle fast-forward and independent-machine parallel batch; cadence relaxed. |
 | Speed | `native` | Unavailable; `dbt` and `intra-machine-mt` stay spike-gated (ADR 0029). |
 
-The legacy `--perf-tier default|semantic|fast` aliases map to `reference+timing`,
-`semantic+timing`, and `relaxed+state`. Omitted flags resolve to `reference+timing`;
-accuracy alone selects the fastest speed preserving it, speed alone the strongest accuracy
-it supports, and impossible pairs fail closed. `--accel`/`--no-accel` tune leaves
-individually; a leaf whose minimum speed exceeds the current speed raises speed (lowering
-accuracy when required) with a notice. Each command binds a surface (`timing` = `timing`,
-trace export = `events`, checkpoint/gdb = `state`); relaxed keeps checkpoint and gdb after
-the cadence-independence audit and rejects timing and trace.
+Omitted flags resolve to `reference+timing`; accuracy alone selects the fastest speed
+preserving it, speed alone the strongest accuracy it supports, and impossible pairs fail
+closed. There are no legacy aliases. `--accel`/`--no-accel` tune leaves individually; a
+leaf whose minimum speed exceeds the current speed raises speed (lowering accuracy when
+required) with a notice. Each command binds a surface (`timing` = `timing`, trace
+export/dump = `events`, checkpoint/gdb = `state`); relaxed keeps checkpoint and gdb after
+the cadence-independence audit and rejects timing and trace/dump.
 
 `reference` includes the deterministic host fast paths: the BootMachine UART length growth
 gate and single-allocation checkpoint serialization with unrolled SHA-256 compression

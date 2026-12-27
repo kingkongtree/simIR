@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Code chunking for the simIR knowledge base (stdlib only).
 
-Code is learning material: source files under src/rust, tests/guest and scripts are indexed
+Code is learning material: source files under src/rust, tests/linux and scripts are indexed
 alongside docs, with exact line ranges. Rust is chunked by top-level items and impl methods
 (doc comments attached); guest C/asm and scripts are chunked by blank-line blocks. Text is
 never parsed back from the index; citations are path#Lstart-Lend.
@@ -12,7 +12,7 @@ import os
 import re
 from pathlib import Path
 
-CODE_ROOTS = ["src/rust", "tests/guest", "scripts"]
+CODE_ROOTS = ["src/rust", "tests/linux", "scripts"]
 CODE_EXTS = {".rs": "rust", ".c": "c", ".h": "c", ".S": "asm", ".ld": "linker", ".sh": "bash"}
 SKIP_DIRS = {".git", "target", "temps", "toolchain", "logs", "evidence", "assets", "vendor", "__pycache__"}
 
@@ -57,7 +57,7 @@ def code_crate(rel: str) -> str:
     if len(parts) >= 3 and parts[0] == "src" and parts[1] == "rust":
         return parts[2]
     if parts and parts[0] == "tests":
-        return "guest"
+        return "workload"
     if parts and parts[0] == "scripts":
         return "scripts"
     return "repo"

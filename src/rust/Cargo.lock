@@ -17,7 +17,6 @@ name = "cosim-proto"
 version = "0.2.0"
 dependencies = [
  "dialect",
- "testkit",
 ]
 
 [[package]]
@@ -114,7 +113,6 @@ dependencies = [
  "isa",
  "machine",
  "simt",
- "testkit",
  "timing",
  "vhost",
 ]
@@ -127,10 +125,6 @@ dependencies = [
  "ir",
  "isa",
 ]
-
-[[package]]
-name = "testkit"
-version = "0.2.0"
 
 [[package]]
 name = "timing"

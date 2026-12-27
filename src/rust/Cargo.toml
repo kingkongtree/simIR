@@ -15,7 +15,6 @@ members = [
     "devices",
     "timing",
     "machine",
-    "testkit",
     "simctl",
     "ffi",
 ]

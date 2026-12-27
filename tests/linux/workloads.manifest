@@ -1,4 +1,4 @@
-# WORK-01 workload manifest (simctl boot --workload NAME).
+# WORK-01 workload manifest (simir boot --workload NAME).
 # Flat INI: [name] sections, key = value, full-line # comments. Fail-closed.
 # Keys: board, harts, profile, append, stop_marker, markers (comma list),
 #       rootfs (required|none, default required), initrd (none|required, default none),

@@ -1,4 +1,4 @@
-//! Config (`--config FILE` flat `key=value`, `--print-config`) and `simctl doctor`
+//! Config (`--config FILE` flat `key=value`, `--print-config`) and `simir doctor`
 //! integration. Config parse failures are fail-closed exit 2; doctor skips missing
 //! optional tools but fails closed on configured-but-unusable paths.
 
@@ -18,7 +18,7 @@ fn out_dir(name: &str) -> PathBuf {
 }
 
 fn simctl_bin() -> PathBuf {
-    Path::new(env!("CARGO_BIN_EXE_simctl")).to_path_buf()
+    Path::new(env!("CARGO_BIN_EXE_simir")).to_path_buf()
 }
 
 struct Run {
@@ -317,12 +317,12 @@ fn doctor_skips_unset_tools_and_ok_on_valid_config() {
     assert!(
         clean
             .stdout
-            .starts_with("simctl doctor: 1 ok, 6 skip, 0 fail\n"),
+            .starts_with("simir doctor: 1 ok, 6 skip, 0 fail\n"),
         "stdout: {}",
         clean.stdout
     );
     assert!(
-        clean.stdout.contains("[OK] build: simctl "),
+        clean.stdout.contains("[OK] build: simir "),
         "{}",
         clean.stdout
     );
@@ -350,7 +350,7 @@ fn doctor_skips_unset_tools_and_ok_on_valid_config() {
     assert!(
         with_config
             .stdout
-            .starts_with("simctl doctor: 2 ok, 5 skip, 0 fail\n"),
+            .starts_with("simir doctor: 2 ok, 5 skip, 0 fail\n"),
         "stdout: {}",
         with_config.stdout
     );
@@ -418,5 +418,5 @@ fn doctor_fails_closed_on_unusable_tool_paths() {
 
     let help = run(&["doctor", "--help"]);
     assert_eq!(help.code, 0);
-    assert!(help.stdout.contains("simctl doctor"), "{}", help.stdout);
+    assert!(help.stdout.contains("simir doctor"), "{}", help.stdout);
 }

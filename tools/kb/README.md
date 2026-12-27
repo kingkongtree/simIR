@@ -5,8 +5,8 @@ Stdlib-only Python (3.11+). No network, no embedding dependency, no daemon.
 - Corpus: release references, architecture, developer guides, and planning under `docs/`
   and root `TODO.md` (ISA.md, CLI.md, FEATURES.md, VERIFICATION.md, performance/,
   architecture/, dev/, REFERENCES.md, GLOSSARY.md, adr/, notes/), plus `README.md`,
-  `docs/README.md`, `src/rust/README.md`, `tests/guest/README.md`, and this file, **plus
-  code** under src/rust/, tests/guest/, and scripts/.
+  `docs/README.md`, `src/rust/README.md`, `tests/README.md`, and this file, **plus
+  code** under src/rust/, tests/linux/, and scripts/.
 - Code chunks are line-addressed: citations are path#Lstart-Lend; docs use path#section.
 - Truth lives in sources; the index is derived and gitignored (tools/kb/index.sqlite).
 - Source, guest tests and docs/architecture/ walkthroughs are searchable together; code eval
@@ -58,7 +58,7 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
   start_line, end_line.
 - chunks_fts: body, heading, title indexed; metadata + anchor + lang + crate + chunk_id
   unindexed.
-Kinds: architecture, code, note, adr, feature, isa, doc. Code crates: isa, ir, hart, timing, machine, testkit, simctl, guest, scripts.
+Kinds: architecture, code, note, adr, feature, isa, doc. Code crates: isa, ir, hart, timing, machine, simctl, workload, scripts.
 Front matter is optional (inferred from path or title when absent). Release documents use:
 
 ~~~

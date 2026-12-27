@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests: Rust module UTs + guest-binary differential tests vs QEMU.
+# Tests: Rust unit/integration tests.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/env.sh"

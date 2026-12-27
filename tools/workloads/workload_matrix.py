@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """WORK-01 / R2 workload x two-axis acceleration matrix runner (stdlib only).
 
-Runs `simctl boot ... --workload NAME` for every workload x (accuracy, speed) combo,
+Runs `simir boot ... --workload NAME` for every workload x (accuracy, speed) combo,
 parses serial markers/checksum and the stderr boot-stop line, verifies consistency
 (identical markers and workload checksum across combos; reference vs semantic identical
 steps/traps), and writes JSON + Markdown rows with wall-time speedups.
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 STOP_RE = re.compile(
-    r"simctl: boot stop=Marker\(\"([^\"]+)\"\) steps=(\d+) traps=(\d+) pc=0x([0-9a-f]+)"
+    r"simir: boot stop=Marker\(\"([^\"]+)\"\) steps=(\d+) traps=(\d+) pc=0x([0-9a-f]+)"
 )
 CHECKSUM_RE = re.compile(r"checksum=0x([0-9a-f]+)")
 DEFAULT_COMBOS = "reference:timing,semantic:timing,relaxed:state"
@@ -56,7 +56,7 @@ def parse_markers(output: str, expected: list[str]) -> list[str]:
 
 def run_one(args: argparse.Namespace, entry: dict, speed: str, accuracy: str) -> dict:
     cmd = [
-        args.simctl,
+        args.simir,
         "boot",
         "linux",
         "--bios",
@@ -167,7 +167,7 @@ def render_markdown(rows: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="workload_matrix.py", description=__doc__)
     parser.add_argument("--root", default=None)
-    parser.add_argument("--simctl", default=None)
+    parser.add_argument("--simir", default=None)
     parser.add_argument("--manifest", default=None)
     parser.add_argument("--rootfs", required=True)
     parser.add_argument("--bios", required=True)
@@ -181,8 +181,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--raw-dir", default=None, help="optional directory for raw stdout/stderr logs")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parents[2]
-    if args.simctl is None:
-        args.simctl = str(root / "target" / "release" / "simctl")
+    if args.simir is None:
+        args.simir = str(root / "target" / "release" / "simir")
     if args.manifest is None:
         args.manifest = str(root / "tests" / "linux" / "workloads.manifest")
     entries = parse_manifest(Path(args.manifest).read_text(encoding="utf-8"))
@@ -217,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     payload = {
         "schema": "simir-workload-matrix-v1",
         "toolchain": {
-            "simctl": args.simctl,
+            "simir": args.simir,
             "manifest": args.manifest,
             "rootfs": args.rootfs,
             "kernel": args.kernel,

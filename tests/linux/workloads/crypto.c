@@ -3,8 +3,8 @@
  * (RFC 7748 Montgomery ladder, 5x51-bit limbs with 128-bit intermediate
  * products). Prints SIMIR_WORKLOAD_BEGIN/DONE markers with a 64-bit checksum. */
 #include <stdint.h>
-#include <stdio.h>
-#include <string.h>
+
+#include "runtime.h"
 
 /* ---------------- SHA-256 ---------------- */
 static uint32_t rotr32(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
@@ -256,9 +256,9 @@ int run_crypto(void) {
         sum ^= shared[i];
         sum *= 0x100000001b3ULL;
     }
-    printf("SIMIR_WORKLOAD_BEGIN crypto\n");
-    printf("SIMIR_WORKLOAD_DONE crypto checksum=0x%016llx\n",
-           (unsigned long long)sum);
-    printf("SIMIR_BOOT_OK\n");
+    wl_puts("SIMIR_WORKLOAD_BEGIN crypto\n");
+    wl_puts("SIMIR_WORKLOAD_DONE crypto checksum=0x");
+    wl_put_hex16(sum);
+    wl_puts("\nSIMIR_BOOT_OK\n");
     return 0;
 }

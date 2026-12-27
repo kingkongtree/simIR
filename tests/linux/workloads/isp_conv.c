@@ -3,7 +3,8 @@
  * replication, saturating to uint8, repeated for a fixed frame count. Prints
  * SIMIR_WORKLOAD_BEGIN/DONE markers with a 64-bit checksum. */
 #include <stdint.h>
-#include <stdio.h>
+
+#include "runtime.h"
 
 #define W 32
 #define H 32
@@ -71,9 +72,9 @@ int run_isp_conv(void) {
             }
         }
     }
-    printf("SIMIR_WORKLOAD_BEGIN isp-conv\n");
-    printf("SIMIR_WORKLOAD_DONE isp-conv checksum=0x%016llx\n",
-           (unsigned long long)sum);
-    printf("SIMIR_BOOT_OK\n");
+    wl_puts("SIMIR_WORKLOAD_BEGIN isp-conv\n");
+    wl_puts("SIMIR_WORKLOAD_DONE isp-conv checksum=0x");
+    wl_put_hex16(sum);
+    wl_puts("\nSIMIR_BOOT_OK\n");
     return 0;
 }

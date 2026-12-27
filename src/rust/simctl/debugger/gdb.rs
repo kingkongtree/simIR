@@ -162,7 +162,7 @@ impl Target {
 pub(crate) fn serve(target: Target, port: u16, symbols: Symbols) -> std::io::Result<Target> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let addr = listener.local_addr()?;
-    eprintln!("simctl: gdb server listening on {addr}");
+    eprintln!("simir: gdb server listening on {addr}");
     let (stream, _peer) = listener.accept()?;
     let mut session = Session::new(target, symbols);
     session.run(stream)?;

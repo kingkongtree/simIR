@@ -36,9 +36,9 @@ policy. Future capability planning and tracking live only in [TODO.md](../../TOD
 | [timing](../../src/rust/timing/lib.rs) | Typed timing config/report and deterministic pipeline/cache model |
 | [machine](../../src/rust/machine/lib.rs) | Board model, loaders, memory, boot, runtime, checkpoints |
 | [cosim-proto](../../src/rust/cosim-proto/lib.rs) | Co-simulation message dialect, codec, stream, loopback probe |
-| [testkit](../../src/rust/testkit/lib.rs) | Shared guest discovery, build, and test harness helpers |
+| [testkit](../../src/rust/simctl/tests/workloads_linux.rs) | Shared guest discovery, build, and test harness helpers |
 | [simctl](../../src/rust/simctl/main.rs) | CLI parsing, command dispatch, observability, trace, GDB stub |
-| [tests/](../../tests/README.md) | Guest fixtures, Linux gates, and external co-sim probes |
+| [tests/](../../tests/linux/workloads) | Guest fixtures, Linux gates, and external co-sim probes |
 | [scripts/](../../scripts/check.sh) | Env resolution, docs/KB/perf gates, full verification entry |
 | [tools/](../../tools/kb/README.md) | Knowledge base, performance baseline tooling, and evidence helpers |
 | [perf.py](../../tools/perf/perf.py) | Performance capture, noise bounding, reports, and drift comparison |

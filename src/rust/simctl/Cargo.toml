@@ -16,8 +16,7 @@ vhost = { path = "../vhost" }
 [dev-dependencies]
 accel = { path = "../accel" }
 simt = { path = "../simt" }
-testkit = { path = "../testkit" }
 
 [[bin]]
-name = "simctl"
+name = "simir"
 path = "main.rs"

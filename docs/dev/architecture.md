@@ -32,7 +32,7 @@ and back-edges are defects. Crate roots are linked from the table.
 | vhost leaf | [vhost](../../src/rust/vhost/lib.rs) | vhost-user-blk master subset with isolated Linux host I/O | Unsafe outside its host leaf, canonical semantics |
 | Host SIMD leaf | [hostsimd](../../src/rust/hostsimd/lib.rs) | Runtime-probed SSE2/AVX2 integer vector/matrix kernels with scalar fallback | Core dependency, FP kernels, unprobed dispatch |
 | Accelerator/SIMT leaves | [accel](../../src/rust/accel/lib.rs), [simt](../../src/rust/simt/lib.rs) | Deterministic NPU mailbox/TCM/matrix and GPU warp/shared-memory device models with typed state codecs | Core dependency, CPU ISA extension, host threads |
-| Test harness | [testkit](../../src/rust/testkit/lib.rs) | Guest discovery/build, QEMU/simctl runners, frozen oracle strings | Production runtime hooks |
+| Test harness | [testkit](../../src/rust/simctl/tests/workloads_linux.rs) | Guest discovery/build, QEMU/simir runners, frozen oracle strings | Production runtime hooks |
 | CLI frontend | [simctl](../../src/rust/simctl/main.rs) | Typed CLI/config, command dispatch, traces, GDB stub, exit codes | ISA/device implementation details |
 
 Source: workspace manifests in [src/rust/Cargo.toml](../../src/rust/Cargo.toml) and crate
@@ -95,7 +95,7 @@ sequenceDiagram
     participant B as Bus
     participant F as Fabric devices
     participant O as Observer
-    U->>CLI: simctl run guest.elf --profile ... --board ...
+    U->>CLI: simir run guest.elf --profile ... --board ...
     CLI->>CLI: parse globals + config + typed RunArgs
     CLI->>M: load ELF / BoardSpec / profile
     M->>M: validate image, RAM, board, build identity
@@ -151,14 +151,14 @@ flowchart LR
 
 ### 3.1 Run and inspect flows
 
-1. `simctl inspect <dtb>` parses a flattened device tree into a typed board/platform view
+1. `simir inspect <dtb>` parses a flattened device tree into a typed board/platform view
    and prints it. It does not start a hart. See [cli.rs](../../src/rust/simctl/frontend/cli.rs)
    and [fdt.rs](../../src/rust/machine/load/fdt.rs).
-2. `simctl run <elf>` loads PT_LOAD segments into machine memory at `BoardSpec` addresses,
+2. `simir run <elf>` loads PT_LOAD segments into machine memory at `BoardSpec` addresses,
    creates one hart, and steps until test-exit, stop marker, budget, or error.
-3. `simctl timing <elf>` runs the same machine while collecting typed events, then feeds the
+3. `simir timing <elf>` runs the same machine while collecting typed events, then feeds the
    trace to the read-only timing model.
-4. `simctl boot linux` loads firmware/kernel/initrd/DTB, constructs the handoff state on the
+4. `simir boot linux` loads firmware/kernel/initrd/DTB, constructs the handoff state on the
    same machine runtime, and runs the kernel boot path.
 5. `simctl ckpt inspect|verify|restore` validates the checkpoint container and restores
    architectural state transactionally; derived state such as TLB starts cold.
@@ -192,7 +192,7 @@ Source: [device.rs](../../src/rust/platform-ir/model/device.rs),
 | `devir` | `LoweredDevice` compact tables | `devices`/`machine` | No schema traversal or string lookup on MMIO |
 | `machine` | `Machine`, `SmpMachine`, checkpoints, identity | `simctl`, `testkit` | Board and host policy stay above hart |
 | `cosim-proto` | Typed dialect messages, codec/stream | adapter leaf, tests | No SDK types in schema, no host I/O in model |
-| `timing` | `TimingReport` over `EventTrace` | `simctl timing`, docs | Read-only, deterministic, integer model math |
+| `timing` | `TimingReport` over `EventTrace` | `simir timing`, docs | Read-only, deterministic, integer model math |
 
 ## 4. Boot, SMP, checkpoint, and debug control flow
 

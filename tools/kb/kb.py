@@ -31,7 +31,7 @@ from pathlib import Path
 from codeindex import chunk_code, code_crate, code_lang, iter_code
 
 ROOT_DEFAULT = Path(__file__).resolve().parents[2]
-CORPUS_ROOTS = ["README.md", "TODO.md", "src/rust/README.md", "tests/guest/README.md", "tools/kb/README.md", "docs"]
+CORPUS_ROOTS = ["README.md", "TODO.md", "src/rust/README.md", "tests/README.md", "tools/kb/README.md", "docs"]
 EXCLUDE_RE = re.compile(r"(^|/)(\.git|target|temps|toolchain|logs|evidence|assets|vendor|__pycache__)(/|$)")
 SKIP_NAMES = {"index.sqlite", "index.sqlite-journal", "index.sqlite-wal", "index.sqlite-shm"}
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -42,9 +42,9 @@ TRACK_WORDS = {
     "ir": ["ir", "cfg", "ssa", "lift"],
     "timing": ["timing", "pipeline", "cache", "perf", "ipc", "cpi", "amat", "hazard"],
     "system": ["system", "device", "bus", "checkpoint", "boot", "linux", "smp", "plic", "clint", "uart", "machine", "elf", "memory", "fabric", "test-exit"],
-    "tests": ["test", "oracle", "qemu", "guest", "coverage", "differential", "testkit", "negative"],
+    "tests": ["test", "oracle", "qemu", "workload", "coverage", "differential", "gate", "negative"],
     "kb": ["knowledge", "rag", "kb", "glossary", "reading", "reference"],
-    "cli": ["cli", "config", "script", "command", "simctl"],
+    "cli": ["cli", "config", "script", "command", "simir", "simctl", "dump"],
 }
 
 

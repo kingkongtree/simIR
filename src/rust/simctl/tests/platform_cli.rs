@@ -15,7 +15,7 @@ fn tmp_dir(tag: &str) -> PathBuf {
 }
 
 fn simctl(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_simctl"))
+    Command::new(env!("CARGO_BIN_EXE_simir"))
         .args(args)
         .output()
         .expect("spawn simctl")
@@ -257,17 +257,8 @@ fn two_axis_words_leaf_controls_and_relaxed_surface_rules() {
     let events_path = events.to_str().unwrap();
     let ckpt_path = ckpt.to_str().unwrap();
 
-    // Legacy alias and two-axis words both run the plain guest.
+    // Two-axis words all run the plain guest.
     for argv in [
-        vec!["run", elf_path, "--perf-tier", "fast", "--max-steps", "100"],
-        vec![
-            "run",
-            elf_path,
-            "--perf-tier",
-            "semantic",
-            "--max-steps",
-            "100",
-        ],
         vec![
             "run",
             elf_path,
@@ -311,23 +302,6 @@ fn two_axis_words_leaf_controls_and_relaxed_surface_rules() {
         vec![
             "run",
             elf_path,
-            "--perf-tier",
-            "fast",
-            "--rvfi-out",
-            trace_path,
-        ],
-        vec![
-            "run",
-            elf_path,
-            "--perf-tier",
-            "fast",
-            "--events-out",
-            events_path,
-        ],
-        vec!["timing", elf_path, "--perf-tier", "fast"],
-        vec![
-            "run",
-            elf_path,
             "--accuracy",
             "state",
             "--speed",
@@ -352,8 +326,8 @@ fn two_axis_words_leaf_controls_and_relaxed_surface_rules() {
     let out = simctl(&[
         "run",
         elf_path,
-        "--perf-tier",
-        "fast",
+        "--speed",
+        "relaxed",
         "--max-steps",
         "100",
         "--checkpoint-out",
@@ -369,8 +343,8 @@ fn two_axis_words_leaf_controls_and_relaxed_surface_rules() {
     let out = simctl(&[
         "run",
         elf_path,
-        "--perf-tier",
-        "fast",
+        "--speed",
+        "relaxed",
         "--max-steps",
         "100",
         "--checkpoint-out",
@@ -387,8 +361,8 @@ fn two_axis_words_leaf_controls_and_relaxed_surface_rules() {
     let out = simctl(&[
         "run",
         elf_path,
-        "--perf-tier",
-        "fast",
+        "--speed",
+        "relaxed",
         "--max-steps",
         "100",
         "--checkpoint-in",

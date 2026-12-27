@@ -70,4 +70,4 @@ Documentation rules live in [DOCS.md](DOCS.md). Each fact has one home.
 
 - [tools/kb/README.md](../tools/kb/README.md) — knowledge-base indexing and retrieval.
 - [tools/perf/perf.py](../tools/perf/perf.py) — performance capture, report, and drift comparison.
-- [tests/guest/README.md](../tests/guest/README.md) — guest test protocol and layout.
+- [tests/README.md](../tests/README.md) — guest test protocol and layout.

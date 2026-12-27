@@ -26,7 +26,7 @@ and debug gdb after the cadence-independence audit.
 
 | Field | Required content |
 |---|---|
-| Build identity | `simctl --version` profile, artifact, and source fields |
+| Build identity | `simir --version` profile, artifact, and source fields |
 | Tier | `default`, `semantic`, or `fast` |
 | Profile and board | ISA profile and board preset, including hart count |
 | Workload | Guest path, Linux asset digests, or timing command with options |
@@ -149,15 +149,15 @@ rows remain append-only when a re-baseline is recorded.
 
 | Capture | Tier | Build identity | Workload | `ns_per_dispatch` | `RTF` | `MIPS` | Report |
 |---|---|---|---|---|---|---|---|
-| 2026-12-26 KPI spin re-capture | `default` | release profile; build/source from `simctl --version` (2026-12-26 tree); Xeon Gold 6133 2.50 GHz, 80 CPUs, Ubuntu 7.0.0-48, ~2.77 GHz, load ~0.4-0.5 | `virt` spin, 2M dispatches, two warmed reps | `602.3 / 603.2` | `6.02 / 6.03` | `1.660 / 1.658` | [kpis.md](kpis.md) |
+| 2026-12-26 KPI spin re-capture | `default` | release profile; build/source from `simir --version` (2026-12-26 tree); Xeon Gold 6133 2.50 GHz, 80 CPUs, Ubuntu 7.0.0-48, ~2.77 GHz, load ~0.4-0.5 | `virt` spin, 2M dispatches, two warmed reps | `602.3 / 603.2` | `6.02 / 6.03` | `1.660 / 1.658` | [kpis.md](kpis.md) |
 | 2026-12-26 KPI mem_loop re-capture | `default` | same build and host as above | `virt` mem_loop, 2M dispatches, two warmed reps | `694.0 / 693.9` | `6.94` | `1.441` | [kpis.md](kpis.md) |
-| 2026-12-26 pre-L1 frozen baseline capture | `default` | release profile; build/source from `simctl --version`; Xeon Gold 6133 2.50 GHz, 80 CPUs, Ubuntu 26.04.1 LTS, load ~1.1 | derived, kpi, scale, timing suites, two reps each; spin and mem_loop 2M-dispatch medians | `600.5 / 694.1` | `6.005 / 6.941` | `1.665 / 1.441` | [kpis.md](kpis.md) |
+| 2026-12-26 pre-L1 frozen baseline capture | `default` | release profile; build/source from `simir --version`; Xeon Gold 6133 2.50 GHz, 80 CPUs, Ubuntu 26.04.1 LTS, load ~1.1 | derived, kpi, scale, timing suites, two reps each; spin and mem_loop 2M-dispatch medians | `600.5 / 694.1` | `6.005 / 6.941` | `1.665 / 1.441` | [kpis.md](kpis.md) |
 | PERF-02 L1 spin before -> after | `default` | pre-L1 frozen capture -> L1 release build with `x86-64-v3` host codegen; same host | `virt` spin, 2M dispatches, paired capture, two reps | `600.5 -> 432.0` | `6.005 -> 4.320` | `1.665 -> 2.315` | [kpis.md](kpis.md) |
 | PERF-02 L1 mem_loop before -> after | `default` | same | `virt` mem_loop, 2M dispatches, paired capture, two reps | `694.1 -> 506.6` | `6.941 -> 5.066` | `1.441 -> 1.974` | [kpis.md](kpis.md) |
-| 2026-12-26 frozen L1 baseline capture | `default` | release profile with `x86-64-v3` host codegen; build/source from `simctl --version`; same host | derived, kpi, scale, timing suites, two reps each; spin and mem_loop 2M-dispatch medians | `432.0 / 506.6` | `4.320 / 5.066` | `2.315 / 1.974` | [kpis.md](kpis.md) |
+| 2026-12-26 frozen L1 baseline capture | `default` | release profile with `x86-64-v3` host codegen; build/source from `simir --version`; same host | derived, kpi, scale, timing suites, two reps each; spin and mem_loop 2M-dispatch medians | `432.0 / 506.6` | `4.320 / 5.066` | `2.315 / 1.974` | [kpis.md](kpis.md) |
 | PERF-03 L2 semantic spin before -> after | `semantic` | L1 frozen capture -> L2 semantic leaf capture; same host | `virt` spin, 2M dispatches, paired capture, two reps | `432.0 -> 355.0` | `4.320 -> 3.550` | `2.315 -> 2.816` | [kpis.md](kpis.md) |
 | PERF-03 L2 semantic mem_loop before -> after | `semantic` | same | `virt` mem_loop, 2M dispatches, paired capture, two reps | `506.6 -> 426.9` | `5.066 -> 4.269` | `1.974 -> 2.343` | [kpis.md](kpis.md) |
-| 2026-12-26 frozen L2 baseline capture | `default` + `semantic` | release profile with `x86-64-v3` host codegen; build/source from `simctl --version`; same host | derived, kpi, scale, timing, semantic suites, two reps each; default and semantic spin/mem_loop medians | `437.9 / 514.2` (L1); `355.0 / 426.9` (L2) | `4.380 / 5.142` (L1); `3.550 / 4.269` (L2) | `2.284 / 1.945` (L1); `2.816 / 2.343` (L2) | [baseline-capture.json](baseline-capture.json) |
+| 2026-12-26 frozen L2 baseline capture | `default` + `semantic` | release profile with `x86-64-v3` host codegen; build/source from `simir --version`; same host | derived, kpi, scale, timing, semantic suites, two reps each; default and semantic spin/mem_loop medians | `437.9 / 514.2` (L1); `355.0 / 426.9` (L2) | `4.380 / 5.142` (L1); `3.550 / 4.269` (L2) | `2.284 / 1.945` (L1); `2.816 / 2.343` (L2) | [baseline-capture.json](baseline-capture.json) |
 | PERF-04 L3 fast wfi_idle 1 hart | `fast` (L1/L2 paired) | release profile with `x86-64-v3` host codegen; same host; `fast` suite + `l3_idle_baseline_kpis`; throughput only | `virt` tight `wfi; j wfi`, 2M dispatches, two reps | `446.8 / 364.6 -> 0.300` | `4.468 / 3.646 -> 0.003` | `2.238 / 2.743 -> 3543` | [kpis.md](kpis.md) |
 | PERF-04 L3 fast wfi_idle 4 harts | `fast` (L1/L2 paired) | same | `virt` 4-hart tight `wfi; j wfi`, 2M dispatches, two reps | `452.3 / 372.3 -> 1.400` | `4.523 / 3.723 -> 0.014` | `2.211 / 2.686 -> 706` | [kpis.md](kpis.md) |
 | PERF-04 L3 fast boot_idle | `fast` (L1/L2 paired) | same | synthetic `BootMachine` firmware tight `wfi; j wfi`, 2M dispatches, two reps | `459.7 / 378.4 -> 0.300` | `4.597 / 3.784 -> 0.003` | `2.175 / 2.643 -> 3529` | [kpis.md](kpis.md) |

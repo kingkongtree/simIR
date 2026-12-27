@@ -77,38 +77,38 @@ class CodeIndexTest(unittest.TestCase):
         self.assertIn("/// Top-level function.", fn["text"])
 
     def test_other_chunks_c_and_asm(self):
-        chunks = chunk_code("tests/guest/isa/rv64i/demo.c", C)
+        chunks = chunk_code("tests/linux/workloads/demo.c", C)
         self.assertTrue(chunks)
         for c in chunks:
             self.assertRegex(c["anchor"], r"^L\d+-L\d+$")
             self.assertTrue(c["text"].strip())
         self.assertTrue(any("test_main" in c["text"] or "add(" in c["text"] for c in chunks))
         asm = ".section .text\n.globl test_main\ntest_main:\n  ecall\n  ret\n"
-        a = chunk_code("tests/guest/trap/demo.S", asm)
+        a = chunk_code("tests/linux/workloads/demo.S", asm)
         self.assertTrue(a)
         self.assertTrue(any("test_main" in c["text"] for c in a))
 
     def test_code_metadata_and_discovery(self):
         self.assertEqual(code_lang("src/rust/isa/syntax/decode.rs"), "rust")
-        self.assertEqual(code_lang("tests/guest/common/start.S"), "asm")
-        self.assertEqual(code_lang("tests/guest/common/link.ld"), "linker")
+        self.assertEqual(code_lang("tests/linux/workloads/runtime.S"), "asm")
+        self.assertEqual(code_lang("tests/linux/workloads/link.ld"), "linker")
         self.assertEqual(code_lang("scripts/check.sh"), "bash")
         self.assertEqual(code_crate("src/rust/isa/syntax/decode.rs"), "isa")
-        self.assertEqual(code_crate("tests/guest/isa/rv64i/alu.c"), "guest")
+        self.assertEqual(code_crate("tests/linux/workloads/alu.c"), "workload")
         self.assertEqual(code_crate("scripts/check.sh"), "scripts")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "src/rust/demo").mkdir(parents=True)
-            (root / "tests/guest/common").mkdir(parents=True)
+            (root / "tests/linux/workloads").mkdir(parents=True)
             (root / "scripts").mkdir(parents=True)
             (root / "src/rust/demo/lib.rs").write_text(RUST, encoding="utf-8")
-            (root / "tests/guest/common/start.S").write_text(".globl _start\n_start:\n", encoding="utf-8")
+            (root / "tests/linux/workloads/runtime.S").write_text(".globl _start\n_start:\n", encoding="utf-8")
             (root / "scripts/check.sh").write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
             (root / "src/rust/demo/target").mkdir()
             (root / "src/rust/demo/target/junk.rs").write_text("fn junk() {}", encoding="utf-8")
             found = iter_code(root)
             self.assertIn("src/rust/demo/lib.rs", found)
-            self.assertIn("tests/guest/common/start.S", found)
+            self.assertIn("tests/linux/workloads/runtime.S", found)
             self.assertIn("scripts/check.sh", found)
             self.assertFalse(any("target" in f for f in found))
 
