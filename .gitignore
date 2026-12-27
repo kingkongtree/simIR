@@ -17,3 +17,5 @@ __pycache__/
 /.m4-ws2/
 /.m4-ws2-zh-scratch/
 /.pytest_cache/
+/dist/
+/dist/

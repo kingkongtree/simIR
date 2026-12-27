@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Run repository quality gate
+        run: |
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          bash scripts/check.sh
+      - name: Build and package release artifacts
+        run: |
+          set -euo pipefail
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          source scripts/env.sh
+          rustup target add x86_64-unknown-linux-musl
+          (cd src/rust && cargo build --locked --release -p simctl --target x86_64-unknown-linux-musl)
+          VERSION="${GITHUB_REF_NAME#v}"
+          DIST="$PWD/dist"
+          STAGE="$DIST/simir-$VERSION"
+          mkdir -p "$STAGE"
+          cp "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/simir" "$STAGE/simir"
+          cp README.md LICENSE NOTICE "$STAGE/"
+          (cd "$DIST" && tar -czf "simir-$VERSION-x86_64-unknown-linux-musl.tar.gz" "simir-$VERSION")
+          rm -rf "$STAGE"
+          git archive --format=tar.gz --prefix="simir-$VERSION-source/" \
+            -o "$DIST/simir-$VERSION-source.tar.gz" "$GITHUB_SHA"
+          (cd "$DIST" && sha256sum ./*.tar.gz > SHA256SUMS)
+          ls -lh "$DIST"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" \
+            dist/*.tar.gz dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "simIR $VERSION" \
+            --notes "simIR $VERSION: statically linked x86_64 Linux executable (musl) and complete source package including Cargo.lock; the workspace has zero third-party crates and builds offline. Verify downloads with SHA256SUMS." \
+            --verify-tag

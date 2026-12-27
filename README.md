@@ -40,6 +40,12 @@ scripts/kb.sh query "how does trap entry update mstatus" --limit 5
 target/release/simir --help
 ```
 
+## Releases
+
+GitHub Releases attach a statically linked x86_64 Linux `simir` executable (musl) and a
+source package containing the full tracked tree and `Cargo.lock`. The workspace has no
+third-party crates, so the source package builds offline with a stable Rust toolchain.
+
 ## Interfaces
 
 - Profiles: `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp`, default `base`. Composition and extension
