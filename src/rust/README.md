@@ -21,12 +21,11 @@ so crate-internal layout can grow without flattening the tree or changing caller
 | [cosim-proto](cosim-proto/) | simulator-neutral transaction dialect and deterministic codec | [ADR 0009](../../docs/adr/0009-c6-cosim-probe-gated.md) |
 | [timing](timing/) | trace-driven 5-stage in-order + LRU cache model, typed config/report | [isa-ir](../../docs/dev/isa-ir.md) |
 | [machine](machine/) | board/platform wiring, RAM, test-exit, ELF/DTB loaders, run loop, checkpoints | [core-system-runtime](../../docs/dev/core-system-runtime.md), [board-machine](../../docs/dev/board-machine.md) |
-| [testkit](testkit/) | guest discovery/build, QEMU + simctl runners | [cli-config-testing](../../docs/dev/cli-config-testing.md) |
 | [simctl](simctl/) | typed CLI (run/timing/boot/debug), exit codes, diagnostics | [cli-config-testing](../../docs/dev/cli-config-testing.md) |
 
 Dependency direction: isa <- ir; isa+ir <- hart; hart+isa+ir+fabric+devices+devir+platform-ir
 + vhost <- machine; isa+ir <- timing; dialect <- platform-ir <- fabric <- devir/devices/vhost;
-cosim-proto -> dialect; testkit is tests-only; simctl is top. hart uses the Bus trait it defines and the pure
+cosim-proto -> dialect; simctl is top. hart uses the Bus trait it defines and the pure
 isa/ir event schema; machine owns platform policy; isa has no state/memory/I/O/env; timing
 is a read-only observer of EventTrace and never changes functional state. fabric holds the
 kernel contracts and machine wires devices and platform policy. Extension boundaries live

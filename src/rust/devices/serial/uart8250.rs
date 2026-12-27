@@ -1193,8 +1193,7 @@ mod tests {
         assert_eq!(d.peek(7, 2), Err(bad(7, 2, false)));
     }
 
-    /// T-UART-PARITY (I-062): QEMU 11.1.3 serial-mm multi-byte access semantics, pinned by
-    /// the M-mode probe in `evidence/log/a-track/uart-probe/`.
+    /// QEMU 11.1.3 serial-mm multi-byte access semantics, pinned by the M-mode probe.
     #[test]
     fn wide_accesses_match_qemu_serial_mm_parity() {
         let mut d = dev();

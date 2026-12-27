@@ -47,7 +47,7 @@ and back-edges are defects. Crate roots are linked from the table.
 | Host SIMD leaf | [hostsimd](../../src/rust/hostsimd/lib.rs) | Runtime-probed SSE2/AVX2 integer vector/matrix kernels with scalar fallback | Core dependency, FP kernels, unprobed dispatch |
 | Accelerator/SIMT leaves | [accel](../../src/rust/accel/lib.rs), [simt](../../src/rust/simt/lib.rs) | Deterministic NPU mailbox/TCM/matrix and GPU warp/shared-memory device models with typed state codecs | Core dependency, CPU ISA extension, host threads |
 | FFI leaf | [ffi](../../src/rust/ffi/lib.rs) | Versioned stable C ABI over opaque machine/checkpoint handles; unsafe confined to [abi.rs](../../src/rust/ffi/abi.rs) | Internal layouts, required by core, semantics changes |
-| Test harness | [testkit](../../src/rust/simctl/tests/workloads_linux.rs) | Guest discovery/build, QEMU/simir runners, frozen oracle strings | Production runtime hooks |
+| Test harness | [simctl tests](../../src/rust/simctl/tests/workloads_linux.rs) | Guest discovery/build, QEMU/simir runners, frozen oracle strings | Production runtime hooks |
 | CLI frontend | [simctl](../../src/rust/simctl/main.rs) | Typed CLI/config, command dispatch, traces, GDB stub, exit codes | ISA/device implementation details |
 
 Dependency direction (acyclic): `isa` ← `ir`; `isa` + `ir` ← `hart`; `dialect` ← `platform-ir` ←
@@ -63,7 +63,6 @@ flowchart TD
     simctl[simctl] --> machine[machine]
     simctl --> hart[hart]
     simctl --> timing[timing]
-    simctl --> testkit[testkit]
     simctl --> fabric[fabric]
     machine --> hart
     machine --> fabric
@@ -90,7 +89,6 @@ flowchart TD
     fabric --> platform_ir
     cosim[cosim-proto] --> dialect
     vhost --> fabric
-    testkit --> isa
     ffi[ffi] --> machine
 ```
 
@@ -251,7 +249,7 @@ Source: [device.rs](../../src/rust/platform-ir/model/device.rs),
 | `ir` | `Effects`, `Cfg`, `AccessEvent` / `CommitEvent` / `TrapEvent` | trace, timing, tests | Pure observation, never mutates execution |
 | `fabric` | `Device` / window / DMA / route contracts | `devices`, `machine` | No concrete device semantics in fabric |
 | `devir` | `LoweredDevice` compact tables | `devices`/`machine` | No schema traversal or string lookup on MMIO |
-| `machine` | `Machine`, `SmpMachine`, checkpoints, identity | `simctl`, `testkit` | Board and host policy stay above hart |
+| `machine` | `Machine`, `SmpMachine`, checkpoints, identity | `simctl`, tests | Board and host policy stay above hart |
 | `cosim-proto` | Typed dialect messages, codec/stream | adapter leaf, tests | No SDK types in schema, no host I/O in model |
 | `timing` | `TimingReport` over `EventTrace` | `simir timing`, docs | Read-only, deterministic, integer model math |
 

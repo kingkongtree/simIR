@@ -1,9 +1,8 @@
 # Core, system, runtime: hart, privilege, MMU/TLB, devices, boot, checkpoint, GDB
 
 - Crates: [hart](../../src/rust/hart/lib.rs), [machine](../../src/rust/machine/lib.rs),
-  [fabric](../../src/rust/fabric/lib.rs), [devices](../../src/rust/devices/lib.rs),
-  [testkit](../../src/rust/simctl/tests/workloads_linux.rs), the runtime half of
-  [simctl](../../src/rust/simctl/main.rs).
+  [fabric](../../src/rust/fabric/lib.rs), [devices](../../src/rust/devices/lib.rs), the
+  runtime half of [simctl](../../src/rust/simctl/main.rs).
 - Decisions: ADR 0004 (privilege/MMU/PMP), 0005 (boot + Linux), 0006 (SMP), 0011 (checkpoint),
   0012/0016 (GDB), 0013 (TLB), 0015/0017/0019/0020/0021 (profiles).
 - Gap list: [docs/ISA.md](../ISA.md).
@@ -407,7 +406,7 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
 [tests/linux/workloads/](../../tests/linux/workloads/), and
 [tests/linux/workloads.manifest](../../tests/linux/workloads.manifest).
 
-The legacy guest harness and `testkit` crate were removed. The maintained real-Linux
+The maintained real-Linux
 evidence is the unified workload gate: [build-workload-rootfs.sh](../../scripts/build-workload-rootfs.sh)
 compiles freestanding static workloads with clang/LLD (raw syscalls, local
 `memcpy`/`memset`, no libc/glibc sysroot/libgcc) into a deterministic 32 MiB ext4 image;

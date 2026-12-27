@@ -149,7 +149,7 @@
       "top_k": 5
     },
     {
-      "id": "q-code-testkit",
+      "id": "q-code-workloads",
       "question": "How are Linux workloads built, listed in the manifest, and compared with the frozen QEMU oracle?",
       "filters": {
         "kind": "code",

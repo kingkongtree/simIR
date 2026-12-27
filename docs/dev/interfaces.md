@@ -32,7 +32,7 @@ Source: [Cargo.toml](../../src/rust/Cargo.toml) and crate entry points in
 
 | Producer | Contract exposed | Allowed consumers | Forbidden knowledge |
 |---|---|---|---|
-| `isa` | Typed `Instruction`, `RawInsn`, `Profile`, CSR metadata, decode/encode APIs | `ir`, `hart`, `timing`, `simctl`, `testkit` | Hart state, memory, files, environment |
+| `isa` | Typed `Instruction`, `RawInsn`, `Profile`, CSR metadata, decode/encode APIs | `ir`, `hart`, `timing`, `simctl` | Hart state, memory, files, environment |
 | `ir` | `IrInst`, `Cfg`, `Effects`, typed `Event`, `EventSink`, `EventTrace` | `hart`, `timing`, `simctl`, `machine` | Execution, host time, mutable state |
 | `dialect` | `DialectId`, `Version`, `Stage`, `Verify`, `Render`, envelope checks | `platform-ir`, `cosim-proto`, adapters | Concrete schema definitions |
 | `platform-ir` | Verified `DeviceIr`, `PlatformIr`, `DeviceTxn`, `PassthroughContract` | `devir`, `devices`, `machine`, adapters | Physical addresses in `DeviceIr`, execution |
@@ -40,7 +40,6 @@ Source: [Cargo.toml](../../src/rust/Cargo.toml) and crate entry points in
 | `hart` | `Hart`, `State`, `Bus` trait, trap/MMU/PMP behavior, step API | `machine`, `simctl` tests | Files, board addresses, test-exit policy, timing |
 | `machine` | `BoardSpec`, `Machine`, `SmpMachine`, loaders, boot, checkpoint | `simctl`, tests | ISA decode rules, device register implementation, CLI parsing |
 | `timing` | `TimingConfig`, `simulate`/model entry, `TimingReport` | `simctl`, tests | Mutating execution, host clock in math |
-| `testkit` | Guest discovery/build/run helpers, frozen oracle strings | Tests only | Production runtime hooks |
 | `simctl` | Typed CLI/config, dispatch, exit codes, trace/debug frontend | Users | Simulator or device internals |
 
 ## 3. Core traits and call contracts

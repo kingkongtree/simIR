@@ -13,7 +13,7 @@ The execution path is a typed decoder: bytes -> Instruction with typed operands,
 llvm-objdump/LLVM text (mnemonic + operand strings):
 - **Execution path:** our typed decoder; extension/profile legality is explicit and RVC
   expands in one place.
-- **LLVM MC / objdump:** oracle and disassembly tool only (testkit/tools); never semantics.
+- **LLVM MC / objdump:** oracle and disassembly tool only (harness/tools); never semantics.
 - **Guest binaries:** primary correctness evidence; QEMU/Spike/Sail differential.
 
 Benefits: no temp files/processes; deterministic; coverage can enumerate encodings; IR can

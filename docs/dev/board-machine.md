@@ -281,13 +281,13 @@ rv64,h=false,sstc=false,svadu=false,zicbom=false,zicboz=false,zicntr=false,zihpm
     without booting; a cached forbidden marker re-boots. Metadata records paths, sizes,
     digests, QEMU version, SHA-256 when available. Logs: gitignored
     `evidence/log/linux-boot/`. Changing
-    [testkit/lib.rs](../../src/rust/simctl/tests/workloads_linux.rs) or
+    [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) or
     [linux_boot.rs](../../src/rust/simctl/tests/workloads_linux.rs) invalidates that gate's
     cached digest; each Linux gate keeps its own test file and cache key
     ([cli-config-testing.md](cli-config-testing.md)).
   - Run pattern
     (Source: [scripts/env.sh](../../scripts/env.sh) plus the
-    `SIM_LINUX_*` reads in [testkit/lib.rs](../../src/rust/simctl/tests/workloads_linux.rs)):
+    `SIM_LINUX_*` reads in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs)):
     ```bash
     cd src/rust && source ../../scripts/env.sh
     FVP=../../../fvp   # projects/fvp, seen from src/rust (the test cwd)
@@ -324,7 +324,7 @@ ADR 0007) — model register behaviour from probes, never assumptions.
 - **Differential guests:**
   [tests/linux/workloads](../../tests/linux/workloads) (items/DMA + empty slots),
   [virtio_blk.c](../../tests/linux/workloads) (IN/OUT/IN, used len 513/1/513, status byte, PLIC cause-11
-  claim/complete + InterruptACK per completion); testkit writes the 8-sector image
+  claim/complete + InterruptACK per completion); the harness writes the 8-sector image
   (byte = (sector*7+13)&0xff) per run. Both parity bugs (fw_cfg selector/DMA bits) were
   caught by differential, not UTs alone.
 - **Not modeled:** PCIe, pflash, virtio-net/virtio-fs. No host/cosim path is canonical; the IR frontend
@@ -411,7 +411,7 @@ Modules: [simctl/tests/hypervisor_guest.rs](../../src/rust/simctl/tests/workload
   satp/vsatp/hgatp modes and `senvcfg` mask, cross-profile restore rejects.
 - The H oracle string lives only in
   [simctl/tests/hypervisor_guest.rs](../../src/rust/simctl/tests/workloads_linux.rs) (`ORACLE_HYPERVISOR_CPU`), never in
-  [testkit/lib.rs](../../src/rust/simctl/tests/workloads_linux.rs).
+  [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs).
   Tests: [tests/linux/workloads/](../../tests/linux/workloads/) 4 guests + checkpoint split/resume at step
   14500; QEMU probes and final log in gitignored `evidence/log/`.
 - **AIA×H guest interrupt files (ADR 0021):** `--profile hypervisor-aia` = `aia` + H (bits
