@@ -52,5 +52,5 @@ jobs:
             dist/*.tar.gz dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --title "simIR $VERSION" \
-            --notes "simIR $VERSION: statically linked x86_64 Linux executable (musl) and complete source package including Cargo.lock; the workspace has zero third-party crates and builds offline. Verify downloads with SHA256SUMS." \
+            --notes "simIR $VERSION: statically linked x86_64 Linux executable (musl) and complete source package including Cargo.lock; the workspace has zero third-party crates and builds offline. Licensed under Apache-2.0 (see LICENSE, NOTICE and TRADEMARK.md). Verify downloads with SHA256SUMS." \
             --verify-tag

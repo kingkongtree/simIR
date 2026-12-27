@@ -98,3 +98,9 @@ third-party crates, so the source package builds offline with a stable Rust tool
 - `tools/kb/` — knowledge-base indexing, query, and evaluation.
 - Scratch files are written to gitignored `.stage/`. Run evidence is written to gitignored
   `evidence/log/`.
+
+## License
+
+[Apache License 2.0](LICENSE): commercial use, modification, and closed-source distribution are
+permitted with no additional terms; attribution and notice requirements are in [NOTICE](NOTICE)
+and trademark usage is in [TRADEMARK.md](TRADEMARK.md). The workspace has no third-party crates.
