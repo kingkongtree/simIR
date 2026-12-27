@@ -226,7 +226,7 @@ evidenced.
   triggers beyond the GDB path are not covered ([ISA-04](ISSUES.md#isa-04)).
 - **Accelerator ISA domains** — NPU `Zve/Zvt` execution is not implemented. The
   `virt-accel`/`virt-simt` domains are separate deterministic contracts (ADR 0036, ADR
-  0037, ADR 0039); their Linux workload coverage is [COV-06](ISSUES.md#cov-06).
+  0037, ADR 0039); their Linux coverage is the R2 `simd`/`simt` initrd gate (ADR 0046).
 - **Platform workload targets** — AOSP Android, OpenHarmony, QNX 8, Zephyr RTOS, and
   adjacent community/vendor board and distribution directions are not part of this
   release; the exploratory ambition assessment and triggers are in
@@ -245,10 +245,9 @@ evidenced.
   and [ISSUES.md](ISSUES.md). Controlled 3-rep option matrices are in
   [performance/option-matrix.md](performance/option-matrix.md); the workflow guide is
   [performance/README.md](performance/README.md).
-- Coverage limits: RVV (`Zve64x`/`V`) has no Linux workload; `simir boot` does not accept
-  timing-model options (timing options are tested via `simir timing`); extended profiles
-  have short-boot coverage only. Uncovered workload gaps are tracked in
-  [ISSUES.md](ISSUES.md) and [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
+- Coverage limits: RVV (`Zve64x`/`V`) Linux coverage is the R2 `simd` initrd workload;
+  `simir boot` rejects timing-model options and multi-hart dumps (runtime markers only);
+  remaining uncovered specs are tracked in [ISSUES.md](ISSUES.md) and [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
 - The workload gate is marker/checksum-level, not cycle-accurate against QEMU; timing
   model claims come from `timing`/`perf` tests.
 - KVM guest coverage is a flat VS payload with an MMIO exit; no guest OS, SBI or
@@ -283,7 +282,8 @@ evidenced.
   exclusive clusivity, other replacement/prefetcher classes, write buffers/allocator,
   compression, partitioning, diagnostics, custom ranges) fail the typed cache-hierarchy
   dialect admission (ADR 0044), and no prefetch queue latency or coalescing is modeled.
-  The GEM5 reference harness reports deltas only and is not a cycle oracle.
+  GEM5 scalar, RVV vector, and bare-metal fuzzy/stress reference rows are deltas only, never
+  a cycle oracle or a guest-correctness claim (ADR 0046).
 - JIT code generation remains out of scope (ADR 0029 / ADR 0042); no JIT test entry is
   maintained.
 - Full-rootfs claims, KVM deployment claims and formal ISA proofs are not made.
@@ -340,7 +340,7 @@ entries are tracked by the named issue in [ISSUES.md](ISSUES.md).
 | Privileged: Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer masking, CFI privileged controls | [ISA-04](ISSUES.md#isa-04) |
 | Separate specs: Svpbmt, Svnapot, Svinval, Svvptc, Svade, debug triggers | [ISA-04](ISSUES.md#isa-04) |
 | Security/IOMMU: IOMMU, Smmtt, CoVE/AP-TEE, IOPMP | [ISA-02](ISSUES.md#isa-02) |
-| Accelerator: Zve/Zvt and Coral NPU matrix/tensor | [COV-06](ISSUES.md#cov-06) |
+| Accelerator: Zve/Zvt and Coral NPU matrix/tensor | [ISA-03](ISSUES.md#isa-03) |
 
 See [§6](#known-behavioural-limitations-and-exclusions) for the behavioural limits of the
 implemented contracts.
@@ -359,8 +359,8 @@ every performance run:
 `coverage.py --update-isa docs/ISA.md --update-issues docs/ISSUES.md --out evidence/log/perf/coverage.json`
 
 The generated block below replaces the former `performance/ISA.md §8` report. Gap
-ranking uses score = 0.45×impact + 0.35×priority + 0.20×(6−cost). GAP-01..08 are
-workload/test gaps; GAP-09..12 are out-of-release ISA breadth. Supplementary boot gap tests
+ranking uses score = 0.45×impact + 0.35×priority + 0.20×(6−cost). R2 closed the workload/
+test gaps; remaining GAP-09..12 are out-of-release ISA breadth. Supplementary boot gap tests
 (SMP, all profiles, checkpoint split/resume, dump sampling) are in
 [performance/boot-baselines.md](performance/boot-baselines.md).
 
@@ -378,40 +378,43 @@ captured sequence range and decoded sample counts below.
 | llama2-int8 | base | 23217 | 7749 | 0..193750000 | 2,5 | 3 | m,s,u | 3942 | Marker("SIMIR_BOOT_OK") steps=193772174 traps=100026 |
 | isp-conv | base | 24859 | 8494 | 0..212500000 | 2 | 1 | m,s,u | 3942 | Marker("SIMIR_BOOT_OK") steps=212511858 traps=106137 |
 | crypto | base | 25410 | 8465 | 0..212650000 | 2,7 | 4 | m,s,u | 3942 | Marker("SIMIR_BOOT_OK") steps=212653920 traps=105897 |
-| kvm-guest | hypervisor-aia | 20103 | 7043 | 0..176050000 | - | 2 | m,s | 468 | Marker("SIMIR_KVM_HOST_DONE") steps=176068146 traps=5869 |
-| llm-ops | base | 0 | 0 | - | - | 0 | - | 3942 | - |
-| stack | base | 0 | 0 | - | - | 0 | - | 3942 | - |
-| kvm-smp | hypervisor-aia | 0 | 0 | - | - | 0 | - | 3942 | - |
+| kvm-guest | hypervisor-aia | 20626 | 7043 | 0..176050000 | - | 2 | m,s | 468 | Marker("SIMIR_KVM_HOST_DONE") steps=176068146 traps=5869 |
+| llm-ops | base | 26270 | 9069 | 0..226725000 | 5 | 5 | m,s,u | 3942 | Marker("SIMIR_BOOT_OK") steps=226736326 traps=109991 |
+| stack | base | 22450 | 7411 | 0..185275000 | 7 | 1 | m,s,u | 3942 | Marker("SIMIR_BOOT_OK") steps=185279921 traps=97359 |
+| kvm-smp | hypervisor-aia | 0 | 0 | - | - | 0 | - | 3942 | Marker("SIMIR_KVM_HOST_DONE") steps=361478762 traps=12079 |
+| simd | rvv-fp | 15103 | 5199 | 0..129975000 | 5 | 0 | m,s,u | 396 | Marker("SIMIR_BOOT_OK") steps=129978434 traps=5463 |
+| smp | base | 0 | 0 | - | - | 0 | - | 562 | Marker("SIMIR_BOOT_OK") steps=373035597 traps=175991 |
+| simt | rvv | 17998 | 6098 | 0..152425000 | - | 0 | m,s,u | 618 | Marker("SIMIR_BOOT_OK") steps=152425031 traps=5489 |
 
 ### Coverage matrix
 
-| Feature | base | llama2-int8 | isp-conv | crypto | kvm-guest | llm-ops | stack | kvm-smp |
-|---|---|---|---|---|---|---|---|---|
-| RV64I base integer (`rv64i`) | R | R | R | R | R | F | F | F |
-| M multiply/divide (`m`) | R | R | R | R | R | F | F | F |
-| A atomics (`a`) | R | R | R | R | R | F | F | F |
-| F single FP (`f`) | F | F | F | F | F | F | F | F |
-| D double FP (`d`) | F | F | F | F | F | F | F | F |
-| C compressed (`c`) | R | R | R | R | R | F | F | F |
-| Zba address generation (`zba`) | F | F | R | R | F | F | F | F |
-| Zbb bit manipulation (`zbb`) | R | R | R | R | R | F | F | F |
-| Zbs single-bit (`zbs`) | F | F | F | F | F | F | F | F |
-| Zicsr CSR instructions (`zicsr`) | R | R | R | R | R | F | F | F |
-| Zifencei fence.i (`zifencei`) | F | F | F | F | F | F | F | F |
-| Zicntr counters (`zicntr`) | - | - | - | - | R | - | - | F |
-| Zihpm HPM counters (`zihpm`) | - | - | - | - | F | - | - | F |
-| Sstc supervisor timer (`sstc`) | - | - | - | - | R | - | - | F |
-| Svadu hardware A/D (`svadu`) | - | - | - | - | F | - | - | F |
-| Smaia/Ssaia AIA (`aia`) | - | - | - | - | R | - | - | F |
-| H hypervisor (`h`) | - | - | - | - | R | - | - | F |
-| Zve64x integer vector (`zve64x`) | - | - | - | - | - | - | - | - |
-| V vector FP (`v`) | - | - | - | - | - | - | - | - |
-| M/S/U privilege modes (`priv`) | R | R | R | R | R | F | F | F |
-| Sv39/Sv48/Sv57 MMU (`mmu`) | R | R | R | R | R | F | F | F |
-| PMP (`pmp`) | F | F | F | F | F | F | F | F |
-| Platform devices (UART/CLINT/PLIC/virtio/fw_cfg) (`devices`) | R | R | R | R | R | F | F | F |
-| KVM host/VS guest (`kvm`) | - | - | - | - | R | - | - | - |
-| Accelerator domains (NPU/matrix/SIMT/hostsimd) (`accel`) | - | - | - | - | - | - | - | - |
+| Feature | base | llama2-int8 | isp-conv | crypto | kvm-guest | llm-ops | stack | kvm-smp | simd | smp | simt |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| RV64I base integer (`rv64i`) | R | R | R | R | R | R | R | R | R | R | R |
+| M multiply/divide (`m`) | R | R | R | R | R | R | R | F | R | F | R |
+| A atomics (`a`) | R | R | R | R | R | R | R | F | R | F | R |
+| F single FP (`f`) | F | F | F | F | F | F | F | F | R | F | F |
+| D double FP (`d`) | F | F | F | F | F | R | F | F | R | F | F |
+| C compressed (`c`) | R | R | R | R | R | R | R | F | R | F | R |
+| Zba address generation (`zba`) | F | F | R | R | F | R | R | F | F | F | F |
+| Zbb bit manipulation (`zbb`) | R | R | R | R | R | R | R | F | R | F | R |
+| Zbs single-bit (`zbs`) | F | F | F | F | F | F | F | F | F | F | F |
+| Zicsr CSR instructions (`zicsr`) | R | R | R | R | R | R | R | F | R | F | R |
+| Zifencei fence.i (`zifencei`) | F | F | F | F | F | R | F | F | F | F | F |
+| Zicntr counters (`zicntr`) | - | - | - | - | R | - | - | F | R | - | R |
+| Zihpm HPM counters (`zihpm`) | - | - | - | - | R | - | - | F | F | - | F |
+| Sstc supervisor timer (`sstc`) | - | - | - | - | R | - | - | F | F | - | F |
+| Svadu hardware A/D (`svadu`) | - | - | - | - | R | - | - | F | F | - | F |
+| Smaia/Ssaia AIA (`aia`) | - | - | - | - | R | - | - | R | - | - | - |
+| H hypervisor (`h`) | - | - | - | - | R | - | - | R | - | - | - |
+| Zve64x integer vector (`zve64x`) | - | - | - | - | - | - | - | - | R | - | R |
+| V vector FP (`v`) | - | - | - | - | - | - | - | - | R | - | - |
+| M/S/U privilege modes (`priv`) | R | R | R | R | R | R | R | F | R | F | R |
+| Sv39/Sv48/Sv57 MMU (`mmu`) | R | R | R | R | R | R | R | R | R | R | R |
+| PMP (`pmp`) | F | F | F | F | R | F | F | F | F | F | F |
+| Platform devices (UART/CLINT/PLIC/virtio/fw_cfg) (`devices`) | R | R | R | R | R | R | R | R | R | R | R |
+| KVM host/VS guest (`kvm`) | - | - | - | - | R | - | - | R | - | - | - |
+| Accelerator domains (NPU/matrix/SIMT/hostsimd) (`accel`) | - | - | - | - | - | - | - | - | - | - | R |
 
 ### Gap priority ranking
 
@@ -419,18 +422,10 @@ Score = 0.45×impact + 0.35×priority + 0.20×(6−cost), each dimension 1..5.
 
 | Rank | ID | Gap | Impact | Priority | Cost | Score | Issue |
 |---:|---|---|---:|---:|---:|---:|---|
-| 1 | GAP-01 | Linux RVV workload (Zve64x/V real execution) | 5 | 5 | 3 | 4.6 | [COV-01](ISSUES.md#cov-01) |
-| 2 | GAP-02 | Profile matrix coverage (sstc/svadu/aia/hypervisor/rvv) | 4 | 5 | 2 | 4.35 | [COV-02](ISSUES.md#cov-02) |
-| 3 | GAP-04 | Kernel F/D/A/B real-execution sampling | 4 | 4 | 2 | 4.0 | [COV-03](ISSUES.md#cov-03) |
-| 4 | GAP-03 | SMP Linux boot workload gate | 4 | 4 | 3 | 3.8 | [COV-04](ISSUES.md#cov-04) |
-| 5 | GAP-05 | Zicntr/Zihpm workload coverage | 3 | 4 | 2 | 3.55 | [COV-05](ISSUES.md#cov-05) |
-| 6 | GAP-07 | Accelerator/SIMT Linux workload coverage | 4 | 3 | 4 | 3.25 | [COV-06](ISSUES.md#cov-06) |
-| 7 | GAP-06 | parallel-batch CLI/API coverage | 3 | 3 | 2 | 3.2 | [COV-07](ISSUES.md#cov-07) |
-| 8 | GAP-08 | PMP/MMU negative-path coverage | 3 | 3 | 2 | 3.2 | [COV-08](ISSUES.md#cov-08) |
-| 9 | GAP-09 | CMO extensions (Zicbom/Zicboz/Zicbop) | 3 | 2 | 4 | 2.45 | [ISA-01](ISSUES.md#isa-01) |
-| 10 | GAP-10 | Remaining B subextensions | 2 | 2 | 3 | 2.2 | [ISA-03](ISSUES.md#isa-03) |
-| 11 | GAP-12 | Privileged/system breadth | 2 | 2 | 4 | 2.0 | [ISA-04](ISSUES.md#isa-04) |
-| 12 | GAP-11 | Security/IOMMU extensions | 2 | 2 | 5 | 1.8 | [ISA-02](ISSUES.md#isa-02) |
+| 1 | GAP-09 | CMO extensions (Zicbom/Zicboz/Zicbop) | 3 | 2 | 4 | 2.45 | [ISA-01](ISSUES.md#isa-01) |
+| 2 | GAP-10 | Remaining B subextensions | 2 | 2 | 3 | 2.2 | [ISA-03](ISSUES.md#isa-03) |
+| 3 | GAP-12 | Privileged/system breadth | 2 | 2 | 4 | 2.0 | [ISA-04](ISSUES.md#isa-04) |
+| 4 | GAP-11 | Security/IOMMU extensions | 2 | 2 | 5 | 1.8 | [ISA-02](ISSUES.md#isa-02) |
 [//]: # (workload-coverage:end)
 
 Every uncovered workload gap is tracked by an issue; there are no free-floating TODOs.

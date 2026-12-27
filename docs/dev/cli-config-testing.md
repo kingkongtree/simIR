@@ -142,11 +142,13 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
   tooling ([perf.py](../../tools/perf/perf.py)), the GEM5 trace adapter/reference harness
   ([gem5_harness.py](../../tools/gem5/gem5_harness.py)), and the offline calibration and
   op-graph tooling ([calibration.py](../../tools/calib/calibration.py),
-  [opgraph.py](../../tools/calib/opgraph.py)).
+  [opgraph.py](../../tools/calib/opgraph.py)), the GEM5 RVV vector harness
+  ([vector_harness.py](../../tools/gem5/vector_harness.py)), and the bare-metal
+  fuzzy/stress timing suite ([fuzz_stress.py](../../tools/perf/fuzz_stress.py)).
 - [scripts/check.sh](../../scripts/check.sh) runs formatting, clippy with warnings denied, the
-  docs gate, docs-gate self-tests, performance, GEM5 harness, calibration, and DSE tool
-  tests, the optional performance drift/FFI/GEM5 gates, workspace tests, KB ingest, KB
-  tests, and KB evaluation at 100 percent.
+  docs gate, docs-gate self-tests, performance, GEM5 harness, calibration, DSE, and
+  bare-metal fuzzy/stress timing tests, the optional performance drift/FFI/GEM5 gates,
+  workspace tests, KB ingest, KB tests, and KB evaluation at 100 percent.
 - [scripts/check-perf.sh](../../scripts/check-perf.sh) is the optional performance drift
   gate. It compares a candidate capture with the frozen baseline capture and skips cleanly
   when the candidate or baseline is absent.
@@ -194,16 +196,27 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
   `memcpy`/`memset`, no libc/glibc sysroot/libgcc) and packs a deterministic 32 MiB ext4
   rootfs. The KVM host and flat VS guest are freestanding bare-metal ELFs in the same tree.
 - The manifest is the single entry list: `base`, `llama2-int8`, `isp-conv`, `crypto`,
-  `kvm-guest`, `llm-ops`, `stack`, and `kvm-smp`, each with board/profile/append/markers/
-  rootfs settings. `simir boot --workload NAME` resolves a section and explicit CLI flags
-  override manifest fields.
+  `kvm-guest`, `llm-ops`, `stack`, and `kvm-smp` with board/profile/append/markers/rootfs
+  settings, plus R2 initrd entries `simd` (rvv-fp), `smp` (2 harts) and `simt`
+  (virt-simt-1g) with `rootfs = none`, `initrd = required`. `simir boot --workload NAME`
+  resolves a section and explicit CLI flags override manifest fields.
 - The ignored gate boots each manifest workload on OpenSBI v1.9 + Linux 7.3 + the ext4
   rootfs, pins steps/traps/checksums, and compares the stop marker and checksum with the
   frozen QEMU 11.1.3 oracle. Results are cached under the content digest of the assets.
+- R2 initrd workloads leave the frozen ext4 rootfs untouched: [initrd.py](../../tools/workloads/initrd.py)
+  compiles `tests/linux/workloads/<name>.c` into a static initramfs `/init` and a
+  deterministic newc cpio; the gate boots with `--initrd`. `simd` executes RVV Zve64x and
+  V vector FP, scalar F/D, atomics and bitmanip; `smp` runs a deterministic two-thread
+  shared-memory workload with per-CPU affinity; `simt` drives the SIMT mailbox through
+  `/dev/mem` with pagemap-translated physical buffers, prints the golden `LINUX_SIMT_OK`
+  checksum, and prints an RVV `LINUX_SIMD_OK` line that the QEMU SIMD-only oracle (with
+  `simir.qemu_oracle=1`, no SIMT device) matches. `simd` and `smp` match QEMU markers and
+  checksums directly; the SIMT mailbox golden checksum is pinned on the simIR side.
 - The gate command is: [scripts/setup-toolchain.sh](../../scripts/setup-toolchain.sh), then
   source [scripts/env.sh](../../scripts/env.sh) and `.stage/workload-env.sh`, then
   run `cargo test --manifest-path` [src/rust/Cargo.toml](../../src/rust/Cargo.toml)
-  `-p simctl --test workloads_linux --release -- --ignored --nocapture`. The gate runs in
+  `-p simctl --test workloads_linux --release -- --ignored --nocapture` (R2 initrd subset:
+  `--test workloads_linux workloads_r2_initrd -- --ignored --nocapture`). The gate runs in
   the background and caches serial logs/metadata under `evidence/log/workloads/<digest>/`.
 - Guest tests and upstream differential entries are not in the gate: ISA/device/accelerator/
   SIMT behaviour is covered by Rust unit/integration tests, and real Linux coverage is the
@@ -224,6 +237,9 @@ Pinned results (reference/semantic cadence; bit-exact leaves):
 | `llm-ops` | 226736326 | 109991 | 99553b53b99c5f1a |
 | `stack` | 185279921 | 97359 | f3342c6e178c02c6 |
 | `kvm-smp` | 361478762 | 12079 | — |
+| `simd` | 129978434 | 5463 | 58e40c46c2b1a7ad |
+| `smp` | 373035597 | 175991 | efc2e98f9a8e71e9 |
+| `simt` | 152425031 | 5489 | 8b074d42bb9d49d9 |
 
 `llm-ops` runs the mandatory LLM operator classes (int8 GEMM, multi-channel convolution,
 transformer core with RMSNorm/RoPE/fixed-point attention/SwiGLU); `stack` runs the
@@ -280,7 +296,8 @@ and `.stage/workload-env.sh` (see §2).
 | OpenSBI | v1.9 `fw_dynamic.bin`, sha256 `7a5a26027cf4f05a2320cf709067030a522a6a9407dc5324097e25106692ea55` | Boot layout, unified workload gate |
 | Linux kernel | 7.3 LTS, clang/LLD `LLVM=1` lean Image (defconfig minus drivers/debug/tracing; KVM, AIA, virtio-blk, ext4, PLIC built in; HZ=100; `RISCV_ISA_V` enabled for KVM), sha256 `9b5444d59a96803dde00f2e98da5ef639931af74ac2099e8ce6e4f7237dcc57e` | Unified workload gate |
 | Base rootfs | freestanding clang/LLD ext4 image (raw syscalls, local `memcpy`/`memset`, no libc), sha256 `baa83a4761c304a1c5591fae4c561cf9b7dab1f030827c09f9fcf46aa626f8ff`; rebuild via [build-workload-rootfs.sh](../../scripts/build-workload-rootfs.sh) | Unified workload gate |
-| QEMU | frozen oracle 11.1.3, used with `-snapshot` so the shared rootfs image stays clean and its digest stable | Marker/checksum oracle in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
+| QEMU | frozen oracle 11.1.3, used with `-snapshot` so the shared rootfs image stays clean and its digest stable; R2 SIMT uses the SIMD-only oracle path | Marker/checksum oracle in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
+| Initramfs workloads | deterministic newc cpio built from [tests/linux/workloads/](../../tests/linux/workloads/) by [initrd.py](../../tools/workloads/initrd.py); no frozen binary asset | R2 initrd gate (`simd`, `smp`, `simt`) |
 | LLVM/clang | LLVM 21 environment pin in [scripts/env.sh](../../scripts/env.sh) | Rootfs build, `llvm-mc` cross-check |
 | RISC-V specifications | Ratified manual snapshot 20260120 (Volumes I and II), official Ratified index | [ISA.md §7](../ISA.md#7-isa-completeness-and-specification-stages) |
 | QEMU device/board behaviour | Register maps, reset values, and side effects verified by differential guests; PCIe, pflash, virtio-net, and virtio-fs are not included | Native device models and DTB discovery |
@@ -297,8 +314,10 @@ External code is never copied into the repository; borrowing and dependency-tier
 - Hermetic CLI/integration tests guard parser/config/doctor, checkpoints, GDB, trace and
   dump rendering, platform selection, LLVM-MC cross-check, and performance rows.
 - The unified Linux workload gate is the real-Linux evidence: one base (OpenSBI v1.9 +
-  Linux 7.3 clang/LLD Image + freestanding ext4 rootfs) boots the eight manifest workloads
-  and compares stop markers and workload checksums with the frozen QEMU 11.1.3 oracle.
+  Linux 7.3 clang/LLD Image + freestanding ext4 rootfs or deterministic R2 initramfs)
+  boots the manifest workloads and compares stop markers and workload checksums with the
+  frozen QEMU 11.1.3 oracle (SIMT uses the SIMD-only oracle path plus pinned golden
+  checksum).
 - Tests do not depend on external guest source trees, cross glibc sysroots, libgcc, or
   Spike/Sail. Missing optional tooling (`llvm-mc`) skips cleanly; the workload gate is
   ignored by default and requires the staged assets described in §6.
@@ -311,13 +330,13 @@ External code is never copied into the repository; borrowing and dependency-tier
 | `ir` | 19 | — | — |
 | `devices` | 110 | — | — |
 | `fabric` | 14 | — | — |
-| `timing` | 56 | — | — |
+| `timing` | 57 | — | — |
 | `machine` | 95 | 25 (`accel`, `accel_leaves`, `checkpoint`, `device_ir_equiv`, `device_trace`, `simt`) | 1 |
 | `platform-ir` / `devir` / `dialect` | 8 / 3 / 1 | — | — |
 | `accel` / `simt` / `hostsimd` | 20 / 9 / 4 | — | — |
 | `vhost` / `cosim-proto` / `ffi` | 11 / 13 / 0 | 1 / 1 / 2 | — |
-| `simctl` | 59 | 33 (`checkpoint_cli`, `config_doctor`, `gdb`, `mc_xcheck`, `perf`, `platform_cli`, `trace_golden`) | 15 (`perf` 14 + `workloads_linux` 1) |
-| **Total** | **634** | **62** | **16** |
+| `simctl` | 59 | 35 (`checkpoint_cli`, `config_doctor`, `gdb`, `mc_xcheck`, `perf`, `platform_cli`, `r2_gates`, `trace_golden`) | 16 (`perf` 14 + `workloads_linux` 2) |
+| **Total** | **635** | **64** | **17** |
 
 Counts come from `cargo test --workspace --release` (excluding doc-tests; plus one `machine`
 doc-test). `simctl` unit tests cover dump filters and CLI rejection; `trace_golden` covers
@@ -342,8 +361,10 @@ Coverage evidence by area:
   write-no-allocate/writeback-clean, MSHR slot serialization, admission rejections, and
   default-config report identity); named timing-profile tests cover static presets,
   accuracy gating, and mutual exclusion with timing-model flags; GEM5 harness tests cover
-  the trace adapter, pinned timing-simple/O3 presets, delta report, provenance, and clean
-  SKIP; DSE tool tests cover surrogate score/replay identity, staged parallel search
+  the trace adapter, pinned timing-simple/O3 presets, RVV vector benchmark/occupancy rows,
+  delta report, provenance, and clean SKIP; bare-metal fuzz/stress tests cover deterministic
+  ELF generation, option-space invariants, and fail-closed nondeterminism; R2 gates cover
+  counter-profile access and parallel-batch CLI exposure; DSE tool tests cover surrogate score/replay identity, staged parallel search
   archive/mapping/Pareto, measured-row admission denial, rejected cache dimensions, and
   plugin SKIP/failure; two-axis tests cover surface binding, fail-closed pairs, notices,
   relaxed cadence limits, and checkpoint equivalence; `accel`/`simt` tests cover mailbox/queue,

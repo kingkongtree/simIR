@@ -42,5 +42,6 @@ All pass: `True`; rows: 11.
 [//]: # (boot-gap-tests:end)
 
 Timing options on `boot` are not supported; the timing ELF matrix covers them in
-[option-matrix.md](option-matrix.md). The RVV Linux workload gap stays open and is
-tracked as [COV-01](../ISSUES.md#cov-01).
+[option-matrix.md](option-matrix.md). R2 initrd boot additions (`simd` rvv-fp Linux
+workload, `smp` 2-hart Linux workload, `simt` virt-simt-1g Linux SIMT workload) match
+their gates and host-walk baselines; see [baseline.md](baseline.md#r2-workload-and-option-additions-host-walk-time).

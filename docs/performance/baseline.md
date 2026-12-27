@@ -21,9 +21,9 @@ under gitignored `evidence/log/perf/` (`baseline.json`, `baseline.md`, `coverage
 ## Current Linux workload baseline
 
 The generated block below is replaced by `docs/performance/generate-baseline.sh`. It
-replaces the per-workload rows for all eight manifest workloads; the complete 14-config
-matrix is the generated block below, and its curated summary is in
-[option-matrix.md](option-matrix.md).
+replaces the per-workload rows for all manifest workloads (ext4-rootfs and initrd
+entries); the complete 14-config matrix is the generated block below, and its curated
+summary is in [option-matrix.md](option-matrix.md).
 
 [//]: # (perf-baseline:start)
 Groups: 112, raw runs: 336, consistent: True
@@ -146,6 +146,41 @@ the same host/build (wall time is not a cross-host absolute claim).
 | stack | semantic-timing-no-irq-cache | 3 | 170.2490 | 0.3416 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
 | stack | semantic-timing-no-ram-page-cache | 3 | 178.5903 | 0.6574 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
 [//]: # (perf-baseline:end)
+
+## R2 workload and option additions (host walk time)
+
+New R2 initrd workloads were captured with the same three configs and 3-rep protocol
+(`tools/perf/option_matrix.py boot --workloads simd,smp,simt --configs
+reference+timing,semantic+timing,relaxed+state --reps 3 --jobs 9`); raw JSON stays under
+gitignored `evidence/log/perf/r2-baseline.json`. All 27 runs were consistent and matched
+the frozen QEMU 11.1.3 marker/checksum oracles (SIMT: SIMD-only oracle plus pinned golden
+`LINUX_SIMT_OK`).
+
+| Workload | Board/profile | Config | Reps | Wall mean (s) | Stdev (s) | Steps | Traps | Checksum |
+|---|---|---|---|---:|---:|---:|---:|---|
+| simd | virt / rvv-fp | reference+timing | 3 | 87.5203 | 0.0552 | 129978434 | 5463 | 0x58e40c46c2b1a7ad |
+| simd | virt / rvv-fp | semantic+timing | 3 | 81.0603 | 0.0887 | 129978434 | 5463 | 0x58e40c46c2b1a7ad |
+| simd | virt / rvv-fp | relaxed+state | 3 | 82.4750 | 0.6677 | 129978434 | 5463 | 0x58e40c46c2b1a7ad |
+| smp | virt / base, 2 harts | reference+timing | 3 | 232.0680 | 1.4525 | 373035597 | 175991 | 0xefc2e98f9a8e71e9 |
+| smp | virt / base, 2 harts | semantic+timing | 3 | 244.9720 | 0.5892 | 373035597 | 175991 | 0xefc2e98f9a8e71e9 |
+| smp | virt / base, 2 harts | relaxed+state | 3 | 249.1567 | 0.5566 | 373035597 | 175991 | 0xefc2e98f9a8e71e9 |
+| simt | virt-simt-1g / rvv | reference+timing | 3 | 110.1527 | 0.4951 | 152425031 | 5489 | 0x8b074d42bb9d49d9 |
+| simt | virt-simt-1g / rvv | semantic+timing | 3 | 100.8333 | 0.0418 | 152425031 | 5489 | 0x8b074d42bb9d49d9 |
+| simt | virt-simt-1g / rvv | relaxed+state | 3 | 101.8547 | 0.3129 | 152425031 | 5489 | 0x8b074d42bb9d49d9 |
+
+New timing option host walk times (3 reps, 200k dispatches; `tools/perf/option_matrix.py
+timing --programs mem_loop,working_set,tlb_scan --configs
+default,hazard-store-forward,queue-mshr-1,tlb-8x4k-walk20 --reps 3 --jobs 6`; 36/36 runs
+consistent; full table in gitignored `evidence/log/perf/r2-option-timing.md`):
+
+| Program | default wall (s) | hazard-store-forward | queue-mshr-1 | tlb-8x4k-walk20 |
+|---|---:|---:|---:|---:|
+| mem_loop | 0.4027 | 0.4091 | 0.5177 | 0.4062 |
+| tlb_scan | 0.3861 | 0.3862 | 0.5276 | 0.4379 |
+| working_set | 0.3116 | 0.3146 | 0.4434 | 0.3110 |
+
+RVV vector benchmark and bare-metal fuzzy/stress option host walk times live in
+[vector-timing.md](vector-timing.md) and [fuzz-stress.md](fuzz-stress.md).
 
 ## Simulator cost profile
 

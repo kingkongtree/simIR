@@ -20,6 +20,8 @@ and tracked by issues in [ISSUES.md](../ISSUES.md).
 | [cache-timing.md](cache-timing.md) | Cache-dimension parity rows: prefetch, replacement, write policy, latencies, MSHR, memory organization |
 | [offline-calibration.md](offline-calibration.md) | Offline calibration dataset/scorer/provenance schemas, pinned score rows, and op-graph/IREE adapter |
 | [dse-loop.md](dse-loop.md) | Offline DSE search/surrogate/admission rows, pinned GEM5 O3 reference rows, timing profiles, and plugin SKIP |
+| [vector-timing.md](vector-timing.md) | RVV vector timing reference harness, pinned GEM5 RVV O3 rows, occupancy vectors, and host walk times |
+| [fuzz-stress.md](fuzz-stress.md) | Deterministic bare-metal fuzzy/stress timing tests, option-space invariants, and host walk rows |
 | [generate-baseline.sh](generate-baseline.sh) | Baseline generation script: capture, coverage sync, doc refresh |
 
 Raw JSON captures are not tracked in this directory; they stay under gitignored
@@ -43,11 +45,15 @@ docs/performance/generate-baseline.sh --reps 3 --jobs 8
    paths) and requires `SIM_LINUX_FW`, `SIM_LINUX_KERNEL`, `SIM_WORKLOAD_ROOTFS`;
 2. builds `target/release/simir` unless `--no-build` is passed;
 3. runs the Linux boot option matrix (3 configs; `--full` for all 14 acceleration
-   configs) into `evidence/log/perf/baseline.{json,md}`;
+   configs) into `evidence/log/perf/baseline.{json,md}`; initrd manifest entries are built
+   deterministically by [initrd.py](../../tools/workloads/initrd.py) and booted with
+   `--initrd`;
 4. writes the latest table into the marker block in [baseline.md](baseline.md);
 5. derives the four boot dimensions and appends them to [boot-baselines.md](boot-baselines.md);
 6. runs the supplementary boot gap tests and appends them to [boot-baselines.md](boot-baselines.md);
-7. collects sampled dump evidence (`scripts/collect-dump-evidence.sh`) and runs
+7. collects sampled dump evidence (`scripts/collect-dump-evidence.sh`; multi-hart
+   workloads contribute runtime markers only, and `kvm-guest` appends a 2M-step early CSR
+   range dump for svadu/AIA/H/Zicntr/Zihpm evidence) and runs
    `tools/workloads/coverage.py --update-isa docs/ISA.md --update-issues docs/ISSUES.md
    --out evidence/log/perf/coverage.json`, refreshing the coverage matrix and summary.
 
@@ -80,6 +86,9 @@ All tools are stdlib Python and run from the repository root with `scripts/env.s
 | `tools/dse/dse.py` | Offline DSE features, deterministic surrogate score/replay, staged parallel search archive, measured-row admission, and external plugin contract |
 | `tools/dse/test_dse.py` | Hermetic fake-simir/fake-plugin DSE tests (determinism, replay, search mapping, admission denial, rejected dimensions, SKIP) |
 | `tools/gem5/gem5_pinned_o3.py` | Pinned GEM5 `RiscvO3CPU` SE reference preset (separate provenance identity) |
+| `tools/gem5/gem5_pinned_rvv.py` | Pinned GEM5 `RiscvO3CPU` RVV 1.0 preset (VLEN=128, separate provenance identity) |
+| `tools/gem5/vector_bench.py` / `vector_harness.py` | Deterministic RVV benchmark ELFs and pinned GEM5 RVV vector timing/occupancy harness |
+| `tools/perf/fuzz_stress.py` / `test_fuzz_stress.py` | Deterministic bare-metal fuzzy/stress timing suite and hermetic tests |
 
 ## Reading and updating baselines
 

@@ -389,9 +389,10 @@
       "id": "q-c4-harness",
       "question": "Which Rust tests cover privilege, MMU and PMP behaviour, and what oracle/testing caveats apply?",
       "expect_paths": [
-        "docs/dev/cli-config-testing.md"
+        "docs/dev/cli-config-testing.md",
+        "docs/dev/core-system-runtime.md"
       ],
-      "top_k": 10
+      "top_k": 5
     },
     {
       "id": "q-c4-trap-matrix",
@@ -1583,7 +1584,9 @@
       "question": "How does the env-located pinned GEM5 reference harness adapt simIR traces, compare rows, and behave when GEM5 is absent?",
       "expect_paths": [
         "docs/performance/README.md",
-        "docs/dev/isa-ir.md"
+        "docs/dev/isa-ir.md",
+        "docs/performance/vector-timing.md",
+        "tools/gem5/vector_harness.py"
       ],
       "top_k": 5,
       "tags": [
@@ -1648,6 +1651,67 @@
       "tags": [
         "timing",
         "dse"
+      ]
+    },
+    {
+      "id": "added-224",
+      "question": "How does the pinned GEM5 RVV vector timing reference harness produce rows, what provenance does it record, and how does it handle GEM5 absence?",
+      "expect_paths": [
+        "docs/performance/vector-timing.md",
+        "tools/gem5/vector_harness.py",
+        "tools/gem5/gem5_pinned_rvv.py",
+        "docs/adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md"
+      ],
+      "top_k": 5,
+      "tags": [
+        "timing",
+        "vector",
+        "gem5"
+      ]
+    },
+    {
+      "id": "added-225",
+      "question": "What bare-metal fuzzy and stress timing tests exist for the timing option space, which invariants do they assert, and how do they fail closed?",
+      "expect_paths": [
+        "docs/performance/fuzz-stress.md",
+        "tools/perf/fuzz_stress.py",
+        "tools/perf/test_fuzz_stress.py"
+      ],
+      "top_k": 5,
+      "tags": [
+        "timing",
+        "testing"
+      ]
+    },
+    {
+      "id": "added-226",
+      "question": "How do the R2 real Linux SMP, SIMT, and SIMD initrd workloads boot and match the QEMU oracle without changing the frozen rootfs?",
+      "expect_paths": [
+        "docs/dev/cli-config-testing.md",
+        "src/rust/simctl/tests/workloads_linux.rs",
+        "tools/workloads/initrd.py",
+        "docs/adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md"
+      ],
+      "top_k": 5,
+      "tags": [
+        "linux",
+        "simt",
+        "coverage"
+      ]
+    },
+    {
+      "id": "added-227",
+      "question": "What is the R2 delivery scope after ADR 0046, including TIM-05 and TIM-08, and what boundaries remain offline?",
+      "expect_paths": [
+        "docs/adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md",
+        "TODO.md",
+        "docs/performance/vector-timing.md",
+        "docs/performance/fuzz-stress.md"
+      ],
+      "top_k": 5,
+      "tags": [
+        "planning",
+        "r2"
       ]
     }
   ]

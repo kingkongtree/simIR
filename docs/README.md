@@ -29,6 +29,9 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
 - [audits/2026-12-27-r1-dse-closure.md](audits/2026-12-27-r1-dse-closure.md) — R1 re-plan
   closure record for memory-system/hazard/TLB/contention timing, offline calibration and
   op-graph dialect, cache-dimension parity and dialect, and the offline DSE/O3/profile loop.
+- [audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) — R2 closure record
+  for the RVV vector timing reference, bare-metal fuzzy/stress suite, real Linux initrd
+  gates, and the Linux workload coverage backlog.
 - [performance/README.md](performance/README.md) — performance verification guide and
   mandatory coverage-sync workflow.
 - [performance/baseline.md](performance/baseline.md) — latest same-host Linux workload
@@ -45,6 +48,10 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
   calibration dataset/scorer/provenance schemas, pinned score rows, and the op-graph adapter.
 - [performance/dse-loop.md](performance/dse-loop.md) — offline DSE search/surrogate/admission
   rows, pinned GEM5 O3 reference rows, timing profiles, and plugin SKIP.
+- [performance/vector-timing.md](performance/vector-timing.md) — RVV vector timing
+  reference harness, pinned GEM5 RVV O3 rows, occupancy vectors, and host walk times.
+- [performance/fuzz-stress.md](performance/fuzz-stress.md) — deterministic bare-metal
+  fuzzy/stress timing tests, option-space invariants, and host walk rows.
 - [performance/selection-guide.md](performance/selection-guide.md) — scenario-based
   acceleration option selection guide.
 - [performance/boot-baselines.md](performance/boot-baselines.md) — four standardized

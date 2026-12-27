@@ -23,10 +23,10 @@ Phase tags: `R1` performance/baseline, `R2` CPU vector/matrix/SIMD/NPU domains (
 ## Coverage summary
 
 [//]: # (coverage-summary:start)
-Latest workload coverage: `52` real / `81` formal / `67` none cells.
+Latest workload coverage: `112` real / `79` formal / `84` none cells.
 Full per-feature matrix, evidence metadata, and gap ranking live in
-[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). Coverage gaps are tracked
-by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [ISA-04](#isa-04).
+[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). R2 closed the Linux workload
+coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01) through [ISA-04](#isa-04).
 
 | Workload | Profile | Real cells | Formal cells | None cells |
 |---|---|---:|---:|---:|
@@ -34,27 +34,20 @@ by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [IS
 | llama2-int8 | base | 9 | 6 | 10 |
 | isp-conv | base | 10 | 5 | 10 |
 | crypto | base | 10 | 5 | 10 |
-| kvm-guest | hypervisor-aia | 14 | 8 | 3 |
-| llm-ops | base | 0 | 15 | 10 |
-| stack | base | 0 | 15 | 10 |
-| kvm-smp | hypervisor-aia | 0 | 21 | 4 |
+| kvm-guest | hypervisor-aia | 17 | 5 | 3 |
+| llm-ops | base | 12 | 3 | 10 |
+| stack | base | 10 | 5 | 10 |
+| kvm-smp | hypervisor-aia | 6 | 16 | 3 |
+| simd | rvv-fp | 14 | 7 | 4 |
+| smp | base | 3 | 12 | 10 |
+| simt | rvv | 12 | 9 | 4 |
 [//]: # (coverage-summary:end)
 
 ## Issue index
 
 | ID | Title | Stage | Category | Status | Priority | P | R | E | Score |
 |---|---|---|---|---|---|---:|---:|---:|---:|
-| [COV-01](#cov-01) | Linux RVV workload real-execution coverage | R5 | COVERAGE | Open | P0 | 5 | 3 | 3 | 3.90 |
-| [COV-02](#cov-02) | Profile matrix Linux workload coverage | R5 | COVERAGE | Open | P1 | 4 | 2 | 2 | 4.00 |
-| [COV-03](#cov-03) | Kernel F/D/A/B real-execution sampling | R5 | COVERAGE | Open | P1 | 4 | 2 | 2 | 4.00 |
-| [COV-04](#cov-04) | SMP Linux boot workload gate | R5 | COVERAGE | Open | P1 | 4 | 3 | 3 | 3.45 |
-| [COV-05](#cov-05) | Zicntr/Zihpm workload coverage | R5 | COVERAGE | Open | P1 | 4 | 2 | 2 | 4.00 |
-| [COV-06](#cov-06) | Accelerator and SIMT Linux workload coverage | R5 | COVERAGE | Open | P2 | 3 | 3 | 4 | 2.75 |
-| [COV-07](#cov-07) | parallel-batch CLI/API coverage | R5 | COVERAGE | Open | P2 | 3 | 2 | 2 | 3.55 |
-| [COV-08](#cov-08) | PMP/MMU negative-path coverage | R5 | COVERAGE | Open | P2 | 3 | 2 | 2 | 3.55 |
 | [COV-09](#cov-09) | KVM guest SMP and Zk crypto A/B | R5 | COVERAGE | Open | P1 | 4 | 3 | 3 | 3.45 |
-| [COV-10](#cov-10) | LLM core-operator workload gate (`llm-ops`) | R5 | COVERAGE | Open | P1 | 4 | 3 | 3 | 3.45 |
-| [COV-11](#cov-11) | Full-tech-stack workload gate (`stack`) | R5 | COVERAGE | Open | P1 | 4 | 3 | 3 | 3.45 |
 | [COV-12](#cov-12) | Full-kernel, driver, and distro-rootfs coverage | R5 | COVERAGE | Deferred | P2 | 3 | 4 | 5 | 2.20 |
 | [COV-13](#cov-13) | Real-data workload realism (synthetic-input boundary) | R5 | COVERAGE | Deferred | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-01](#isa-01) | CMO extensions Zicbom/Zicboz/Zicbop | R5 | ISA | Deferred | P2 | 2 | 3 | 4 | 2.30 |
@@ -62,8 +55,6 @@ by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [IS
 | [ISA-03](#isa-03) | Additional unprivileged ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-04](#isa-04) | Additional privileged and system ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-05](#isa-05) | RVA23.1/RVB23.1 profile refresh and Zibi intake | R5 | ISA | Open | P2 | 3 | 3 | 3 | 3.00 |
-| [TIM-05](#tim-05) | GEM5 RVV vector timing reference extension | R3 | TIMING | Open | P2 | 3 | 4 | 4 | 2.45 |
-| [TIM-08](#tim-08) | Bare-metal fuzzy/stress timing tests and option-space sweeps | R3 | TIMING | Open | P2 | 3 | 3 | 3 | 3.00 |
 | [COSIM-01](#cosim-01) | External co-sim bridge runtime | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [COSIM-02](#cosim-02) | TLM, Fast Models, and LISA adapters | R4 | COSIM | Deferred | P3 | 2 | 4 | 4 | 2.00 |
 | [RTL-01](#rtl-01) | RVFI trace and Verilator lockstep | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
@@ -92,81 +83,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 ## Issue details
 
-### COV-01
-
-**Linux RVV workload real-execution coverage**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P0
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
-- TODO: Gap GAP-01 — build a Linux workload that executes `Zve64x`/`V` instructions for real.
-- Acceptance: the workload boots to its stop marker on the `rvv`/`rvv-fp` profiles; dump
-  sampling records `Zve64x`/`V` as real coverage; steps/traps/checksum are pinned and
-  entered in [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
-
-### COV-02
-
-**Profile matrix Linux workload coverage**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
-- TODO: Gap GAP-02 — real Linux workload coverage for `sstc`/`svadu`/`aia`/`hypervisor`/`rvv`.
-- Acceptance: at least one manifest workload reports real coverage for each named profile.
-
-### COV-03
-
-**Kernel F/D/A/B real-execution sampling**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
-- TODO: Gap GAP-04 — sample kernel-path F/D/A/B instruction execution.
-- Acceptance: F/D/A/B instructions appear in the sampled dump logs of at least one workload.
-
-### COV-04
-
-**SMP Linux boot workload gate**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture)
-- TODO: Gap GAP-03 — promote an SMP Linux boot to the workload gate.
-- Acceptance: an SMP manifest workload boots with pinned steps/traps/checksum against the
-  frozen QEMU oracle.
-
-### COV-05
-
-**Zicntr/Zihpm workload coverage**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
-- TODO: Gap GAP-05 — real coverage of `Zicntr`/`Zihpm` outside the `kvm-guest` workload.
-- Acceptance: counters are observed in a second workload or a dedicated gate.
-
-### COV-06
-
-**Accelerator and SIMT Linux workload coverage**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P2
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
-- TODO: Gap GAP-07 — Linux workload coverage for the `virt-accel`/`virt-simt` domains.
-- Acceptance: a manifest workload exercises accelerator/SIMT commands with real evidence.
-
-### COV-07
-
-**parallel-batch CLI/API coverage**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P2
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [dev/cli-config-testing.md §1](dev/cli-config-testing.md#two-axis-acceleration)
-- TODO: Gap GAP-06 — cover the `parallel-batch` leaf at the CLI/API level.
-- Acceptance: a hermetic test exercises `machine::run_parallel` equivalence and CLI exposure.
-
-### COV-08
-
-**PMP/MMU negative-path coverage**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P2
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [dev/cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence)
-- TODO: Gap GAP-08 — negative-path tests for PMP and MMU fault classes.
-- Acceptance: a directed suite covers PMP/MMU fault classes with pinned expectations.
-
 ### COV-09
 
 **KVM guest SMP and Zk crypto A/B**
@@ -180,35 +96,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Acceptance: marker/differential gates for the SMP KVM host workload and Zk workloads;
   asset pins recorded in
   [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references).
-
-### COV-10
-
-**LLM core-operator workload gate (`llm-ops`)**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
-- Source: [dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture),
-  [tests/linux/workloads/llm_ops.c](../tests/linux/workloads/llm_ops.c)
-- TODO: run and pin the mandatory LLM operator classes on real Linux: int8 GEMM,
-  multi-channel 3x3 convolution, and a transformer block core (RMSNorm, RoPE, fixed-point
-  attention, SwiGLU MLP, residuals) — all freestanding and deterministic.
-- Acceptance: `llm-ops` boots to `SIMIR_WORKLOAD_DONE llm-ops` with pinned
-  steps/traps/checksum, matches the QEMU oracle, and its dump sampling feeds
-  [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
-
-### COV-11
-
-**Full-tech-stack workload gate (`stack`)**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
-- Source: [dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture),
-  [tests/linux/workloads/stack.c](../tests/linux/workloads/stack.c)
-- TODO: pin the end-to-end tech stack workload on real Linux: kernel features
-  (fork/pipe/wait4, file ops, procfs, pid identity), device drivers exercised through
-  ext4/virtio-blk and UART, and freestanding middleware (JSON round-trip, KV store, ring
-  buffer, RLE codec).
-- Acceptance: `stack` boots to `SIMIR_WORKLOAD_DONE stack` with pinned
-  steps/traps/checksum, matches the QEMU oracle, and its dump sampling feeds
-  [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
 
 ### COV-12
 
@@ -290,36 +177,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Dependency: PROC-01 (PROC-01 intake) before profile delta; overlaps ISA-03.
 - Acceptance: each delta is dispositioned as matrix update, ADR proposal, or documented
   no-action; frozen profiles and oracle strings unchanged; evidence row updated.
-
-### TIM-05
-
-**GEM5 RVV vector timing reference extension**
-
-- Stage/Category: R3 / TIMING | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
-- Trigger met: TIM-02 harness accepted; vector microbenchmark matrix defined in R2
-  ([ADR 0046](adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md)).
-- Goal: extend the reference harness with GEM5 RVV 1.0 support and vector issue-queue/ROB
-  occupancy measurements so vector commands are calibrated against an open reference model.
-- Dependency: TIM-02 (sequential); R2 delivery lane after R1 closure.
-- Phases: vector benchmark definition → GEM5 RVV model pin → occupancy comparison rows.
-- Acceptance: pinned RVV benchmark rows with documented GEM5 configuration and tolerances;
-  absent GEM5 stays a clean skip.
-
-### TIM-08
-
-**Bare-metal fuzzy/stress timing tests and option-space sweeps**
-
-- Stage/Category: R3 / TIMING | Status: Open | Priority: P2 | Risk: 3 | Effort: 3
-- Goal: add deterministic bare-metal fuzzy and stress ELF tests over the timing option
-  space (pipeline, queue/ROB, hazards, TLB, cache dimensions, MSHR, prefetch, contention,
-  vector) with hermetic generator tests, invariant checks, and pinned cycle/host-walk rows.
-- Dependency: TIM-03/TIM-06/TIM-07 closed (R1); R2 exploratory lane per
-  [ADR 0046](adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md).
-- Phases: deterministic bare-metal generator + hermetic tests → stress invariant sweeps
-  across the option space → pinned rows and baseline doc updates.
-- Acceptance: fixed seeds replay identically across repeated runs; invariants fail closed
-  on broken models; default timing rows stay byte-identical; absent optional tooling skips
-  cleanly.
 
 ### COSIM-01
 
@@ -610,7 +467,11 @@ and removed from tracking. This section is a summary index only.
 | CPU vector integer (`rvv`) and full V FP (`rvv-fp`) | [docs/ISA.md](ISA.md), [docs/dev/architecture.md](dev/architecture.md) |
 | NPU accelerator, matrix tile, host-SIMD, SIMT domains | [docs/dev/architecture.md](dev/architecture.md), [docs/ISA.md](ISA.md) |
 | Two-axis acceleration model and leaf tuning | [docs/adr/0040-two-axis-accuracy-speed-acceleration-model.md](adr/0040-two-axis-accuracy-speed-acceleration-model.md), [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#1-frontend-and-configuration-architecture) |
-| Unified Linux workload harness (eight workloads, KVM UP/SMP host) | [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture) |
+| Unified Linux workload harness (eight ext4 workloads plus R2 initrd `simd`/`smp`/`simt`, KVM UP/SMP host) | [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
+| R2 real Linux initrd gates and Linux workload coverage closure (COV-01/COV-02/COV-03/COV-04/COV-06/COV-10/COV-11) | [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
+| Dedicated Zicntr/Zihpm counter gate and parallel-batch CLI gate (COV-05/COV-07), PMP/MMU negative-path suites (COV-08) | [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md), [docs/dev/cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence) |
+| Pinned GEM5 RVV vector timing reference and vector trace acceptance (R2 closure of TIM-05) | [docs/performance/vector-timing.md](performance/vector-timing.md), [ADR 0046](adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
+| Bare-metal fuzzy/stress timing suite and option-space invariants (R2 closure of TIM-08) | [docs/performance/fuzz-stress.md](performance/fuzz-stress.md), [ADR 0046](adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
 | Linux workload baseline, option matrix, selection guide, boot baselines, coverage evidence | [docs/performance/README.md](performance/README.md), [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/performance/boot-baselines.md](performance/boot-baselines.md), [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items) |
 | Refreshed eight-workload Linux perf matrix and semantic boot-cost analysis (R0 closure of PERF-09/PERF-10) | [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture) |
 | Decoupled queue/ROB local timing model (R1 closure of TIM-01) | [docs/dev/isa-ir.md §7](dev/isa-ir.md#7-timing-model-timing), [docs/performance/option-matrix.md](performance/option-matrix.md), [ADR 0026](adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md) |
