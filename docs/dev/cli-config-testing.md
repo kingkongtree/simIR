@@ -311,13 +311,13 @@ External code is never copied into the repository; borrowing and dependency-tier
 | `ir` | 19 | — | — |
 | `devices` | 110 | — | — |
 | `fabric` | 14 | — | — |
-| `timing` | 32 | — | — |
+| `timing` | 56 | — | — |
 | `machine` | 95 | 25 (`accel`, `accel_leaves`, `checkpoint`, `device_ir_equiv`, `device_trace`, `simt`) | 1 |
 | `platform-ir` / `devir` / `dialect` | 8 / 3 / 1 | — | — |
 | `accel` / `simt` / `hostsimd` | 20 / 9 / 4 | — | — |
 | `vhost` / `cosim-proto` / `ffi` | 11 / 13 / 0 | 1 / 1 / 2 | — |
-| `simctl` | 56 | 33 (`checkpoint_cli`, `config_doctor`, `gdb`, `mc_xcheck`, `perf`, `platform_cli`, `trace_golden`) | 15 (`perf` 14 + `workloads_linux` 1) |
-| **Total** | **607** | **62** | **16** |
+| `simctl` | 59 | 33 (`checkpoint_cli`, `config_doctor`, `gdb`, `mc_xcheck`, `perf`, `platform_cli`, `trace_golden`) | 15 (`perf` 14 + `workloads_linux` 1) |
+| **Total** | **634** | **62** | **16** |
 
 Counts come from `cargo test --workspace --release` (excluding doc-tests; plus one `machine`
 doc-test). `simctl` unit tests cover dump filters and CLI rejection; `trace_golden` covers

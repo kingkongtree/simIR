@@ -26,6 +26,9 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
 - [audits/2026-12-27-r1-timing-closure.md](audits/2026-12-27-r1-timing-closure.md) — R1
   closure record for TIM-01 (decoupled queue/ROB local timing) and TIM-02 (pinned GEM5
   reference harness), evidence rows, and gate results.
+- [audits/2026-12-27-r1-dse-closure.md](audits/2026-12-27-r1-dse-closure.md) — R1 re-plan
+  closure record for memory-system/hazard/TLB/contention timing, offline calibration and
+  op-graph dialect, cache-dimension parity and dialect, and the offline DSE/O3/profile loop.
 - [performance/README.md](performance/README.md) — performance verification guide and
   mandatory coverage-sync workflow.
 - [performance/baseline.md](performance/baseline.md) — latest same-host Linux workload
