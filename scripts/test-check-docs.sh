@@ -16,7 +16,7 @@ make_fixture() {
   printf 'pub fn x() {}\n' > "$d/src/x.rs"
   printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Readme\n\nSee [docs](docs/README.md).\n' > "$d/README.md"
   printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Docs\n\nSee [ISA](ISA.md).\n' > "$d/docs/README.md"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Docs rules\n' > "$d/docs/DOCS.md"
+  printf -- '---\nkind: note\nupdated: 2026-01-01\n---\n# Issues\n\nTracked issue list.\n' > "$d/docs/ISSUES.md"
   printf -- '---\nkind: isa\nupdated: 2026-01-01\n---\n# ISA\n\n## 1. Scope\n' > "$d/docs/ISA.md"
   printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# CLI\n' > "$d/docs/CLI.md"
   printf -- '---\nkind: feature\nupdated: 2026-01-01\n---\n# Features\n' > "$d/docs/FEATURES.md"
@@ -25,9 +25,8 @@ make_fixture() {
   printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Glossary\n' > "$d/docs/GLOSSARY.md"
   printf -- '---\nkind: architecture\nupdated: 2026-01-01\n---\n# Arch\n\nSource: [`x`](../../src/x.rs).\n```rust\npub fn x() {}\n```\nSee [x.rs](../../src/x.rs).\n' > "$d/docs/architecture/one.md"
   mkdir -p "$d/docs/performance" "$d/docs/dev"
-  printf -- '---\nkind: note\nupdated: 2026-01-01\n---\n# TODO\n\nPlanned work and risk/benefit tracking.\n' > "$d/TODO.md"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Performance\n\nSee [CLI](../CLI.md).\n' > "$d/docs/performance/README.md"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Baseline\n\nSee [README](README.md).\n' > "$d/docs/performance/baseline.md"
+  printf -- '---\nkind: note\nupdated: 2026-01-01\n---\n# TODO\n\nOpen and deferred issue tracking.\n' > "$d/TODO.md"
+  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Coverage\n\nSee [CLI](../CLI.md).\n' > "$d/docs/performance/coverage.md"
   printf -- '---\nkind: architecture\nupdated: 2026-01-01\n---\n# Dev\n\nSource: [x](../../src/x.rs).\n```text\nflow\n```\nSee [x.rs](../../src/x.rs).\n' > "$d/docs/dev/one.md"
 }
 

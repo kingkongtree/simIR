@@ -37,5 +37,4 @@ No new crate, no `unsafe`, no default-path semantic change.
 ## Consequences
 - Host bulk paths get a measured shared-RAM speedup while sparse/device/error behavior
   stays canonical and bit-exact.
-- Optional bulk rows are recorded in [kpis.md](../performance/kpis.md) and
-  [baseline.md](../performance/baseline.md); no CLI surface changes.
+- Optional bulk rows are recorded in [r2-baseline.md](../performance/r2-baseline.md); no CLI surface changes.

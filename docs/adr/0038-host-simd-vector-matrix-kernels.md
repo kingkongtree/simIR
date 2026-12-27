@@ -54,8 +54,7 @@ and `hart` remain the reference and are used by L1 and on hosts without SIMD.
    - Performance: ignored `host_simd_kpis` in `simctl/tests/perf.rs` prints paired
      `PERF_ROW` rows with deterministic fields equal and accel output checksums asserted
      equal. Recorded rows and host identity are in
-     [docs/performance/kpis.md](../performance/kpis.md) and
-     [docs/performance/baseline.md](../performance/baseline.md).
+     [docs/performance/r2-baseline.md](../performance/r2-baseline.md).
 
 ## Alternatives rejected
 - **Intrinsics directly in `accel`/`hart`:** spreads `unsafe` into contract crates and

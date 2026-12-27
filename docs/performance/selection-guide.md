@@ -24,7 +24,7 @@ slower. Choose by accuracy need:
 | Need | Recommended flags | Why / pitfall |
 |---|---|---|
 | Bit-exact timing, trace, or dump evidence; default real-Linux boot | `--accuracy timing --speed reference` | Fastest measured Linux boot row and full timing model; `--dump` requires events accuracy (or higher) and single-hart boot. |
-| Deterministic event order / checkpoint identity | `--accuracy events --speed semantic` | Semantic leaves are bit-exact and preserve event order; on this Linux boot baseline they cost 1.2–2.4% wall time vs reference. `--dump`/`--events-out` need events. |
+| Deterministic event order / checkpoint identity | `--accuracy events --speed semantic` | Semantic leaves are bit-exact and preserve event order<br>on this Linux boot baseline they cost 1.2–2.4% wall time vs reference. `--dump`/`--events-out` need events. |
 | Fastest state-only batch/checkpoint runs | `--accuracy state --speed relaxed` | Relaxed rejects timing/trace/dump; Linux boot showed 0.969–0.995x vs reference because no WFI idle loop is reached before the stop marker. |
 | Most complex KVM/hypervisor-aia boot | `--accuracy timing --speed reference` | `kvm-guest` uses `hypervisor-aia`; keep reference timing for the standardized baseline. |
 

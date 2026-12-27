@@ -19,10 +19,10 @@
     },
     {
       "id": "q-doc-map",
-      "question": "Where is each class of documentation kept (plan, issues, design, rules) and what are the entry points?",
+      "question": "Where is each class of documentation kept (map, issues, design) and what are the entry points?",
       "expect_paths": [
         "docs/README.md",
-        "docs/DOCS.md"
+        "docs/ISSUES.md"
       ],
       "top_k": 5
     },
@@ -261,10 +261,10 @@
     },
     {
       "id": "q-timing-data",
-      "question": "What do the performance report's simulator cost KPIs and directed timing rows show, and how are they reproduced?",
+      "question": "Where are the simulator cost KPIs and the controlled option/timing matrices recorded, and how are they reproduced?",
       "expect_paths": [
-        "docs/performance/kpis.md",
-        "docs/performance/timing.md"
+        "docs/performance/r2-baseline.md",
+        "docs/performance/option-matrix.md"
       ],
       "top_k": 12
     },
@@ -332,7 +332,7 @@
       },
       "expect_paths": [
         "src/rust/simctl/tests/workloads_linux.rs",
-        "docs/performance/workloads.md"
+        "docs/VERIFICATION.md"
       ],
       "top_k": 5
     },
@@ -840,8 +840,7 @@
       "question": "What rules R1-R9 does scripts/check-docs.sh enforce, and how does scripts/test-check-docs.sh build a fixture and assert one failure per rule?",
       "expect_paths": [
         "scripts/check-docs.sh",
-        "scripts/test-check-docs.sh",
-        "docs/DOCS.md"
+        "scripts/test-check-docs.sh"
       ],
       "top_k": 5
     },
@@ -1105,7 +1104,7 @@
       "id": "q-code-rvc-amo-timing-guests",
       "question": "Where are the timing microbenchmark rows and exact cycle, cache, load-use and memory-busy assertions defined?",
       "expect_paths": [
-        "docs/performance/timing.md",
+        "docs/performance/option-matrix.md",
         "src/rust/timing/model/pipeline.rs"
       ],
       "top_k": 10
@@ -1124,10 +1123,11 @@
       "top_k": 5
     },
     {
-      "id": "q-note-a-coral-spike",
-      "question": "What are the A-track design and borrowing boundaries from Coral NPU and IREE for a future accel domain, and what does the Coral spike note note say about command queues, DMA descriptors, TCMs, IREE HAL vocabulary and the demand gate?",
+      "id": "q-accel-a-track",
+      "question": "What are the A-track design and borrowing boundaries from Coral NPU and IREE for the accel domains, and what do the accel ADRs specify about command queues, DMA descriptors, TCMs, IREE HAL vocabulary and the demand gate?",
       "expect_paths": [
-        "docs/notes/a-coral-spike.md",
+        "docs/adr/0036-deterministic-npu-accelerator-domain.md",
+        "docs/adr/0037-matrix-tile-accelerator-domain.md",
         "docs/architecture/future-tracks.md"
       ],
       "top_k": 5
@@ -1136,8 +1136,7 @@
       "id": "q-adr-x-rvv-profile",
       "question": "What does the X-RVV appended CPU vector profile decision specify: profile bits, Zve64x integer-first scope, VLEN, ORACLE_RVV_CPU, checkpoint section, non-goals and staged slices?",
       "expect_paths": [
-        "docs/adr/0025-x-rvv-appended-cpu-vector-profile.md",
-        "docs/notes/x-rvv-profile-plan.md"
+        "docs/adr/0025-x-rvv-appended-cpu-vector-profile.md"
       ],
       "top_k": 5
     },
@@ -1145,8 +1144,7 @@
       "id": "q-adr-timing-rob-offline-feedback",
       "question": "What does the timing/ROB local model decision specify for determinism, decoupled vector queueing vocabulary, IREE offline feedback and offline-only AI calibration?",
       "expect_paths": [
-        "docs/adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md",
-        "docs/notes/timing-rob-plan.md"
+        "docs/adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md"
       ],
       "top_k": 5
     },
@@ -1259,11 +1257,8 @@
       "question": "What does the ACC-03 host-SIMD integer kernel leaf do, which bounded RVV/matrix operations use it under the L2 semantic tier, how is scalar fallback selected and what equivalence and perf evidence exists?",
       "expect_paths": [
         "docs/adr/0038-host-simd-vector-matrix-kernels.md",
-        "TODO.md",
         "docs/FEATURES.md",
-        "docs/VERIFICATION.md",
-        "docs/performance/kpis.md",
-        "docs/dev/architecture.md"
+        "docs/VERIFICATION.md"
       ],
       "top_k": 10
     },

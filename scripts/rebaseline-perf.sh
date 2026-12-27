@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-click performance re-baseline: capture the default suites (or adopt --from FILE),
-# enforce the host noise bound, and atomically replace docs/performance/baseline-capture.json.
+# enforce the host noise bound, and atomically replace evidence/log/perf/baseline-capture.json.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 

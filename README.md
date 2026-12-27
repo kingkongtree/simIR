@@ -54,7 +54,7 @@ target/release/simir --help
   `virt-simt`, `virt-simt-1g`, and `bare`.
 - Two-axis acceleration: `--accuracy timing|events|state` and
   `--speed reference|semantic|relaxed|native` (see
-  [docs/performance/README.md](docs/performance/README.md)); long options only, no aliases.
+  [docs/CLI.md §2](docs/CLI.md#2-profiles-and-boards)); long options only, no aliases.
 - Observation logs: `--events-out`, `--rvfi-out`, and filterable `--dump FILE`
   (`--dump-layer`, `--dump-category`, `--dump-from`, `--dump-to`, `--dump-sample`) on
   `run`/`timing` and single-hart `boot`.
@@ -73,20 +73,16 @@ target/release/simir --help
   code homes.
 - [docs/VERIFICATION.md](docs/VERIFICATION.md) — evidence, test inventory, coverage,
   Linux gates, known limitations, and release exclusions.
-- [docs/performance/README.md](docs/performance/README.md) — current R2 baseline, option
-  matrix, selection guide, coverage evidence, boot baselines/gap tests, and capture schema.
-- [docs/BRANCH_POLICY.md](docs/BRANCH_POLICY.md) — single-`master` branch policy, cleanup
-  report, and team sync announcement.
-- [docs/DELIVERY_R2.md](docs/DELIVERY_R2.md) — R2 delivery checklist with status,
-  deliverables, verification links, and reproducible commands.
+- [docs/performance/](docs/performance/r2-baseline.md) — R2 same-host baseline, controlled
+  option matrices, selection guide, boot baselines, and coverage evidence.
+- [docs/ISSUES.md](docs/ISSUES.md) — global issue index for uncovered work.
 - [docs/dev/README.md](docs/dev/README.md) — third-party developer guide: code organization,
   control/data flow, data structures, interfaces, IR, and dialects with diagrams.
 - [docs/architecture/](docs/architecture/README.md) — architecture and code walkthroughs.
 - [docs/adr/](docs/adr/README.md) — append-only decision records.
 - [docs/REFERENCES.md](docs/REFERENCES.md) and [docs/GLOSSARY.md](docs/GLOSSARY.md) —
   external reading, upstream pins, and terms.
-- [docs/DOCS.md](docs/DOCS.md) — documentation standards.
-- [TODO.md](TODO.md) — single planning and tracking document for future capabilities.
+- [TODO.md](TODO.md) — issue index mirroring [docs/ISSUES.md](docs/ISSUES.md).
 
 ## Layout
 

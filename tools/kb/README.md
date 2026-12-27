@@ -3,8 +3,8 @@
 Stdlib-only Python (3.11+). No network, no embedding dependency, no daemon.
 - Index: SQLite FTS5 (BM25 + heading/title weights), metadata filters, snippets, citations.
 - Corpus: release references, architecture, developer guides, and planning under `docs/`
-  and root `TODO.md` (ISA.md, CLI.md, FEATURES.md, VERIFICATION.md, performance/,
-  architecture/, dev/, REFERENCES.md, GLOSSARY.md, adr/, notes/), plus `README.md`,
+  and root `TODO.md` (ISA.md, CLI.md, FEATURES.md, VERIFICATION.md, ISSUES.md,
+  performance/, architecture/, dev/, REFERENCES.md, GLOSSARY.md, adr/), plus `README.md`,
   `docs/README.md`, `src/rust/README.md`, `tests/README.md`, and this file, **plus
   code** under src/rust/, tests/linux/, and scripts/.
 - Code chunks are line-addressed: citations are path#Lstart-Lend; docs use path#section.

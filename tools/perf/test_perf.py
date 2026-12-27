@@ -298,7 +298,7 @@ class RebaselineTest(unittest.TestCase):
     def test_rebaseline_wrapper_adopts_capture_atomically(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            baseline = root / "docs" / "performance" / "baseline-capture.json"
+            baseline = root / "evidence" / "log" / "perf" / "baseline-capture.json"
             baseline.parent.mkdir(parents=True)
             old = base_capture()
             old["captured_at"] = "2026-12-25T00:00:00Z"

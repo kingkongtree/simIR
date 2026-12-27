@@ -117,3 +117,25 @@ Leaf ablations vs the full row (positive = slower when disabled):
   +33.3%, `working_set` +0.7%, `spin` 0%); `branch-resolve-id` reduces cycles 16.7–26.7%;
   `l1-latency-2` adds 27.8–99.9% cycles; cache-capacity-only options are neutral on these
   working sets.
+
+## Background and CPU-affinity verification
+
+All processes correct: `True`; reps: 3; max steps: 2,000,000. Every process returned
+`rc=2` (MaxSteps), `steps=2,000,000`, `traps=0` (`all_ok=True`).
+
+| Scenario | Config | Processes | Wall mean (s) | vs single pinned |
+|---|---|---:|---:|---|
+| single_pinned | reference+timing | 3 | 0.8995 | 1.000x |
+| parallel_4_pinned | reference+timing | 12 | 0.8906 | 0.990x |
+| background_other | reference+timing | 3 | 0.8931 | 0.993x |
+| background_same | reference+timing | 3 | 1.7729 | 1.971x |
+| single_pinned | semantic+timing | 3 | 0.7380 | 1.000x |
+| parallel_4_pinned | semantic+timing | 12 | 0.7454 | 1.010x |
+| single_pinned | relaxed+state | 3 | 0.7366 | 1.000x |
+| parallel_4_pinned | relaxed+state | 12 | 0.7425 | 1.008x |
+
+Pass criteria: parallel pinned per-process wall time <= 1.5x the single pinned reference
+(measured 0.990x, about 4x aggregate throughput); background load on other CPUs <= 1.2x
+single (measured 0.993x); background load on the same CPU is a correctness-only stress
+(1.971x with identical counters). Semantic/relaxed stay faster than reference under all
+scenarios; the background/affinity scenario does not change the option ordering.

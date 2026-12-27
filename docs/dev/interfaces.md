@@ -58,7 +58,7 @@ The hart sees memory and devices only through `Bus`:
 
 | Method | Contract |
 |---|---|
-| `fetch_half(pc)` | Fetch one 16-bit instruction parcel. Reject device fetches and misaligned parcels with typed `BusError`. Takes `&mut self` so the L2 semantic tier can use its derived page cache; `default` keeps the scalar path. |
+| `fetch_half(pc)` | Fetch one 16-bit instruction parcel. Reject device fetches and misaligned parcels with typed `BusError`. Takes `&mut self` so the L2 semantic tier can use its derived page cache<br>`default` keeps the scalar path. |
 | `read/write(addr, width, value)` | Little-endian 1/2/4/8-byte access. Unaligned ordinary accesses are byte-wise. Reads may have device side effects. |
 | `memory_attrs(addr)` | Typed memory attributes for event classification (cacheable, shareable, device, secure). |
 | `time()` | Platform time source for the `time` CSR; default zero. |
@@ -242,12 +242,12 @@ claims must match the probe scope (stream-only versus transaction forwarding).
 
 | Extension | Required touch points | Evidence gate |
 |---|---|---|
-| New ISA instruction or profile addition | Typed operation in [isa/syntax](../../src/rust/isa/syntax/mod.rs), profile bit in [profile.rs](../../src/rust/isa/metadata/profile.rs), execution in [exec.rs](../../src/rust/hart/execution/exec.rs), event fields if observable | Unit encoding/negative tests, guest differential, profile matrix, release docs |
+| New ISA instruction or profile addition | Typed operation in [isa/syntax](../../src/rust/isa/syntax/mod.rs), profile bit in [profile.rs](../../src/rust/isa/metadata/profile.rs),<br>execution in [exec.rs](../../src/rust/hart/execution/exec.rs), event fields if observable | Unit encoding/negative tests, guest differential, profile matrix, release docs |
 | New device | `Device` implementation in [devices](../../src/rust/devices/lib.rs), optional `DeviceIr` schema, registry entry, board `DeviceSpec`, IRQ wiring | Device unit/edge tests, board integration, golden comparison or documented limitation |
 | New board | `BoardSpec` preset in [board.rs](../../src/rust/machine/platform/board.rs), DTB/window/device data, default profile | CLI tests, DTB/FDT validation, boot/guest smoke, golden map where available |
 | New observer or trace field | Typed event in [event.rs](../../src/rust/ir/schema/event.rs), emitter in [observe.rs](../../src/rust/hart/execution/observe.rs), sink consumer | Event golden tests, trace digest equality, observer read-only tests |
 | New dialect or schema | `DialectId`/`Version`, model module with `Verify`/`Render`, codec if needed, optional lowering | Envelope/rejection tests, deterministic render tests, lowering equivalence |
-| New timing parameter or report row | Schema in [timing/schema/config.rs](../../src/rust/timing/schema/config.rs), model in [pipeline.rs](../../src/rust/timing/model/pipeline.rs), report in [report.rs](../../src/rust/timing/schema/report.rs) | Determinism tests, config validation, baseline rows in docs/performance |
+| New timing parameter or report row | Schema in [timing/schema/config.rs](../../src/rust/timing/schema/config.rs), model in [pipeline.rs](../../src/rust/timing/model/pipeline.rs),<br>report in [report.rs](../../src/rust/timing/schema/report.rs) | Determinism tests, config validation, baseline rows in docs/performance |
 | New CLI command or option | Parser and typed args in [cli.rs](../../src/rust/simctl/frontend/cli.rs), dispatch in [main.rs](../../src/rust/simctl/main.rs) | CLI unit tests, docs update, exit-code tests |
 | New co-sim adapter | Host-neutral schema/codec in [cosim-proto](../../src/rust/cosim-proto/lib.rs), host adapter leaf, typed route | Loopback tests, pinned endpoint probe or clean skip, evidence scope recorded |
 

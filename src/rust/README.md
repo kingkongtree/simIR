@@ -35,6 +35,6 @@ in [future-tracks](../../docs/architecture/future-tracks.md).
 Scope: simIR implements RV64IMAFDC + B + Zicsr/Zifencei with S/U/H, MMU (Sv39/48/57 +
 two-stage H), PMP, devices, boot/SMP, checkpoints and opt-in profiles (base/sstc/svadu/aia/hypervisor/hypervisor-aia).
 OOO/multi-issue/live timing and coherence timing are out of scope for now
-([ISA](../../docs/ISA.md), [PERF](../../docs/performance/README.md)). Build/test:
+([ISA](../../docs/ISA.md), [PERF](../../docs/performance/r2-baseline.md)). Build/test:
 scripts/build.sh, scripts/test.sh, scripts/check.sh. Read/modify guides:
 [architecture](../../docs/architecture/README.md).

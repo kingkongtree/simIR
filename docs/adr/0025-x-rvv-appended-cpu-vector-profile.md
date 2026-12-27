@@ -2,7 +2,7 @@
 
 Date: 2026-12-26. Status: accepted and implemented 2026-12-26 (VEC-01: profile, CLI,
 checkpoint section, ISA decode/encode/format + MC corpus, hart execution, guests and
-differential gate; staged plan in [docs/notes/x-rvv-profile-plan.md](../notes/x-rvv-profile-plan.md)).
+differential gate; staged plan in this ADR).
 Follows the append-only profile pattern of ADR 0014/0017/0019/0020/0021; amends the
 `docs/PLAN.md` standing scope line that kept CPU `V` out of scope (NPU `Zve/Zvt` stays
 Coral-NPU-only, A-track). Frozen profiles, `testkit::ORACLE_CPU`, guest harnesses,
@@ -71,7 +71,7 @@ checkpoint payloads and existing gate files are untouched; no new Cargo dependen
 
 ## Consequences
 - `docs/PLAN.md` scope line updated; `X-RVV` row added as `open`; `docs/track/ISA.md`
-   vector row updated; open issue row added in `docs/track/ISSUES.md`; detailed plan in
-   [docs/notes/x-rvv-profile-plan.md](../notes/x-rvv-profile-plan.md).
+   vector row updated; open issue row added in `docs/track/ISSUES.md`; detailed plan is
+   recorded in this ADR.
 - No code, no profile bit set, no oracle string, no gate or asset change yet; existing
    gates and caches stay valid.

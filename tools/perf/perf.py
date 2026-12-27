@@ -3,7 +3,7 @@
 
 The tool reads the existing `PERF_ROW`, `PERF_SCALE`, `TIMING_ROW`, `PERF_BOOT`, and
 `PERF_MARKER` test output, records build/profile/board/host identity in the schema defined
-by `docs/performance/baseline.md`, bounds host noise across repetitions, renders Markdown
+by `docs/performance/r2-baseline.md`, bounds host noise across repetitions, renders Markdown
 and JSON summaries, and compares a candidate capture with a frozen baseline.
 """
 from __future__ import annotations
@@ -383,7 +383,7 @@ def rebaseline(args: argparse.Namespace) -> int:
     baseline = (
         Path(args.baseline).resolve()
         if args.baseline
-        else root / "docs" / "performance" / "baseline-capture.json"
+        else root / "evidence" / "log" / "perf" / "baseline-capture.json"
     )
     baseline.parent.mkdir(parents=True, exist_ok=True)
     tmp = baseline.with_name(baseline.name + ".tmp")
@@ -849,7 +849,7 @@ def main(argv: list[str] | None = None) -> int:
     reb.add_argument(
         "--baseline",
         default=None,
-        help="frozen baseline JSON path (default: docs/performance/baseline-capture.json)",
+        help="frozen baseline JSON path (default: evidence/log/perf/baseline-capture.json)",
     )
     reb.add_argument(
         "--suite",

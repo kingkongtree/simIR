@@ -4,7 +4,7 @@ Date: 2026-12-26. Status: accepted and implemented 2026-12-26 (ACC-01: scenario 
 contract, typed `accel` leaf crate, fabric TCM/DMA integration, deterministic scheduler
 and observation, versioned checkpoint state, board/CLI surface, guests/golden model and
 optional probe). Follows the accelerator demand gate and the Coral NPU reading note
-`docs/notes/a-coral-spike.md`; ADR 0035 is reserved by the pending VEC-02 branch, so this
+`ADR 0036`; ADR 0035 is reserved by the pending VEC-02 branch, so this
 decision takes the next unused number on the ACC-01 branch. No third-party crate, no
 `unsafe`, no host threads/wall clock, no runtime `SIMIR_*` switch, no vendored IREE/Spike/
 MPACT/RTL, and the frozen CPU profiles, `ORACLE_CPU`, boards and guest gates are unchanged.

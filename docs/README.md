@@ -5,12 +5,14 @@ updated: 2026-12-27
 ---
 # Documentation map
 
-Documentation rules live in [DOCS.md](DOCS.md). Each fact has one home.
+Each fact has one home. Release documents describe current behaviour, contracts,
+implementation, and evidence; every uncovered work item is tracked in
+[ISSUES.md](ISSUES.md).
 
 ## Release references
 
 - [ISA.md](ISA.md) — ISA architecture and extension contracts, extension dependencies,
-  runtime profile compositions, official specification stages, and the ratified-manual
+  runtime profile compositions, official specification stages, and the covered/uncovered
   completeness matrix.
 - [CLI.md](CLI.md) — `simir` commands, options, profiles, boards, config, doctor, output
   files, exit codes, scripts, and tool environment variables.
@@ -18,21 +20,20 @@ Documentation rules live in [DOCS.md](DOCS.md). Each fact has one home.
   source-code homes and links to ISA contracts.
 - [VERIFICATION.md](VERIFICATION.md) — evidence rules, test inventory, profile/oracle
   matrix, coverage matrix, Linux gates, known limitations, and release exclusions.
-- [performance/README.md](performance/README.md) — performance baseline home: current R2
-  baseline, option matrix, selection guide, coverage evidence, boot baselines, two-axis
-  acceleration model, and baseline-capture schema.
-- [performance/baseline.md](performance/baseline.md) — baseline capture schema, capture
-  automation, frozen baseline, drift gate, and review workflow.
-- [performance/coverage.md](performance/coverage.md) — workload ISA/feature coverage
-  evidence report (real vs formal) and weighted gap ranking.
+- [ISSUES.md](ISSUES.md) — global issue index: covered, open, and parked
+  items across ISA, features, workloads, and coverage.
+- [performance/r2-baseline.md](performance/r2-baseline.md) — same-host R2 Linux workload
+  baseline and simulator cost profile.
+- [performance/option-matrix.md](performance/option-matrix.md) — controlled 3-repetition
+  acceleration and timing option matrices, anomalies, and affinity verification.
 - [performance/selection-guide.md](performance/selection-guide.md) — scenario-based
   acceleration option selection guide.
-- [performance/cleanup.md](performance/cleanup.md) — performance directory cleanup and
-  structure verification report.
-- [performance/profile.md](performance/profile.md) — cycle-sampled host profile baseline and
-  optimization decisions.
+- [performance/boot-baselines.md](performance/boot-baselines.md) — four standardized
+  real-Linux boot dimensions and supplementary boot gap tests.
+- [performance/coverage.md](performance/coverage.md) — workload ISA/feature coverage
+  evidence report (real vs formal) and weighted gap ranking.
 - [REFERENCES.md](REFERENCES.md) — external reading, upstream version pins, and borrowing
-  references.
+  register.
 - [GLOSSARY.md](GLOSSARY.md) — plain-language terms.
 
 ## Developer and architecture guides
@@ -62,20 +63,11 @@ Documentation rules live in [DOCS.md](DOCS.md). Each fact has one home.
 - [architecture/future-tracks.md](architecture/future-tracks.md) — standing direction
   boundaries and dependency-tier policy.
 - [adr/README.md](adr/README.md) — append-only architecture decision records.
-- [notes/a-coral-spike.md](notes/a-coral-spike.md),
-  [notes/x-rvv-profile-plan.md](notes/x-rvv-profile-plan.md), and
-  [notes/timing-rob-plan.md](notes/timing-rob-plan.md) — design appendices referenced by
-  the ADRs.
 
 ## Planning
 
-- [TODO.md](../TODO.md) — single planning and tracking document for capabilities outside
-  this release, with priority, risk/benefit, impact, phased plans, and the R2 coverage
-  priority ranking.
-- [BRANCH_POLICY.md](BRANCH_POLICY.md) — single-`master` branch policy, cleanup
-  confirmation report, and team sync announcement.
-- [DELIVERY_R2.md](DELIVERY_R2.md) — R2 delivery checklist with status, deliverables,
-  verification links, and reproducible commands.
+- [TODO.md](../TODO.md) — issue index mirroring [ISSUES.md](ISSUES.md); the global TODO
+  list is expressed exclusively as issues.
 
 ## Tools
 

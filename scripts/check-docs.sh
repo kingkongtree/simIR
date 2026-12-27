@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Documentation gate (docs/DOCS.md rules): R1 no STATUS.md; R2 no repo commit hashes outside
-# docs/adr/ and evidence/; R3 front matter kind/updated; R4 size budgets; R5 current-state
-# style (STYLE_RE); R6 links and `file.md §N` pointers resolve; R7 architecture fenced blocks
-# carry a `Source:` line; R8 architecture docs link into the code; R9 repo-file paths in
-# architecture prose are relative links; R10 legacy stage/phase codes in maintained docs.
+# Documentation gate (release documentation rules): R1 no STATUS.md; R2 no repo commit
+# hashes outside docs/adr/ and evidence/; R3 front matter kind/updated; R4 size budgets;
+# R5 current-state style (STYLE_RE); R6 links and `file.md §N` pointers resolve;
+# R7 architecture fenced blocks carry a `Source:` line; R8 architecture docs link into the
+# code; R9 repo-file paths in architecture prose are relative links; R10 legacy stage/phase
+# codes in maintained docs.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -11,15 +12,17 @@ fail=0
 err() { echo "[check-docs] FAIL: $*"; fail=1; }
 
 # Checked set: the maintained truth surfaces. docs/adr/ is excluded (append-only history);
-# docs/REFERENCES.md is hash-exempt (it pins upstream project versions).
-CHECKED=(README.md TODO.md docs/README.md docs/DOCS.md docs/ISA.md docs/CLI.md docs/FEATURES.md docs/VERIFICATION.md docs/REFERENCES.md docs/GLOSSARY.md)
+# docs/REFERENCES.md is hash-exempt (it pins upstream project versions); TODO.md and
+# docs/ISSUES.md are exempt from the current-state style rule (they own the issue status
+# vocabulary).
+CHECKED=(README.md TODO.md docs/README.md docs/ISSUES.md docs/ISA.md docs/CLI.md docs/FEATURES.md docs/VERIFICATION.md docs/REFERENCES.md docs/GLOSSARY.md)
 HASH_EXEMPT=(docs/REFERENCES.md)
 while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/architecture/*.md 2>/dev/null)
 while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/performance/*.md 2>/dev/null)
 while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/dev/*.md 2>/dev/null)
 
 # R1: no status document
-[ -e STATUS.md ] && err "STATUS.md exists: release docs state current behavior and limitations only (docs/DOCS.md)"
+[ -e STATUS.md ] && err "STATUS.md exists: release docs state current behavior and limitations only"
 
 for f in "${CHECKED[@]}"; do
   [ -f "$f" ] || { err "missing $f"; continue; }
@@ -30,7 +33,7 @@ for f in "${CHECKED[@]}"; do
     err "$f: commit-hash reference(s): $(grep -noE '`[0-9a-f]{7,40}`' "$f" | tr '\n' ' ')"
   fi
   # R3: front matter with kind (from KB enum, no 'status') and updated
-  head -1 "$f" | grep -q '^---$' || err "$f: missing front matter (docs/DOCS.md rule 8)"
+  head -1 "$f" | grep -q '^---$' || err "$f: missing front matter (rule 8)"
   fm=$(awk '/^---$/{n++; next} n==1{print} n>=2{exit}' "$f")
   kind=$(echo "$fm" | sed -n 's/^kind:[[:space:]]*//p' | head -1)
   updated=$(echo "$fm" | sed -n 's/^updated:[[:space:]]*//p' | head -1)
@@ -46,10 +49,10 @@ budget() { local f=$1 n=$2; local l; l=$(wc -l < "$f"); [ "$l" -le "$n" ] || err
 budget README.md 110
 budget TODO.md 900
 budget docs/README.md 100
-budget docs/DOCS.md 180
+budget docs/ISSUES.md 500
 budget docs/REFERENCES.md 260
 budget docs/GLOSSARY.md 130
-budget docs/ISA.md 300
+budget docs/ISA.md 330
 budget docs/CLI.md 280
 budget docs/FEATURES.md 420
 budget docs/VERIFICATION.md 360
@@ -57,17 +60,17 @@ for f in docs/architecture/*.md; do budget "$f" 520; done
 for f in docs/dev/*.md; do budget "$f" 460; done
 for f in docs/performance/*.md; do budget "$f" 200; done
 
-# R5: release current-state style (docs/DOCS.md: no phasing/status/tracking vocabulary).
-# docs/DOCS.md is exempt because it states the rules.
+# R5: release current-state style (no phasing/status/tracking vocabulary). TODO.md and
+# docs/ISSUES.md are exempt because they own the issue status vocabulary.
 STYLE_RE='\bdelivered\b|\bdeferred\b|\bplanned\b|previous milestone|earlier additions|formerly|landed with|probe phase|stage table|tracker|pending owner|open issue'
 CLASS3=()
 for f in "${CHECKED[@]}"; do
-  case "$f" in docs/DOCS.md|TODO.md) ;; *) CLASS3+=("$f");; esac
+  case "$f" in TODO.md|docs/ISSUES.md) ;; *) CLASS3+=("$f");; esac
 done
 for f in "${CLASS3[@]}"; do
   [ -f "$f" ] || continue
   hits=$(grep -nE "$STYLE_RE" "$f" || true)
-  [ -z "$hits" ] || err "$f: phasing/status wording (docs/DOCS.md current-state style):\n$(echo "$hits" | sed 's/^/    /')"
+  [ -z "$hits" ] || err "$f: phasing/status wording (current-state style):\n$(echo "$hits" | sed 's/^/    /')"
 done
 
 # R10: legacy phase/stage codes, flat feature IDs, and issue IDs outside ADRs/history.
@@ -75,12 +78,12 @@ LEGACY_RE='\bC[1-6]\b|C[1-6]-[A-Z0-9]+|\bD0\b|X-TIME|X-SVADU|X-AIA|H-STAGE2|H-VI
 for f in "${CHECKED[@]}"; do
   [ -f "$f" ] || continue
   hits=$(grep -nE "$LEGACY_RE" "$f" || true)
-  [ -z "$hits" ] || err "$f: legacy phase/stage/feature/issue code (docs/DOCS.md naming rules):\n$(echo "$hits" | sed 's/^/    /')"
+  [ -z "$hits" ] || err "$f: legacy phase/stage/feature/issue code (naming rules):\n$(echo "$hits" | sed 's/^/    /')"
 done
 
 # R6/R7/R8/R9: code-walk links resolve to real files; every fenced block in an architecture doc
 # states the source it was read from; `file.md §N` pointers name an existing section; every
-# repo-file path mentioned in architecture prose is a relative link (docs/DOCS.md code walk).
+# repo-file path mentioned in architecture prose is a relative link (code-walk rule).
 mkdir -p .stage/tmp
 python3 - <<'PY' > .stage/tmp/doclinks.out 2>&1 || true
 import os, re, glob

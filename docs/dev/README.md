@@ -17,7 +17,7 @@ policy. Future capability planning and tracking live only in [TODO.md](../../TOD
 | First contribution | [architecture.md](architecture.md) → [interfaces.md](interfaces.md) → [docs/architecture/extension-seams.md](../architecture/extension-seams.md) → run the gate |
 | ISA or profile work | [ISA.md](../ISA.md) → [data-structures.md](data-structures.md) → [interfaces.md](interfaces.md) → [cli-config-testing.md](../architecture/cli-config-testing.md) |
 | Device, board, or platform work | [board-machine.md](../architecture/board-machine.md) → [ir-dialects.md](ir-dialects.md) → [interfaces.md](interfaces.md) |
-| Timing or performance work | [performance/README.md](../performance/README.md) → [timing-perf.md](../architecture/timing-perf.md) → [interfaces.md](interfaces.md) |
+| Timing or performance work | [performance/r2-baseline.md](../performance/r2-baseline.md) → [timing-perf.md](../architecture/timing-perf.md) → [interfaces.md](interfaces.md) |
 | Co-simulation or adapter work | [extension-seams.md](../architecture/extension-seams.md) → [ir-dialects.md](ir-dialects.md) → [TODO.md](../../TODO.md) |
 
 ## Repository map
@@ -55,9 +55,8 @@ the standard gate runs formatting, clippy with warnings denied, the docs gate an
 workspace tests, KB ingest/tests, and KB evaluation at 100 percent. On x86-64 Linux,
 [src/rust/.cargo/config.toml](../../src/rust/.cargo/config.toml) selects `x86-64-v3` host
 codegen (no PGO/BOLT); other targets keep defaults. Targeted commands and
-environment variables are listed in [CLI.md §5](../CLI.md#5-scripts). The documentation
-rules for release, architecture, developer, and planning docs are in
-[DOCS.md](../DOCS.md).
+environment variables are listed in [CLI.md §5](../CLI.md#5-scripts). The documentation rules for release, architecture, developer, and planning docs keep the
+release references current; uncovered work is tracked in [ISSUES.md](../../docs/ISSUES.md).
 
 ## Diagrams and documentation conventions
 
@@ -65,8 +64,8 @@ Fenced diagrams and code blocks in this directory name the source they were read
 line above the fence. Architecture and flow diagrams use Mermaid where it reduces ambiguity;
 the surrounding prose defines every term and links the implementation. When a public type,
 workspace boundary, or execution flow changes, update the matching developer document and
-its diagram in the same change, then update [TODO.md](../../TODO.md) only if the capability
-planning state changes.
+its diagram in the same change, then update [ISSUES.md](../../docs/ISSUES.md) only if the
+issue tracking state changes.
 
 Source: Workspace manifests in [Cargo.toml](../../src/rust/Cargo.toml) and the module roots
 listed in the repository map above.

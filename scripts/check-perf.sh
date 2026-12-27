@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Optional performance drift gate: compare a candidate capture against the frozen baseline
-# capture in docs/performance/. Absent candidate or baseline assets SKIP cleanly.
+# capture in evidence/log/perf/. Absent candidate or baseline assets SKIP cleanly.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CANDIDATE=""
-BASELINE="$ROOT/docs/performance/baseline-capture.json"
+BASELINE="$ROOT/evidence/log/perf/baseline-capture.json"
 
 while [ $# -gt 0 ]; do
   case "$1" in

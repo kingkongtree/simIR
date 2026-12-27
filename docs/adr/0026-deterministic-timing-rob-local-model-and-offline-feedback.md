@@ -1,7 +1,7 @@
 # 0026 — Deterministic timing/ROB local model and offline-only runtime feedback
 
 Date: 2026-12-26. Status: accepted 2026-12-26 as direction and plan only (no code yet;
-staged plan in [docs/notes/timing-rob-plan.md](../notes/timing-rob-plan.md)).
+staged plan in this ADR).
 Decision-only like ADR 0018/0025: frozen profiles, oracles, gates, checkpoint payloads
 and existing timing rows are untouched; no new Cargo dependency, no `SIMIR_*` switch,
 no runtime ML inference.
@@ -63,7 +63,7 @@ no runtime ML inference.
   command/evidence record.
 
 ## Consequences
-- Plan in [docs/notes/timing-rob-plan.md](../notes/timing-rob-plan.md); open issue row
+- Plan in ; open issue row
   in `docs/track/ISSUES.md`; no code/gate/tracker-row change to existing timing rows.
 - IREE stays Tier 3 reference (as in `docs/REFERENCES.md`); AI stays an offline
   experiment tool, never a runtime dependency.
