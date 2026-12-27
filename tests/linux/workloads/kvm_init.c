@@ -44,6 +44,7 @@ typedef long s64;
 #define KVM_REG_SIZE_U64            0x0030000000000000UL
 #define KVM_REG_RISCV_CORE          (0x02UL << 24)
 #define KVM_REG_RISCV_CORE_PC       (KVM_REG_RISCV | KVM_REG_SIZE_U64 | KVM_REG_RISCV_CORE | 0UL)
+#define KVM_REG_RISCV_CORE_A0       (KVM_REG_RISCV | KVM_REG_SIZE_U64 | KVM_REG_RISCV_CORE | 7UL)
 
 #define GUEST_PHYS_BASE             0x80000000UL
 #define GUEST_RAM_SIZE              0x10000UL
@@ -163,11 +164,51 @@ __attribute__((noreturn)) static void fail(const char *stage, long rc) {
     __builtin_unreachable();
 }
 
+static long set_core_reg(long vcpu, u64 id, u64 value) {
+    struct kvm_one_reg reg;
+    reg.id = id;
+    reg.addr = (u64)&value;
+    return sys_ioctl(vcpu, KVM_SET_ONE_REG, &reg);
+}
+
+/* Drive one vCPU until `msg` was emitted byte-by-byte through UART0 MMIO, or
+ * until an MMIO write to `halt_phys` (SMP hart1 stop) is observed. */
+static void run_vcpu(long vcpu, volatile struct kvm_run *run, const char *msg, u64 halt_phys) {
+    u64 seen = 0;
+    u64 msg_len = 0;
+    while (msg[msg_len])
+        msg_len++;
+    for (int exits = 0; exits < 256; exits++) {
+        long rc;
+        do {
+            rc = sys_ioctl(vcpu, KVM_RUN, 0);
+        } while (rc == -ERRNO_EINTR);
+        if (rc < 0)
+            fail("KVM_RUN", rc);
+        unsigned int reason = run->exit_reason;
+        if (reason != KVM_EXIT_MMIO)
+            fail("unexpected exit_reason", (long)reason);
+        if (!run->mmio.is_write)
+            fail("unexpected mmio read", (long)run->mmio.phys_addr);
+        if (halt_phys && run->mmio.phys_addr == halt_phys)
+            return; /* guest halted */
+        if (run->mmio.phys_addr != UART0_PHYS || run->mmio.len != 1)
+            fail("unexpected mmio", (long)run->mmio.phys_addr);
+        unsigned char b = run->mmio.data[0];
+        sys_write(1, &b, 1);
+        if (b != (unsigned char)msg[seen])
+            fail("guest marker mismatch", (long)b);
+        seen++;
+        if (seen == msg_len)
+            return;
+    }
+    fail("KVM_RUN exit budget exhausted", 256);
+}
+
 __attribute__((noreturn)) void _start(void) {
     static const char dev_dir[] = "/dev";
     static const char dev_kvm[] = "/dev/kvm";
     static const char guest_path[] = "/guest.bin";
-    static const char guest_msg[] = "SIMIR_KVM_GUEST_ENTRY_OK\n";
     static const char done_msg[] = "SIMIR_KVM_HOST_DONE\n";
 
     /* devtmpfs normally provides /dev/kvm already; tolerate both paths. */
@@ -238,37 +279,19 @@ __attribute__((noreturn)) void _start(void) {
     if (rc < 0)
         fail("KVM_SET_USER_MEMORY_REGION", rc);
 
-    u64 entry = GUEST_PHYS_BASE;
-    struct kvm_one_reg reg;
-    reg.id = KVM_REG_RISCV_CORE_PC;
-    reg.addr = (u64)&entry;
-    rc = sys_ioctl(vcpu, KVM_SET_ONE_REG, &reg);
+    /* Single KVM guest vCPU. The SMP host scenario (`kvm-smp`, harts=2) is
+     * exercised through the manifest; a second guest vCPU needs Linux
+     * kvm-riscv preemption and is tracked separately (see docs/ISSUES.md
+     * ISS-26 note). */
+    rc = set_core_reg(vcpu, KVM_REG_RISCV_CORE_PC, GUEST_PHYS_BASE);
     if (rc < 0)
         fail("KVM_SET_ONE_REG pc", rc);
+    rc = set_core_reg(vcpu, KVM_REG_RISCV_CORE_A0, 0);
+    if (rc < 0)
+        fail("KVM_SET_ONE_REG a0", rc);
 
-    const u64 msg_len = sizeof(guest_msg) - 1;
-    u64 seen = 0;
-    for (int exits = 0; exits < 256; exits++) {
-        do {
-            rc = sys_ioctl(vcpu, KVM_RUN, 0);
-        } while (rc == -ERRNO_EINTR);
-        if (rc < 0)
-            fail("KVM_RUN", rc);
-        unsigned int reason = kvm_run->exit_reason;
-        if (reason != KVM_EXIT_MMIO)
-            fail("unexpected exit_reason", (long)reason);
-        if (!kvm_run->mmio.is_write || kvm_run->mmio.phys_addr != UART0_PHYS ||
-            kvm_run->mmio.len != 1)
-            fail("unexpected mmio", (long)kvm_run->mmio.phys_addr);
-        unsigned char b = kvm_run->mmio.data[0];
-        sys_write(1, &b, 1);
-        if (b != (unsigned char)guest_msg[seen])
-            fail("guest marker mismatch", (long)b);
-        seen++;
-        if (seen == msg_len) {
-            say(done_msg);
-            spin();
-        }
-    }
-    fail("KVM_RUN exit budget exhausted", 256);
+    static const char entry_msg[] = "SIMIR_KVM_GUEST_ENTRY_OK\n";
+    run_vcpu(vcpu, kvm_run, entry_msg, 0);
+    say(done_msg);
+    spin();
 }

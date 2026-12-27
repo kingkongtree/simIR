@@ -5,7 +5,7 @@ Date: 2026-12-23. Status: accepted (owner request: "社区跟随策略：在大�
 H/X/A/T track剩余todo/deferred --- top-down re-phasing to meaningful name if necessary").
 Docs-only: no code, frozen oracle, profile, CLI or gate change. Amends the stage names and
 Linux mainline pin of [0014](0014-h-aia-x-t-phasing.md) (its one-vertical-stage rule, frozen
-oracle and hard compromises stand); `future-tracks.md` §9.4 is re-ranked accordingly.
+oracle and hard compromises stand); the dependency tiers in [docs/dev/extension-seams.md §5](../dev/extension-seams.md#5-external-dependency-tiers-and-borrowing-boundaries) are re-ranked accordingly.
 
 ## Context
 ADR 0014 staged X1 -> GDB symbols -> X2 -> AIA -> H1+T2 -> H2 -> H3 on a frozen QEMU 11.1.3
@@ -27,8 +27,8 @@ pre-assessment kernel pin. The 2026-12-23 community assessment found:
   tiers and terse names.
 
 ## Decision
-1. **Community-follow strategy** (standing; recorded in `docs/REFERENCES.md` §1 and the
-   borrowing register `docs/REFERENCES.md` §4):
+1. **Community-follow strategy** (standing; recorded in `docs/dev/cli-config-testing.md` §6 and the
+   borrowing rules in `docs/dev/extension-seams.md` §5):
    - **Trigger:** before any large feature/milestone starts, one short timeboxed community
      assessment for the dependencies that milestone touches (kernel, QEMU, OpenSBI,
      toolchain). Not every cycle, not a research project.
@@ -44,12 +44,12 @@ pre-assessment kernel pin. The 2026-12-23 community assessment found:
      recorded in the milestone ADR; a version change is a new profile/asset decision, never
      a silent drift.
    - **Recording:** each assessment row (date, mainline, reference, project pin/asset,
-     decision) lives in `docs/REFERENCES.md` §1; borrowed patterns/evidence bars land in
-     `docs/REFERENCES.md` §4. Reference tarballs/logs are gitignored (`.stage/vendor/`,
+     decision) lives in `docs/dev/cli-config-testing.md` §6; borrowed patterns/evidence bars land in
+     `docs/dev/extension-seams.md` §5. Reference tarballs/logs are gitignored (`.stage/vendor/`,
      `evidence/log/`) and missing network never blocks default gates. ADR 0010 tiers still
      apply (env-located Tier 1 skips when absent; core stays zero third-party crates; no
      vendored/linked Tier 3 stacks).
-2. **2026-12-23 assessment** (details in `docs/REFERENCES.md`):
+2. **2026-12-23 assessment** (summary in `docs/dev/cli-config-testing.md` §6):
 
    | Dependency | Mainline (LTS/stable) | Reference (latest dev/forked) | Pin/asset | Decision |
    |---|---|---|---|---|
@@ -113,9 +113,8 @@ pre-assessment kernel pin. The 2026-12-23 community assessment found:
   (TCG AIA×H, not host passthrough).
 
 ## Consequences
-- `docs/REFERENCES.md` §1 carries the strategy and assessment table; §4 carries the
-  borrowed-pattern rows; `future-tracks.md` §6/§7/§9.4/§9.5, `docs/PLAN.md`,
-  `docs/track/{FEATURES,ISSUES,COVERAGE}.md` and stage docs use the meaningful names;
+- `docs/dev/cli-config-testing.md` §6 carries the pins and assessment summary; the
+  borrowing and dependency-tier rules live in [docs/dev/extension-seams.md §5](../dev/extension-seams.md#5-external-dependency-tiers-and-borrowing-boundaries); `docs/ISA.md`, `docs/FEATURES.md`, `docs/ISSUES.md`, and `docs/ISA.md §8` use the meaningful names;
   ADR 0014 gains an addendum pointer only.
 - No code, test, oracle, profile, CLI or gate change. The next milestone (X-AIA) starts with
   building the Linux 7.3 LTS asset and a milestone ADR; the 6.12.99 asset stays a bring-up

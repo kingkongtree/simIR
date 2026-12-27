@@ -38,4 +38,4 @@ no `unsafe`, no event-schema or checkpoint change; L1 `default` leaves the cache
 ## Consequences
 - L2 observed execution saves the repeated IR effects lift on hot instruction encodings;
   L1 and all non-observed execution are unchanged.
-- Optional observed rows are recorded in [r2-baseline.md](../performance/r2-baseline.md); this leaf makes no claim for unobserved runs.
+- Optional observed rows are recorded in [baseline.md](../performance/baseline.md); this leaf makes no claim for unobserved runs.

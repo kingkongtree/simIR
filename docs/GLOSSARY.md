@@ -1,26 +1,20 @@
----
-kind: doc
-audience: user maintainer
-updated: 2026-12-26
----
 # Glossary (plain language)
 
-Add every new term here the first time it appears in docs. No internal codenames beyond
-the standing track labels (A-track / H-track / T-track) defined below.
+Add every new term here the first time it appears in docs. Release-facing terms only; no
+internal codenames.
 
 | Term | Meaning in this project |
 |---|---|
-| ISA extension | Modular architectural contract named by RISC-V (M, A, F, D, C, Zba/Zbb/Zbs, Zicsr, Zifencei, Zicntr, Zihpm, Sstc, Svadu, Smaia/Ssaia, H). Only official-stage Ratified specs can become release contracts<br>contracts are defined in [ISA.md](ISA.md) and uncovered specs in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages). |
-| Official specification stage | RISC-V International specification lifecycle label: Draft and Development, Stable, Frozen, or Ratified<br>source pinned in [REFERENCES.md](REFERENCES.md). Only Ratified is eligible for a simIR contract. |
-| Draft and Development | Official stage where structure and content remain subject to change; monitored via [ISSUES.md](ISSUES.md) `ISS-23`, never claimed by a release contract. |
+| ISA extension | Modular architectural contract named by RISC-V (M, A, F, D, C, Zba/Zbb/Zbs, Zicsr, Zifencei, Zicntr, Zihpm, Sstc, Svadu, Smaia/Ssaia, H). Only official-stage Ratified specs can become release contracts; contracts are defined in [ISA.md](ISA.md) and uncovered specs in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages). |
+| Official specification stage | RISC-V International specification lifecycle label: Draft and Development, Stable, Frozen, or Ratified; source pinned in [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references). Only Ratified is eligible for a simIR contract. |
+| Draft and Development | Official stage where structure and content remain subject to change; monitored via [ISSUES.md](ISSUES.md) `PROC-01`, never claimed by a release contract. |
 | Stable | Official stage where core structure is settled and changes are limited in scope; monitored only. |
 | Frozen | Official stage where changes need a high threshold and normally require a follow-on extension; not eligible for a release claim. |
-| Ratified | Official stage where no changes are allowed without a follow-on extension<br>the only stage eligible for an ISA contract, profile bit, checkpoint ABI, or oracle claim. |
-| ISA completeness matrix | Official-manual-to-release status map (covered / uncovered) in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)<br>uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
+| Ratified | Official stage where no changes are allowed without a follow-on extension; the only stage eligible for an ISA contract, profile bit, checkpoint ABI, or oracle claim. |
+| ISA completeness matrix | Official-manual-to-release status map (covered / uncovered) in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages); uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
 | ISA contract status | Covered (已覆盖) or uncovered (未覆盖) in [ISA.md §7.2](ISA.md#72-covered-and-uncovered-contracts); uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
-| Runtime profile | Named ISA composition (`base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`) selected by `--profile`.<br>Membership is defined in [ISA.md §5](ISA.md#5-runtime-profiles). |
-| Feature ID | Hierarchical implementation identifier written as `domain.feature` or `domain.feature.subfeature` in [FEATURES.md](FEATURES.md). |
-| A-track / H-track / T-track | Standing workstream labels: accelerators/AI (A), hypervisor/security (H), tools/verification/cosim (T); not phases. |
+| Runtime profile | Named ISA composition (`base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`) selected by `--profile`. Membership is defined in [ISA.md §5](ISA.md#5-runtime-profiles). |
+| Feature ID | Hierarchical implementation identifier written as `domain.feature` or `domain.feature.subfeature` in [dev/architecture.md §12](dev/architecture.md#12-feature-map). |
 | ISA | Instruction Set Architecture: the architectural contract (instructions, registers, privileged behaviour). |
 | Extension | A named add-on to the base ISA (M multiply, A atomics, F/D floating point, C compressed, B bitmanip, ...). |
 | CSR | Control and Status Register: privileged state accessed by Zicsr instructions. |
@@ -38,15 +32,15 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | Commit / access / trap event | Retired-instruction record / successful memory access record / trap-entry record, ordered per step sequence number. |
 | EventSink / EventTrace | Observer interface and in-memory collector for typed events; optional and read-only. |
 | Memory attributes | Access properties (cacheable/shareable/device/secure) supplied by the platform (e.g., test-exit is device). |
-| Domain tag | Event identity: execution domain kind, privilege and optional ASID/VMID/DMA IDs<br>`DomainTag::hart` leaves `asid`/`vmid`/`dma_id` unset, and `DomainTag::accelerator(dma_id)` tags accelerator DMA/commit events. |
+| Domain tag | Event identity: execution domain kind, privilege and optional ASID/VMID/DMA IDs; `DomainTag::hart` leaves `asid`/`vmid`/`dma_id` unset, and `DomainTag::accelerator(dma_id)` tags accelerator DMA/commit events. |
 | Accelerator domain | Separate deterministic execution domain (`accel` crate) with its own command queue, local memory and DMA; never a CPU hart ISA extension. |
 | `virt-accel` | Opt-in board preset adding the NPU mailbox window at `0x0010_2000` to `virt`; selected with `--board virt-accel` or config `board = virt-accel`. |
-| SIMT domain | Separate deterministic GPU execution domain (`simt` crate, ADR 0039): one 8-lane lockstep warp over a fixed kernel set, device-local shared memory and two-phase DMA<br>never a CPU hart ISA extension. |
-| `virt-simt` | Opt-in board preset adding the SIMT mailbox window at `0x0010_3000` to `virt`; selected with `--board virt-simt` or config `board = virt-simt`<br>`virt-simt-1g` is the 1 GiB RAM variant used by real Linux SIMT/SIMD boot gates. |
+| SIMT domain | Separate deterministic GPU execution domain (`simt` crate, ADR 0039): one 8-lane lockstep warp over a fixed kernel set, device-local shared memory and two-phase DMA; never a CPU hart ISA extension. |
+| `virt-simt` | Opt-in board preset adding the SIMT mailbox window at `0x0010_3000` to `virt`; selected with `--board virt-simt` or config `board = virt-simt`; `virt-simt-1g` is the 1 GiB RAM variant used by real Linux SIMT/SIMD boot gates. |
 | SIMT shared memory | Device-local `fabric::Tcm` region for warp operands/results with explicit accelerator/DMA ownership; not CPU-addressable system RAM. |
 | TCM (ITCM/DTCM) | Device-local accelerator memory (`fabric::Tcm`) backed by sparse fabric RAM with explicit accelerator/DMA ownership; not CPU-addressable system RAM. |
 | Command queue / timeline-fence | Bounded accelerator command FIFO with issued/completed/fence counters and deterministic fence targets. |
-| Matrix tile (`Tile`/`TileConfig`) | One of 16 accelerator tile registers (`mt0..mt15`) with `ElemType::{I8,Bf16,Fp32}`, `1..=32` rows/cols and raw little-endian storage<br>supports 2D DTCM streaming, GEMM accumulate and transpose. |
+| Matrix tile (`Tile`/`TileConfig`) | One of 16 accelerator tile registers (`mt0..mt15`) with `ElemType::{I8,Bf16,Fp32}`, `1..=32` rows/cols and raw little-endian storage; supports 2D DTCM streaming, GEMM accumulate and transpose. |
 | Soft-float RNE | Integer-only IEEE round-to-nearest-even implementation used for deterministic FP32/BF16 accelerator arithmetic (no host floating point). |
 | ExecutionDomain | Trait pre-embedding execution-domain identity (hart now, accelerators later) for event producers. |
 | CFG | Control-flow graph: basic blocks and their branch edges. |
@@ -63,7 +57,7 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | ROB / OOO | Reorder buffer / out-of-order issue; later timing topic, not in functional core. |
 | IPC / CPI | Instructions per cycle / cycles per instruction (timing model metrics). |
 | AMAT | Average memory access time = hit time + miss rate x miss penalty. |
-| Real Time Factor (RTF) | Host wall time divided by guest-visible simulated time (`steps x ticks x 100 ns`)<br>RTF > 1 means slower than real time. Simulator cost metric, not a model result. |
+| Real Time Factor (RTF) | Host wall time divided by guest-visible simulated time (`steps x ticks x 100 ns`); RTF > 1 means slower than real time. Simulator cost metric, not a model result. |
 | MIPS (simulator cost) | Retired million instructions per host second, using `insts = steps - traps`; aggregate over harts unless noted "per hart". |
 | Step factor | Machine dispatches per retired instruction (`steps / insts`, >= 1); the excess is traps. |
 | Dispatch | One hart step inside `SmpMachine`; a guest-visible hart step costs N dispatches over N harts. |
@@ -85,23 +79,23 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | LLVM MC / TableGen | LLVM assembler/disassembler/table tools used for build-time tables, cross-check and oracles; not execution. |
 | MLIR | Multi-level IR framework; possible export/dialect for timing/AI, not the CPU execution IR. |
 | LLVM ORC / Cranelift | Optional host JIT backends for a later jit crate; preserve exact traps/checkpoint. |
-| H / AIA | RISC-V hypervisor extension (HS/VS, two-stage, HFENCE, virtual interrupts) + Advanced Interrupt Architecture (IMSIC/APLIC)<br>RISC-V's counterpart to ARM EL2, not EL2. |
-| AIA profile / Smaia / Ssaia | Opt-in `aia` profile enabling AIA CSRs: `miselect`/`mireg`, `siselect`/`sireg`, `mtopi`/`stopi`, `mireg`/`sireg` indirect state, external-interrupt identity registers<br>not in the default `base` profile. |
-| IMSIC | Incoming Message-Signaled Interrupt Controller: per-hart set of interrupt files (M + S) selecting/eoi registers<br>APLIC forwards wired interrupts as MSIs to `SETIP`/`SETIE`. |
-| APLIC | Advanced Platform-Level Interrupt Controller: wired interrupt sources, per-domain (M/S) control, delegation/forwarding to IMSIC MSI or direct delivery<br>replaces PLIC on the `aia` board. |
-| HS / VS mode | Hypervisor-extended supervisor mode (runs the host/guest OS) and virtual supervisor mode (runs the guest OS)<br>the H extension adds `hstatus`, `hedeleg`/`hideleg`/`hie`/`hip`/`hvip`, `vs*` CSRs and bank switching between HS and VS views. |
-| Two-stage / G-stage | Guest virtual address -> guest physical address (VS-stage walk via `vsatp`/`satp`, Sv39/48/57) -> host physical address (G-stage walk via `hgatp`, Sv39x4/48x4/57x4)<br>VS PTE reads/writes also pass through G-stage. |
+| H / AIA | RISC-V hypervisor extension (HS/VS, two-stage, HFENCE, virtual interrupts) + Advanced Interrupt Architecture (IMSIC/APLIC); RISC-V's counterpart to ARM EL2, not EL2. |
+| AIA profile / Smaia / Ssaia | Opt-in `aia` profile enabling AIA CSRs: `miselect`/`mireg`, `siselect`/`sireg`, `mtopi`/`stopi`, `mireg`/`sireg` indirect state, external-interrupt identity registers; not in the default `base` profile. |
+| IMSIC | Incoming Message-Signaled Interrupt Controller: per-hart set of interrupt files (M + S) selecting/eoi registers; APLIC forwards wired interrupts as MSIs to `SETIP`/`SETIE`. |
+| APLIC | Advanced Platform-Level Interrupt Controller: wired interrupt sources, per-domain (M/S) control, delegation/forwarding to IMSIC MSI or direct delivery; replaces PLIC on the `aia` board. |
+| HS / VS mode | Hypervisor-extended supervisor mode (runs the host/guest OS) and virtual supervisor mode (runs the guest OS); the H extension adds `hstatus`, `hedeleg`/`hideleg`/`hie`/`hip`/`hvip`, `vs*` CSRs and bank switching between HS and VS views. |
+| Two-stage / G-stage | Guest virtual address -> guest physical address (VS-stage walk via `vsatp`/`satp`, Sv39/48/57) -> host physical address (G-stage walk via `hgatp`, Sv39x4/48x4/57x4); VS PTE reads/writes also pass through G-stage. |
 | `hgatp` / `vsatp` | Hypervisor guest address translation and protection register (VMID + G-stage root PPN + mode) and virtual supervisor `satp` (active VS-stage root under V=1). |
-| `henvcfg.ADUE` / `menvcfg.ADUE` | Hardware A/D update enable bits: `henvcfg.ADUE` gates VS-stage A/D updates (needs `menvcfg.ADUE` too), `menvcfg.ADUE` gates G-stage A/D updates<br>ADUE=0 faults without write-back. |
-| HFENCE.VVMA / HFENCE.GVMA | Hypervisor fences: invalidate VS-stage TLB entries for the current VMID (optionally by GVA/ASID), or G-stage entries by GPA/VMID (rs2=x0 all VMIDs)<br>`SFENCE.VMA` under V=1 targets VS entries. |
-| ROB local timing model | Deterministic analytic timing-only extension for decoupled vector/matrix queueing and ROB latency (ADR 0026).<br>The functional hart stays synchronous and precise (ADR 0025). |
-| `RvvCoreMini` / `CoreMini` / `VmeCoreMini` | Coral NPU configuration variants.<br>The accelerator direction targets `RvvCoreMini` first with stable RVV 1.0. `CoreMini` is the fallback and experimental `VmeCoreMini`/`Zvt` is later. |
-| `hypervisor` profile | Opt-in `--profile hypervisor` (`Extension::H` bit 17, profile bits `0x27fff`, non-AIA PLIC board) delivering HS/VS CSRs and traps, two-stage translation, HFENCE, G-stage A/D and H checkpoints (ADR 0020)<br>at GEILEN=0, so no guest interrupt files (those live on `hypervisor-aia`). |
-| `hypervisor-aia` profile | Opt-in `--profile hypervisor-aia` = AIA + H (bits `0x3ffff`, ADR 0021): H+AIA CSRs (`hvien`/`hvictl`/`hviprio1/2`/`vsiselect`/`vsireg`/`vstopei`/`vstopi`), `hstatus.VGEIN`, `hgeie`/`hgeip`, derived VSEIP/VSTIP, `virt-hypervisor-aia` boards and S-level IMSIC guest interrupt files.<br>|
-| `rvv` profile | Opt-in `--profile rvv` = Svadu + Zve64x (bit 18, bits `0x47fff`, ADR 0025): RVV 1.0 integer vector subset at VLEN=128/ELEN=64 with vector CSRs, `mstatus.VS` gating and vector checkpoints.<br>|
-| `rvv-fp` profile | Opt-in `--profile rvv-fp` = `rvv` + full V (bit 19, bits `0xc7fff`, ADR 0035): full V vector floating point at VLEN=128/ELEN=64 for SEW=32/64 using the deterministic integer-only softfloat reference<br>no `Zvfh`/FP16. |
-| VGEIN / guest interrupt file | Virtual guest external interrupt number (6-bit `hstatus.VGEIN`, `hgeie`/`hgeip` GEILEN-bounded) selecting an S-level IMSIC guest interrupt file (pages 1..=guests per hart, stride `0x1000 << guest-index-bits`, up to 7 guests) for VS-level external interrupts (`hypervisor-aia`, ADR 0021).<br>|
-| KVM host boot gate | Ignored/cached Linux 7.3 LTS `CONFIG_KVM=y` gate (ADR 0022): a raw-syscall PID 1 init drives `/dev/kvm` (`KVM_CREATE_VM`/`KVM_CREATE_VCPU`/`KVM_SET_USER_MEMORY_REGION`/`KVM_SET_ONE_REG`/`KVM_RUN`) and enters a flat VS guest whose UART byte stores return as `KVM_EXIT_MMIO`<br>marker level only (no guest OS/SBI/interrupts). |
+| `henvcfg.ADUE` / `menvcfg.ADUE` | Hardware A/D update enable bits: `henvcfg.ADUE` gates VS-stage A/D updates (needs `menvcfg.ADUE` too), `menvcfg.ADUE` gates G-stage A/D updates; ADUE=0 faults without write-back. |
+| HFENCE.VVMA / HFENCE.GVMA | Hypervisor fences: invalidate VS-stage TLB entries for the current VMID (optionally by GVA/ASID), or G-stage entries by GPA/VMID (rs2=x0 all VMIDs); `SFENCE.VMA` under V=1 targets VS entries. |
+| ROB local timing model | Deterministic analytic timing-only extension for decoupled vector/matrix queueing and ROB latency (ADR 0026). The functional hart stays synchronous and precise (ADR 0025). |
+| `RvvCoreMini` / `CoreMini` / `VmeCoreMini` | Coral NPU configuration variants. The accelerator direction targets `RvvCoreMini` first with stable RVV 1.0. `CoreMini` is the fallback and experimental `VmeCoreMini`/`Zvt` is later. |
+| `hypervisor` profile | Opt-in `--profile hypervisor` (`Extension::H` bit 17, profile bits `0x27fff`, non-AIA PLIC board) delivering HS/VS CSRs and traps, two-stage translation, HFENCE, G-stage A/D and H checkpoints (ADR 0020); at GEILEN=0, so no guest interrupt files (those live on `hypervisor-aia`). |
+| `hypervisor-aia` profile | Opt-in `--profile hypervisor-aia` = AIA + H (bits `0x3ffff`, ADR 0021): H+AIA CSRs (`hvien`/`hvictl`/`hviprio1/2`/`vsiselect`/`vsireg`/`vstopei`/`vstopi`), `hstatus.VGEIN`, `hgeie`/`hgeip`, derived VSEIP/VSTIP, `virt-hypervisor-aia` boards and S-level IMSIC guest interrupt files. |
+| `rvv` profile | Opt-in `--profile rvv` = Svadu + Zve64x (bit 18, bits `0x47fff`, ADR 0025): RVV 1.0 integer vector subset at VLEN=128/ELEN=64 with vector CSRs, `mstatus.VS` gating and vector checkpoints. |
+| `rvv-fp` profile | Opt-in `--profile rvv-fp` = `rvv` + full V (bit 19, bits `0xc7fff`, ADR 0035): full V vector floating point at VLEN=128/ELEN=64 for SEW=32/64 using the deterministic integer-only softfloat reference; no `Zvfh`/FP16. |
+| VGEIN / guest interrupt file | Virtual guest external interrupt number (6-bit `hstatus.VGEIN`, `hgeie`/`hgeip` GEILEN-bounded) selecting an S-level IMSIC guest interrupt file (pages 1..=guests per hart, stride `0x1000 << guest-index-bits`, up to 7 guests) for VS-level external interrupts (`hypervisor-aia`, ADR 0021). |
+| KVM host boot gate | Ignored/cached Linux 7.3 LTS `CONFIG_KVM=y` gate (ADR 0022): a raw-syscall PID 1 init drives `/dev/kvm` (`KVM_CREATE_VM`/`KVM_CREATE_VCPU`/`KVM_SET_USER_MEMORY_REGION`/`KVM_SET_ONE_REG`/`KVM_RUN`) and enters a flat VS guest whose UART byte stores return as `KVM_EXIT_MMIO`; marker level only (no guest OS/SBI/interrupts). |
 | ARMv9 / EL2 / CCA / RME | ARM architecture references: hypervisor, Confidential Computing Architecture/Realm Management Extension, TEE; used for concepts only. |
 | CMO | RISC-V cache-management operations (Zicbom/Zicboz/Zicbop); explicit, unlike implicit hardware coherence. |
 | Coherence | Platform-level guarantee that stores become visible in a defined order; functional model uses RVWMO + CMO + platform trait; cache timing separate. |
@@ -114,8 +108,8 @@ the standing track labels (A-track / H-track / T-track) defined below.
 | NPU / GPU / SIMT | Specialized accelerator domains (matrix/local memories; warps/lanes/shared memory); modeled in accel, not as hart ISA. |
 | IREE / HAL | MLIR-based compiler/runtime (HAL backend) used as AI front-end; we provide target/backend model and timing. |
 | Coral NPU / Zve32x / Zvt / EQueue | RISC-V-based NPU example (RV32+vector+matrix, ITCM/DTCM, command queues/EQueue timing); accelerator target. |
-| NEMU / AME (XSAI) / rvt | OpenXiangShan RV64 full-system emulator<br>A-track reference: matrix/tensor = AME (`CONFIG_RV_AME`, XSAI Attached Matrix Extension proposal 14) + internal tensor `rvt` (`CONFIG_CUSTOM_TENSOR`)<br>RVV VLEN=128 C model<br>explicit x86_64 AVX2/SSE2 host SIMD mapping (matrix transpose) with runtime `__builtin_cpu_supports` dispatch + scalar fallback. Not ARM Realm Management Extension (H-track). |
+| NEMU / AME (XSAI) / rvt | OpenXiangShan RV64 full-system emulator; Reference model: matrix/tensor = AME (`CONFIG_RV_AME`, XSAI Attached Matrix Extension proposal 14) + internal tensor `rvt` (`CONFIG_CUSTOM_TENSOR`); RVV VLEN=128 C model; explicit x86_64 AVX2/SSE2 host SIMD mapping (matrix transpose) with runtime `__builtin_cpu_supports` dispatch + scalar fallback. Not ARM Realm Management Extension. |
 | EQueue / timing IR | Scheduling/timing graph idea (ops, deps, resources, latency); separate typed timing IR/dialect, not functional IR. |
 | SMT / hyperthreading | Microarchitectural sharing of one pipeline by multiple threads; timing-only, not guest-visible harts. |
 | Cosim | Co-simulation with external RTL/fast models via TLM/socket/RVFI adapters; tests/evidence, not core dependency. |
-| Host acceleration / JIT / host SIMD | Optional translation or runtime-probed bit-exact integer SIMD kernels (L2 `semantic` `hostsimd`, scalar fallback); interpreter canonical<br>exact traps/checkpoint/events required. |
+| Host acceleration / JIT / host SIMD | Optional translation or runtime-probed bit-exact integer SIMD kernels (L2 `semantic` `hostsimd`, scalar fallback); interpreter canonical; exact traps/checkpoint/events required. |

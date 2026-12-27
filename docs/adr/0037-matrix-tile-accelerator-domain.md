@@ -19,7 +19,7 @@ Spike/MPACT, Coral RTL or NEMU code is vendored.
 
 ## Decision
 1. **Reference pin and contract review (M1).** The upstream references are the pinned
-   read-only snapshots in [REFERENCES.md §1](../REFERENCES.md): Coral NPU
+   read-only snapshots in [cli-config-testing.md §6](../dev/cli-config-testing.md#6-pinned-upstream-assets-and-references): Coral NPU
    `google-coral/coralnpu` main `4fbfcb1f989645206d99d3b6af012f85695eeab7` (2026-12-18,
    Zvt v0.5 upgrade) and NEMU `OpenXiangShan/NEMU` main
    `cfa950f26cd85780a4ee86ecb83d70ca0d45386e` (2026-08-18). Contract review on 2026-12-26

@@ -1,0 +1,382 @@
+# ISA model, decoder, IR, events and timing
+
+- Crates: [isa](../../src/rust/isa/lib.rs), [ir](../../src/rust/ir/lib.rs), the observation
+  half of [hart](../../src/rust/hart/lib.rs), [timing](../../src/rust/timing/lib.rs).
+- Decisions: ADR 0001 (IR/events/timing), ADR 0002 (FP and bitmanip breadth),
+  ADR 0015/0017/0019/0020/0021 (profiles).
+- Gap list: [docs/ISA.md](../ISA.md); timing data:
+  [performance/option-matrix.md](../performance/option-matrix.md)
+- Scope: this file covers the design and extension points of these crates.
+
+## 1. Why our own decoder
+The execution path is a typed decoder: bytes -> Instruction with typed operands, not
+llvm-objdump/LLVM text (mnemonic + operand strings):
+- **Execution path:** our typed decoder; extension/profile legality is explicit and RVC
+  expands in one place.
+- **LLVM MC / objdump:** oracle and disassembly tool only (testkit/tools); never semantics.
+- **Guest binaries:** primary correctness evidence; QEMU/Spike/Sail differential.
+
+Benefits: no temp files/processes; deterministic; coverage can enumerate encodings; IR can
+be lifted cleanly.
+
+## 2. Typed ISA model (isa)
+Modules: [syntax/types.rs](../../src/rust/isa/syntax/types.rs),
+[metadata/csr.rs](../../src/rust/isa/metadata/csr.rs),
+[metadata/profile.rs](../../src/rust/isa/metadata/profile.rs).
+
+Source: [`isa::syntax::types`](../../src/rust/isa/syntax/types.rs), field names abbreviated.
+```
+RawInsn { bits: u32, len: 2|4 }       // bytes as fetched; len=2 for expanded RVC
+Reg { X(u8), F(u8) }                  // validated 0..31; x0 = Reg::ZERO; f0 is a normal F reg
+Imm { I(i64), S(i64), B(i64), U(i64), J(i64), Shamt(u32), Zimm(u8), Rm(u8), Fence(FenceSpec) }
+FenceSpec { fm: u8, pred: u8, succ: u8 }  // FENCE fields (bits 31:28/27:24/23:20), each < 16
+CsrAddr(u16 0..=0x0fff)               // validated; numeric address is truth
+Op { Lui, Auipc, Jal, ..., Remuw }    // one variant per architectural operation
+Instruction { raw, op, rd, rs1, rs2, rs3, imm, csr }   // optional fields; rs3 for FMA
+```
+Design notes:
+- **Op encodes semantics, not text.** Group by execution family (Int, MulDiv, Branch, Load,
+  Store, Atomic, Fp, Csr, System, Fence...), one variant per operation. Pseudo-instructions
+  (li/mv/ret/...) are assembler concerns; the decoder emits canonical operations. Mnemonics
+  exist only in `Op::mnemonic` for formatting/tests.
+- **Operands are typed; validation at construction.** Reg/CsrAddr cannot hold out-of-range
+  values; a malformed encoding is a `DecodeError` -> illegal-instruction Trap (cause 2,
+  tval = raw encoding), not a string parse error. I/S/B/U/J/Shamt/Zimm cannot be confused.
+- **Raw bytes stay attached.** Illegal-instruction tval is the raw encoding (16-bit for a
+  reserved compressed parcel, 32-bit zero-extended otherwise); RawInsn length drives pc
+  advance/mepc masks; checkpoint/trace can identify the original encoding. RVC expands at
+  decode to the canonical Instruction with raw.len = 2; compressed aliases become the same
+  Op. 32-bit pc alignment and 2-byte parcel fetch belong to hart/MMU, not the decoder.
+- **Extension legality at decode boundaries.** decode is pure and does **not** check
+  extensions; `Profile::allows` is applied by Hart after decode, so gating is a single
+  explicit rule and never splits across layers. Unsupported = Trap cause 2; no handler
+  "silently ignores". "Decoded" != "enabled": the decoder knows encodings, the profile
+  decides legality.
+- **CSR model:** metadata in
+  [isa/metadata/csr.rs](../../src/rust/isa/metadata/csr.rs) (addr/name/min_priv/read_only);
+  state/WARL/privilege/RO enforcement in
+  [hart/arch/csr.rs](../../src/rust/hart/arch/csr.rs). CSR names are presentation;
+  numeric addresses are truth. CSRs not present in the model -> illegal instruction, never
+  a host error.
+- **Extension/profile:** Extension set (I,M,A,F,D,C,Zicsr,Zifencei,Zicntr,B=Zba+Zbb+Zbs,
+  Sstc,Zihpm,Svadu,Smaia,Ssaia,H,Zve64x,V, ...); Profile = named set; misa derived from profile
+  (not hand-written); DTB ISA validation uses the same table.
+  - Profiles are strictly append-only bit sets; the frozen `base` bits `0x0eff` never change.
+    Each profile has a named `Profile::rv64imafdc_...()` constructor selected by
+    `simir --profile`; `from_bits` rejects bits above the top allocated extension.
+    - `sstc` = base + Sstc + Zihpm (`0x3fff`, ADR 0015)
+    - `svadu` = sstc + Svadu (`0x7fff`, ADR 0017)
+    - `aia` = svadu + Smaia + Ssaia (`0x1ffff`, ADR 0019)
+    - `hypervisor` = svadu + H (`0x27fff`; not AIA, ADR 0020)
+    - `hypervisor-aia` = aia + H (`0x3ffff`, ADR 0021; all bits 0..17)
+    - `rvv` = svadu + Zve64x (`0x47fff`, ADR 0025; appended bit 18)
+    - `rvv-fp` = rvv + V (`0xc7fff`, ADR 0035; appended bit 19)
+- **B scope:** target B = Zba+Zbb+Zbs; each Op carries exactly one required subextension
+  (no B umbrella decode branch, no RVA20 leak); the misa B bit is derived only when all
+  three are present.
+
+## 3. Decoder structure and implementation strategy
+Modules: [syntax/fields.rs](../../src/rust/isa/syntax/fields.rs),
+[syntax/decode.rs](../../src/rust/isa/syntax/decode.rs),
+[syntax/encode.rs](../../src/rust/isa/syntax/encode.rs),
+[syntax/format.rs](../../src/rust/isa/syntax/format.rs),
+[extensions/rvc.rs](../../src/rust/isa/extensions/rvc.rs),
+[extensions/fp.rs](../../src/rust/isa/extensions/fp.rs),
+[extensions/vector/mod.rs](../../src/rust/isa/extensions/vector/mod.rs),
+[extensions/vector/table.rs](../../src/rust/isa/extensions/vector/table.rs),
+[extensions/vector/format.rs](../../src/rust/isa/extensions/vector/format.rs),
+[extensions/vector_fp.rs](../../src/rust/isa/extensions/vector_fp.rs).
+Hand-written, table-like match by opcode family
+([syntax/fields.rs](../../src/rust/isa/syntax/fields.rs) +
+[syntax/decode.rs](../../src/rust/isa/syntax/decode.rs)) —
+the standing choice; a generated machine-readable table and LLVM MC cross-check are open
+follow-ups (encodings were cross-checked with clang/objdump and QEMU instead). One source
+of truth for decode/encode/format/extension ownership; deterministic; no build-time network
+dependency.
+
+Top-level `decode(word)` extracts the fixed RISC-V fields once (`struct Fields`), then
+dispatches by opcode to one small function per family:
+| Opcode | Family | Function | Notes |
+|---|---|---|---|
+| 0x37/0x17 | U | inline | Lui/Auipc, Imm::U |
+| 0x6f/0x67 | J/I | Jal / decode_jalr | jalr funct3 must be 0 |
+| 0x63 | B | decode_branch | funct3 table 0,1,4,5,6,7; 2,3 reserved |
+| 0x03 | Load | decode_load | 0..6; funct3=7 reserved |
+| 0x23 | Store | decode_store | 0..3 only |
+| 0x13 | OP-IMM | decode_op_imm | shifts check funct7/funct6 and shamt |
+| 0x33 | OP | decode_op | funct7=0/0x20 regular; funct7=0x01 M |
+| 0x1b | OP-IMM-32 | decode_op_imm_32 | slliw/srliw/sraiw; shamt 5 bits |
+| 0x3b | OP-32 | decode_op_32 | addw/...; M-32; Zbb rolw/rorw/roriw, zext.h |
+| 0x0f | MISC-MEM | decode_misc_mem | fence retains fm/pred/succ in Imm::Fence and requires rd=rs1=0; fence.i requires rd=rs1=imm=0 |
+| 0x2f | AMO | decode_atomic | LR/SC/AMO funct5; aq/rl bits preserved in raw bits and exposed via atomic_ordering() |
+| 0x07/0x27 | LOAD-FP/STORE-FP | decode_fload/decode_fstore | W/D only; FLW writes NaN-boxed f32 |
+| 0x43/0x47/0x4b/0x4f | FMA | decode_fma | rs3 from bits 31:27 |
+| 0x53 | OP-FP | decode_op_fp | arithmetic, sqrt, sgnj, min/max, compare, fclass, moves, conversions |
+| 0x73 | SYSTEM | decode_system | ecall/ebreak/sret/mret/wfi; sfence.vma/hfence.vvma/hfence.gvma (funct3=0, funct7=0x09/0x11/0x31); CSR six funct3s |
+
+[fields.rs](../../src/rust/isa/syntax/fields.rs) owns bit layouts and sign extension in one
+place (imm_i/s/b/u/j, reg_field;
+encoder mirrors them). Helpers build Instruction with exactly the operands the format has;
+reserved bits/funct values return `DecodeError` with a reason. The decoder never panics on
+guest bytes (property test samples 100k pseudo-random words).
+
+[extensions/rvc.rs](../../src/rust/isa/extensions/rvc.rs):
+`decode_compressed(parcel: u16) -> Option<Instruction>` decodes RV64C +
+C.FLD/C.FSD and expands to canonical 32-bit ops; reserved forms (c.addi4spn nzuimm=0,
+c.addi16sp nzimm=0, c.lui nzimm=0, c.jr x0, c.addiw rd=0) return None; HINTs execute as
+NOPs per QEMU/spec. C.JALR links pc+2; C.JR/C.JALR clear bit 0. Exhaustive 65536-parcel
+decode/encodability test + clang vectors.
+
+[extensions/fp.rs](../../src/rust/isa/extensions/fp.rs): pure-Rust IEEE-754 module (no
+host float outside tests, no unsafe):
+inputs/outputs are raw bit patterns, every op returns `Fp<T> { value, flags }`; all five
+rounding modes, tininess after rounding, canonical qNaN, FMA exactness, conversion
+saturation. Flag constants NX=1,DZ=2,OF=4,UF=8,NV=16 are translated to architectural fflags
+order by hart (ADR 0002).
+
+The encoder is not an assembler: no labels, no pseudo-instructions;
+FENCE fields are preserved (type, operand shape and reserved fields validated), and atomic
+aq/rl bits are preserved. The formatter renders canonical assembly-like text (presentation
+only, no parser): `fence` / `fence.tso` / `fence <pred>, <succ>` from `Imm::Fence` with
+`iorw` letter order and `0` for an empty set, plus `.aq`/`.rl`/`.aqrl` suffixes on LR/SC/AMO
+from `atomic_ordering()`; reserved fm values keep their typed raw fields but have no
+canonical assembler spelling.
+
+## 4. CSR profile gating in hart
+Modules: [isa/metadata/profile.rs](../../src/rust/isa/metadata/profile.rs),
+[hart/arch/csr.rs](../../src/rust/hart/arch/csr.rs).
+`csr::lookup` is the frozen `base` table; profile-gated CSRs go through `csr::lookup_profile`:
+- `sstc` (ADR 0015): counters and comparator only.
+  - `cycle`/`time`/`instret`, `hpmcounter3..18`, `mhpmcounter3..18`, `mhpmevent3..31`,
+    `stimecmp`.
+- `svadu` (ADR 0017): hardware A/D.
+  - `menvcfg.ADUE` (bit 61, mask `0xa000_0000_0000_00f1`, reset ADUE for Svadu profiles);
+  - A/D gating in `resolve_leaf`: ADUE=0 + missing A, or store missing D -> `PageFault`
+    without write-back.
+- `aia` (ADR 0019): indirect and priority CSRs, Smaia/Ssaia only.
+  - `miselect/mireg/mtopei/mtopi` and `siselect/sireg/stopei/stopi`.
+  - QEMU's raw `(new_val, wr_mask)` RMW contract (`HartState::aia_rmw`).
+  - Indirect selectors 0x30..0x3f map `miprio`/`siprio`; 0x70..0xff delegate to the hart
+    IMSIC; pending-interrupt selection uses QEMU's priority order.
+- H extension (ADR 0020): 26 H/VS CSRs, hypervisor profiles only.
+  - `CsrError::VirtualInstruction` (trap cause 22); QEMU check order/predicates
+    (TVM/VTVM/VTW/VTSR/counter/Sstc); `HartState::h_raw_op` RMW.
+  - Derived `STIP`/`VSTIP` with `htimedelta`; HS/VS bank swap.
+  - `h_enter_trap` delegation/`htval`/`htinst`/`GVA` rules; `HfenceVvma`/`HfenceGvma`.
+- `hypervisor-aia` (ADR 0021): H-AIA CSRs and guest interrupt files, `hypervisor-aia` profile only.
+  - `H && (Smaia||Ssaia)`: `vsiselect` 0x250, `vsireg` 0x251;
+    `H && Ssaia`: `vstopei` 0x25c, `hvien` 0x608, `hvictl` 0x609, `hviprio1` 0x646,
+    `hviprio2` 0x647 and read-only `vstopi` 0xeb0 (all absent on `hypervisor`); `stopi` 0xdb0 and
+    `mtopi` 0xfb0 are read-only.
+  - `h_csr_rmw` returns `AiaOutcome::{Done, Imsic{virt, vgein}, Vstopi}`;
+    [exec.rs](../../src/rust/hart/execution/exec.rs) dispatches virt IMSIC RMW to
+    `Bus::imsic_rmw` and `VSTOPI` locally; VS-mode aliases
+    (`SISELECT`/`SIREG`/`STOPEI` -> VS forms) and the VI-vs-illegal error map.
+  - `hstatus.VGEIN` (6-bit), `hviprio` reset/WARL tables, `hgeie`/`hgeip` GEILEN-bounded;
+    `vs_pending_mask`/`vsirq_pending`, derived VSEIP/VSTIP, `hvictl.VTI` read faults.
+Full semantics: [core-system-runtime.md](core-system-runtime.md) and ADR 0019/0020/0021.
+- `Zve64x` (ADR 0025): vector CSRs and execution, `rvv` profile only.
+  - CSRs `vstart` 0x008, `vxsat` 0x009, `vxrm` 0x00a, `vcsr` 0x00f and read-only `vl`
+    0xc20, `vtype` 0xc21, `vlenb` 0xc22 (16); `mstatus.VS` gates vector state and `SD`
+    derives from VS/FS/XS; `vtype.vill` disables vector instructions without trapping.
+  - `vsetvli`/`vsetivli`/`vsetvl` plus typed `VectorInsn` arithmetic, mask, permute,
+    reduction, fixed-point and memory ops; tail/mask-agnostic lanes stay undisturbed and
+    vector memory ops commit precise `vstart` traps (QEMU 11.1.3 pinned).
+- `V` vector FP (ADR 0035): `rvv-fp` profile only; typed FP `VectorInsn` variants and
+  pure scalar `vector_fp` reference helpers (integer-only softfloat) cover single-width
+  f32/f64 arithmetic/FMA/compare/unary/merge/move/slide/scalar moves/reductions, widening
+  f32->f64 ops/FMA/reductions and conversions, and integer<->FP conversions. Vector FP
+  requires `Extension::V`, `mstatus.FS != Off` and `mstatus.VS != Off`; dynamic `frm < 5`
+  is validated on every vector FP instruction; SEW16 FP is illegal (no `Zvfh`).
+
+## 5. Typed IR (ir)
+Modules: [graph/effects.rs](../../src/rust/ir/graph/effects.rs),
+[graph/cfg.rs](../../src/rust/ir/graph/cfg.rs),
+[text/render.rs](../../src/rust/ir/text/render.rs).
+Purpose: analysis, visualisation, and input to timing models. NOT a second
+execution semantics: there is no IR interpreter, no SSA/dataflow, no MLIR/LLVM export.
+- **Two layers stay separate:** ISA `Instruction` is the semantic vocabulary; `IrInst { pc,
+  instruction, effects }` is the lift used only for analysis/rendering/events. Lift is
+  total for legal instructions.
+- **Effects:** `RegSet` is a 64-bit set: X bits 0..31 (x0 excluded: reads
+  constant zero, writes dropped) and F bits 32..63 (f0 is a normal F register). rs3 (FMA) is
+  a read. `Effects` records register reads/writes, CSR operand read and conditional write
+  (csrrw/csrrwi always write; csrrs/csrrc write unless rs1 is x0; csrrsi/csrrci write unless
+  zimm is 0; CSRRW/CSRRWI with rd=x0 suppress the old-CSR read and its side effects), memory
+  read/write, raw aq/rl `atomic_ordering`, and a typed `Control` (branch/jump/indirect-jump/
+  return/trap/wait). Effects are a structural summary, not semantics: implicit system side
+  effects (trap entry, mret) are not expanded. `Op::Sret` is a terminator with
+  `Control::Return`; `Op::SfenceVma` is sequential.
+- **CFG:** `Cfg::from_region(&[(pc, Instruction)])` requires a strictly
+  contiguous region; contiguity uses each instruction's raw length (2 or 4), so RVC regions
+  lift cleanly. Leaders are the entry, instructions after a terminator, and in-region static
+  branch/jal targets. Blocks end at terminators or before a leader. Edges are typed
+  `Taken`/`NotTaken`/`Fallthrough`/`Indirect`/`Return`/`Trap`; jalr/mret/trap targets are
+  dynamic; static targets outside the region stay as addresses without a block.
+  `Empty`/`NotContiguous` are typed errors, pinned by UTs.
+- **Render:** deterministic LLVM-IR-style text (block labels, instruction
+  lines from `format_instruction`, effect comments, edge lines with absolute targets).
+  Presentation only, never parsed; an exact pinned render test guards the format.
+
+## 6. Event schema and optional observation
+Modules: [ir/schema/event.rs](../../src/rust/ir/schema/event.rs),
+[hart/execution/observe.rs](../../src/rust/hart/execution/observe.rs),
+[timing/lib.rs](../../src/rust/timing/lib.rs).
+
+Source: [`Hart::step_observed`](../../src/rust/hart/execution/hart.rs),
+[`Observation`](../../src/rust/hart/execution/observe.rs),
+[`timing::simulate`](../../src/rust/timing/model/pipeline.rs).
+```
+Hart::step / step_observed(&mut bus, optional sink)
+  fetch via Bus (attrs from bus.memory_attrs)
+  decode -> Instruction -> profile check
+  execute (typed semantics; load/store via Bus)
+  retire: CommitEvent  |  trap: TrapEvent
+        | optional EventSink (EventTrace collector, timing reader, ...)
+        v
+  timing::simulate(&EventTrace, &TimingConfig)
+```
+- Every event carries `seq` (one hart step attempt). A step emits optional successful
+  `AccessEvent`s (Fetch first, then Load/Store), followed by exactly one `CommitEvent`
+  (pc, instruction, next_pc, effects, domain) or `TrapEvent` (cause/tval/epc/next_pc). A
+  failed access is represented by its trap, not an access event.
+- `AccessEvent` carries `MemoryAttrs` (cacheable/shareable/device/secure) and a `DomainTag`
+  (privilege + optional ASID/VMID/DMA IDs, `DomainKind` Hart/Accelerator). The hart emits
+  effective-privilege/VA/translated-attr events for MPRV data accesses; TrapEvents record
+  target next_pc. The `ExecutionDomain` trait pre-embeds the accelerator domain contract
+  without changing the envelope.
+- Accelerator events (ADR 0036) reuse the same envelope under `DomainTag::accelerator(0)`:
+  shared-RAM DMA loads/stores are `AccessEvent`s and each completed command emits a
+  synthetic `CommitEvent` (`Op::Fence`, descriptor `0xacc0_0000 | kind << 8 | id`) with
+  accelerator-local sequence numbers; matrix `MatLoad`/`MatStore` also emit device-attributed
+  `AccessEvent`s for DTCM streaming (command kinds 5–8). Trace rendering keeps Hart lines
+  unchanged and adds `domain=accel:<dma_id>` only for non-Hart events; RVFI rendering and
+  the CPU timing parser ignore non-Hart domains, so CPU traces/timing stay unchanged.
+- The event schema lives in `ir` so that hart depends on isa+ir for event types/effects
+  while timing consumes ir EventTrace without depending on hart (ADR 0001).
+- An inactive `Observation` costs nothing: the plain `step`/`run` path constructs no events
+  and changes no functional state. `step_observed`/`run_observed` return the same outcome
+  and architectural state; observation only adds typing, ordering and sequence numbers.
+  `Bus::memory_attrs` lets Memory mark the test-exit page as device, everything else RAM.
+  The ir crate never executes, never mutates state and never reads the host clock.
+
+## 7. Timing model (timing)
+Modules: [timing/schema/config.rs](../../src/rust/timing/schema/config.rs),
+[timing/model/cache.rs](../../src/rust/timing/model/cache.rs),
+[timing/model/pipeline.rs](../../src/rust/timing/model/pipeline.rs),
+[timing/schema/report.rs](../../src/rust/timing/schema/report.rs).
+Companion data: [option-matrix.md](../performance/option-matrix.md),
+[baseline.md](../performance/baseline.md); decision: ADR 0001.
+- **Observer boundaries:** functional execution never depends on timing; guest-visible time
+  (CLINT/RTC) belongs to the functional model, not this model. The model consumes typed
+  commit/access events (or typed IR) from the core/runtime; removing or changing timing
+  cannot change guest results, checkpoint state, or test outputs. Trace-driven mode is a
+  pure function of the typed trace: no text parsing and no host time in model math.
+- **Config:** `TimingConfig { pipeline: { forwarding, branch_resolution }, memory:
+  { l1i, l1d, l2, l3, memory_latency_cycles } }`. Validation rejects zero sets/ways/latency,
+  non-power-of-two or tiny lines, huge resource requests. Defaults (32 KiB 8-way L1I/L1D,
+  256 KiB L2, 2 MiB L3, 64 B lines, latencies 1/8/20, memory 100) are model parameters,
+  not hardware claims.
+- **Cache hierarchy:** each level is sets x ways with tag/valid/dirty/last_used; `probe`
+  counts and updates LRU, `install` fills and counts evictions/writebacks. Device/
+  non-cacheable accesses bypass and cost one cycle. Dirty writebacks count but do not stall
+  in v1.
+- **Pipeline:** a cycle loop over parsed trace steps, not an interpreter. Trace parsing
+  groups events by `seq` and fails closed on ordering/duplication/shape violations (rules:
+  trap fallthrough derived from fetch width; failed SC may have zero data events;
+  successful SC has one Store; AMO must be Load+Store). Per cycle: MEM consumes cached
+  latency and holds the front end; ID hazards compare reads against in-flight producers
+  (forwarding: load-use stalls, including an AMO's immediate rd consumer treated as a
+  late-value memory producer; without: operand waits until WB); taken control
+  transfers block fetch until resolution (traps resolve in EX); fetch starts when unblocked;
+  WB retires. Commit records must equal retired steps or the model returns a typed error.
+- **CLI:** `simir timing <elf>` runs Machine with an EventTrace, simulates, prints
+  timing/stall/cache lines; exit codes match `run` (5 = timing internal error). Guest
+  payloads: tests/linux/workloads*.S, self-checking; most are `.option norvc`-pinned, while
+  `rvc_chain.S` pins prologue/epilogue and runs a `.option rvc` loop. Regenerate
+  experiment data: `cargo test -p simctl --test timing --release -- --nocapture`.
+- **Guest microbenchmarks:** binaries under [tests/linux/workloads](../../tests/linux/workloads)
+  run on simIR and QEMU for exit parity; cycle numbers come from the model only.
+  - `alu_chain.S`: dependent adds show no stalls with forwarding, 12,808 operand-wait
+    cycles without.
+  - `load_use.S`: 400 immediate load consumers yield 400 load-use stalls.
+  - `branch.S`: EX pays 1004 redirect cycles versus 502 with ID resolution.
+  - `cache_workingset.S`: 64 KiB set over two passes; a 128 KiB L1D turns pass two into
+    hits; removing L2/L3 raises cycles.
+  - `rvc_chain.S`: 6800 2-byte compressed loop commits; the 68-byte loop touches two 64 B
+    lines instead of three, cutting cold L1I misses from 4 to 3 and cycles from 7736 to
+    7608.
+  - `amo_chain.S`: 100 ordered `amoadd.d.aqrl` Load+Store pairs yield 201 L1D accesses, 100
+    load-use stalls, 228 memory-busy cycles, and 1313 total cycles.
+  - Validation: analytic UTs with hand-derived cycles and invariants plus trace
+    determinism; directed guest traces and QEMU exit parity (QEMU is not a cycle oracle).
+    Baseline rows are bit-identical across guest classes; the model has no per-class
+    parameters.
+
+## 8. Invariants, honest limits and pitfalls
+- Timing is an observer: no functional state change, deterministic for a fixed
+  trace/config. Do not add timing reads to hart/machine execution; do not duplicate ISA
+  semantics in timing; do not parse rendered text.
+- Model limits ([option-matrix.md](../performance/option-matrix.md), ADR 0001): single issue, in-order,
+  no speculation/branch prediction, no store-load forwarding, no structural/memory-port
+  hazards, no TLB-miss or
+  coherence cost (the functional model has a real TLB since ADR 0013; the timing model
+  charges no walk/miss), traps simplified to an EX redirect, unaligned line-crossing
+  accesses use the start address, M ops one EX cycle.
+- Decoder pitfalls seen in practice: slli uses funct6=0 + 6-bit shamt, slliw funct7=0 +
+  5-bit; srai checks upper bits, not just funct3; S/B/J immediate bit scrambling is easy to
+  get wrong — when a layout feels wrong, write the expected word from the spec/objdump into
+  a test first, then fix
+  [fields.rs](../../src/rust/isa/syntax/fields.rs); never patch the decoder to compensate for
+  a field bug;
+  CSR immediate ops encode zimm in the rs1 field (no register read); FENCE rd/rs1 are
+  reserved and must be zero while fm/pred/succ live in Imm::Fence; do not add strings to
+  Op semantics — add a formatter arm; `DecodeError.reason` is for developers, not guests.
+
+## 9. Extension guide
+- ISA modules:
+  [syntax/types.rs](../../src/rust/isa/syntax/types.rs) ->
+  [syntax/fields.rs](../../src/rust/isa/syntax/fields.rs) ->
+  [syntax/decode.rs](../../src/rust/isa/syntax/decode.rs) ->
+  [syntax/encode.rs](../../src/rust/isa/syntax/encode.rs) ->
+  [syntax/format.rs](../../src/rust/isa/syntax/format.rs) ->
+  [extensions/rvc.rs](../../src/rust/isa/extensions/rvc.rs) ->
+  [extensions/fp.rs](../../src/rust/isa/extensions/fp.rs) ->
+  [metadata/csr.rs](../../src/rust/isa/metadata/csr.rs) ->
+  [metadata/profile.rs](../../src/rust/isa/metadata/profile.rs) -> the isa tests.
+- IR/event/timing modules:
+  [graph/effects.rs](../../src/rust/ir/graph/effects.rs) ->
+  [graph/cfg.rs](../../src/rust/ir/graph/cfg.rs) ->
+  [text/render.rs](../../src/rust/ir/text/render.rs) ->
+  [schema/event.rs](../../src/rust/ir/schema/event.rs) ->
+  [hart/execution/observe.rs](../../src/rust/hart/execution/observe.rs) ->
+  [timing/schema/config.rs](../../src/rust/timing/schema/config.rs) ->
+  [timing/model/cache.rs](../../src/rust/timing/model/cache.rs) ->
+  [timing/model/pipeline.rs](../../src/rust/timing/model/pipeline.rs) -> the timing CLI test.
+
+When adding an instruction:
+1. Add Op variant + mnemonic (+ required_extension and is_terminator if relevant).
+2. Add field layout/decoder helper; reject reserved combinations explicitly.
+3. Add encoder arm + roundtrip test; formatter arm + test.
+4. Add semantics in [hart/execution/exec.rs](../../src/rust/hart/execution/exec.rs) + trap
+   causes; add a guest test; run the QEMU differential.
+5. Update [docs/ISA.md](../ISA.md) and this file/KB in the same change.
+
+Verification strategy: UTs pin fields/decode/encode/format/CSR/profile and the 100k-word
+no-panic fuzz + 200k sampled roundtrip; RVC has the exhaustive parcel test; fp has
+directed/host-random/QEMU differential tests. UTs do NOT prove architectural semantics —
+guest/QEMU differential does. Linux boot gates
+([simctl/tests/linux_boot.rs](../../src/rust/simctl/tests/workloads_linux.rs)) do not enter
+the timing model.
+
+KB queries:
+
+Source: [scripts/kb.sh](../../scripts/kb.sh) query usage against the indexed isa/ir/hart/timing
+crates.
+```
+scripts/kb.sh query "immediate extraction sign extension S B J" --crate isa
+scripts/kb.sh query "profile allows required_extension" --crate isa
+scripts/kb.sh query "instruction effects register memory control" --crate ir
+scripts/kb.sh query "commit access trap event observer" --crate hart
+scripts/kb.sh query "load-use forwarding branch resolution pipeline" --crate timing
+```

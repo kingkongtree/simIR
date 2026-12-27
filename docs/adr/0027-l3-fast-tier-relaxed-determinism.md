@@ -71,4 +71,4 @@ selected by default. No new Cargo dependency, no `unsafe`, no `SIMIR_*` runtime 
 - L3 adds the WFI/idle detector fields to `Hart` as derived, non-serialized state; cold
   restores reset the detector and keep checkpoint payloads unchanged.
 - Pinned L3 rows and paired L1/L2 measurements are recorded in
-  [docs/performance/r2-baseline.md](../performance/r2-baseline.md).
+  [docs/performance/baseline.md](../performance/baseline.md).

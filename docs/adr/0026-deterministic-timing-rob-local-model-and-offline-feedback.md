@@ -63,7 +63,6 @@ no runtime ML inference.
   command/evidence record.
 
 ## Consequences
-- Plan in ; open issue row
-  in `docs/track/ISSUES.md`; no code/gate/tracker-row change to existing timing rows.
-- IREE stays Tier 3 reference (as in `docs/REFERENCES.md`); AI stays an offline
+- Plan in this ADR; open issue rows in [docs/ISSUES.md](../ISSUES.md); no code/gate/tracker-row change to existing timing rows.
+- IREE stays Tier 3 reference (as in [extension-seams.md §5](../dev/extension-seams.md#5-external-dependency-tiers-and-borrowing-boundaries)); AI stays an offline
   experiment tool, never a runtime dependency.

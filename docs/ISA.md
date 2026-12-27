@@ -1,15 +1,10 @@
----
-kind: isa
-audience: user maintainer
-updated: 2026-12-27
----
 # ISA and extension reference
 
 This reference defines the architectural contracts supported by simIR. It is deliberately
 independent of implementation modules and test files. Implementation mapping lives in
-[FEATURES.md](FEATURES.md), verification evidence in [VERIFICATION.md](VERIFICATION.md),
-the runtime command line in [CLI.md](CLI.md), and uncovered ISA work in
-[ISSUES.md](ISSUES.md).
+[dev/architecture.md §12](dev/architecture.md#12-feature-map), evidence rules in
+[cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence),
+the command surface is `simir --help`, and uncovered ISA work is in [ISSUES.md](ISSUES.md).
 
 ## 1. Architecture layers
 
@@ -24,7 +19,7 @@ simIR separates four layers that are often conflated in a feature list.
   compatibility and validation identity. It selects which extensions a build exposes, and
   it binds checkpoint and oracle behaviour.
 - **Implementation** — concrete decoder, execution, MMU, device, and tooling modules that
-  implement these contracts. Code ownership is listed in [FEATURES.md](FEATURES.md).
+  implement these contracts. Code ownership is listed in [dev/architecture.md §12](dev/architecture.md#12-feature-map).
 
 The contract layer answers "what architecture is defined". The implementation layer answers
 "where and how simIR realises it". Changing a decoder module does not redefine an extension,
@@ -108,7 +103,7 @@ and adding an extension does not change an existing profile.
   - **Zbb** — basic bit manipulation, counting, min/max, sign extension, rotates, OR-combine,
     and byte-reversal operations.
   - **Zbs** — single-bit set, clear, invert, and extract operations.
-- Other B subextensions are not covered (see [ISS-10](ISSUES.md#iss-10)).
+- Other B subextensions are not covered (see [ISA-03](ISSUES.md#isa-03)).
 
 ### Zicntr — Base counters
 
@@ -192,9 +187,9 @@ and adding an extension does not change an existing profile.
 
 ## 5. Runtime profiles
 
-A profile is a named ISA composition. It is selected at the command line (see
-[CLI.md](CLI.md)) and is bound into checkpoint identity. Profiles are not a sequence of
-development phases.
+A profile is a named ISA composition. It is selected by `--profile` (see `simir --help`
+and [cli-config-testing.md §1](dev/cli-config-testing.md#1-frontend-and-configuration-architecture))
+and is bound into checkpoint identity. Profiles are not a sequence of development phases.
 
 | Profile | Composition beyond the frozen base | Primary use |
 |---|---|---|
@@ -211,36 +206,66 @@ The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, Zve64x,
 other extensions not listed in the table. Profiles append extensions to the frozen base. A
 profile that is not listed is not available in this release.
 
-## 6. Not included in this release
+## 6. Not included in this release and known limitations
 
 Uncovered specs below are tracked by issues in [ISSUES.md](ISSUES.md); inclusion in an
 official catalogue creates no release claim until the contract is implemented and
 evidenced.
 
 - **CMO** — `Zicbom`/`Zicboz`/`Zicbop` are not implemented; they open on a concrete
-  consumer ([ISS-09](ISSUES.md#iss-09)).
+  consumer ([ISA-01](ISSUES.md#isa-01)).
 - **Security and isolation** — Smmtt, CoVE/AP-TEE, and IOMMU/IOPMP are not implemented;
-  they open on a concrete scenario ([ISS-12](ISSUES.md#iss-12)).
+  they open on a concrete scenario ([ISA-02](ISSUES.md#isa-02)).
 - **Additional unprivileged breadth** — RV32/RV32E/RV64E, Zvfh/FP16, CFI, hints
   (Zihintntl/Zihintpause), Zimop/Zicond, Zawrs/Zacas/Zabha/Zalasr, Ztso, Q/Zfh/BF16/Zfa,
   Zfinx family, Zc*, B subextensions beyond Zba/Zbb/Zbs, scalar/vector crypto, and
-  Zilsd/Zclsd are not covered ([ISS-10](ISSUES.md#iss-10)).
+  Zilsd/Zclsd are not covered ([ISA-03](ISSUES.md#isa-03)).
 - **Additional privileged/system breadth** — Smstateen/Ssstateen, Smcsrind/Sscsrind,
   Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer
   masking (Zpm), CFI privileged controls, Svpbmt/Svnapot/Svinval/Svvptc/Svade, and debug
-  triggers beyond the GDB path are not covered ([ISS-11](ISSUES.md#iss-11)).
+  triggers beyond the GDB path are not covered ([ISA-04](ISSUES.md#isa-04)).
 - **Accelerator ISA domains** — NPU `Zve/Zvt` execution is not implemented. The
   `virt-accel`/`virt-simt` domains are separate deterministic contracts (ADR 0036, ADR
-  0037, ADR 0039); their Linux workload coverage is [ISS-06](ISSUES.md#iss-06).
+  0037, ADR 0039); their Linux workload coverage is [COV-06](ISSUES.md#cov-06).
+
+### Known behavioural limitations and exclusions
+
+- Supplementary Linux boot checks: `boot_gap_tests.py` covers SMP short boot, all release
+  profiles short boot, checkpoint split/resume equivalence, and sampled dump boot with
+  explicit pass criteria ([performance/boot-baselines.md](performance/boot-baselines.md#supplementary-linux-boot-gap-tests)).
+- Same-host speed tracking: [docs/performance/generate-baseline.sh](performance/generate-baseline.sh)
+  refreshes [performance/baseline.md](performance/baseline.md), the four boot dimensions
+  in [performance/boot-baselines.md](performance/boot-baselines.md), and (mandatory on
+  every perf run) workload coverage in [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
+  and [ISSUES.md](ISSUES.md). Controlled 3-rep option matrices are in
+  [performance/option-matrix.md](performance/option-matrix.md); the workflow guide is
+  [performance/README.md](performance/README.md).
+- Coverage limits: RVV (`Zve64x`/`V`) has no Linux workload; `simir boot` does not accept
+  timing-model options (timing options are tested via `simir timing`); extended profiles
+  have short-boot coverage only. Uncovered workload gaps are tracked in
+  [ISSUES.md](ISSUES.md) and [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
+- The workload gate is marker/checksum-level, not cycle-accurate against QEMU; timing
+  model claims come from `timing`/`perf` tests.
+- KVM guest coverage is a flat VS payload with an MMIO exit; no guest OS, SBI or
+  interrupts inside the VS guest, and no KVM-host checkpoint.
+- Accelerator/SIMT coverage is golden-model and Rust-test based (no QEMU model).
+- The maintained evidence is Rust unit/integration tests plus the unified Linux workload
+  gate; external guest suites, upstream riscv-tests/Spike/Sail differentials, Linux 6.x
+  assets, and cross glibc/gcc toolchain paths are not part of it.
+- TLB counters are covered by Rust tests; no standalone `tlb_stats` entry is maintained.
+- JIT code generation and decoupled timing/ROB models remain out of scope (ADR 0029 /
+  ADR 0026; tracked as [PERF-08](ISSUES.md#perf-08) and [TIM-01](ISSUES.md#tim-01)); no
+  JIT test entry is maintained.
+- Full-rootfs claims, KVM deployment claims and formal ISA proofs are not made.
 
 ## 7. ISA completeness and specification stages
 
 Sources pinned on 2026-12-26: the official [Ratified Specifications page](https://riscv.org/specifications/ratified/)
 for stage definitions, and the [Ratified ISA Specifications library](https://docs.riscv.org/reference/isa/index.html)
-snapshot 20260120 (Volumes I and II). Full pins live in [REFERENCES.md](REFERENCES.md).
+snapshot 20260120 (Volumes I and II). Full pins live in [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references).
 Only official-stage Ratified specifications may enter a contract, profile bit, checkpoint
 ABI, or oracle claim; official-list and stage-transition tracking is
-[ISS-23](ISSUES.md#iss-23).
+[PROC-01](ISSUES.md#proc-01).
 
 ### 7.1 Official specification stages
 
@@ -255,9 +280,10 @@ ABI, or oracle claim; official-list and stage-transition tracking is
 
 Each official specification group is either **covered** (已覆盖, implemented and evidenced
 in this release) or **uncovered** (未覆盖, tracked by an issue). There are no other
-states. Covered entries carry no dates or evidence here; evidence lives in
-[VERIFICATION.md](VERIFICATION.md). Uncovered entries are tracked by the named issue in
-[ISSUES.md](ISSUES.md).
+states. Covered entries carry no dates or evidence here; evidence rules live in
+[cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence)
+and coverage cells in [ISA.md §8](#8-workload-coverage-and-uncovered-items). Uncovered
+entries are tracked by the named issue in [ISSUES.md](ISSUES.md).
 
 ### 7.3 Covered contracts — official manual snapshot 20260120
 
@@ -278,49 +304,100 @@ states. Covered entries carry no dates or evidence here; evidence lives in
 
 | Official specification group | Issue |
 |---|---|
-| Unprivileged: RV32I 2.1, RV32E/RV64E 2.0, Zihintntl/Zihintpause, Zimop, Zicond, Zawrs, Zacas, Zabha, Zalasr, Ztso | [ISS-10](ISSUES.md#iss-10) |
-| Unprivileged: CMO 1.0.0 (`Zicbom`, `Zicboz`, `Zicbop`) | [ISS-09](ISSUES.md#iss-09) |
-| Unprivileged: Q 2.2, Zfh/Zfhmin, BF16, Zfa, Zfinx/Zdinx/Zhinx/Zhinxmin, Zc*, scalar crypto, vector crypto, Zilsd/Zclsd, CFI (`Zicfilp`/`Zicfiss`) | [ISS-10](ISSUES.md#iss-10) |
-| Privileged: Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer masking,<br>CFI privileged controls | [ISS-11](ISSUES.md#iss-11) |
-| Separate specs: Svpbmt, Svnapot, Svinval, Svvptc, Svade, debug triggers | [ISS-11](ISSUES.md#iss-11) |
-| Security/IOMMU: IOMMU, Smmtt, CoVE/AP-TEE, IOPMP | [ISS-12](ISSUES.md#iss-12) |
-| Accelerator: Zve/Zvt and Coral NPU matrix/tensor | [ISS-06](ISSUES.md#iss-06) |
+| Unprivileged: RV32I 2.1, RV32E/RV64E 2.0, Zihintntl/Zihintpause, Zimop, Zicond, Zawrs, Zacas, Zabha, Zalasr, Ztso | [ISA-03](ISSUES.md#isa-03) |
+| Unprivileged: CMO 1.0.0 (`Zicbom`, `Zicboz`, `Zicbop`) | [ISA-01](ISSUES.md#isa-01) |
+| Unprivileged: Q 2.2, Zfh/Zfhmin, BF16, Zfa, Zfinx/Zdinx/Zhinx/Zhinxmin, Zc*, scalar crypto, vector crypto, Zilsd/Zclsd, CFI (`Zicfilp`/`Zicfiss`) | [ISA-03](ISSUES.md#isa-03) |
+| Privileged: Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer masking, CFI privileged controls | [ISA-04](ISSUES.md#isa-04) |
+| Separate specs: Svpbmt, Svnapot, Svinval, Svvptc, Svade, debug triggers | [ISA-04](ISSUES.md#isa-04) |
+| Security/IOMMU: IOMMU, Smmtt, CoVE/AP-TEE, IOPMP | [ISA-02](ISSUES.md#isa-02) |
+| Accelerator: Zve/Zvt and Coral NPU matrix/tensor | [COV-06](ISSUES.md#cov-06) |
 
-See [VERIFICATION.md §7](VERIFICATION.md#7-known-limitations-and-exclusions) for the
-behavioural limits of the implemented contracts.
+See [§6](#known-behavioural-limitations-and-exclusions) for the behavioural limits of the
+implemented contracts.
 
 ## 8. Workload coverage and uncovered items
 
-Evidence: sampled `boot --dump` (`--dump-sample 25000`, layers `ir,dialect`, categories
-`decode,csr,control,memory,device,trap`; 7,422–8,492 decoded samples/workload, logs in
-`evidence/log/perf/dump/`), runtime markers/counters, and static ELF disassembly
-(`collect-dump-evidence.sh`, `coverage.py`). `real` = observed in dump/runtime; `formal` =
-ELF/profile only; `none` = neither; sampled absence is not promoted to real. Full matrix:
-[performance/coverage.md](performance/coverage.md). Current cells: 52 real / 30 formal /
-43 none. Real: RV64I, M, A, C, Zbb, Zicsr, M/S/U, MMU, devices on all; Zba on
-`isp-conv`/`crypto`; Zicntr/Sstc/AIA/H/KVM on `kvm-guest`. Formal only: F, D, Zbs,
-Zifencei, PMP (all); Zba on base/llama2/kvm; Zihpm/Svadu on `kvm-guest`. None: Zve64x/V
-and accelerator domains everywhere; extended profiles on base-profile workloads.
-Supplementary boot gap tests (SMP, all profiles, checkpoint split/resume, dump sampling)
-are in [performance/boot-baselines.md](performance/boot-baselines.md).
+Coverage is a functional hard goal, tracked per item in [ISSUES.md](ISSUES.md), and
+verified with performance runs. Evidence: sampled `boot --dump` (`--dump-sample 25000`,
+layers `ir,dialect`, categories `decode,csr,control,memory,device,trap`), runtime
+markers/counters, and static ELF disassembly (`scripts/collect-dump-evidence.sh` and
+[tools/workloads/coverage.py](../tools/workloads/coverage.py)). `real` = observed in
+dump/runtime; `formal` = ELF/profile only; `none` = neither; sampled absence is not
+promoted to real. Regenerate this section and the [ISSUES.md](ISSUES.md) summary during
+every performance run:
 
-Every uncovered workload gap is tracked by an issue; there are no free-floating TODOs:
+`coverage.py --update-isa docs/ISA.md --update-issues docs/ISSUES.md --out evidence/log/perf/coverage.json`
 
-| Gap | Issue | Description |
-|---|---|---|
-| GAP-01 | [ISS-01](ISSUES.md#iss-01) | Linux RVV workload (`Zve64x`/`V` real execution) |
-| GAP-02 | [ISS-02](ISSUES.md#iss-02) | Profile matrix workload coverage |
-| GAP-03 | [ISS-04](ISSUES.md#iss-04) | SMP Linux boot workload gate |
-| GAP-04 | [ISS-03](ISSUES.md#iss-03) | Kernel F/D/A/B real-execution sampling |
-| GAP-05 | [ISS-05](ISSUES.md#iss-05) | Zicntr/Zihpm workload coverage |
-| GAP-06 | [ISS-07](ISSUES.md#iss-07) | `parallel-batch` CLI/API coverage |
-| GAP-07 | [ISS-06](ISSUES.md#iss-06) | Accelerator/SIMT Linux workload coverage |
-| GAP-08 | [ISS-08](ISSUES.md#iss-08) | PMP/MMU negative-path coverage |
-| GAP-09 | [ISS-09](ISSUES.md#iss-09) | CMO extensions |
-| GAP-10 | [ISS-10](ISSUES.md#iss-10) | Remaining B subextensions |
-| GAP-11 | [ISS-12](ISSUES.md#iss-12) | Security/IOMMU extensions |
-| GAP-12 | [ISS-11](ISSUES.md#iss-11) | Privileged/system breadth |
+The generated block below replaces the former `performance/ISA.md §8` report. Gap
+ranking uses score = 0.45×impact + 0.35×priority + 0.20×(6−cost). GAP-01..08 are
+workload/test gaps; GAP-09..12 are out-of-release ISA breadth. Supplementary boot gap tests
+(SMP, all profiles, checkpoint split/resume, dump sampling) are in
+[performance/boot-baselines.md](performance/boot-baselines.md).
 
-The weighted ranking (0.45×impact + 0.35×priority + 0.20×(6−cost)) and the full per-feature
-matrix live in [performance/coverage.md](performance/coverage.md); GAP-01..08 are
-workload/test gaps, GAP-09..12 are out-of-release ISA breadth.
+[//]: # (workload-coverage:start)
+Status legend: `R` = real effective coverage (sampled dump execution or runtime
+marker/counter evidence), `F` = formal coverage (static ELF disassembly or enabled
+profile only), `-` = not covered. Sampling uses `--dump-sample` and records the
+captured sequence range and decoded sample counts below.
+
+### Evidence metadata
+
+| Workload | Profile | Dump lines | Decoded samples | Seq range | Trap causes | Device accesses | Priv | Static insns | Runtime stop |
+|---|---|---:|---:|---|---:|---:|---|---:|---|
+| base | base | 22257 | 7422 | 0..185525000 | - | 2 | m,s | 2242 | Marker("SIMIR_BOOT_OK") steps=185529942 traps=98687 |
+| llama2-int8 | base | 23224 | 7749 | 0..193750000 | 2,5 | 3 | m,s,u | 2242 | Marker("SIMIR_BOOT_OK") steps=193771428 traps=100022 |
+| isp-conv | base | 24799 | 8492 | 0..212450000 | 2 | 1 | m,s,u | 2242 | Marker("SIMIR_BOOT_OK") steps=212457841 traps=106108 |
+| crypto | base | 25429 | 8463 | 0..212600000 | 2,7 | 4 | m,s,u | 2242 | Marker("SIMIR_BOOT_OK") steps=212600372 traps=105885 |
+| kvm-guest | hypervisor-aia | 20087 | 7042 | 0..176025000 | - | 2 | m,s | 434 | Marker("SIMIR_KVM_HOST_DONE") steps=176043788 traps=5865 |
+
+### Coverage matrix
+
+| Feature | base | llama2-int8 | isp-conv | crypto | kvm-guest |
+|---|---|---|---|---|---|
+| RV64I base integer (`rv64i`) | R | R | R | R | R |
+| M multiply/divide (`m`) | R | R | R | R | R |
+| A atomics (`a`) | R | R | R | R | R |
+| F single FP (`f`) | F | F | F | F | F |
+| D double FP (`d`) | F | F | F | F | F |
+| C compressed (`c`) | R | R | R | R | R |
+| Zba address generation (`zba`) | F | F | R | R | F |
+| Zbb bit manipulation (`zbb`) | R | R | R | R | R |
+| Zbs single-bit (`zbs`) | F | F | F | F | F |
+| Zicsr CSR instructions (`zicsr`) | R | R | R | R | R |
+| Zifencei fence.i (`zifencei`) | F | F | F | F | F |
+| Zicntr counters (`zicntr`) | - | - | - | - | R |
+| Zihpm HPM counters (`zihpm`) | - | - | - | - | F |
+| Sstc supervisor timer (`sstc`) | - | - | - | - | R |
+| Svadu hardware A/D (`svadu`) | - | - | - | - | F |
+| Smaia/Ssaia AIA (`aia`) | - | - | - | - | R |
+| H hypervisor (`h`) | - | - | - | - | R |
+| Zve64x integer vector (`zve64x`) | - | - | - | - | - |
+| V vector FP (`v`) | - | - | - | - | - |
+| M/S/U privilege modes (`priv`) | R | R | R | R | R |
+| Sv39/Sv48/Sv57 MMU (`mmu`) | R | R | R | R | R |
+| PMP (`pmp`) | F | F | F | F | F |
+| Platform devices (UART/CLINT/PLIC/virtio/fw_cfg) (`devices`) | R | R | R | R | R |
+| KVM host/VS guest (`kvm`) | - | - | - | - | R |
+| Accelerator domains (NPU/matrix/SIMT/hostsimd) (`accel`) | - | - | - | - | - |
+
+### Gap priority ranking
+
+Score = 0.45×impact + 0.35×priority + 0.20×(6−cost), each dimension 1..5.
+
+| Rank | ID | Gap | Impact | Priority | Cost | Score | Issue |
+|---:|---|---|---:|---:|---:|---:|---|
+| 1 | GAP-01 | Linux RVV workload (Zve64x/V real execution) | 5 | 5 | 3 | 4.6 | [COV-01](ISSUES.md#cov-01) |
+| 2 | GAP-02 | Profile matrix coverage (sstc/svadu/aia/hypervisor/rvv) | 4 | 5 | 2 | 4.35 | [COV-02](ISSUES.md#cov-02) |
+| 3 | GAP-04 | Kernel F/D/A/B real-execution sampling | 4 | 4 | 2 | 4.0 | [COV-03](ISSUES.md#cov-03) |
+| 4 | GAP-03 | SMP Linux boot workload gate | 4 | 4 | 3 | 3.8 | [COV-04](ISSUES.md#cov-04) |
+| 5 | GAP-05 | Zicntr/Zihpm workload coverage | 3 | 4 | 2 | 3.55 | [COV-05](ISSUES.md#cov-05) |
+| 6 | GAP-07 | Accelerator/SIMT Linux workload coverage | 4 | 3 | 4 | 3.25 | [COV-06](ISSUES.md#cov-06) |
+| 7 | GAP-06 | parallel-batch CLI/API coverage | 3 | 3 | 2 | 3.2 | [COV-07](ISSUES.md#cov-07) |
+| 8 | GAP-08 | PMP/MMU negative-path coverage | 3 | 3 | 2 | 3.2 | [COV-08](ISSUES.md#cov-08) |
+| 9 | GAP-09 | CMO extensions (Zicbom/Zicboz/Zicbop) | 3 | 2 | 4 | 2.45 | [ISA-01](ISSUES.md#isa-01) |
+| 10 | GAP-10 | Remaining B subextensions | 2 | 2 | 3 | 2.2 | [ISA-03](ISSUES.md#isa-03) |
+| 11 | GAP-12 | Privileged/system breadth | 2 | 2 | 4 | 2.0 | [ISA-04](ISSUES.md#isa-04) |
+| 12 | GAP-11 | Security/IOMMU extensions | 2 | 2 | 5 | 1.8 | [ISA-02](ISSUES.md#isa-02) |
+[//]: # (workload-coverage:end)
+
+Every uncovered workload gap is tracked by an issue; there are no free-floating TODOs.

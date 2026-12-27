@@ -11,23 +11,20 @@ trap 'rm -rf "$TMP"' EXIT
 make_fixture() {
   local d=$1
   rm -rf "$d"
-  mkdir -p "$d/scripts" "$d/docs/architecture" "$d/src"
+  mkdir -p "$d/scripts" "$d/docs/dev" "$d/docs/performance" "$d/docs/audits" "$d/src"
   cp "$ROOT/scripts/check-docs.sh" "$d/scripts/check-docs.sh"
   printf 'pub fn x() {}\n' > "$d/src/x.rs"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Readme\n\nSee [docs](docs/README.md).\n' > "$d/README.md"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Docs\n\nSee [ISA](ISA.md).\n' > "$d/docs/README.md"
-  printf -- '---\nkind: note\nupdated: 2026-01-01\n---\n# Issues\n\nTracked issue list.\n' > "$d/docs/ISSUES.md"
-  printf -- '---\nkind: isa\nupdated: 2026-01-01\n---\n# ISA\n\n## 1. Scope\n' > "$d/docs/ISA.md"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# CLI\n' > "$d/docs/CLI.md"
-  printf -- '---\nkind: feature\nupdated: 2026-01-01\n---\n# Features\n' > "$d/docs/FEATURES.md"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Verification\n' > "$d/docs/VERIFICATION.md"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Refs\n' > "$d/docs/REFERENCES.md"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Glossary\n' > "$d/docs/GLOSSARY.md"
-  printf -- '---\nkind: architecture\nupdated: 2026-01-01\n---\n# Arch\n\nSource: [`x`](../../src/x.rs).\n```rust\npub fn x() {}\n```\nSee [x.rs](../../src/x.rs).\n' > "$d/docs/architecture/one.md"
-  mkdir -p "$d/docs/performance" "$d/docs/dev"
-  printf -- '---\nkind: note\nupdated: 2026-01-01\n---\n# TODO\n\nOpen and deferred issue tracking.\n' > "$d/TODO.md"
-  printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Coverage\n\nSee [CLI](../CLI.md).\n' > "$d/docs/performance/coverage.md"
-  printf -- '---\nkind: architecture\nupdated: 2026-01-01\n---\n# Dev\n\nSource: [x](../../src/x.rs).\n```text\nflow\n```\nSee [x.rs](../../src/x.rs).\n' > "$d/docs/dev/one.md"
+  printf '# Readme\n\nSee [docs](docs/README.md).\n' > "$d/README.md"
+  printf '# Docs\n\nSee [ISA](ISA.md).\n' > "$d/docs/README.md"
+  printf '# Documentation standards\n\nWriting rules live here.\n' > "$d/docs/DOCS.md"
+  printf '# Issues\n\nTracked issue list.\n' > "$d/docs/ISSUES.md"
+  printf '# Audit record\n\nChecker and confirmation record.\n' > "$d/docs/audits/record.md"
+  printf '# ISA\n\n## 1. Scope\n' > "$d/docs/ISA.md"
+  printf '# Glossary\n' > "$d/docs/GLOSSARY.md"
+  printf '# Pins\n\nSource: [x](../../src/x.rs).\n```text\nflow\n```\nSee [x.rs](../../src/x.rs).\n' > "$d/docs/dev/cli-config-testing.md"
+  printf '# Baseline\n\nSee [ISA](../ISA.md).\n' > "$d/docs/performance/baseline.md"
+  printf '# TODO\n\nOpen and deferred issue tracking.\n' > "$d/TODO.md"
+  printf '# Dev\n\nSource: [x](../../src/x.rs).\n```text\nflow\n```\nSee [x.rs](../../src/x.rs).\n' > "$d/docs/dev/one.md"
 }
 
 run_case() {
@@ -57,16 +54,16 @@ run_case "$D" fail "STATUS.md exists" R1
 D="$TMP/r2"; cp -a "$BASE" "$D"; printf 'See `abcdef1`.\n' >> "$D/README.md"
 run_case "$D" fail "commit-hash" R2
 
-# R3: missing front matter kind.
-D="$TMP/r3"; cp -a "$BASE" "$D"; printf '# No front matter\n' > "$D/docs/GLOSSARY.md"
-run_case "$D" fail "missing front matter" R3
+# R3: document metadata header present.
+D="$TMP/r3"; cp -a "$BASE" "$D"; printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Glossary\n' > "$D/docs/GLOSSARY.md"
+run_case "$D" fail "document metadata header" R3
 
 # R4: README over its 110-line budget.
 D="$TMP/r4"; cp -a "$BASE" "$D"; for i in $(seq 1 112); do echo "line $i" >> "$D/README.md"; done
 run_case "$D" fail "> budget 110" R4
 
 # R5: phasing/status wording in a checked release doc.
-D="$TMP/r5"; cp -a "$BASE" "$D"; echo "This is planned work." >> "$D/docs/architecture/one.md"
+D="$TMP/r5"; cp -a "$BASE" "$D"; echo "This is planned work." >> "$D/docs/dev/one.md"
 run_case "$D" fail "phasing/status wording" R5
 
 # R6: broken relative link and unresolved § reference.
@@ -76,25 +73,25 @@ D="$TMP/r6b"; cp -a "$BASE" "$D"; echo 'See `ISA.md` §9.' >> "$D/docs/README.md
 run_case "$D" fail "has no section" "R6 section"
 
 # R7: architecture fenced block without a Source: line.
-D="$TMP/r7"; cp -a "$BASE" "$D"; printf '\n```text\nno source\n```\n' >> "$D/docs/architecture/one.md"
+D="$TMP/r7"; cp -a "$BASE" "$D"; printf '\n```text\nno source\n```\n' >> "$D/docs/dev/one.md"
 run_case "$D" fail "code block without a Source: line" R7
 
 # R8: architecture doc with no link into the code.
-D="$TMP/r8"; cp -a "$BASE" "$D"; printf -- '---\nkind: architecture\nupdated: 2026-01-01\n---\n# Arch\n\nSource: prose only.\n```text\nx\n```\n' > "$D/docs/architecture/two.md"
+D="$TMP/r8"; cp -a "$BASE" "$D"; printf -- '# Arch\n\nSource: prose only.\n```text\nx\n```\n' > "$D/docs/dev/two.md"
 run_case "$D" fail "no link into the code" R8
 
 # R9: plain repo path mention in architecture prose instead of a relative link.
-D="$TMP/r9"; cp -a "$BASE" "$D"; echo "Also see src/x.rs directly." >> "$D/docs/architecture/one.md"
+D="$TMP/r9"; cp -a "$BASE" "$D"; echo "Also see src/x.rs directly." >> "$D/docs/dev/one.md"
 run_case "$D" fail "plain path mention" R9
 
 # R10: legacy phase/stage code, flat feature ID, or issue ID in a release doc.
 D="$TMP/r10a"; cp -a "$BASE" "$D"; echo "Legacy C5 stage." >> "$D/docs/ISA.md"
 run_case "$D" fail "legacy phase/stage/feature/issue code" "R10 phase"
-D="$TMP/r10b"; cp -a "$BASE" "$D"; echo "Flat F-ISA feature." >> "$D/docs/FEATURES.md"
+D="$TMP/r10b"; cp -a "$BASE" "$D"; echo "Flat F-ISA feature." >> "$D/docs/dev/one.md"
 run_case "$D" fail "legacy phase/stage/feature/issue code" "R10 feature"
-D="$TMP/r10c"; cp -a "$BASE" "$D"; echo "Tracking issue I-123." >> "$D/docs/VERIFICATION.md"
+D="$TMP/r10c"; cp -a "$BASE" "$D"; echo "Tracking issue I-123." >> "$D/docs/dev/one.md"
 run_case "$D" fail "legacy phase/stage/feature/issue code" "R10 issue"
-D="$TMP/r10d"; cp -a "$BASE" "$D"; echo "Legacy x1 profile and qemu-virt board." >> "$D/docs/CLI.md"
+D="$TMP/r10d"; cp -a "$BASE" "$D"; echo "Legacy x1 profile and qemu-virt board." >> "$D/docs/ISA.md"
 run_case "$D" fail "legacy phase/stage/feature/issue code" "R10 legacy names"
 
 echo "[check-docs-selftest] OK (R1-R10)"

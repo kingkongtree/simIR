@@ -1,19 +1,13 @@
----
-kind: note
-audience: maintainer
-updated: 2026-12-27
----
-# Global issue tracker
+# Global issue register
 
-This is the single, globally unique tracker for every outstanding work item in the
-repository: ISA breadth, feature coverage, workload coverage, verification, tooling, and
-future capabilities. Every uncovered item in release documents links to an issue here;
-there are no free-floating TODOs. Issues are created, completed, split, or abolished here,
-and the list always matches the current repository state.
+This register owns every outstanding work item in the repository across all technical
+directions: ISA/coverage (`COV-`, `ISA-`), timing (`TIM-`), co-simulation and RTL
+(`COSIM-`, `RTL-`), DV (`DV-`), virtualization runtime (`HOST-`), platform (`PLAT-`),
+process and tooling (`PROC-`, `TOOL-`), and performance (`PERF-`). Identifiers encode
+their domain, are globally unique, are never reused, and retired numbers stay vacant.
+One register plus [TODO.md](../TODO.md) is the only work-tracking surface.
 
 ## Status model
-
-Only three states are tracked:
 
 | Status | Meaning |
 |---|---|
@@ -21,233 +15,582 @@ Only three states are tracked:
 | Open (已规划) | A concrete acceptance criterion is defined and the item is in the global TODO list. |
 | Deferred / Rejected (延期/拒绝) | Deliberately postponed to a named trigger, or evaluated and rejected with the decision recorded. |
 
+Phase tags: `R1` performance/baseline, `R2` CPU vector/matrix/SIMD/NPU domains (complete),
+`R3` timing/pipeline, `R5` ISA/profile/runtime/platform expansion, `R4` co-simulation/RTL/DV,
+`Continuous` process/tooling. Score = `0.45 × P + 0.30 × (6 − R) + 0.25 × (6 − E)`;
+`P` priority 1..5 (P0=5, P1=4, P2=3, P3=2), `R` risk 1..5, `E` effort 1..5.
+
+## Coverage summary
+
+[//]: # (coverage-summary:start)
+Latest workload coverage: `52` real / `30` formal / `43` none cells.
+Full per-feature matrix, evidence metadata, and gap ranking live in
+[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). Coverage gaps are tracked
+by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [ISA-04](#isa-04).
+
+| Workload | Profile | Real cells | Formal cells | None cells |
+|---|---|---:|---:|---:|
+| base | base | 9 | 6 | 10 |
+| llama2-int8 | base | 9 | 6 | 10 |
+| isp-conv | base | 10 | 5 | 10 |
+| crypto | base | 10 | 5 | 10 |
+| kvm-guest | hypervisor-aia | 14 | 8 | 3 |
+[//]: # (coverage-summary:end)
+
 ## Issue index
 
-| ID | Title | Status | Priority |
-|---|---|---|---|
-| [ISS-01](#iss-01) | Linux RVV workload real-execution coverage | Open | P0 |
-| [ISS-02](#iss-02) | Profile matrix Linux workload coverage | Open | P1 |
-| [ISS-03](#iss-03) | Kernel F/D/A/B real-execution sampling | Open | P1 |
-| [ISS-04](#iss-04) | SMP Linux boot workload gate | Open | P1 |
-| [ISS-05](#iss-05) | Zicntr/Zihpm workload coverage | Open | P1 |
-| [ISS-06](#iss-06) | Accelerator and SIMT Linux workload coverage | Open | P2 |
-| [ISS-07](#iss-07) | parallel-batch CLI/API coverage | Open | P2 |
-| [ISS-08](#iss-08) | PMP/MMU negative-path coverage | Open | P2 |
-| [ISS-09](#iss-09) | CMO extensions Zicbom/Zicboz/Zicbop | Deferred | P2 |
-| [ISS-10](#iss-10) | Additional unprivileged ISA breadth | Open | P2 |
-| [ISS-11](#iss-11) | Additional privileged and system ISA breadth | Open | P2 |
-| [ISS-12](#iss-12) | Security, isolation, and IOMMU extensions | Deferred | P3 |
-| [ISS-13](#iss-13) | ROB and decoupled queue local timing | Deferred | P1 |
-| [ISS-14](#iss-14) | GEM5 pipeline reference harness | Deferred | P1 |
-| [ISS-15](#iss-15) | Memory-system, multi-hart, and hazard timing | Deferred | P2 |
-| [ISS-16](#iss-16) | Offline calibration and op-graph timing dialect | Deferred | P2 |
-| [ISS-17](#iss-17) | External co-sim bridge runtime | Deferred | P2 |
-| [ISS-18](#iss-18) | TLM, Fast Models, and LISA adapters | Deferred | P3 |
-| [ISS-19](#iss-19) | RVFI trace and Verilator lockstep | Deferred | P2 |
-| [ISS-20](#iss-20) | Compliance, random DV, and formal hooks | Deferred | P2 |
-| [ISS-21](#iss-21) | KVM host completeness | Deferred | P2 |
-| [ISS-22](#iss-22) | Additional platform devices and board presets | Deferred | P3 |
-| [ISS-23](#iss-23) | Official list and dependency change tracking | Open | P1 |
-| [ISS-24](#iss-24) | Documentation drift and developer-experience gate | Open | P2 |
-| [ISS-25](#iss-25) | Hybrid knowledge-base retrieval | Deferred | P3 |
-| [ISS-26](#iss-26) | KVM guest SMP and Zk crypto A/B | Open | P1 |
-| [ISS-27](#iss-27) | O3b two-stage TLB/permission cache | Rejected | P3 |
-| [ISS-28](#iss-28) | Native DBT and intra-machine hart threading | Deferred | P2 |
+| ID | Title | Stage | Category | Status | Priority | P | R | E | Score |
+|---|---|---|---|---|---|---:|---:|---:|---:|
+| [COV-01](#cov-01) | Linux RVV workload real-execution coverage | R5 | COVERAGE | Open | P0 | 5 | 3 | 3 | 3.90 |
+| [COV-02](#cov-02) | Profile matrix Linux workload coverage | R5 | COVERAGE | Open | P1 | 4 | 2 | 2 | 4.00 |
+| [COV-03](#cov-03) | Kernel F/D/A/B real-execution sampling | R5 | COVERAGE | Open | P1 | 4 | 2 | 2 | 4.00 |
+| [COV-04](#cov-04) | SMP Linux boot workload gate | R5 | COVERAGE | Open | P1 | 4 | 3 | 3 | 3.45 |
+| [COV-05](#cov-05) | Zicntr/Zihpm workload coverage | R5 | COVERAGE | Open | P1 | 4 | 2 | 2 | 4.00 |
+| [COV-06](#cov-06) | Accelerator and SIMT Linux workload coverage | R5 | COVERAGE | Open | P2 | 3 | 3 | 4 | 2.75 |
+| [COV-07](#cov-07) | parallel-batch CLI/API coverage | R5 | COVERAGE | Open | P2 | 3 | 2 | 2 | 3.55 |
+| [COV-08](#cov-08) | PMP/MMU negative-path coverage | R5 | COVERAGE | Open | P2 | 3 | 2 | 2 | 3.55 |
+| [COV-09](#cov-09) | KVM guest SMP and Zk crypto A/B | R5 | COVERAGE | Open | P1 | 4 | 3 | 3 | 3.45 |
+| [COV-10](#cov-10) | LLM core-operator workload gate (`llm-ops`) | R5 | COVERAGE | Open | P1 | 4 | 3 | 3 | 3.45 |
+| [COV-11](#cov-11) | Full-tech-stack workload gate (`stack`) | R5 | COVERAGE | Open | P1 | 4 | 3 | 3 | 3.45 |
+| [COV-12](#cov-12) | Full-kernel, driver, and distro-rootfs coverage | R5 | COVERAGE | Deferred | P2 | 3 | 4 | 5 | 2.20 |
+| [COV-13](#cov-13) | Real-data workload realism (synthetic-input boundary) | R5 | COVERAGE | Deferred | P2 | 3 | 3 | 4 | 2.75 |
+| [ISA-01](#isa-01) | CMO extensions Zicbom/Zicboz/Zicbop | R5 | ISA | Deferred | P2 | 2 | 3 | 4 | 2.30 |
+| [ISA-02](#isa-02) | Security, isolation, and IOMMU extensions | R5 | ISA | Deferred | P3 | 2 | 5 | 5 | 1.45 |
+| [ISA-03](#isa-03) | Additional unprivileged ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
+| [ISA-04](#isa-04) | Additional privileged and system ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
+| [ISA-05](#isa-05) | RVA23.1/RVB23.1 profile refresh and Zibi intake | R5 | ISA | Open | P2 | 3 | 3 | 3 | 3.00 |
+| [TIM-01](#tim-01) | ROB and decoupled queue local timing | R3 | TIMING | Open | P1 | 4 | 3 | 4 | 3.20 |
+| [TIM-02](#tim-02) | GEM5 pipeline reference harness | R3 | TIMING | Open | P1 | 4 | 3 | 4 | 3.20 |
+| [TIM-03](#tim-03) | Memory-system, multi-hart, and hazard timing | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [TIM-04](#tim-04) | Offline calibration and op-graph timing dialect | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [TIM-05](#tim-05) | GEM5 RVV vector timing reference extension | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [COSIM-01](#cosim-01) | External co-sim bridge runtime | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [COSIM-02](#cosim-02) | TLM, Fast Models, and LISA adapters | R4 | COSIM | Deferred | P3 | 2 | 4 | 4 | 2.00 |
+| [RTL-01](#rtl-01) | RVFI trace and Verilator lockstep | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [DV-01](#dv-01) | Compliance, random DV, and formal hooks | R4 | DV | Open | P2 | 3 | 3 | 4 | 2.75 |
+| [DV-02](#dv-02) | Sail/Spike differential and RVVTS vector compliance | R4 | DV | Deferred | P2 | 3 | 3 | 4 | 2.75 |
+| [DV-03](#dv-03) | E-Trace 2.0 trace output conformance | R4 | DV | Deferred | P3 | 2 | 3 | 4 | 2.30 |
+| [DV-04](#dv-04) | Frozen QEMU oracle delta probe and re-pin decision | R4 | DV | Deferred | P2 | 3 | 3 | 3 | 3.00 |
+| [DV-05](#dv-05) | `kvm-smp` QEMU oracle SMP flag parity | R4 | DV | Deferred | P3 | 2 | 2 | 2 | 3.10 |
+| [HOST-01](#host-01) | KVM host completeness | R5 | RUNTIME | Deferred | P2 | 3 | 3 | 4 | 2.75 |
+| [HOST-02](#host-02) | Linux 7.5 KVM RISC-V host delta adoption | R5 | RUNTIME | Deferred | P2 | 3 | 3 | 3 | 3.00 |
+| [HOST-03](#host-03) | KVM guest second-vCPU preemption gap | R5 | RUNTIME | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [PLAT-01](#plat-01) | Additional platform devices and board presets | R5 | PLATFORM | Deferred | P3 | 2 | 3 | 3 | 2.55 |
+| [PLAT-02](#plat-02) | RISC-V Server Platform v1.0 baseline profile | R5 | PLATFORM | Deferred | P3 | 2 | 3 | 4 | 2.30 |
+| [PROC-01](#proc-01) | Official list and dependency change tracking | Continuous | TOOLING | Open | P1 | 4 | 2 | 3 | 3.75 |
+| [PROC-02](#proc-02) | Documentation drift and developer-experience gate | Continuous | TOOLING | Open | P2 | 3 | 2 | 3 | 3.30 |
+| [TOOL-01](#tool-01) | Hybrid knowledge-base retrieval | Continuous | TOOLING | Deferred | P3 | 2 | 3 | 3 | 2.55 |
+| [TOOL-02](#tool-02) | Renderer-safe Markdown maintenance | Continuous | TOOLING | Open | P2 | 3 | 2 | 2 | 3.55 |
+| [PERF-06](#perf-06) | O3b two-stage TLB/permission cache | R1 | PERF | Rejected | P3 | 2 | 5 | 4 | 1.70 |
+| [PERF-08](#perf-08) | Native DBT and intra-machine hart threading | R1 | PERF | Deferred | P2 | 3 | 5 | 4 | 2.15 |
+| [PERF-09](#perf-09) | Refresh Linux perf matrix for new workloads | R1 | PERF | Deferred | P2 | 3 | 2 | 2 | 3.55 |
+| [PERF-10](#perf-10) | Semantic leaf cost on real Linux boot | R1 | PERF | Deferred | P2 | 3 | 3 | 3 | 3.00 |
 
 Covered capabilities (已覆盖) are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
 
 ## Issue details
 
-### ISS-01 — Linux RVV workload real-execution coverage
-- Status: Open | Priority: P0
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/performance/coverage.md](performance/coverage.md)
+### COV-01
+
+**Linux RVV workload real-execution coverage**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P0
+- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
 - TODO: Gap GAP-01 — build a Linux workload that executes `Zve64x`/`V` instructions for real.
 - Acceptance: the workload boots to its stop marker on the `rvv`/`rvv-fp` profiles; dump
   sampling records `Zve64x`/`V` as real coverage; steps/traps/checksum are pinned and
-  entered in coverage.md.
+  entered in [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
 
-### ISS-02 — Profile matrix Linux workload coverage
-- Status: Open | Priority: P1
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/performance/coverage.md](performance/coverage.md)
+### COV-02
+
+**Profile matrix Linux workload coverage**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
+- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
 - TODO: Gap GAP-02 — real Linux workload coverage for `sstc`/`svadu`/`aia`/`hypervisor`/`rvv`.
 - Acceptance: at least one manifest workload reports real coverage for each named profile.
 
-### ISS-03 — Kernel F/D/A/B real-execution sampling
-- Status: Open | Priority: P1
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/performance/coverage.md](performance/coverage.md)
+### COV-03
+
+**Kernel F/D/A/B real-execution sampling**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
+- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
 - TODO: Gap GAP-04 — sample kernel-path F/D/A/B instruction execution.
 - Acceptance: F/D/A/B instructions appear in the sampled dump logs of at least one workload.
 
-### ISS-04 — SMP Linux boot workload gate
-- Status: Open | Priority: P1
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/VERIFICATION.md §5](VERIFICATION.md#5-linux-workload-gate)
+### COV-04
+
+**SMP Linux boot workload gate**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
+- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture)
 - TODO: Gap GAP-03 — promote an SMP Linux boot to the workload gate.
 - Acceptance: an SMP manifest workload boots with pinned steps/traps/checksum against the
   frozen QEMU oracle.
 
-### ISS-05 — Zicntr/Zihpm workload coverage
-- Status: Open | Priority: P1
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/performance/coverage.md](performance/coverage.md)
+### COV-05
+
+**Zicntr/Zihpm workload coverage**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
+- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
 - TODO: Gap GAP-05 — real coverage of `Zicntr`/`Zihpm` outside the `kvm-guest` workload.
 - Acceptance: counters are observed in a second workload or a dedicated gate.
 
-### ISS-06 — Accelerator and SIMT Linux workload coverage
-- Status: Open | Priority: P2
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/performance/coverage.md](performance/coverage.md)
+### COV-06
+
+**Accelerator and SIMT Linux workload coverage**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P2
+- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items)
 - TODO: Gap GAP-07 — Linux workload coverage for the `virt-accel`/`virt-simt` domains.
 - Acceptance: a manifest workload exercises accelerator/SIMT commands with real evidence.
 
-### ISS-07 — parallel-batch CLI/API coverage
-- Status: Open | Priority: P2
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/CLI.md §2](CLI.md#2-profiles-and-boards)
+### COV-07
+
+**parallel-batch CLI/API coverage**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P2
+- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [dev/cli-config-testing.md §1](dev/cli-config-testing.md#two-axis-acceleration)
 - TODO: Gap GAP-06 — cover the `parallel-batch` leaf at the CLI/API level.
 - Acceptance: a hermetic test exercises `machine::run_parallel` equivalence and CLI exposure.
 
-### ISS-08 — PMP/MMU negative-path coverage
-- Status: Open | Priority: P2
-- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/VERIFICATION.md](VERIFICATION.md)
+### COV-08
+
+**PMP/MMU negative-path coverage**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P2
+- Source: [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [dev/cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence)
 - TODO: Gap GAP-08 — negative-path tests for PMP and MMU fault classes.
 - Acceptance: a directed suite covers PMP/MMU fault classes with pinned expectations.
 
-### ISS-09 — CMO extensions Zicbom/Zicboz/Zicbop
-- Status: Deferred (concrete consumer required) | Priority: P2
-- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-uncovered-specs)
+### COV-09
+
+**KVM guest SMP and Zk crypto A/B**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
+- Source: [dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture)
+- TODO: WORK-01 W3 remainder — Linux-as-KVM-host SMP environment (`kvm-smp`: 2-hart SMP
+  host + single-vCPU KVM guest) and a Zk crypto A/B on the shared 7.3 tree. A second
+  guest vCPU (`KVM_CREATE_VCPU` id 1) is investigated but blocked on Linux kvm-riscv
+  preemption under simIR's H extension; re-evaluate with Linux 7.5 (see HOST-02).
+- Acceptance: marker/differential gates for the SMP KVM host workload and Zk workloads;
+  asset pins recorded in
+  [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references).
+
+### COV-10
+
+**LLM core-operator workload gate (`llm-ops`)**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
+- Source: [dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture),
+  [tests/linux/workloads/llm_ops.c](../tests/linux/workloads/llm_ops.c)
+- TODO: run and pin the mandatory LLM operator classes on real Linux: int8 GEMM,
+  multi-channel 3x3 convolution, and a transformer block core (RMSNorm, RoPE, fixed-point
+  attention, SwiGLU MLP, residuals) — all freestanding and deterministic.
+- Acceptance: `llm-ops` boots to `SIMIR_WORKLOAD_DONE llm-ops` with pinned
+  steps/traps/checksum, matches the QEMU oracle, and its dump sampling feeds
+  [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
+
+### COV-11
+
+**Full-tech-stack workload gate (`stack`)**
+
+- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
+- Source: [dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture),
+  [tests/linux/workloads/stack.c](../tests/linux/workloads/stack.c)
+- TODO: pin the end-to-end tech stack workload on real Linux: kernel features
+  (fork/pipe/wait4, file ops, procfs, pid identity), device drivers exercised through
+  ext4/virtio-blk and UART, and freestanding middleware (JSON round-trip, KV store, ring
+  buffer, RLE codec).
+- Acceptance: `stack` boots to `SIMIR_WORKLOAD_DONE stack` with pinned
+  steps/traps/checksum, matches the QEMU oracle, and its dump sampling feeds
+  [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
+
+### COV-12
+
+**Full-kernel, driver, and distro-rootfs coverage**
+
+- Stage/Category: R5 / COVERAGE | Status: Deferred (consumer required) | Priority: P2
+- Source: [ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations),
+  [workload analysis audit](audits/2026-12-27-workload-verification-analysis.md)
+- TODO: extend beyond the lean kernel + freestanding rootfs with an opt-in
+  full-config kernel/distro-rootfs scenario (NET/PCI/virtio-net/virtio-fs, glibc/gcc
+  toolchain path, mainstream middleware stack) while keeping the lean gate frozen.
+- Acceptance: an opt-in manifest workload boots a full-config kernel + distro rootfs
+  with markers/checksum matched to the frozen QEMU oracle, or a recorded exclusion with
+  evidence; default lean gate unchanged.
+
+### COV-13
+
+**Real-data workload realism (synthetic-input boundary)**
+
+- Stage/Category: R5 / COVERAGE | Status: Deferred (dataset required) | Priority: P2
+- Source: [workload analysis audit](audits/2026-12-27-workload-verification-analysis.md)
+- TODO: add at least one real-data workload (pinned dataset or deterministic
+  file-backed input) on top of the LCG/fixed-point workloads; keep synthetic pins frozen.
+- Acceptance: a manifest workload consumes pinned real input with markers/checksum
+  matched to the frozen QEMU oracle; asset digest recorded in
+  [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references).
+
+### ISA-01
+
+**CMO extensions Zicbom/Zicboz/Zicbop**
+
+- Stage/Category: R5 / ISA | Status: Deferred (concrete consumer required) | Priority: P2
+- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
 - TODO: Gap GAP-09 — implement CMO after a consumer defines observable effects.
 - Acceptance: ADR with profile impact and oracle; typed decode/execution and guest evidence.
 
-### ISS-10 — Additional unprivileged ISA breadth
-- Status: Open | Priority: P2
-- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-uncovered-specs)
+### ISA-02
+
+**Security, isolation, and IOMMU extensions**
+
+- Stage/Category: R5 / ISA | Status: Deferred (concrete scenario required) | Priority: P3
+- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
+- TODO: Gap GAP-11 — Smmtt, CoVE/AP-TEE, IOMMU/IOPMP after a threat model and first ADR.
+- Acceptance: ADR selects a first implementable subset; guest/negative tests prove the
+  isolation property.
+
+### ISA-03
+
+**Additional unprivileged ISA breadth**
+
+- Stage/Category: R5 / ISA | Status: Open | Priority: P2
+- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
 - TODO: Gap GAP-10 — RV32/RV64E, hints, Zimop/Zicond, Zawrs/Zacas/Zabha/Zalasr, Ztso,
   Q/Zfh/BF16/Zfa, Zvfh, Zfinx family, Zc*, remaining B, scalar/vector crypto, Zilsd/Zclsd.
 - Acceptance: each accepted ratified group closes its completeness-matrix row with decode
   and execution evidence and unchanged frozen profiles.
 
-### ISS-11 — Additional privileged and system ISA breadth
-- Status: Open | Priority: P2
-- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-uncovered-specs)
+### ISA-04
+
+**Additional privileged and system ISA breadth**
+
+- Stage/Category: R5 / ISA | Status: Open | Priority: P2
+- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
 - TODO: Gap GAP-12 — Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi,
   Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer masking, CFI controls, Svpbmt,
   Svnapot, Svinval, Svvptc, Svade, debug triggers beyond the GDB frontend.
 - Acceptance: each accepted ratified group closes its matrix row with CSR legality and
   guest evidence; GDB RSP stays a debug frontend, not the Debug spec.
 
-### ISS-12 — Security, isolation, and IOMMU extensions
-- Status: Deferred (concrete scenario required) | Priority: P3
-- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-uncovered-specs)
-- TODO: Gap GAP-11 — Smmtt, CoVE/AP-TEE, IOMMU/IOPMP after a threat model and first ADR.
-- Acceptance: ADR selects a first implementable subset; guest/negative tests prove the
-  isolation property.
+### ISA-05
 
-### ISS-13 — ROB and decoupled queue local timing
-- Status: Deferred (pre-R3 gate) | Priority: P1
-- Source: [docs/architecture/timing-perf.md](architecture/timing-perf.md), [docs/adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md](adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md)
-- TODO: TIM-01 — deterministic analytic ROB/queue timing model in the `timing` crate.
-- Acceptance: typed config/pipeline/queue sub-models with replay determinism; existing
-  timing rows unchanged under default config.
+**RVA23.1/RVB23.1 profile refresh and Zibi intake**
 
-### ISS-14 — GEM5 pipeline reference harness
-- Status: Deferred (pre-R3 gate) | Priority: P1
-- Source: [docs/architecture/timing-perf.md](architecture/timing-perf.md)
-- TODO: TIM-02 — env-located pinned GEM5 harness consuming simIR traces.
+- Stage/Category: R5 / ISA | Status: Open | Priority: P2
+- Source: [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
+- TODO: intake the RVA23.1/RVB23.1 ratified profile revisions and the newly ratified
+  Zibi (branch-with-immediate) unprivileged extension; record any mandatory-group delta
+  against the current RVA23U64 target.
+- Dependency: PROC-01 (PROC-01 intake) before profile delta; overlaps ISA-03.
+- Acceptance: each delta is dispositioned as matrix update, ADR proposal, or documented
+  no-action; frozen profiles and oracle strings unchanged; evidence row updated.
+
+### TIM-01
+
+**ROB and decoupled queue local timing**
+
+- Stage/Category: R3 / TIMING | Status: Open | Priority: P1 | Risk: 3 | Effort: 4
+- Goal: deterministic analytic ROB/decoupled-queue timing in the `timing` crate.
+- Dependency: pre-R3 gate (A/B/C bundles) closed; ADR 0026; R2 event vocabulary (covered).
+- Phases: T1 typed config → T2 queue sub-model → T3 optional ROB/scoreboard → T4 evidence rows.
+- Acceptance: replay determinism; existing timing rows byte-identical under default config.
+
+### TIM-02
+
+**GEM5 pipeline reference harness**
+
+- Stage/Category: R3 / TIMING | Status: Open | Priority: P1 | Risk: 3 | Effort: 4
+- Goal: env-located pinned GEM5 harness consuming simIR traces for IPC/stall/cache deltas.
+- Dependency: TIM-01 (trace/config schema); non-parallel with TIM-01.
+- Phases: G1 trace export adapter → G2 pinned harness → G3 comparison report → G4 calibration feedback.
 - Acceptance: reproducible reference rows with pinned provenance; absent GEM5 skips cleanly.
 
-### ISS-15 — Memory-system, multi-hart, and hazard timing
-- Status: Deferred (pre-R3 gate) | Priority: P2
-- Source: [docs/architecture/timing-perf.md](architecture/timing-perf.md)
-- TODO: TIM-03 — TLB-miss/page-walk, store-load forwarding, structural hazards, multi-hart
-  contention as configurable timing sub-models.
+### TIM-03
+
+**Memory-system, multi-hart, and hazard timing**
+
+- Stage/Category: R3 / TIMING | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
+- Trigger: TIM-01 and TIM-02 evidence rows accepted.
+- Goal: TLB-miss/page-walk, store-load forwarding, structural hazards, multi-hart contention.
+- Dependency: TIM-01, TIM-02 (sequential); X2/X3 require TIM-02 comparison rows.
+- Phases: X1 single-hart hazards → X2 translation/memory system → X3 multi-hart timing.
 - Acceptance: directed microbenchmarks with pinned deltas; default single-hart rows unchanged.
 
-### ISS-16 — Offline calibration and op-graph timing dialect
-- Status: Deferred (pre-R3 gate) | Priority: P2
-- Source: [docs/adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md](adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md)
-- TODO: TIM-04 — offline calibration with pinned provenance and a separate timing/op-graph
-  dialect.
-- Acceptance: every accepted calibration replays to the same score; no runtime inference.
+### TIM-04
 
-### ISS-17 — External co-sim bridge runtime
-- Status: Deferred (R2/R3 trace surfaces) | Priority: P2
-- Source: [docs/architecture/extension-seams.md](architecture/extension-seams.md)
-- TODO: COSIM-01 — real bridge forwarding selected MMIO/IRQ transactions to an external
-  endpoint.
+**Offline calibration and op-graph timing dialect**
+
+- Stage/Category: R3 / TIMING | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
+- Trigger: TIM-01 and TIM-02 calibration inputs accepted.
+- Goal: offline scoring with pinned provenance plus a separate timing/op-graph dialect.
+- Dependency: TIM-01, TIM-02 (sequential).
+- Phases: T4-1 dataset/scoring → T4-2 static provenance → T4-3 dialect → T4-4 optional IREE adapter.
+- Acceptance: accepted calibration replays to the same score; no runtime inference.
+
+### TIM-05
+
+**GEM5 RVV vector timing reference extension**
+
+- Stage/Category: R3 / TIMING | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
+- Trigger: TIM-02 harness accepted; a vector microbenchmark matrix is defined.
+- Goal: extend the reference harness with GEM5 RVV 1.0 support and vector issue-queue/ROB
+  occupancy measurements so vector commands are calibrated against an open reference model.
+- Dependency: TIM-02 (sequential); can run in parallel with TIM-03/TIM-04 after TIM-02.
+- Phases: vector benchmark definition → GEM5 RVV model pin → occupancy comparison rows.
+- Acceptance: pinned RVV benchmark rows with documented GEM5 configuration and tolerances;
+  absent GEM5 stays a clean skip.
+
+### COSIM-01
+
+**External co-sim bridge runtime**
+
+- Stage/Category: R4 / COSIM | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
+- Trigger: TIM-01 trace schema available and a real endpoint is selectable.
+- Goal: real bridge forwarding selected MMIO/IRQ transactions with native path as default.
+- Dependency: TIM-01; B1/B2 may run in parallel with TIM-02 after TIM-01.
+- Phases: B1 adapter boundary → B2 MMIO/IRQ forwarding → B3 real-endpoint probe → B4 evidence.
 - Acceptance: loopback plus one pinned real-endpoint probe; per-device equivalence tests.
 
-### ISS-18 — TLM, Fast Models, and LISA adapters
-- Status: Deferred (licensed pinned target required) | Priority: P3
-- Source: [docs/architecture/extension-seams.md](architecture/extension-seams.md)
-- TODO: COSIM-02 — optional TLM/AMBA PV, Fast Models, and LISA/ADL adapters over COSIM-01.
-- Acceptance: codec/projection tests and a reproducible endpoint log on the pinned target.
+### COSIM-02
 
-### ISS-19 — RVFI trace and Verilator lockstep
-- Status: Deferred (pinned RTL target required) | Priority: P2
-- Source: [docs/VERIFICATION.md](VERIFICATION.md), [docs/architecture/extension-seams.md](architecture/extension-seams.md)
-- TODO: RTL-01 — RVFI-compatible retire trace and an env-gated Verilator lockstep harness.
+**TLM, Fast Models, and LISA adapters**
+
+- Stage/Category: R4 / COSIM | Status: Deferred | Priority: P3 | Risk: 4 | Effort: 4
+- Trigger: COSIM-01 accepted and a licensed pinned target is available.
+- Goal: optional TLM/AMBA PV, Fast Models, and LISA/ADL adapters over COSIM-01.
+- Dependency: COSIM-01 (sequential).
+- Phases: T1 TLM/AMBA mapping → T2 Fast Models endpoint → T3 LISA/ADL metadata export.
+- Acceptance: codec/projection tests and reproducible endpoint log on the pinned target.
+
+### RTL-01
+
+**RVFI trace and Verilator lockstep**
+
+- Stage/Category: R4 / COSIM | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
+- Trigger: TIM-01 trace export and a pinned RTL target (Rocket/CVA6/BOOM/Coral NPU candidate).
+- Goal: RVFI-compatible retire trace and env-gated Verilator lockstep with first-difference.
+- Dependency: TIM-01; R1 schema can run in parallel with TIM-02.
+- Phases: R1 RVFI schema/export → R2 target pin/harness → R3 lockstep evidence.
 - Acceptance: first-difference reporting on pinned workloads; missing toolchain skips cleanly.
 
-### ISS-20 — Compliance, random DV, and formal hooks
-- Status: Deferred (RTL-01 optional, CI assets) | Priority: P2
-- Source: [docs/VERIFICATION.md](VERIFICATION.md)
-- TODO: DV-01 — upstream suites, controlled random generation, and bounded formal/Sail hooks.
+### DV-01
+
+**Compliance, random DV, and formal hooks**
+
+- Stage/Category: R4 / DV | Status: Open | Priority: P2 | Risk: 3 | Effort: 4
+- Goal: upstream suite adapters, controlled random differential growth, bounded formal/Sail hooks.
+- Dependency: CI assets; can run in parallel with TIM-01 and RTL-01.
+- Phases: D1 upstream suite adapter → D2 random differential growth → D3 formal/Sail hooks → D4 coverage integration.
 - Acceptance: env-gated summaries with explicit claim scope; no unqualified formal claim.
 
-### ISS-21 — KVM host completeness
-- Status: Deferred (marker-level KVM gate today) | Priority: P2
-- Source: [docs/VERIFICATION.md §5](VERIFICATION.md#5-linux-workload-gate)
-- TODO: HOST-01 — SBI/interrupt/guest-OS handling, checkpoint support, and multi-hart
-  validation beyond the marker-level KVM gate.
+### DV-02
+
+**Sail/Spike differential and RVVTS vector compliance**
+
+- Stage/Category: R4 / DV | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 4
+- Trigger: DV-01 D1 adapter accepted; upstream Sail reference model pinned.
+- Goal: add Sail-RISC-V reference comparison (default for ACT4, Spike fallback) and RVVTS
+  vector compliance coverage, targeting the reported RVV negative-test deviations.
+- Dependency: DV-01 (sequential); can run in parallel with RTL-01.
+- Phases: Sail reference pin → RVVTS adapter → deviation triage with Spike fallback.
+- Acceptance: pinned pass/fail summary with every deviation classified and attributed.
+
+### DV-03
+
+**E-Trace 2.0 trace output conformance**
+
+- Stage/Category: R4 / DV | Status: Deferred | Priority: P3 | Risk: 3 | Effort: 4
+- Trigger: RTL-01 RVFI trace accepted; a trace-consumer benchmark exists.
+- Goal: evaluate and, if accepted, emit E-Trace 2.0 encoded retire trace for external decoders.
+- Dependency: RTL-01 (sequential).
+- Phases: scope decision → encoder → decoder round-trip evidence.
+- Acceptance: round-trip against a pinned decoder; no default dependency.
+
+### DV-04
+
+**Frozen QEMU oracle delta probe and re-pin decision**
+
+- Stage/Category: R4 / DV | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 3
+- Trigger: a milestone needs a behaviour fixed after 11.1.3 (IMSIC stride, G-stage A/D
+  write permission, Svnapot PTE check, virtual-instruction on svinval, LCOFI), or an
+  oracle-release ADR is opened.
+- Goal: probe QEMU 11.2.0/master deltas against the frozen 11.1.3 oracle and record the
+  decision (keep 11.1.3, re-pin, or add a reference-only fork) without silent drift.
+- Dependency: none active; can run alongside R3 once triggered.
+- Phases: delta inventory → behavioural probes → ADR decision.
+- Acceptance: each delta has a probe and a row in
+  [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references);
+  the frozen oracle stays unchanged unless an ADR supersedes it.
+
+### DV-05
+
+**`kvm-smp` QEMU oracle SMP flag parity**
+
+- Stage/Category: R4 / DV | Status: Deferred | Priority: P3 | Risk: 2 | Effort: 2
+- Trigger: oracle timeout budget is raised or the QEMU boot window can be shortened.
+- Goal: run the `kvm-smp` QEMU oracle with `-smp 2` so it matches simIR's 2-hart host
+  instead of `-smp 1`.
+- Dependency: none active; parallel with DV-04.
+- Phases: timeout/boot-window measurement → `-smp 2` oracle run → pin update if matched.
+- Acceptance: oracle with `-smp 2` runs within budget and markers/checksum match simIR;
+  otherwise the documented `-smp 1` parity note stays in `workloads_linux.rs`.
+
+### HOST-01
+
+**KVM host completeness**
+
+- Stage/Category: R5 / RUNTIME | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 4
+- Trigger: hypervisor-aia gates (covered) and a concrete guest-OS scenario.
+- Goal: move beyond marker-level KVM gate to SBI/interrupts, guest OS, checkpoint, SMP.
+- Dependency: hypervisor-aia gates; can run in parallel with TIM-01.
+- Phases: K1 gate gap matrix → K2 interrupts/guest OS → K3 checkpoint/SMP → K4 evidence.
 - Acceptance: expanded Linux KVM host gates with checkpoint/resume equivalence.
 
-### ISS-22 — Additional platform devices and board presets
-- Status: Deferred (concrete consumer required) | Priority: P3
-- Source: [docs/CLI.md §2](CLI.md#2-profiles-and-boards), [docs/architecture/board-machine.md](architecture/board-machine.md)
-- TODO: PLAT-01 — demand-driven devices, services, and board presets with QEMU golden-gate
-  equivalence where a model exists.
-- Acceptance: board/device contract added to architecture docs; evidence row or recorded
-  limitation.
+### HOST-02
 
-### ISS-23 — Official list and dependency change tracking
-- Status: Open | Priority: P1
-- Source: [docs/REFERENCES.md](REFERENCES.md), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-uncovered-specs)
-- TODO: PROC-01 — repeatable sync of official ISA stages and pinned dependencies.
-- Acceptance: every pinned source has an official stage/version field; each delta maps to a
+**Linux 7.5 KVM RISC-V host delta adoption**
+
+- Stage/Category: R5 / RUNTIME | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 3
+- Trigger: HOST-01 K1 gap matrix accepted; Linux 7.5 KVM RISC-V change set pinned.
+- Goal: cover Linux 7.5 KVM RISC-V deltas: G-stage PTE age, XArray hart-vCPU MSI
+  injection, misaligned MMIO fault redirect, dirty-log and G-stage TLB flush/yield
+  callbacks, IMSIC `vsfile_lock`, and PREEMPT_RT fixes.
+- Dependency: HOST-01 (sequential).
+- Phases: delta inventory → trap/injection parity tests → Linux 7.5 gate refresh.
+- Acceptance: each delta mapped to a test or an explicit limitation; existing 7.3 gates unchanged.
+
+### HOST-03
+
+**KVM guest second-vCPU preemption gap**
+
+- Stage/Category: R5 / RUNTIME | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
+- Trigger: Linux 7.5 KVM delta adoption or a kvm-riscv guest preemption fix is pinned.
+- Goal: root-cause the observed `KVM_CREATE_VCPU` id 1 `KVM_RUN` non-return in the
+  `kvm-smp` experiment (missing guest preemption/interrupt path in Linux kvm-riscv on
+  simIR H/AIA) and close it or record the limitation with a pinned trace.
+- Dependency: HOST-02 (sequential); related single-vCPU gate in COV-09.
+- Phases: root-cause trace → minimal H/AIA fix or recorded limitation → 2-vCPU guest gate.
+- Acceptance: either a 2-vCPU guest marker gate pinned, or a recorded limitation with
+  pinned failing trace and follow-up ADR; the single-vCPU `kvm-smp` gate stays unchanged.
+
+### PLAT-01
+
+**Additional platform devices and board presets**
+
+- Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P3 | Risk: 3 | Effort: 3
+- Trigger: concrete consumer or board requirement.
+- Goal: demand-driven devices, services, and board presets with QEMU golden-gate equivalence.
+- Dependency: external consumer; can run in parallel with all tracks.
+- Phases: P1 board/device contract → P2 native device/registry → P3 machine/CLI → P4 oracle evidence.
+- Acceptance: board/device contract in architecture docs; evidence row or recorded limitation.
+
+### PLAT-02
+
+**RISC-V Server Platform v1.0 baseline profile**
+
+- Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P3 | Risk: 3 | Effort: 4
+- Trigger: a server-class board consumer exists and PLAT-01 P1 contract is accepted.
+- Goal: assess RISC-V Server Platform v1.0 required devices, firmware, and interrupt model
+  against the current virt board and record the gap set or an exclusion.
+- Dependency: PLAT-01 (sequential).
+- Phases: gap analysis → selected deltas → board profile evidence or recorded exclusion.
+- Acceptance: published gap matrix; no board preset without golden evidence.
+
+### PROC-01
+
+**Official list and dependency change tracking**
+
+- Stage/Category: Continuous / TOOLING | Status: Open | Priority: P1 | Risk: 2 | Effort: 3
+- Goal: repeatable sync of official ISA stages, non-ISA lists, and pinned dependencies.
+- Dependency: none; can run in parallel with every track.
+- Phases: P1 source register → P2 sync checklist → P3 disposition loop.
+- Acceptance: every pinned source has an official stage/version; each delta maps to
   no-action, matrix update, ADR proposal, or evidence update.
 
-### ISS-24 — Documentation drift and developer-experience gate
-- Status: Open | Priority: P2
-- Source: [docs/dev/README.md](dev/README.md), [scripts/check-docs.sh](../scripts/check-docs.sh)
-- TODO: PROC-02 — developer docs stay accurate as interfaces evolve.
+### PROC-02
+
+**Documentation drift and developer-experience gate**
+
+- Stage/Category: Continuous / TOOLING | Status: Open | Priority: P2 | Risk: 2 | Effort: 3
+- Goal: developer docs stay accurate as interfaces evolve.
+- Dependency: none; can run in parallel with every track.
+- Phases: D1 docs gate alignment → D2 interface drift checklist → D3 onboarding walkthrough.
 - Acceptance: link/source checks and fresh-reader walkthroughs resolve end to end.
 
-### ISS-25 — Hybrid knowledge-base retrieval
-- Status: Deferred (corpus size or user need) | Priority: P3
-- Source: [tools/kb/README.md](../tools/kb/README.md)
-- TODO: TOOL-01 — optional semantic retrieval over the deterministic lexical KB path.
+### TOOL-01
+
+**Hybrid knowledge-base retrieval**
+
+- Stage/Category: Continuous / TOOLING | Status: Deferred | Priority: P3 | Risk: 3 | Effort: 3
+- Trigger: KB corpus size or user need justifies semantic retrieval.
+- Goal: optional semantic retrieval over the deterministic lexical KB path.
+- Dependency: none internal; can run in parallel when triggered.
+- Phases: K1 evaluation extension → K2 optional index backend → K3 retrieval quality gate.
 - Acceptance: hybrid mode improves declared metrics without breaking citation accuracy.
 
-### ISS-26 — KVM guest SMP and Zk crypto A/B
-- Status: Open | Priority: P1
-- Source: [docs/VERIFICATION.md §5](VERIFICATION.md#5-linux-workload-gate)
-- TODO: WORK-01 W3 remainder — Linux-as-KVM-guest from UP to SMP and a Zk crypto A/B on the
-  shared 7.3 tree.
-- Acceptance: marker/differential gates for SMP KVM guest and Zk workloads; asset pins
-  recorded in REFERENCES.md.
+### TOOL-02
 
-### ISS-27 — O3b two-stage TLB/permission cache
-- Status: Rejected (entry gates not met) | Priority: P3
-- Source: [docs/architecture/timing-perf.md](architecture/timing-perf.md)
-- TODO: PERF-06 — combined VS-stage + G-stage leaf/permission cache.
-- Rejection: no VS-heavy gate, no measured win, or any permission/A-D/fault divergence
-  closes the item; the canonical path is unchanged.
+**Renderer-safe Markdown maintenance**
 
-### ISS-28 — Native DBT and intra-machine hart threading
-- Status: Deferred (spike-gated by ADR 0029) | Priority: P2
-- Source: [docs/adr/0029-jit-leaf-evaluation-killed.md](adr/0029-jit-leaf-evaluation-killed.md)
-- TODO: PERF-08 N3-N4 — isolated DBT and intra-machine threading leaves behind kill-or-adopt
-  spikes.
-- Acceptance: re-adoption ADR plus real-workload makespan and equivalence evidence; until
-  then `native` remains unavailable.
+- Stage/Category: Continuous / TOOLING | Status: Open | Priority: P2 | Risk: 2 | Effort: 2
+- Goal: keep docs renderer-safe (no raw HTML `<br>`/`<a id>`/HTML-comment markers;
+  pure-Markdown separators and `[//]: # (...)` markers) and guard it in the docs gate.
+- Dependency: none; runs across all phases.
+- Phases: gate rule for raw HTML in docs → anchor/marker regression checks → KB updates.
+- Acceptance: `scripts/check-docs.sh` rejects raw HTML-only constructs in docs; all
+  links/anchors and marker updates pass; no renderer-specific syntax remains.
+
+### PERF-06
+
+**O3b two-stage TLB/permission cache**
+
+- Stage/Category: R1 / PERF | Status: Rejected | Priority: P3 | Risk: 5 | Effort: 4
+- Decision: entry gates not met (no VS-heavy gate, no measured win); canonical path unchanged.
+- Re-evaluation: remains Rejected; revisit only if a VS-heavy gate and paired rows exist.
+- Rejection conditions: any permission/A-D/fault divergence, L1 cost, or checkpoint/ABI change.
+
+### PERF-08
+
+**Native DBT and intra-machine hart threading**
+
+- Stage/Category: R1 / PERF | Status: Deferred | Priority: P2 | Risk: 5 | Effort: 4
+- Trigger: ADR 0029 spike gate passes kill-or-adopt evaluation.
+- Goal: isolated DBT and intra-machine threading leaves behind spike-gated re-adoption.
+- Dependency: none active; re-adoption ADR required before implementation.
+- Acceptance: real-workload makespan and equivalence evidence; until then `native` stays unavailable.
+
+### PERF-09
+
+**Refresh Linux perf matrix for new workloads**
+
+- Stage/Category: R1 / PERF | Status: Deferred | Priority: P2 | Risk: 2 | Effort: 2
+- Trigger: next `docs/performance/generate-baseline.sh` run.
+- Goal: include `llm-ops`, `stack`, and `kvm-smp` in the Linux boot baseline, option
+  matrix, selection guide, and coverage sync.
+- Dependency: none active; run with the next baseline capture.
+- Phases: capture matrix → refresh baseline/boot-baselines/coverage → update selection guide.
+- Acceptance: baseline block and 14-config matrix cover all eight manifest workloads;
+  coverage sync regenerated; pinned steps/traps/checksum unchanged.
+
+### PERF-10
+
+**Semantic leaf cost on real Linux boot**
+
+- Stage/Category: R1 / PERF | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 3
+- Trigger: R3 timing evidence rows accepted, or same-host boot wall regression exceeds
+  the 10% budget.
+- Goal: explain and reduce the measured semantic-leaf cost on Linux boot (1.7–3.1% slower
+  than reference; disabling `irq-cache` 2.3–3.5% faster) without changing bit-exact behavior.
+- Dependency: PERF-09 or next baseline capture for current rows.
+- Phases: profile hot leaves → per-leaf cost attribution → optimize or set defaults →
+  re-measure the 3-rep matrix.
+- Acceptance: semantic leaves are at least neutral on real Linux boot, or the cost is
+  documented with `reference` recommended for boot; all pins identical.
 
 ## Covered capabilities
 
@@ -256,16 +599,16 @@ and removed from tracking. This section is a summary index only.
 
 | Capability group | Release evidence |
 |---|---|
-| Core ISA contracts and frozen base | [docs/ISA.md](ISA.md), [docs/VERIFICATION.md](VERIFICATION.md) |
-| CPU vector integer (`rvv`) and full V FP (`rvv-fp`) | [docs/ISA.md](ISA.md), [docs/VERIFICATION.md](VERIFICATION.md) |
-| NPU accelerator, matrix tile, host-SIMD, SIMT domains | [docs/FEATURES.md §9](FEATURES.md#9-accelerator-and-simt-domains--accel-simt), [docs/VERIFICATION.md](VERIFICATION.md) |
-| Two-axis acceleration model and leaf tuning | [docs/CLI.md §2](CLI.md#2-profiles-and-boards),<br>[docs/adr/0040-two-axis-accuracy-speed-acceleration-model.md](adr/0040-two-axis-accuracy-speed-acceleration-model.md) |
-| Unified Linux workload harness (five workloads, KVM UP) | [docs/VERIFICATION.md §5](VERIFICATION.md#5-linux-workload-gate) |
-| R2 baseline, option matrix, selection guide, boot baselines, coverage evidence | [docs/performance/](performance/r2-baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md),<br>[docs/performance/selection-guide.md](performance/selection-guide.md), [docs/performance/boot-baselines.md](performance/boot-baselines.md),<br>[docs/performance/coverage.md](performance/coverage.md) |
+| Core ISA contracts and frozen base | [docs/ISA.md](ISA.md), [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture) |
+| CPU vector integer (`rvv`) and full V FP (`rvv-fp`) | [docs/ISA.md](ISA.md), [docs/dev/architecture.md](dev/architecture.md) |
+| NPU accelerator, matrix tile, host-SIMD, SIMT domains | [docs/dev/architecture.md](dev/architecture.md), [docs/ISA.md](ISA.md) |
+| Two-axis acceleration model and leaf tuning | [docs/adr/0040-two-axis-accuracy-speed-acceleration-model.md](adr/0040-two-axis-accuracy-speed-acceleration-model.md), [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#1-frontend-and-configuration-architecture) |
+| Unified Linux workload harness (eight workloads, KVM UP/SMP host) | [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture) |
+| Linux workload baseline, option matrix, selection guide, boot baselines, coverage evidence | [docs/performance/README.md](performance/README.md), [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/performance/boot-baselines.md](performance/boot-baselines.md), [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items) |
 
 ## Maintenance rule
 
 Each documentation update either closes and removes one or more issues, or abolishes,
 splits, or adjusts existing issues so this list stays identical to the current repository
 state. Release documents never carry free-floating TODO items; every uncovered statement
-links to an issue above.
+links to an issue above. Open work is mirrored in [TODO.md](../TODO.md).

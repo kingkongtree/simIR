@@ -1,8 +1,3 @@
----
-kind: architecture
-audience: contributor maintainer
-updated: 2026-12-26
----
 # Key data structures
 
 This page maps the types a contributor touches most often, where they are defined, who owns
@@ -48,7 +43,7 @@ Ownership rules:
 | `Extension` / `ExtensionSet` | [isa/metadata/profile.rs](../../src/rust/isa/metadata/profile.rs) | Named extension bit and typed set used to compose profiles, checkpoints, and oracle strings. |
 | CSR metadata | [isa/metadata/csr.rs](../../src/rust/isa/metadata/csr.rs) | Address, privilege, read/write rules, WARL masks, and profile gating for CSRs. |
 | Decode / encode entry points | [decode.rs](../../src/rust/isa/syntax/decode.rs), [encode.rs](../../src/rust/isa/syntax/encode.rs) | Fail-closed conversion between `RawInsn` and typed `Instruction`; invalid encodings return typed errors. |
-| Vector instructions | [vector/mod.rs](../../src/rust/isa/extensions/vector/mod.rs), [vector/table.rs](../../src/rust/isa/extensions/vector/table.rs),<br>[syntax/types.rs](../../src/rust/isa/syntax/types.rs) | Typed `VectorInsn`/`VectorOp`/`VecWidth`/`VecSrc`/`MemKind` operands for Zve64x decode/encode/format and execution. |
+| Vector instructions | [vector/mod.rs](../../src/rust/isa/extensions/vector/mod.rs), [vector/table.rs](../../src/rust/isa/extensions/vector/table.rs), [syntax/types.rs](../../src/rust/isa/syntax/types.rs) | Typed `VectorInsn`/`VectorOp`/`VecWidth`/`VecSrc`/`MemKind` operands for Zve64x decode/encode/format and execution. |
 
 Invariant: execution semantics exist once, on typed `Instruction`. Text rendering is a
 presentation projection and is never parsed back.
@@ -57,10 +52,10 @@ presentation projection and is never parsed back.
 
 | Type / field group | Source | Meaning and invariants |
 |---|---|---|
-| `State` | [state.rs](../../src/rust/hart/arch/state.rs) | Architectural state: `pc`, integer/FP registers, `fcsr`, privilege, traps, CSRs, PMP, counters, reservation, AIA/hypervisor banks, vector registers/CSRs under `rvv`/`rvv-fp`, `profile`, `hartid`.<br>|
-| Vector state | [state.rs](../../src/rust/hart/arch/state.rs), [execution/vector.rs](../../src/rust/hart/execution/vector.rs),<br>[vector_fp.rs](../../src/rust/isa/extensions/vector_fp.rs) | Present only when the profile contains Zve64x: 32 x 16 B registers plus `vl`/`vtype`/`vstart`/`vxrm`/`vxsat`<br>`vtype.vill` and `mstatus.VS` gate execution and checkpoint encoding. `rvv-fp` adds V FP semantics over the same state plus scalar FP registers/fcsr. |
+| `State` | [state.rs](../../src/rust/hart/arch/state.rs) | Architectural state: `pc`, integer/FP registers, `fcsr`, privilege, traps, CSRs, PMP, counters, reservation, AIA/hypervisor banks, vector registers/CSRs under `rvv`/`rvv-fp`, `profile`, `hartid`. |
+| Vector state | [state.rs](../../src/rust/hart/arch/state.rs), [execution/vector.rs](../../src/rust/hart/execution/vector.rs), [vector_fp.rs](../../src/rust/isa/extensions/vector_fp.rs) | Present only when the profile contains Zve64x: 32 x 16 B registers plus `vl`/`vtype`/`vstart`/`vxrm`/`vxsat`; `vtype.vill` and `mstatus.VS` gate execution and checkpoint encoding. `rvv-fp` adds V FP semantics over the same state plus scalar FP registers/fcsr. |
 | `State::reservation` | [state.rs](../../src/rust/hart/arch/state.rs) | LR/SC reservation tuple (virtual, physical, width, observed value); cleared by SC or any overlapping store. |
-| Hypervisor/VS state | [state.rs](../../src/rust/hart/arch/state.rs) | Active S CSRs switch between HS and VS banks while `virtual_enabled`<br>`_hs` fields retain host values. Checkpoint codec serializes the complete architectural bank set. |
+| Hypervisor/VS state | [state.rs](../../src/rust/hart/arch/state.rs) | Active S CSRs switch between HS and VS banks while `virtual_enabled`; `_hs` fields retain host values. Checkpoint codec serializes the complete architectural bank set. |
 | `Hart` | [hart.rs](../../src/rust/hart/execution/hart.rs) | Owns `State`, immutable `Profile`, observation sequence, and derived cold-start `Tlb`. Exposes step, state snapshots, MMU and observation helpers. |
 | `Tlb` | [tlb.rs](../../src/rust/hart/memory/tlb.rs) | Derived translation cache; never serialized; invalidated by generation, fence, or `satp` change. |
 | `Pmp` | [pmp.rs](../../src/rust/hart/memory/pmp.rs) | PMP entries/addresses and matching policy. |
@@ -73,20 +68,20 @@ presentation projection and is never parsed back.
 
 | Type | Source | Meaning and invariants |
 |---|---|---|
-| `BoardSpec` / board presets | [board.rs](../../src/rust/machine/platform/board.rs) | Data-driven board definition: name, hart counts, RAM region, device specs/windows, IRQ wires, console/timebase policy, default profile, optional `accel: AccelBoardSpec` and `simt: SimtBoardSpec`, DTB/UART parameters.<br>No board addresses in hart. |
+| `BoardSpec` / board presets | [board.rs](../../src/rust/machine/platform/board.rs) | Data-driven board definition: name, hart counts, RAM region, device specs/windows, IRQ wires, console/timebase policy, default profile, optional `accel: AccelBoardSpec` and `simt: SimtBoardSpec`, DTB/UART parameters. No board addresses in hart. |
 | `Machine` | [machine.rs](../../src/rust/machine/runtime/machine.rs) | One hart + `Memory` + `BoardSpec` + `Profile` + source identity + step/trap counters. Owns run loop, stop conditions, observed run, checkpoint save/load. |
 | `SmpMachine` | [machine.rs](../../src/rust/machine/runtime/machine.rs) | Multi-hart machine with deterministic cooperative scheduling and shared memory/device topology. |
 | Boot/runtime models | [boot.rs](../../src/rust/machine/load/boot.rs), [dtb.rs](../../src/rust/machine/load/dtb.rs) | Boot asset identity, firmware handoff layout, generated DTB parameters. |
-| `Memory` | [memory.rs](../../src/rust/machine/platform/memory.rs) | RAM pages + device windows + test-exit policy + optional accelerator and SIMT slots<br>implements the hart `Bus` contract, pumps two-phase DMA and routes accesses fail closed. |
+| `Memory` | [memory.rs](../../src/rust/machine/platform/memory.rs) | RAM pages + device windows + test-exit policy + optional accelerator and SIMT slots; implements the hart `Bus` contract, pumps two-phase DMA and routes accesses fail closed. |
 | `FrontendPlan` / host bindings | [host.rs](../../src/rust/machine/platform/host.rs) | Typed console/backend bindings resolved from CLI/config; no env switches in core. |
 | `Device` trait | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Native or lowered device contract: window bounds, MMIO read/write, IRQ level, tick, pending effect/DMA, DMA completion. |
 | `Window` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Half-open MMIO window `[base, base + size)`. |
 | `DmaRequest` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Typed DMA request issued by a device to the bus/machine. |
-| `Tcm` / `TcmOwner` / `TcmSnapshot` | [tcm.rs](../../src/rust/fabric/memory/tcm.rs) | Device-local accelerator/SIMT memory (ITCM/DTCM or shared memory) backed by sparse fabric RAM, 4-byte aligned and range-checked with explicit accelerator/DMA ownership and versioned snapshots.<br>|
-| `NpuDevice` / `CommandQueue` / `Command` | [accel/lib.rs](../../src/rust/accel/lib.rs) | Deterministic accelerator device: bounded command FIFO, dispatch/executable descriptors, timeline/fence counters, ITCM/DTCM, two-phase DMA, MMIO mailbox (including matrix registers 0x48..0x64), matrix tile execution and versioned state codec (`ACCEL_STATE_VERSION=2`).<br>|
-| `ElemType` / `TileConfig` / `Tile` | [accel/matrix.rs](../../src/rust/accel/matrix.rs) | Matrix tile reference model: INT8/BF16/FP32 element types, 1..=32 shape config, raw tile bytes, soft-float GEMM accumulate, transpose and 2D DTCM load/store streaming.<br>|
-| `SimtDevice` / `Warp` / `Kernel` / `LaneOp` | [simt/lib.rs](../../src/rust/simt/lib.rs) | Deterministic SIMT device: bounded command FIFO, timeline/fence counters, one 8-lane lockstep warp interpreter over `vec_mac`/`dot_reduce`, shared-memory TCM, two-phase DMA, MMIO mailbox and versioned state codec (`SIMT_STATE_VERSION=1`).<br>|
-| `Backend` / `VecOp` / host kernels | [hostsimd/lib.rs](../../src/rust/hostsimd/lib.rs), [hostsimd/x86.rs](../../src/rust/hostsimd/x86.rs) | L2 derived runtime-probed SSE2/AVX2 integer kernels with scalar fallback (`vec_u32` add/mul/madd, bounded `i8_row_mac`)<br>safe API, `unsafe` confined to [x86.rs](../../src/rust/hostsimd/x86.rs); not checkpoint state. |
+| `Tcm` / `TcmOwner` / `TcmSnapshot` | [tcm.rs](../../src/rust/fabric/memory/tcm.rs) | Device-local accelerator/SIMT memory (ITCM/DTCM or shared memory) backed by sparse fabric RAM, 4-byte aligned and range-checked with explicit accelerator/DMA ownership and versioned snapshots. |
+| `NpuDevice` / `CommandQueue` / `Command` | [accel/lib.rs](../../src/rust/accel/lib.rs) | Deterministic accelerator device: bounded command FIFO, dispatch/executable descriptors, timeline/fence counters, ITCM/DTCM, two-phase DMA, MMIO mailbox (including matrix registers 0x48..0x64), matrix tile execution and versioned state codec (`ACCEL_STATE_VERSION=2`). |
+| `ElemType` / `TileConfig` / `Tile` | [accel/matrix.rs](../../src/rust/accel/matrix.rs) | Matrix tile reference model: INT8/BF16/FP32 element types, 1..=32 shape config, raw tile bytes, soft-float GEMM accumulate, transpose and 2D DTCM load/store streaming. |
+| `SimtDevice` / `Warp` / `Kernel` / `LaneOp` | [simt/lib.rs](../../src/rust/simt/lib.rs) | Deterministic SIMT device: bounded command FIFO, timeline/fence counters, one 8-lane lockstep warp interpreter over `vec_mac`/`dot_reduce`, shared-memory TCM, two-phase DMA, MMIO mailbox and versioned state codec (`SIMT_STATE_VERSION=1`). |
+| `Backend` / `VecOp` / host kernels | [hostsimd/lib.rs](../../src/rust/hostsimd/lib.rs), [hostsimd/x86.rs](../../src/rust/hostsimd/x86.rs) | L2 derived runtime-probed SSE2/AVX2 integer kernels with scalar fallback (`vec_u32` add/mul/madd, bounded `i8_row_mac`); safe API, `unsafe` confined to [x86.rs](../../src/rust/hostsimd/x86.rs); not checkpoint state. |
 | `FabricError` | [fabric/lib.rs](../../src/rust/fabric/lib.rs) | Typed access/route/protocol errors; never panics on guest accesses. |
 | RAM stores | [ram.rs](../../src/rust/fabric/memory/ram.rs) | Sparse/shared RAM stores and reservation/PTE watch hooks used by machine memory. |
 | Routes and backends | [route.rs](../../src/rust/fabric/device/route.rs), [backend.rs](../../src/rust/fabric/device/backend.rs) | Typed backend selection and fail-closed external route decisions. |
@@ -105,7 +100,7 @@ Invariant: a device window is data on the board. The hart sees only `Bus`; no cr
 | `SectionInfo` | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Section key, offset, length, checksum metadata used for validation and diagnostics. |
 | `CheckpointError` | [checkpoint.rs](../../src/rust/machine/state/checkpoint.rs) | Typed rejection reasons for format, identity, section, codec, or validation failures. |
 | Identity | [identity.rs](../../src/rust/machine/state/identity.rs) | Artifact/boot-asset identity bound into checkpoints; validates source compatibility. |
-| Device sections | [devices/model/codec.rs](../../src/rust/devices/model/codec.rs) | Versioned device state codecs<br>each device section names its ABI and validates before restore. Boards with an accelerator/SIMT domain append a versioned `accel` payload (v2 includes matrix tiles) and/or `simt` payload inside the devices section. |
+| Device sections | [devices/model/codec.rs](../../src/rust/devices/model/codec.rs) | Versioned device state codecs; each device section names its ABI and validates before restore. Boards with an accelerator/SIMT domain append a versioned `accel` payload (v2 includes matrix tiles) and/or `simt` payload inside the devices section. |
 
 Invariants:
 
@@ -128,7 +123,7 @@ Invariants:
 | `AccessEvent` / `MemoryAttrs` | [event.rs](../../src/rust/ir/schema/event.rs) | Memory access observation: sequence, PC, address/width/value, typed attributes (cacheable, shareable, device, secure). |
 | `CommitEvent` | [event.rs](../../src/rust/ir/schema/event.rs) | Retired instruction observation including typed effects, next PC, and destination data. |
 | `TrapEvent` | [event.rs](../../src/rust/ir/schema/event.rs) | Trap observation including cause, `tval`, `epc`, next PC, and optional raw instruction. |
-| `DomainTag` / `DomainKind` / `ExecutionDomain` | [event.rs](../../src/rust/ir/schema/event.rs) | Execution-domain identity for hart, privilege, ASID, VMID, DMA, and accelerator/SIMT domains (`DomainTag::accelerator(0)` for NPU, `DomainTag::accelerator(1)` for SIMT).<br>|
+| `DomainTag` / `DomainKind` / `ExecutionDomain` | [event.rs](../../src/rust/ir/schema/event.rs) | Execution-domain identity for hart, privilege, ASID, VMID, DMA, and accelerator/SIMT domains (`DomainTag::accelerator(0)` for NPU, `DomainTag::accelerator(1)` for SIMT). |
 | `EventSink` / `EventTrace` | [event.rs](../../src/rust/ir/schema/event.rs) | Optional typed observation sink and owned deterministic trace consumed by timing/trace. |
 | Text render | [render.rs](../../src/rust/ir/text/render.rs) | LLVM-IR-style presentation only; never parsed back or used by execution. |
 

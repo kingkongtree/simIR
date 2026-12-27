@@ -18,6 +18,8 @@
 int run_llama2_int8(void);
 int run_isp_conv(void);
 int run_crypto(void);
+int run_llm_ops(void);
+int run_stack(void);
 
 static size_t slen(const char *s) {
     size_t n = 0;
@@ -87,7 +89,11 @@ __attribute__((noreturn)) void _start(void) {
         run_isp_conv();
     } else if (streq(name, "crypto")) {
         run_crypto();
-    } else if (streq(name, "kvm-guest")) {
+    } else if (streq(name, "llm-ops")) {
+        run_llm_ops();
+    } else if (streq(name, "stack")) {
+        run_stack();
+    } else if (streq(name, "kvm-guest") || streq(name, "kvm-smp")) {
         static char arg0[] = "/workloads/kvm-host";
         char *argv[] = {arg0, 0};
         char *envp[] = {0};

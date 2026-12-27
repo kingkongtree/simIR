@@ -1,7 +1,7 @@
 //! Synchronous trap causes and the Trap record carried to trap entry.
 //!
 //! Numeric codes follow the RISC-V privileged spec; using an enum keeps magic numbers out of
-//! the fetch/execute paths and makes traces/teaching readable. Causes cover M/HS/VS modes
+//! the fetch/execute paths and makes traces/exploration readable. Causes cover M/HS/VS modes
 //! and delegation; `mmu_fault_cause` maps a translation failure onto its page, guest-page
 //! or access fault.
 

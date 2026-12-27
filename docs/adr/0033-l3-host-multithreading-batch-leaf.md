@@ -41,7 +41,7 @@ crate, no `unsafe`, no change to single-machine `Machine`/`SmpMachine` execution
 
 ## Consequences
 - Batch host workloads get parallel throughput (measured 4-job speedup in
-  [r2-baseline.md](../performance/r2-baseline.md)); single-machine SMP scaling remains linear in harts
+  [baseline.md](../performance/baseline.md)); single-machine SMP scaling remains linear in harts
   with the cooperative scheduler.
 - The L3 contract is extended only for independent-machine batch scheduling; per-machine
   results stay comparable on guest-visible output.

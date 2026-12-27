@@ -93,5 +93,5 @@ what offset", "break at symbol name", and "which source line is this PC on".
   not parse ELF symbols).
 - A malformed ELF passed explicitly via `--symbols` fails closed with exit 2; a target ELF
   with no symbol table still debugs by address, exactly as before.
-- `track/FEATURES.md` F-GDB drops the "no ELF/DWARF symbols" limitation and lists what remains
+- `docs/FEATURES.md` F-GDB drops the "no ELF/DWARF symbols" limitation and lists what remains
   absent: no variables/types/expressions, no `.debug_info`, no Z1 watchpoints, no memory map.

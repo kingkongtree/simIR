@@ -40,7 +40,7 @@ claims, one coherent commit per capability.
    fallthrough uses fetch width; failed SC has zero data events; AMO is Load+Store.
 7. **Not in C3:** aq/rl ordering, multi-hart atomics, S/U/MMU/PMP, interrupts, board/machine
    extensibility (typed BoardSpec later delivered as the C5-BOARD), host-acceleration
-   fast paths (deferred; track/HOST-ACCEL.md), generated ISA tables / LLVM MC cross-check
+   fast paths (deferred; docs/ISSUES.md), generated ISA tables / LLVM MC cross-check
    (deferred). QEMU parity remains exit-code
    parity; FP/RVC edge coverage is a mix of guests, hart UTs, and the softfloat worker's
    QEMU differential.

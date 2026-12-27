@@ -10,7 +10,7 @@ decision takes the next unused number on the ACC-01 branch. No third-party crate
 MPACT/RTL, and the frozen CPU profiles, `ORACLE_CPU`, boards and guest gates are unchanged.
 
 ## Context
-- The accelerator demand gate (`TODO.md` ACC-01, `docs/architecture/future-tracks.md`)
+- The accelerator demand gate (`TODO.md` ACC-01, `docs/dev/extension-seams.md`)
   asks for a deterministic NPU execution domain that can later host Coral-NPU-like
   command-queue, DMA, TCM and vector work without contaminating CPU semantics.
 - The domain needs a concrete vertical slice with a typed contract, explicit shared-RAM

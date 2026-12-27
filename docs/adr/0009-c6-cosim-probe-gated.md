@@ -1,16 +1,16 @@
 # 0009 — C6-COSIM: probe-gated cosim-proto dialect and the QEMU chardev adapter probe
 
 Status: implemented (C6-COSIM probe phase, 2026-12-22; ADR 0007 governs the layer rules,
-plan §16 R3 governs the probe gating). Positioning: **schema + self-compatibility + one
+the probe gating policy governs it). Positioning: **schema + self-compatibility + one
 real-adapter probe, not a bridge capability claim** — there is still no concrete user
 demand for hybrid cosim, so nothing beyond the probe footprint is pre-built.
 
 ## Context
 
-Plan §7 designs a three-part cosim track: C1 `cosim-proto` (simulator-neutral typed
+The design defines a three-part cosim track: C1 `cosim-proto` (simulator-neutral typed
 transactions projected from TLM-2.0 generic payload + AMBA subsets), C2 `cosim` bridge
 runtime (transport/session/three sync strategies), C3 thin per-simulator adapters. The
-independent review (R3, P0) downgraded C6-COSIM to probe mode: loopback only proves
+independent review (P0, review) downgraded C6-COSIM to probe mode: loopback only proves
 self-compatibility and is not capability evidence; deliver C1 + loopback + **one real
 adapter probe** (QEMU socket/chardev or Renode); if the probe fails, cosim leaves C6 with
 only an ADR. The C2 full bridge and the three sync strategies are implemented only after
@@ -41,7 +41,7 @@ the plan explicitly allows the chardev/socket route.
 - **Loopback = self-compatibility only:** an in-process `LoopbackSlave` (one declared RAM
   window, byte-enabled MMIO, portal sink, IRQ/clock/reset/barrier recording) plus a
   default integration session where every hop goes through the framed codec. Docs and
-  tests state explicitly that this is NOT external-cosim capability evidence (R3).
+  tests state explicitly that this is NOT external-cosim capability evidence.
 - **One real adapter probe: QEMU socket chardev** (Renode rejected: absent). The ignored
   test `cosim-proto/tests/qemu_chardev_probe.rs` spawns the pinned QEMU 11.1.3 oracle with
   the guest UART on `-chardev socket,...,server=on,wait=on -serial chardev:...`; a thin
@@ -69,10 +69,10 @@ the plan explicitly allows the chardev/socket route.
   evidence, but the protocol is only wired on Xilinx ARM machines, not the pinned riscv
   virt oracle; switching the oracle machine for a probe would fork the frozen C4/C5
   evidence base. Deferred to a dedicated adapter milestone.
-- **Full C2 bridge + three sync strategies now:** rejected by R3 — pre-building the
+- **Full C2 bridge + three sync strategies now:** rejected in review — pre-building the
   three-layer architecture for a demand with no user evidence; loopback would masquerade
   as capability proof.
-- **Private transaction protocol / simulator SDK dependency:** forbidden by plan §8/§15;
+- **Private transaction protocol / simulator SDK dependency:** forbidden by the design rules;
   the dialect only projects upstream TLM-2.0/AMBA concepts.
 
 ## Consequences
@@ -99,4 +99,4 @@ the C1 dialect remains useful as the typed contract regardless.
 - No wire-format surprise unlike HOSTACCEL's GET_CONFIG echo rule: the chardev probe is a
   raw byte stream and the framing/projection is entirely ours, so the scripted codec UTs
   and the real exchange agree by construction. The honest limit (stream transport only,
-  no MMIO/IRQ forwarding evidence) is recorded above and in track/FEATURES.md.
+  no MMIO/IRQ forwarding evidence) is recorded above and in docs/FEATURES.md.

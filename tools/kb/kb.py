@@ -86,19 +86,19 @@ def parse_front_matter(text: str):
 
 def infer_kind(path: str) -> str:
     p = path.replace("\\", "/")
-    if p.startswith("docs/architecture/"):
+    if p.startswith("docs/dev/"):
         return "architecture"
     if p.startswith("docs/adr/"):
         return "adr"
-    if p.startswith("docs/notes/"):
-        return "note"
+    if p == "docs/ISA.md":
+        return "isa"
     return "doc"
 
 
 def infer_audience(path: str, kind: str):
     if kind == "code":
-        return ["maintainer"]
-    return ["user", "maintainer"]
+        return ["developer"]
+    return ["user", "developer"]
 
 
 def infer_tracks(path: str, text: str, meta: dict):
@@ -258,7 +258,7 @@ def load_docs(root: Path):
         tags = sorted({"code", lang, crate, Path(rel).suffix.lstrip(".") or "code"})
         doc = {
             "path": rel, "title": rel, "kind": "code",
-            "audience": "owner,agent,maintainer", "tracks": ",".join(tracks),
+            "audience": "developer,agent", "tracks": ",".join(tracks),
             "tags": ",".join(tags), "status": "active", "updated": "",
             "lang": lang, "crate": crate,
             "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
@@ -333,19 +333,98 @@ def cmd_ingest(args, root: Path, db: Path, quiet=False):
 
 
 def fts_query(q: str) -> str:
+    """Base FTS5 term expansion: tokenize and quote; identical to the historical
+    behavior so existing eval questions keep their exact hit ordering."""
     terms = [t for t in re.findall(r"[A-Za-z0-9_./+-]+", q) if any(c.isalnum() for c in t)]
     if not terms:
         die("empty query (no searchable terms)")
     seen, parts = set(), []
     for t in terms:
         tl = t.lower()
-        if tl in seen or tl in ("and", "or", "not", "the", "a", "an", "of", "to", "in", "is", "for", "on", "with"):
+        if tl in seen or tl in ("and", "or", "not", "the", "a", "an", "of", "to", "in", "is", "for", "on", "with", "vs", "via"):
             continue
         seen.add(tl)
         parts.append('"' + t.replace('"', '') + '"')
     if not parts:
         parts = ['"' + terms[0].replace('"', '') + '"']
     return " OR ".join(parts)
+
+
+def fts_query_expanded(q: str) -> str:
+    """Fallback expansion (used only when the base query finds nothing): plural
+    stemming plus curated domain synonyms, so boundary/extreme/compatibility
+    phrasing still reaches the right chunks."""
+    terms = [t for t in re.findall(r"[A-Za-z0-9_./+-]+", q) if any(c.isalnum() for c in t)]
+    if not terms:
+        die("empty query (no searchable terms)")
+    seen, parts = set(), []
+    for t in terms:
+        tl = t.lower()
+        if tl in seen or tl in ("and", "or", "not", "the", "a", "an", "of", "to", "in", "is", "for", "on", "with", "vs", "via"):
+            continue
+        variants = [tl]
+        stem = plural_stem(tl)
+        if stem != tl:
+            variants.append(stem)
+        variants.extend(SYNONYMS.get(tl, ()))
+        for v in dict.fromkeys(variants):
+            if v in seen:
+                continue
+            seen.add(v)
+            parts.append('"' + v.replace('"', '') + '"')
+    if not parts:
+        parts = ['"' + terms[0].replace('"', '') + '"']
+    return " OR ".join(parts)
+
+
+def plural_stem(t: str) -> str:
+    """Lightweight English plural fold: drives->drive, boxes->box, kernels->kernel."""
+    if len(t) > 4 and t.endswith("ies"):
+        return t[:-3] + "y"
+    if len(t) > 4 and t.endswith("ses"):
+        return t[:-2]
+    if len(t) > 3 and t.endswith("s") and not t.endswith("ss"):
+        return t[:-1]
+    return t
+
+
+SYNONYMS = {
+    "gemm": ("gemm", "matmul", "matrix"),
+    "matmul": ("gemm", "matmul", "matrix"),
+    "matvec": ("matvec", "gemm", "matrix"),
+    "conv": ("conv", "convolution", "kernel"),
+    "convolution": ("conv", "convolution", "kernel"),
+    "transformer": ("transformer", "attention", "mlp"),
+    "attention": ("attention", "transformer", "softmax"),
+    "softmax": ("softmax", "attention"),
+    "kvm": ("kvm", "virtualization", "virtual"),
+    "virtualization": ("kvm", "virtualization", "virtual"),
+    "smp": ("smp", "multi", "hart"),
+    "multihart": ("smp", "multi", "hart"),
+    "workload": ("workload", "gate", "workloads"),
+    "rootfs": ("rootfs", "initramfs", "filesystem"),
+    "freestanding": ("freestanding", "nostdlib", "libc"),
+    "oracle": ("oracle", "qemu"),
+    "qemu": ("qemu", "oracle"),
+    "checksum": ("checksum", "fnv", "marker"),
+    "marker": ("marker", "checksum", "stop"),
+    "vector": ("vector", "rvv", "simd"),
+    "rvv": ("rvv", "vector"),
+    "crypto": ("crypto", "sha", "x25519", "sha256"),
+    "profile": ("profile", "isa", "profiles"),
+    "extension": ("extension", "isa", "extensions"),
+    "timing": ("timing", "pipeline", "cycle"),
+    "pipeline": ("pipeline", "timing"),
+    "cache": ("cache", "tlb", "lru"),
+    "tlb": ("tlb", "cache", "mmu"),
+    "interrupt": ("interrupt", "irq", "plic", "imsic", "aplic"),
+    "register": ("register", "csr", "registers"),
+    "board": ("board", "preset", "boards"),
+    "device": ("device", "peripheral", "devices"),
+    "budget": ("budget", "limit", "line"),
+    "markdown": ("markdown", "docs", "documentation"),
+    "anchor": ("anchor", "link", "heading"),
+}
 
 
 def like_pattern(value: str) -> str:
@@ -383,6 +462,34 @@ def run_query(db: Path, q: str, args):
            " ORDER BY score LIMIT ?")
     params.append(limit)
     rows = con.execute(sql, params).fetchall()
+    if not rows and not any(getattr(args, k) for k in
+                            ("kind", "audience", "track", "status", "tag", "path", "lang", "crate")):
+        # Fallback expansion: stem + synonyms, used only when the base query
+        # finds nothing, so existing hit ordering is never perturbed.
+        where, params = ["chunks_fts MATCH ?"], [fts_query_expanded(q)]
+        if getattr(args, "kind", None):
+            where.append("kind = ?"); params.append(args.kind)
+        if getattr(args, "audience", None):
+            where.append("audience LIKE ? ESCAPE '!'"); params.append(like_pattern(args.audience))
+        if getattr(args, "track", None):
+            where.append("tracks LIKE ? ESCAPE '!'"); params.append(like_pattern(args.track))
+        if getattr(args, "status", None):
+            where.append("status = ?"); params.append(args.status)
+        if getattr(args, "tag", None):
+            where.append("tags LIKE ? ESCAPE '!'"); params.append(like_pattern(args.tag))
+        if getattr(args, "path", None):
+            where.append("doc_path LIKE ? ESCAPE '!'"); params.append(args.path.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
+        if getattr(args, "lang", None):
+            where.append("lang = ?"); params.append(args.lang)
+        if getattr(args, "crate", None):
+            where.append("crate = ?"); params.append(args.crate)
+        sql = ("SELECT chunk_id, doc_path, title, heading, anchor, kind, tracks, audience, tags, lang, crate, "
+               "snippet(chunks_fts, 0, '[', ']', '...', 16) AS snip, "
+               "bm25(chunks_fts, 1.0, 4.0, 6.0) AS score "
+               "FROM chunks_fts WHERE " + " AND ".join(where) +
+               " ORDER BY score LIMIT ?")
+        params.append(limit)
+        rows = con.execute(sql, params).fetchall()
     out = []
     for r in rows:
         item = {
@@ -522,7 +629,7 @@ def cmd_eval(args, root: Path, db: Path):
         total += 1
         hits += 1 if ok else 0
         results.append({"id": item.get("id"), "ok": ok, "got": got, "expect": expect,
-                        "invalid": invalid})
+                        "invalid": invalid, "tags": item.get("tags", [])})
         if not args.json:
             print(("PASS" if ok else "FAIL") + f" {item.get('id', '?')}: {q}")
             print("   got: " + (", ".join(got[:5]) if got else "(no hits)"))
@@ -538,6 +645,15 @@ def cmd_eval(args, root: Path, db: Path):
         print(json.dumps({"hits": hits, "total": total, "accuracy": round(acc, 3), "results": results}, ensure_ascii=False, indent=2))
     else:
         print(f"[kb] eval: {hits}/{total} = {acc:.0%}")
+        if results:
+            tag_stats: dict[str, tuple[int, int]] = {}
+            for r in results:
+                for tag in r.get("tags", []):
+                    p, t = tag_stats.get(tag, (0, 0))
+                    tag_stats[tag] = (p + (1 if r["ok"] else 0), t + 1)
+            for tag in sorted(tag_stats):
+                p, t = tag_stats[tag]
+                print(f"[kb] tag {tag}: {p}/{t}")
     if args.min is not None and acc < args.min:
         return 1
     return 0

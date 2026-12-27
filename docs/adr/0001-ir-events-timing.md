@@ -1,7 +1,7 @@
 # ADR 0001 — Typed IR/events and the C2 timing model
 
-Date: 2026-12-19; status: accepted (C2). Related: docs/architecture/isa-ir.md,
-docs/architecture/timing-perf.md, track/PERF.md.
+Date: 2026-12-19; status: accepted (C2). Related: [docs/dev/isa-ir.md](../dev/isa-ir.md),
+[docs/performance/baseline.md](../performance/baseline.md).
 
 ## Context
 C2 must release IR/timing risk without duplicating ISA semantics, letting timing affect
@@ -34,7 +34,7 @@ implementing them yet.
   counters, cache stats, per-commit cycle/pc.
 - **Validation:** Rust UTs for invariants and hand-derived cycle effects; four guest
   microbenchmarks (ALU chain, load-use, branches, cache working set) with QEMU exit parity and
-  timing assertions on real traces; data in track/PERF.md. No hardware/QEMU cycle claims.
+  timing assertions on real traces; data in docs/performance/baseline.md. No hardware/QEMU cycle claims.
 
 ## Alternatives considered
 - SSA/LLVM IR/MLIR as execution or functional IR — rejected (semantics duplication, precise

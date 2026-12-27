@@ -2,14 +2,14 @@
 
 Stdlib-only Python (3.11+). No network, no embedding dependency, no daemon.
 - Index: SQLite FTS5 (BM25 + heading/title weights), metadata filters, snippets, citations.
-- Corpus: release references, architecture, developer guides, and planning under `docs/`
-  and root `TODO.md` (ISA.md, CLI.md, FEATURES.md, VERIFICATION.md, ISSUES.md,
-  performance/, architecture/, dev/, REFERENCES.md, GLOSSARY.md, adr/), plus `README.md`,
-  `docs/README.md`, `src/rust/README.md`, `tests/README.md`, and this file, **plus
-  code** under src/rust/, tests/linux/, and scripts/.
+- Corpus: release references, developer guides, standards, and planning under `docs/`
+  and root `TODO.md` (DOCS.md, ISA.md, ISSUES.md, performance/, dev/, GLOSSARY.md, adr/),
+  plus `README.md`, `docs/README.md`,
+  `src/rust/README.md`, `tests/README.md`, and this file, **plus code** under `src/rust/`,
+  `tests/linux/`, and `scripts/` (including `docs/performance/generate-baseline.sh`).
 - Code chunks are line-addressed: citations are path#Lstart-Lend; docs use path#section.
 - Truth lives in sources; the index is derived and gitignored (tools/kb/index.sqlite).
-- Source, guest tests and docs/architecture/ walkthroughs are searchable together; code eval
+- Source, guest tests and docs/dev/ walkthroughs are searchable together; code eval
   questions live in tools/kb/eval/questions.json.
 
 ## Commands
@@ -32,7 +32,7 @@ Direct: python3 tools/kb/kb.py --root . --db /tmp/kb.sqlite ...
 Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
 
 ## Design
-- Ingest: walk Markdown corpus -> parse optional front matter -> chunk by headings (fences
+- Ingest: walk Markdown corpus -> parse optional front-matter if a legacy file has it -> chunk by headings (fences
   respected; long bodies split on blank lines with unique anchors: section, section-2, ...).
   Walk code roots -> chunk Rust by top-level
   items and impl/trait methods (doc comments attached; long bodies split on blank lines) and
@@ -58,16 +58,10 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
   start_line, end_line.
 - chunks_fts: body, heading, title indexed; metadata + anchor + lang + crate + chunk_id
   unindexed.
-Kinds: architecture, code, note, adr, feature, isa, doc. Code crates: isa, ir, hart, timing, machine, simctl, workload, scripts.
-Front matter is optional (inferred from path or title when absent). Release documents use:
-
-~~~
----
-kind: architecture
-audience: [user, maintainer]
-updated: 2026-12-26
----
-~~~
+Kinds: architecture, code, adr, feature, isa, doc. Code crates: isa, ir, hart, timing, machine, simctl, workload, scripts.
+Repositories documents carry no metadata header; `kind` and `audience` are inferred from the
+path (`docs/dev/` and `docs/performance/` are `architecture`; `docs/adr/` is `adr`;
+`docs/ISA.md` is `isa` via title/path heuristics; code is `code`).
 
 ## Limitations / deliberate scope
 - Lexical retrieval only: synonyms/paraphrase need query terms or front-matter tags; the

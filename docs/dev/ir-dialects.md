@@ -1,8 +1,3 @@
----
-kind: architecture
-audience: contributor maintainer
-updated: 2026-12-26
----
 # IR design and dialect definitions
 
 simIR has two distinct typed layers that are often called "IR": the functional
@@ -129,7 +124,7 @@ Source: [platform-ir/lib.rs](../../src/rust/platform-ir/lib.rs),
 | `device` | [platform-ir/model/device.rs](../../src/rust/platform-ir/model/device.rs) | `DeviceIr`: registers, rules, expressions, actions/effects, abstract ports and IRQ outputs. No physical addresses or SDK types. | Verified then lowered by `devir::lower_device` into compact numeric tables used by native/fabric devices. |
 | `platform` | [platform-ir/model/platform.rs](../../src/rust/platform-ir/model/platform.rs) | `PlatformIr`: physical topology nodes, windows, ports, IRQ wires, clocks, resets, bindings. Owns physical addresses and topology. | Verified into board/runtime wiring and topology data; no instruction execution semantics. |
 | `passthrough` | [platform-ir/model/txn.rs](../../src/rust/platform-ir/model/txn.rs) | `PassthroughContract`: normalized device transaction and canonical fallback policy. | Used with backend/route decisions and transaction evidence; unclaimed routes fail closed. |
-| `cosim-proto` | [cosim-proto/model/msg.rs](../../src/rust/cosim-proto/model/msg.rs), [model/amba.rs](../../src/rust/cosim-proto/model/amba.rs),<br>[model/tlm.rs](../../src/rust/cosim-proto/model/tlm.rs) | Typed transaction/message dialect with envelope identity/version, TLM/AMBA payloads, deterministic codec and stream framing. | Loopback runtime and env-gated probes; external host adapters remain outside the schema. |
+| `cosim-proto` | [cosim-proto/model/msg.rs](../../src/rust/cosim-proto/model/msg.rs), [model/amba.rs](../../src/rust/cosim-proto/model/amba.rs), [model/tlm.rs](../../src/rust/cosim-proto/model/tlm.rs) | Typed transaction/message dialect with envelope identity/version, TLM/AMBA payloads, deterministic codec and stream framing. | Loopback runtime and env-gated probes; external host adapters remain outside the schema. |
 
 ### 3.3 `DeviceIr` definition checklist
 

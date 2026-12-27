@@ -457,11 +457,6 @@ def render_markdown(rows: list[dict], mode: str, errors: list[str]) -> str:
     )
     aggs = aggregate(rows, keys, "wall_mean_s")
     lines = [
-        "---",
-        "kind: doc",
-        "audience: user maintainer",
-        "updated: 2026-12-27",
-        "---",
         f"# Option matrix ({mode})",
         "",
         f"Groups: {len(aggs)}, raw runs: {len(rows)}, consistent: {not errors}",
@@ -469,9 +464,8 @@ def render_markdown(rows: list[dict], mode: str, errors: list[str]) -> str:
     ]
     if mode == "boot":
         lines += [
-            "Purpose: same-host R2 Linux workload baseline for tracking R3 speed impact;",
-            "compare candidate captures only on the same host/build (wall time is not a",
-            "cross-host absolute claim).",
+            "Purpose: same-host Linux workload baseline; compare candidate captures only on",
+            "the same host/build (wall time is not a cross-host absolute claim).",
             "",
         ]
     if errors:

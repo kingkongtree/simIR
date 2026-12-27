@@ -149,7 +149,7 @@ and QEMU 11.1.3 with `-smp N`. External assets stay external; no binary or DTB i
   with 13/15 markers (only `Run /init` and `SIMIR_LINUX_INIT_OK` missing; failed log
   `simir-linux-smp-init-77e70f45f4f825ef.failed.log`), which set the 600M budget.
 - Simulator cost KPIs (`src/rust/simctl/tests/perf.rs`, first cut of E7; tables and limits in
-  track/PERF.md): single-hart interpreter cost 322 ns/dispatch (spin) and 379 ns/dispatch
+  docs/performance/baseline.md): single-hart interpreter cost 322 ns/dispatch (spin) and 379 ns/dispatch
   (load/store loop) at RTF 3.2 / 3.8, MIPS 3.11 / 2.64 and step factor 1.000000; at a fixed
   500k-dispatch-per-hart budget, 1/2/4/8 harts give steps and instruction ratios of exactly 2.000
   per hart doubling with wall ratios 1.976-2.019, so aggregate MIPS/RTF are flat and per-hart
@@ -160,7 +160,7 @@ and QEMU 11.1.3 with `-smp N`. External assets stay external; no binary or DTB i
   firmware/smp_up/kernel/init rows): total steps 158,463,660 / 440,314,451 / 1,889,923,673 /
   3,149,112,025, wall 331 / 805 / 3204 / 4999 s, RTF 20.88 / 18.27 / 16.95 / 15.88, aggregate
   MIPS 0.479 / 0.547 / 0.590 / 0.630 (per-hart 0.479 / 0.274 / 0.147 / 0.079); `smp_up` is
-  62% / 52% / 59% of steps at 2/4/8 harts (full phase table in track/PERF.md).
+  62% / 52% / 59% of steps at 2/4/8 harts (full phase table in docs/performance/baseline.md).
 - No binary, golden log or DTB is checked in; logs/caches are gitignored. Full-rootfs simIR
   SMP is not claimed (interpreter-bound, I-055).
 

@@ -2,9 +2,11 @@
 """Performance baseline capture, report, and drift comparison (stdlib only).
 
 The tool reads the existing `PERF_ROW`, `PERF_SCALE`, `TIMING_ROW`, `PERF_BOOT`, and
-`PERF_MARKER` test output, records build/profile/board/host identity in the schema defined
-by `docs/performance/r2-baseline.md`, bounds host noise across repetitions, renders Markdown
-and JSON summaries, and compares a candidate capture with a frozen baseline.
+`PERF_MARKER` test output, records build/profile/board/host identity, bounds host noise
+across repetitions, renders Markdown and JSON summaries, and compares a candidate capture
+with a frozen baseline. Every performance run must also refresh workload coverage and
+update docs/ISA.md §8 and docs/ISSUES.md; `docs/performance/generate-baseline.sh` performs
+the capture and coverage sync together.
 """
 from __future__ import annotations
 

@@ -37,4 +37,4 @@ paths. No format, ABI, event, timing or checkpoint-identity change.
 ## Consequences
 - Boot idle steps avoid a per-step output-slice borrow; checkpoint save/restore keep
   byte-identical containers with lower host cost.
-- Optional rows are recorded in [r2-baseline.md](../performance/r2-baseline.md); no CLI or configuration change.
+- Optional rows are recorded in [baseline.md](../performance/baseline.md); no CLI or configuration change.

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Documentation gate (release documentation rules): R1 no STATUS.md; R2 no repo commit
-# hashes outside docs/adr/ and evidence/; R3 front matter kind/updated; R4 size budgets;
+# hashes outside docs/adr/, evidence/ and pinned-asset docs; R3 no metadata header; R4 budgets;
 # R5 current-state style (STYLE_RE); R6 links and `file.md §N` pointers resolve;
-# R7 architecture fenced blocks carry a `Source:` line; R8 architecture docs link into the
-# code; R9 repo-file paths in architecture prose are relative links; R10 legacy stage/phase
-# codes in maintained docs.
+# R7 dev fenced blocks carry a `Source:` line; R8 dev docs link into the code; R9 repo-file
+# paths in dev prose are relative links; R10 legacy stage/phase codes in maintained docs.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -12,14 +11,14 @@ fail=0
 err() { echo "[check-docs] FAIL: $*"; fail=1; }
 
 # Checked set: the maintained truth surfaces. docs/adr/ is excluded (append-only history);
-# docs/REFERENCES.md is hash-exempt (it pins upstream project versions); TODO.md and
+# docs/dev/cli-config-testing.md is hash-exempt (it pins upstream project versions); TODO.md and
 # docs/ISSUES.md are exempt from the current-state style rule (they own the issue status
 # vocabulary).
-CHECKED=(README.md TODO.md docs/README.md docs/ISSUES.md docs/ISA.md docs/CLI.md docs/FEATURES.md docs/VERIFICATION.md docs/REFERENCES.md docs/GLOSSARY.md)
-HASH_EXEMPT=(docs/REFERENCES.md)
-while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/architecture/*.md 2>/dev/null)
-while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/performance/*.md 2>/dev/null)
+CHECKED=(README.md TODO.md docs/DOCS.md docs/README.md docs/ISSUES.md docs/ISA.md docs/GLOSSARY.md)
+HASH_EXEMPT=(docs/dev/cli-config-testing.md)
 while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/dev/*.md 2>/dev/null)
+while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/performance/*.md 2>/dev/null)
+while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/audits/*.md 2>/dev/null)
 
 # R1: no status document
 [ -e STATUS.md ] && err "STATUS.md exists: release docs state current behavior and limitations only"
@@ -32,16 +31,11 @@ for f in "${CHECKED[@]}"; do
   if [ "$exempt" = no ] && grep -qnE '`[0-9a-f]{7,40}`' "$f"; then
     err "$f: commit-hash reference(s): $(grep -noE '`[0-9a-f]{7,40}`' "$f" | tr '\n' ' ')"
   fi
-  # R3: front matter with kind (from KB enum, no 'status') and updated
-  head -1 "$f" | grep -q '^---$' || err "$f: missing front matter (rule 8)"
-  fm=$(awk '/^---$/{n++; next} n==1{print} n>=2{exit}' "$f")
-  kind=$(echo "$fm" | sed -n 's/^kind:[[:space:]]*//p' | head -1)
-  updated=$(echo "$fm" | sed -n 's/^updated:[[:space:]]*//p' | head -1)
-  case "$kind" in
-    doc|isa|feature|architecture|adr|note) ;;
-    *) err "$f: front matter kind '$kind' missing or not allowed (doc|isa|feature|architecture|adr|note)";;
-  esac
-  [ -n "$updated" ] || err "$f: front matter missing 'updated:'"
+  # R3: no document metadata header; maintained docs start with a '#' heading
+  if [ "$(head -1 "$f")" = "---" ]; then
+    err "$f: document metadata header (documents start with a '# ' heading, no front matter)"
+  fi
+  head -1 "$f" | grep -q '^# ' || err "$f: first line is not a '#' heading"
 done
 
 # R4: size budgets
@@ -49,23 +43,20 @@ budget() { local f=$1 n=$2; local l; l=$(wc -l < "$f"); [ "$l" -le "$n" ] || err
 budget README.md 110
 budget TODO.md 900
 budget docs/README.md 100
-budget docs/ISSUES.md 500
-budget docs/REFERENCES.md 260
+budget docs/DOCS.md 180
+budget docs/ISSUES.md 700
 budget docs/GLOSSARY.md 130
-budget docs/ISA.md 330
-budget docs/CLI.md 280
-budget docs/FEATURES.md 420
-budget docs/VERIFICATION.md 360
-for f in docs/architecture/*.md; do budget "$f" 520; done
-for f in docs/dev/*.md; do budget "$f" 460; done
-for f in docs/performance/*.md; do budget "$f" 200; done
+budget docs/ISA.md 440
+for f in docs/dev/*.md; do budget "$f" 560; done
+for f in docs/performance/*.md; do budget "$f" 240; done
+for f in docs/audits/*.md; do budget "$f" 300; done
 
 # R5: release current-state style (no phasing/status/tracking vocabulary). TODO.md and
 # docs/ISSUES.md are exempt because they own the issue status vocabulary.
 STYLE_RE='\bdelivered\b|\bdeferred\b|\bplanned\b|previous milestone|earlier additions|formerly|landed with|probe phase|stage table|tracker|pending owner|open issue'
 CLASS3=()
 for f in "${CHECKED[@]}"; do
-  case "$f" in TODO.md|docs/ISSUES.md) ;; *) CLASS3+=("$f");; esac
+  case "$f" in TODO.md|docs/ISSUES.md|docs/audits/*) ;; *) CLASS3+=("$f");; esac
 done
 for f in "${CLASS3[@]}"; do
   [ -f "$f" ] || continue
@@ -96,7 +87,7 @@ realfiles = set(p.replace(os.sep, "/") for p in realfiles)
 CODE_TOKEN = re.compile(r'(?<![\w./-])((?:[\w.-]+/)+[\w.-]+|\b[a-zA-Z][\w.-]*\.(?:rs|c|py|sh|md))(?=\b)(?!\()')
 LINKED = re.compile(r'\[[^\]]*\]\([^)]*\)')
 TODOPT = re.compile(r'todo:\s*[\w./-]+(?:\s+[\w-]+)?')
-files = ["README.md", "TODO.md"] + sorted(glob.glob("docs/*.md")) + sorted(glob.glob("docs/architecture/*.md")) + sorted(glob.glob("docs/performance/*.md")) + sorted(glob.glob("docs/dev/*.md"))
+files = ["README.md", "TODO.md"] + sorted(glob.glob("docs/*.md")) + sorted(glob.glob("docs/performance/*.md")) + sorted(glob.glob("docs/dev/*.md")) + sorted(glob.glob("docs/audits/*.md"))
 LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)\)')
 SEC = re.compile(r'^##+\s*(\d+)[.\s]', re.M)
 bad, code_refs = [], 0
@@ -118,7 +109,8 @@ for f in files:
         cand = [os.path.normpath(os.path.join(root, name)),
                 os.path.normpath(os.path.join(d, name)),
                 os.path.normpath(os.path.join(root, "docs", name)),
-                os.path.normpath(os.path.join(root, "docs/architecture", name))]
+                os.path.normpath(os.path.join(root, "docs/dev", name)),
+                os.path.normpath(os.path.join(root, "docs/performance", name))]
         cand += sorted(glob.glob(os.path.join(root, "docs", "**", base), recursive=True))
         tgt = next((c for c in cand if os.path.isfile(c)), None)
         if tgt is None:
@@ -126,7 +118,7 @@ for f in files:
             continue
         if num not in SEC.findall(open(tgt, encoding="utf-8").read()):
             bad.append(f"{f}: {name} has no section §{num}")
-    if f.startswith(("docs/architecture/", "docs/dev/")):
+    if f.startswith("docs/dev/"):
         lines = txt.splitlines()
         blocks = [i for i, l in enumerate(lines) if l.startswith("```")]
         for i in blocks[::2]:
@@ -138,7 +130,7 @@ for f in files:
         if not re.search(r'\]\(\.\./\.\./(src|tests|scripts|tools)/', txt):
             bad.append(f"{f}: no link into the code")
             code_refs += 1
-    if f.startswith(("docs/architecture/", "docs/dev/")):
+    if f.startswith("docs/dev/"):
         body = re.sub(r'```.*?```', '', txt, flags=re.S)
         body = LINKED.sub('', body)
         body = TODOPT.sub('', body)

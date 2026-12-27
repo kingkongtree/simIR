@@ -107,7 +107,7 @@ fw_cfg selector/cursor/bounds behaviour without device-specific opcodes. This do
 prove virtio queues, DMA, host I/O, production performance or a complete verifier.
 
 DEVICE-IR therefore delivers the dialect/verifier/renderer, construction-time lowering,
-test-exit frontend and IR/native equivalence as a teaching/exploration path. Native remains
+test-exit frontend and IR/native equivalence as a exploration path. Native remains
 the production frontend. Failure of later equivalence or verifier work shrinks IR rather than
 blocking DEVICE-CORE/EXT.
 
@@ -119,7 +119,7 @@ schema/string/IR traversal or allocation per access). `DeviceEffect` lives in `p
 re-exported by `fabric`. `devices::test_exit_ir()` + `Memory::with_frontends`/`FrontendPlan` select
 IR explicitly; the default path stays native. `machine/tests/device_ir_equiv.rs` pins IR/native
 equivalence and fail-closed construction. The lowering/access microbenchmark is evidence only and
-shows IR access slower than native, consistent with the teaching positioning.
+shows IR access slower than native, consistent with the exploratory positioning.
 
 ### 8. Host acceleration is a mechanism probe, not a speed promise
 
@@ -181,7 +181,7 @@ both are fixed in simIR and pinned by UTs/guests (I-063):
 | Probe | Result | Decision consequence |
 |---|---|---|
 | fw_cfg selector CPU read | QEMU `-d int` shows cause 5 (load access fault) at `0x1010_0008`; `fw_cfg_ctl_mem_ops` has no `.read` (write-only, 2-byte BE writes only). The ARCH qtest zero read-back was a qtest artifact (`fw-cfg-selector-read-fault.txt`) | simIR reads of +0x08..0x10 return Unmapped; guests never load the selector |
-| fw_cfg DMA control bits | `qemu_fw_cfg.h`: ERROR=0x01 READ=0x02 SKIP=0x04 SELECT=0x08 WRITE=0x10. The first simIR/guest revision used SELECT=0x10/WRITE=0x04/SKIP=0x08, so SELECT\|READ behaved as WRITE\|READ (READ wins, no SELECT, INVALID selector -> zero-fill). Step-by-step qtest repro isolates it (`fw_cfg_dma_repro.py`, `fw-cfg-dma-repro.txt`) | Control-bit pinning UT; guest DMA READ/WRITE checks pass on both engines |
+| fw_cfg DMA control bits | `qemu_fw_cfg.h`: ERROR=0x01 READ=0x02 SKIP=0x04 SELECT=0x08 WRITE=0x10. The first simIR/guest revision used SELECT=0x10/WRITE=0x04/SKIP=0x08, so SELECT+READ behaved as WRITE+READ (READ wins, no SELECT, INVALID selector -> zero-fill). Step-by-step qtest repro isolates it (`fw_cfg_dma_repro.py`, `fw-cfg-dma-repro.txt`) | Control-bit pinning UT; guest DMA READ/WRITE checks pass on both engines |
 | fw_cfg DMA semantics | `fw_cfg_dma_transfer`: 16-byte BE access struct; SELECT key = control>>16; READ zero-fills on INVALID/past-end without ERROR; WRITE to read-only items sets ERROR; control written back BE32; 8-byte or split 4+4 BE address writes trigger | simIR two-phase DMA pump mirrors this with bounded MAX_DMA_LEN fail-closed ERROR |
 | virtio-blk differential | QEMU attaches `virtio-blk-device` at slot 7 (IRQ 8), simIR binds slot 0 (IRQ 1); guest scans 8 slots; IN/OUT/IN used len 513/1/513, status 0, ISR 1 + ACK, PLIC claim = slot+1 | Slot-scan guest contract; testkit per-run 8-sector image (byte=(sector*7+13)&0xff) |
 

@@ -11,28 +11,20 @@ class KbTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        (self.root / "docs/architecture").mkdir(parents=True)
+        (self.root / "docs").mkdir(parents=True)
+        (self.root / "docs/dev").mkdir(parents=True)
         (self.root / "tools/kb/eval").mkdir(parents=True)
-        (self.root / "docs/architecture/isa-ir.md").write_text(
-            "---\nkind: architecture\nupdated: 2026-01-01\n---\n"
+        (self.root / "docs/dev/isa-ir.md").write_text(
             "# ISA and IR\n\n## Decoder\n\nWe write our own typed decoder. LLVM is an oracle only.\n\n"
             "## CSR model\n\nCSR privilege and read-only checks are typed.\n", encoding="utf-8")
-        (self.root / "docs/architecture/timing.md").write_text(
-            "---\nkind: architecture\nupdated: 2026-01-01\n---\n"
+        (self.root / "docs/dev/timing.md").write_text(
             "# Timing\n\n## Pipeline\n\nFive stage in-order pipeline with cache and hazards.\n", encoding="utf-8")
         (self.root / "docs/ISA.md").write_text(
-            "---\ntitle: ISA contract\nkind: isa\naudience: user maintainer\nupdated: 2026-01-01\n---\n"
             "# ISA contract\n\n## B extension and PMP\n\nB bit-manipulation has direct tests. PMP enforcement is typed.\n", encoding="utf-8")
         (self.root / "docs/VERIFICATION.md").write_text(
-            "---\ntitle: Verification\nkind: doc\nupdated: 2026-01-01\n---\n"
             "# Verification\n\n## Evidence\n\nGuest binaries and Rust unit tests provide evidence.\n", encoding="utf-8")
-        (self.root / "docs/REFERENCES.md").write_text(
-            "---\ntitle: References\nkind: doc\nupdated: 2026-01-01\n---\n"
-            "# References\n\nPrimary specifications and evidence sources.\n", encoding="utf-8")
-        (self.root / "docs/notes").mkdir(parents=True)
-        (self.root / "docs/notes/reading.md").write_text(
-            "---\nkind: note\nupdated: 2026-01-01\n---\n"
-            "# Reading notes\n\nRead the decoder first; query code in the KB with citations.\n", encoding="utf-8")
+        (self.root / "docs/CLI.md").write_text(
+            "# CLI\n\n## Scripts\n\nRun scripts/check.sh to execute the full gate.\n", encoding="utf-8")
         (self.root / "src/rust/demo").mkdir(parents=True)
         (self.root / "src/rust/demo/lib.rs").write_text(
             "//! Demo crate.\n\n/// Decode a demo word.\npub fn decode_demo(word: u32) -> u32 {\n    word & 0xff\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn decodes() {\n        assert_eq!(decode_demo(0sstc23), 0svadu3);\n    }\n}\n",
@@ -41,10 +33,10 @@ class KbTest(unittest.TestCase):
         (self.root / "tests/linux/workloads/demo.c").write_text(
             "#include \"test.h\"\n\nint test_main(void) {\n    return 0;\n}\n", encoding="utf-8")
         (self.root / "tools/kb/eval/questions.json").write_text(json.dumps({"questions": [
-            {"id": "q1", "question": "own decoder LLVM oracle", "expect_paths": ["docs/architecture/isa-ir.md"], "top_k": 3},
+            {"id": "q1", "question": "own decoder LLVM oracle", "expect_paths": ["docs/dev/isa-ir.md"], "top_k": 3, "tags": ["boundary"]},
             {"id": "q2", "question": "PMP enforcement B extension", "filters": {"kind": "isa"}, "expect_paths": ["docs/ISA.md"], "top_k": 3},
             {"id": "q3", "question": "decode demo word function", "filters": {"kind": "code", "lang": "rust", "crate": "demo"}, "expect_paths": ["src/rust/demo/lib.rs"], "top_k": 3},
-            {"id": "q4", "question": "reading order decoder walkthrough notes", "filters": {"kind": "note"}, "expect_paths": ["docs/notes/reading.md"], "top_k": 3},
+            {"id": "q4", "question": "run scripts check full gate", "filters": {"path": "docs/CLI.md"}, "expect_paths": ["docs/CLI.md"], "top_k": 3},
             {"id": "q5", "question": "zzzquantum zzzblockchain zzztensor", "expect_empty": True, "top_k": 3},
         ]}), encoding="utf-8")
 
@@ -61,7 +53,7 @@ class KbTest(unittest.TestCase):
         r = self.run_kb("query", "typed decoder LLVM oracle", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
         hits = json.loads(r.stdout)
-        self.assertTrue(any(h["path"] == "docs/architecture/isa-ir.md" for h in hits))
+        self.assertTrue(any(h["path"] == "docs/dev/isa-ir.md" for h in hits))
         self.assertTrue(all("#" in h["citation"] for h in hits))
 
     def test_filters(self):
@@ -96,7 +88,7 @@ class KbTest(unittest.TestCase):
     def test_code_query_and_line_citation(self):
         r = self.run_kb("ingest")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("8 docs", r.stdout)
+        self.assertIn("7 docs", r.stdout)
         r = self.run_kb("query", "decode demo word", "--kind", "code", "--lang", "rust", "--crate", "demo", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
         hits = json.loads(r.stdout)
@@ -108,9 +100,9 @@ class KbTest(unittest.TestCase):
         hits = json.loads(r.stdout)
         self.assertTrue(any(h["path"] == "tests/linux/workloads/demo.c" for h in hits))
         self.assertRegex(hits[0]["citation"], r"#L\d+-L\d+$")
-        r = self.run_kb("query", "reading order walkthrough notes", "--kind", "note", "--json")
+        r = self.run_kb("query", "run scripts check full gate", "--path", "docs/CLI.md", "--json")
         hits = json.loads(r.stdout)
-        self.assertTrue(any(h["path"] == "docs/notes/reading.md" for h in hits))
+        self.assertTrue(any(h["path"] == "docs/CLI.md" for h in hits))
 
     def test_no_hits_full_path_status_filters_and_unique_anchors(self):
         self.run_kb("ingest")
@@ -136,10 +128,32 @@ class KbTest(unittest.TestCase):
         self.assertTrue(any("-2" in c for c in cites), cites)
         self.assertEqual(len(cites), len(set(cites)))
 
-    def test_front_matter(self):
+    def test_fallback_expansion_and_tags(self):
+        """Stem+synonym fallback only fires on zero-hit queries, and eval reports tags."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("kbmod", KB)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        # Base query keeps exact tokens; the expanded fallback adds the plural stem.
+        base = mod.fts_query("custom decoders")
+        self.assertNotIn('"decoder"', base)
+        expanded = mod.fts_query_expanded("custom decoders")
+        self.assertIn('"decoder"', expanded)
+        self.assertIn('"decoders"', expanded)
+        # Synonym expansion surfaces on a known domain term.
+        self.assertIn('"matmul"', mod.fts_query_expanded("gemm kernel"))
+        self.assertIn('"kvm"', mod.fts_query_expanded("virtualization guest"))
+        # Tag summary appears in eval output.
+        self.run_kb("ingest")
+        r = self.run_kb("eval")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[kb] tag", r.stdout)
+
+    def test_path_inferred_kind(self):
         self.run_kb("ingest")
         r = self.run_kb("list")
         self.assertIn("docs/ISA.md\tisa\tISA contract", r.stdout)
+        self.assertIn("docs/dev/isa-ir.md\tarchitecture", r.stdout)
 
 
 if __name__ == "__main__":

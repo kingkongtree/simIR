@@ -122,11 +122,6 @@ def main() -> int:
     Path(args.out).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.markdown:
         lines = [
-            "---",
-            "kind: doc",
-            "audience: user maintainer",
-            "updated: 2026-12-27",
-            "---",
             "# Linux boot gap tests",
             "",
             f"All pass: `{payload['all_pass']}`; rows: {len(rows)}.",

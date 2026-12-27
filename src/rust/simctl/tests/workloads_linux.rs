@@ -24,6 +24,8 @@ struct Workload {
     steps: u64,
     traps: u64,
     checksum: &'static str,
+    /// Guest CPU count for the QEMU oracle (`-smp`); simIR side uses the manifest `harts`.
+    smp: u32,
 }
 
 const WORKLOADS: &[Workload] = &[
@@ -36,6 +38,7 @@ const WORKLOADS: &[Workload] = &[
         steps: 185529942,
         traps: 98687,
         checksum: "",
+        smp: 1,
     },
     Workload {
         name: "llama2-int8",
@@ -50,6 +53,7 @@ const WORKLOADS: &[Workload] = &[
         steps: 193771428,
         traps: 100022,
         checksum: "0f05a352f0a7d9a1",
+        smp: 1,
     },
     Workload {
         name: "isp-conv",
@@ -64,6 +68,7 @@ const WORKLOADS: &[Workload] = &[
         steps: 212457841,
         traps: 106108,
         checksum: "e57ec28a8a9c30ff",
+        smp: 1,
     },
     Workload {
         name: "crypto",
@@ -78,6 +83,37 @@ const WORKLOADS: &[Workload] = &[
         steps: 212600372,
         traps: 105885,
         checksum: "7180a0650a6d83a0",
+        smp: 1,
+    },
+    Workload {
+        name: "llm-ops",
+        append: "console=ttyS0 root=/dev/vda rw init=/init simir.workload=llm-ops",
+        stop_marker: "SIMIR_BOOT_OK",
+        markers: &[
+            "SIMIR_WORKLOAD_BEGIN llm-ops",
+            "SIMIR_WORKLOAD_DONE llm-ops",
+            "SIMIR_BOOT_OK",
+        ],
+        kvm: false,
+        steps: 226736343,
+        traps: 109991,
+        checksum: "99553b53b99c5f1a",
+        smp: 1,
+    },
+    Workload {
+        name: "stack",
+        append: "console=ttyS0 root=/dev/vda rw init=/init simir.workload=stack",
+        stop_marker: "SIMIR_BOOT_OK",
+        markers: &[
+            "SIMIR_WORKLOAD_BEGIN stack",
+            "SIMIR_WORKLOAD_DONE stack",
+            "SIMIR_BOOT_OK",
+        ],
+        kvm: false,
+        steps: 185279921,
+        traps: 97359,
+        checksum: "f3342c6e178c02c6",
+        smp: 1,
     },
     Workload {
         name: "kvm-guest",
@@ -88,6 +124,20 @@ const WORKLOADS: &[Workload] = &[
         steps: 176043788,
         traps: 5865,
         checksum: "",
+        smp: 1,
+    },
+    Workload {
+        name: "kvm-smp",
+        append: "console=ttyS0 root=/dev/vda rw init=/init simir.workload=kvm-smp",
+        stop_marker: "SIMIR_KVM_HOST_DONE",
+        markers: &["SIMIR_KVM_GUEST_ENTRY_OK", "SIMIR_KVM_HOST_DONE"],
+        kvm: true,
+        steps: 361478762,
+        traps: 12079,
+        checksum: "",
+        // The host is SMP (manifest harts=2); the QEMU oracle keeps -smp 1 so the
+        // TCG oracle stays within the 25 s timeout (markers/checksum are the same).
+        smp: 1,
     },
 ];
 
@@ -165,7 +215,7 @@ smaia=true,ssaia=true";
     }
     cmd.args([
         "-smp",
-        "1",
+        &w.smp.to_string(),
         "-bios",
         fw.to_str().unwrap(),
         "-kernel",

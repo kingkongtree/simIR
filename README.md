@@ -1,13 +1,8 @@
----
-kind: doc
-audience: user maintainer
-updated: 2026-12-27
----
 # simIR — RISC-V simulator
 
 simIR is a typed, deterministic RISC-V simulator for ISA, platform, timing, hypervisor,
-and IR work. It is designed as a teaching vehicle and as an executable specification of
-its boundaries.
+and IR work. Its contracts are executable and documented for end users and third-party
+developers.
 
 ## Highlights
 
@@ -54,35 +49,35 @@ target/release/simir --help
   `virt-simt`, `virt-simt-1g`, and `bare`.
 - Two-axis acceleration: `--accuracy timing|events|state` and
   `--speed reference|semantic|relaxed|native` (see
-  [docs/CLI.md §2](docs/CLI.md#2-profiles-and-boards)); long options only, no aliases.
+  [docs/dev/cli-config-testing.md §1](docs/dev/cli-config-testing.md#two-axis-acceleration));
+  long options only, no aliases.
 - Observation logs: `--events-out`, `--rvfi-out`, and filterable `--dump FILE`
   (`--dump-layer`, `--dump-category`, `--dump-from`, `--dump-to`, `--dump-sample`) on
   `run`/`timing` and single-hart `boot`.
 - Configuration: global `--config FILE` in flat `key=value` form, `--print-config`, and
   read-only `simir doctor`. Tool lookup uses environment variables; there are no runtime
   environment switches.
-- Full command reference: [docs/CLI.md](docs/CLI.md).
+- Command reference: `simir --help` (typed option table and exit codes) and
+  `simir --accel-list`; design rules live in
+  [docs/dev/cli-config-testing.md §1](docs/dev/cli-config-testing.md#1-frontend-and-configuration-architecture).
 
 ## Documentation
 
 - [docs/README.md](docs/README.md) — documentation map.
-- [docs/ISA.md](docs/ISA.md) — ISA and extension contracts, profiles, official stages, and
-  completeness matrix.
-- [docs/CLI.md](docs/CLI.md) — commands, options, boards, config, scripts, exit codes.
-- [docs/FEATURES.md](docs/FEATURES.md) — hierarchical implementation feature catalog with
-  code homes.
-- [docs/VERIFICATION.md](docs/VERIFICATION.md) — evidence, test inventory, coverage,
-  Linux gates, known limitations, and release exclusions.
-- [docs/performance/](docs/performance/r2-baseline.md) — R2 same-host baseline, controlled
-  option matrices, selection guide, boot baselines, and coverage evidence.
-- [docs/ISSUES.md](docs/ISSUES.md) — global issue index for uncovered work.
-- [docs/dev/README.md](docs/dev/README.md) — third-party developer guide: code organization,
-  control/data flow, data structures, interfaces, IR, and dialects with diagrams.
-- [docs/architecture/](docs/architecture/README.md) — architecture and code walkthroughs.
+- [docs/ISA.md](docs/ISA.md) — ISA and extension contracts, profiles, official stages,
+  completeness matrix, workload coverage, and limitations.
+- [docs/performance/](docs/performance/README.md) — performance guide, latest baseline
+  data, boot baselines, option matrices, and selection guide.
+- [docs/ISSUES.md](docs/ISSUES.md) — single issue register for uncovered work and coverage
+  summary.
+- [docs/dev/README.md](docs/dev/README.md) — third-party developer guide: architecture,
+  control/data flow, feature map, data structures, interfaces, IR, dialects, and seams.
+- [docs/dev/cli-config-testing.md](docs/dev/cli-config-testing.md) — CLI/config rules, test
+  harness, evidence, pinned upstream assets.
 - [docs/adr/](docs/adr/README.md) — append-only decision records.
-- [docs/REFERENCES.md](docs/REFERENCES.md) and [docs/GLOSSARY.md](docs/GLOSSARY.md) —
-  external reading, upstream pins, and terms.
-- [TODO.md](TODO.md) — issue index mirroring [docs/ISSUES.md](docs/ISSUES.md).
+- [docs/DOCS.md](docs/DOCS.md) — documentation standards and writing rules;
+  [docs/GLOSSARY.md](docs/GLOSSARY.md) — terms.
+- [TODO.md](TODO.md) — issue-level execution plan linked to [docs/ISSUES.md](docs/ISSUES.md).
 
 ## Layout
 
@@ -91,7 +86,7 @@ target/release/simir --help
   `simt`, `hostsimd`, `ffi`, and `simctl` (binary `simir`).
 - `tests/linux/workloads/` — freestanding static Linux workloads, runtime, KVM host init,
   and flat VS guest; `tests/linux/workloads.manifest` lists the unified gate entries.
-- `docs/` — release references, architecture, ADRs, and design appendices.
+- `docs/` — release references, developer guides, performance data, and ADRs.
 - `tools/kb/` — knowledge-base indexing, query, and evaluation.
 - Scratch files are written to gitignored `.stage/`. Run evidence is written to gitignored
   `evidence/log/`.

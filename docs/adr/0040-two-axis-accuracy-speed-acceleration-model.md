@@ -65,5 +65,4 @@ legacy `--perf-tier default|semantic|fast` names stay as aliases.
 - Relaxed checkpoint and debug gdb are accepted; `timing`/trace still require reference or
   semantic speed.
 - Leaf-specific equivalence and cadence-audit tests live in
-  `machine/tests/accel_leaves.rs`; the workload baseline uses the new model (WORK-01 W1–W2,
-  R2).
+  `machine/tests/accel_leaves.rs`; the workload baseline uses the new model (WORK-01 W1–W2).

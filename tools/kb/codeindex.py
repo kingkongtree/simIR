@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 CODE_ROOTS = ["src/rust", "tests/linux", "scripts"]
-CODE_EXTS = {".rs": "rust", ".c": "c", ".h": "c", ".S": "asm", ".ld": "linker", ".sh": "bash"}
+CODE_EXTS = {".rs": "rust", ".c": "c", ".h": "c", ".S": "asm", ".ld": "linker", ".sh": "bash", ".manifest": "manifest"}
 SKIP_DIRS = {".git", "target", "temps", "toolchain", "logs", "evidence", "assets", "vendor", "__pycache__"}
 
 RUST_ITEM = re.compile(

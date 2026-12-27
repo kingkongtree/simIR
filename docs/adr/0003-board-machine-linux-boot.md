@@ -76,7 +76,7 @@ As of C5-BOARD, simIR is M-mode only and cannot boot Linux yet (C4 later deliver
    future simIR gate. The current Linux tests are a QEMU board-conformance oracle only; no
    fake simIR pass is added.
 7. **All fast paths are tracked as host acceleration and deferred.** DMI-style direct memory,
-   JIT and any future fast fetch/decode/memory/IO path live in `track/HOST-ACCEL.md`, not in
+   JIT and any future fast fetch/decode/memory/IO path live in `docs/ISSUES.md`, not in
    board/machine/C5. No fast-path code in this change. Re-open only with a measured profile,
    approved design and equivalent guest/event/trap evidence; the `&mut Bus`/direct-slice
    borrow conflict and EventSink/device/timing obligations are the primary constraints.

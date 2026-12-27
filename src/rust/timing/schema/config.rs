@@ -1,11 +1,11 @@
 //! Typed configuration for the in-order pipeline and cache hierarchy.
 //!
-//! Defaults are small, documented teaching parameters: they are not measurements of any
+//! Defaults are small, documented model parameters: they are not measurements of any
 //! hardware and no hardware-accuracy claim is made. Every experiment varies one dimension.
 
 use std::fmt;
 
-// Resource guards for a teaching model: reject configurations that would allocate huge
+// Resource guards for the model: reject configurations that would allocate huge
 // tables or make a single step take an unbounded number of cycles. These are limits of this
 // implementation, not hardware limits.
 const MAX_CACHE_LINES: u64 = 1_048_576;

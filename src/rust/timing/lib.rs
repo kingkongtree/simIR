@@ -3,7 +3,7 @@
 //! Timing is a pure observer: it consumes the typed event trace emitted by a hart (fetch/data
 //! access events plus commit/trap events) and never mutates architectural state. Without a
 //! trace consumer the simulator and guest-visible behaviour are unchanged. The model is an
-//! analytical teaching model with explicit parameters and limitations, not a hardware claim.
+//! analytical model with explicit parameters and limitations, not a hardware claim.
 #![forbid(unsafe_code)]
 
 mod model;

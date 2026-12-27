@@ -1,76 +1,64 @@
----
-kind: doc
-audience: user maintainer
-updated: 2026-12-27
----
 # Documentation map
 
-Each fact has one home. Release documents describe current behaviour, contracts,
-implementation, and evidence; every uncovered work item is tracked in
-[ISSUES.md](ISSUES.md).
+Each fact has one home; writing rules and size budgets live in
+[DOCS.md](DOCS.md). Documents describe current behaviour, contracts, implementation, and
+evidence for end users and third-party developers. All outstanding work items are tracked
+in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
 
 ## Release references
 
-- [ISA.md](ISA.md) — ISA architecture and extension contracts, extension dependencies,
-  runtime profile compositions, official specification stages, and the covered/uncovered
-  completeness matrix.
-- [CLI.md](CLI.md) — `simir` commands, options, profiles, boards, config, doctor, output
-  files, exit codes, scripts, and tool environment variables.
-- [FEATURES.md](FEATURES.md) — hierarchical implementation features and subfeatures with
-  source-code homes and links to ISA contracts.
-- [VERIFICATION.md](VERIFICATION.md) — evidence rules, test inventory, profile/oracle
-  matrix, coverage matrix, Linux gates, known limitations, and release exclusions.
-- [ISSUES.md](ISSUES.md) — global issue index: covered, open, and parked
-  items across ISA, features, workloads, and coverage.
-- [performance/r2-baseline.md](performance/r2-baseline.md) — same-host R2 Linux workload
+- [ISA.md](ISA.md) — ISA architecture and extension contracts, runtime profiles,
+  specification stages, completeness matrix, workload coverage report, and limitations.
+- [ISSUES.md](ISSUES.md) — single issue register across coverage, ISA, timing, co-sim/RTL/DV,
+  runtime, platform, performance, and tooling, plus the coverage summary.
+- [audits/2026-12-27-r3-r5-reconciliation.md](audits/2026-12-27-r3-r5-reconciliation.md)
+  — append-only reconciliation record; GAP verification record and operation log are kept
+  alongside it in `audits/`.
+- [performance/README.md](performance/README.md) — performance verification guide and
+  mandatory coverage-sync workflow.
+- [performance/baseline.md](performance/baseline.md) — latest same-host Linux workload
   baseline and simulator cost profile.
 - [performance/option-matrix.md](performance/option-matrix.md) — controlled 3-repetition
   acceleration and timing option matrices, anomalies, and affinity verification.
 - [performance/selection-guide.md](performance/selection-guide.md) — scenario-based
   acceleration option selection guide.
 - [performance/boot-baselines.md](performance/boot-baselines.md) — four standardized
-  real-Linux boot dimensions and supplementary boot gap tests.
-- [performance/coverage.md](performance/coverage.md) — workload ISA/feature coverage
-  evidence report (real vs formal) and weighted gap ranking.
-- [REFERENCES.md](REFERENCES.md) — external reading, upstream version pins, and borrowing
-  register.
+  Linux boot dimensions and supplementary boot gap tests.
 - [GLOSSARY.md](GLOSSARY.md) — plain-language terms.
 
-## Developer and architecture guides
+## Developer guides
 
-- [dev/README.md](dev/README.md) — third-party developer guide index and reading paths.
-- [dev/architecture.md](dev/architecture.md) — workspace layers, control flow, data flow,
-  and diagrams.
+The generated command surface is `simir --help` and `simir --accel-list`; docs do not copy
+the option table. CLI/config rules, test harness, evidence, and pinned assets live in
+[dev/cli-config-testing.md](dev/cli-config-testing.md).
+
+- [dev/README.md](dev/README.md) — third-party developer guide index.
+- [dev/architecture.md](dev/architecture.md) — goals, workspace layers, control flow, data
+  flow, invariants, standing decisions, where to change what, and the feature map (§12).
 - [dev/data-structures.md](dev/data-structures.md) — key data structures, ownership, and
   invariants.
 - [dev/interfaces.md](dev/interfaces.md) — crate contracts, core traits, extension
   recipes, and interaction sequences.
 - [dev/ir-dialects.md](dev/ir-dialects.md) — instruction IR, observation events, dialect
   framework, and dialect catalog.
-- [architecture/README.md](architecture/README.md) — architecture goals, crate map,
-  dependency direction, and guided code walkthroughs.
-- [architecture/isa-ir.md](architecture/isa-ir.md) — typed ISA, decoder/encoder, CSR,
-  bytes/typed/text, IR and LLVM/MLIR boundaries.
-- [architecture/core-system-runtime.md](architecture/core-system-runtime.md) — hart,
-  MMU/traps, TLB, fabric/devices, machine runtime, checkpoint, and debug.
-- [architecture/timing-perf.md](architecture/timing-perf.md) — timing model and experiments.
-- [architecture/cli-config-testing.md](architecture/cli-config-testing.md) — frontend,
-  configuration, scripts, test harness, and KB architecture.
-- [architecture/board-machine.md](architecture/board-machine.md) — board, machine, boot,
-  DTB, and Linux/SMP gates.
-- [architecture/extension-seams.md](architecture/extension-seams.md) — extension boundaries
-  for peripherals, device IR, host backends, and co-sim adapters.
-- [architecture/future-tracks.md](architecture/future-tracks.md) — standing direction
-  boundaries and dependency-tier policy.
+- [dev/isa-ir.md](dev/isa-ir.md) — typed ISA, decoder/encoder, CSR, bytes/typed/text, IR
+  and timing model boundaries.
+- [dev/core-system-runtime.md](dev/core-system-runtime.md) — hart, MMU/traps, TLB,
+  fabric/devices, machine runtime, checkpoint, and debug.
+- [dev/cli-config-testing.md](dev/cli-config-testing.md) — frontend, configuration,
+  scripts, test harness, evidence rules, pinned upstream assets, and KB architecture.
+- [dev/board-machine.md](dev/board-machine.md) — board, machine, boot, DTB, and Linux/SMP
+  gates.
+- [dev/extension-seams.md](dev/extension-seams.md) — extension boundaries for
+  peripherals, device IR, host backends, co-sim adapters, dependency tiers, and borrowing
+  rules.
 - [adr/README.md](adr/README.md) — append-only architecture decision records.
 
-## Planning
+## Planning and tools
 
-- [TODO.md](../TODO.md) — issue index mirroring [ISSUES.md](ISSUES.md); the global TODO
-  list is expressed exclusively as issues.
-
-## Tools
-
+- [TODO.md](../TODO.md) — issue-level execution plan over [ISSUES.md](ISSUES.md) with
+  dependency order, parallel flags, P/R/E score, and goal.
 - [tools/kb/README.md](../tools/kb/README.md) — knowledge-base indexing and retrieval.
-- [tools/perf/perf.py](../tools/perf/perf.py) — performance capture, report, and drift comparison.
+- [tools/perf/perf.py](../tools/perf/perf.py) — performance capture, report, and drift
+  comparison.
 - [tests/README.md](../tests/README.md) — guest test protocol and layout.

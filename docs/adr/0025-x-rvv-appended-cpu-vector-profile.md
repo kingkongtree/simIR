@@ -4,19 +4,19 @@ Date: 2026-12-26. Status: accepted and implemented 2026-12-26 (VEC-01: profile, 
 checkpoint section, ISA decode/encode/format + MC corpus, hart execution, guests and
 differential gate; staged plan in this ADR).
 Follows the append-only profile pattern of ADR 0014/0017/0019/0020/0021; amends the
-`docs/PLAN.md` standing scope line that kept CPU `V` out of scope (NPU `Zve/Zvt` stays
+`the project plan` standing scope line that kept CPU `V` out of scope (NPU `Zve/Zvt` stays
 Coral-NPU-only, A-track). Frozen profiles, `testkit::ORACLE_CPU`, guest harnesses,
 checkpoint payloads and existing gate files are untouched; no new Cargo dependency, no
 `unsafe`, no `SIMIR_*` runtime switch.
 
 ## Context
 - Owner chose a **new appended CPU profile** for vector (not mutating `c5`, not NPU-only).
-- Standing scope excluded CPU `V` and `docs/track/ISA.md` marked RVV/Zve/Zvt out of scope.
+- Standing scope excluded CPU `V` and `docs/ISA.md` marked RVV/Zve/Zvt out of scope.
 - Full `V` first is a large ISA + softfloat surface: vector FP adds NaN/rounding/FMA
   determinism questions, and a decoupled/OoO functional engine would break the
   one-step-precise checkpoint/GDB/trace contract. Host SIMD (NEMU-style intrinsics) is
   host acceleration, gated on measured profiling (ongoing) in
-  [docs/track/HOST-ACCEL.md](../track/HOST-ACCEL.md).
+  [docs/ISSUES.md](../ISSUES.md).
 - The extension bit space is append-only: 18 bits exist (I..H, bit 17 is H); earlier
   profile bitmasks (c5 0x0eff, x1 0x3fff, x2 0x7fff, aia 0x1ffff, h 0x27fff, h-virt
   0x3ffff) must not change.
@@ -70,8 +70,8 @@ checkpoint payloads and existing gate files are untouched; no new Cargo dependen
    must land first; `unsafe` intrinsics only in an isolated leaf with scalar fallback.
 
 ## Consequences
-- `docs/PLAN.md` scope line updated; `X-RVV` row added as `open`; `docs/track/ISA.md`
-   vector row updated; open issue row added in `docs/track/ISSUES.md`; detailed plan is
+- `the project plan` scope line updated; `X-RVV` row added as `open`; `docs/ISA.md`
+   vector row updated; open issue row added in `docs/ISSUES.md`; detailed plan is
    recorded in this ADR.
 - No code, no profile bit set, no oracle string, no gate or asset change yet; existing
    gates and caches stay valid.

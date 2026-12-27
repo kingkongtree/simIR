@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WORK-01 / R2 workload x two-axis acceleration matrix runner (stdlib only).
+"""Linux workload x two-axis acceleration matrix runner (stdlib only).
 
 Runs `simir boot ... --workload NAME` for every workload x (accuracy, speed) combo,
 parses serial markers/checksum and the stderr boot-stop line, verifies consistency

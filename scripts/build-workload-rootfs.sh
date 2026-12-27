@@ -32,11 +32,12 @@ LINUX=(
     -O2 -nostdlib -ffreestanding -fno-pic -fno-stack-protector -fno-builtin
 )
 W="$ROOT/tests/linux/workloads"
-for f in runtime init llama2_int8 isp_conv crypto; do
+for f in runtime init llama2_int8 isp_conv crypto llm_ops stack; do
     "$CC" "${LINUX[@]}" -c "$W/$f.c" -o "$OBJ/$f.o"
 done
 "$LLD" -m elf64lriscv -static -e _start -o "$R/init" \
-    "$OBJ/runtime.o" "$OBJ/init.o" "$OBJ/llama2_int8.o" "$OBJ/isp_conv.o" "$OBJ/crypto.o"
+    "$OBJ/runtime.o" "$OBJ/init.o" "$OBJ/llama2_int8.o" "$OBJ/isp_conv.o" "$OBJ/crypto.o" \
+    "$OBJ/llm_ops.o" "$OBJ/stack.o"
 
 # KVM host (static freestanding) and guest payload (flat binary at 0x80000000).
 FREESTANDING=(

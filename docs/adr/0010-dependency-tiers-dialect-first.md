@@ -2,7 +2,7 @@
 
 Date: 2026-12-22. Status: accepted (deferred-plan re-evaluation under the owner's three
 constraints: limited/isolated external dependencies, dialect/layered abstraction, borrow
-community experience + teaching/exploration).
+community experience + exploration).
 
 ## Context
 The deferred plan (C5-PLATFORM checkpoint, GDB stub, V-track, H, A-track, co-sim C2, other
@@ -39,7 +39,7 @@ bar were not written down as a general rule.
    datasheet, IREE HAL/Coral NPU/EQueue).
 
 ## Deferred re-ranking
-Recorded in `docs/architecture/future-tracks.md` §9.4; trackers carry Tier labels. Tier 1
+Recorded in `docs/dev/extension-seams.md` §5; trackers carry Tier labels. Tier 1
 (now): checkpoint (F-CKPT, incl. the two-sided LR/SC seam I-061), GDB RSP leaf (F-GDB),
 V-lite (I-008/F-VERIFY), UART multi-byte parity (I-062). Tier 2: RVFI trace render/compare,
 timing/event text dialect export, LLVM MC/riscv-opcodes external cross-check. Tier 3 (one
@@ -51,7 +51,7 @@ timing promises, KB embeddings, full-rootfs simIR Linux gate, release/beta packa
 
 ## Alternatives
 - Dependency-first plan (link MLIR/SystemC/LLVM ORC directly): rejected — dual semantics,
-  build weight and C++ coupling contradict the zero-dependency core and the teaching goal.
+  build weight and C++ coupling contradict the zero-dependency core and the exploration goal.
 - Ad-hoc per-cycle deferral: rejected — produces repeated stale statuses and scope
   ambiguity; the tier policy makes re-ranking a docs change, not a scope promise.
 

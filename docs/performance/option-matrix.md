@@ -1,13 +1,11 @@
----
-kind: doc
-audience: user maintainer
-updated: 2026-12-27
----
 # Controlled option matrix (3 repetitions)
 
 All groups were executed 3 times and averaged; deterministic counters and guest results
 were verified identical across repetitions and across options that do not change guest
-behavior. Raw JSON/Markdown and evidence logs are under `evidence/log/perf/`.
+behavior. Raw JSON/Markdown captures and evidence logs stay under gitignored `evidence/log/perf/`.
+The `boot` matrix is refreshed by [generate-baseline.sh](generate-baseline.sh), which
+also updates workload coverage in [ISA.md §8](../ISA.md#8-workload-coverage-and-uncovered-items)
+and [ISSUES.md](../ISSUES.md); see [README.md](README.md).
 
 ## Commands and evidence
 
@@ -17,14 +15,11 @@ python3 tools/perf/option_matrix.py run --reps 3 --jobs 30 \
   --out evidence/log/perf/option-run.json --markdown evidence/log/perf/option-run.md
 python3 tools/perf/option_matrix.py timing --reps 3 --jobs 30 \
   --out evidence/log/perf/option-timing.json --markdown evidence/log/perf/option-timing.md
-python3 tools/perf/option_matrix.py boot --reps 3 --jobs 70 \
-  --manifest tests/linux/workloads.manifest \
-  --rootfs "$SIM_WORKLOAD_ROOTFS" --bios "$SIM_LINUX_FW" --kernel "$SIM_LINUX_KERNEL" \
-  --out evidence/log/perf/option-boot.json --markdown evidence/log/perf/option-boot.md
+docs/performance/generate-baseline.sh --reps 3 --jobs 70 --full  # boot matrix + boot baselines + coverage sync
 ```
 
 Consistency: `run` 168/168 runs consistent; `timing` 180/180 runs consistent; `boot`
-210/210 runs consistent (`consistent=true`, zero errors in all three JSON files). Boot
+210/210 runs consistent (`consistent=true`, zero errors in all three capture files). Boot
 steps/traps/checksums/markers were identical across all 14 acceleration configs for each
 workload.
 
@@ -101,7 +96,8 @@ Leaf ablations vs the full row (positive = slower when disabled):
 
 ## Anomalies and limits
 
-- On all five Linux workloads, `semantic+timing` and `relaxed+state` measured 0.969–0.996x
+- On all five Linux workloads (base, llama2-int8, isp-conv, crypto, kvm-guest),
+  `semantic+timing` and `relaxed+state` measured 0.969–0.996x
   the `reference+timing` wall time (1.7–3.1% slower on four workloads; kvm-guest within
   noise). Disabling `irq-cache` is consistently 2.3–3.5% faster than the full semantic
   row, and 0.4–1.2% faster than `reference+timing` on base/llama2/isp/crypto; disabling

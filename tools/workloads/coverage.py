@@ -11,6 +11,10 @@ Reads sampled `simir boot --dump` evidence logs, static workload ELF disassembly
 The distinction is deliberate: a sampled dump proves an instruction/feature actually
 executed in the captured window; static ELF presence or profile enablement alone is only
 formal coverage. Every row records its evidence basis so the report is reproducible.
+
+The full report is embedded into docs/ISA.md §8 (functional coverage hard goal); the
+summary is embedded into docs/ISSUES.md (issue tracking). JSON captures stay under the
+gitignored evidence/log/ directory.
 """
 from __future__ import annotations
 
@@ -324,15 +328,16 @@ FEATURES = [
 ]
 
 # Gap priority model: score = 0.45*impact + 0.35*priority + 0.20*(6-cost), each 1..5.
+# Each gap maps to its tracking issue in docs/ISSUES.md.
 GAPS = [
-    ("GAP-01", "Linux RVV workload (Zve64x/V real execution)", 5, 5, 3, "ISA-03 / R2 vector lane"),
-    ("GAP-02", "Profile matrix coverage (sstc/svadu/aia/hypervisor/rvv)", 4, 5, 2, "WORK-01 / ISA-04"),
-    ("GAP-03", "SMP Linux boot workload gate", 4, 4, 3, "WORK-01 / PLAT-01"),
-    ("GAP-04", "Kernel F/D/A/B real-execution sampling", 4, 4, 2, "WORK-01"),
-    ("GAP-05", "Zicntr/Zihpm workload coverage", 3, 4, 2, "ISA-03 / ISA-04"),
-    ("GAP-06", "parallel-batch CLI/API coverage", 3, 3, 2, "PERF-08"),
-    ("GAP-07", "Accelerator/SIMT Linux workload coverage", 4, 3, 4, "ACC-01..04"),
-    ("GAP-08", "PMP/MMU negative-path coverage", 3, 3, 2, "ISA-04 / DV-01"),
+    ("GAP-01", "Linux RVV workload (Zve64x/V real execution)", 5, 5, 3, "COV-01"),
+    ("GAP-02", "Profile matrix coverage (sstc/svadu/aia/hypervisor/rvv)", 4, 5, 2, "COV-02"),
+    ("GAP-03", "SMP Linux boot workload gate", 4, 4, 3, "COV-04"),
+    ("GAP-04", "Kernel F/D/A/B real-execution sampling", 4, 4, 2, "COV-03"),
+    ("GAP-05", "Zicntr/Zihpm workload coverage", 3, 4, 2, "COV-05"),
+    ("GAP-06", "parallel-batch CLI/API coverage", 3, 3, 2, "COV-07"),
+    ("GAP-07", "Accelerator/SIMT Linux workload coverage", 4, 3, 4, "COV-06"),
+    ("GAP-08", "PMP/MMU negative-path coverage", 3, 3, 2, "COV-08"),
     ("GAP-09", "CMO extensions (Zicbom/Zicboz/Zicbop)", 3, 2, 4, "ISA-01"),
     ("GAP-10", "Remaining B subextensions", 2, 2, 3, "ISA-03"),
     ("GAP-11", "Security/IOMMU extensions", 2, 2, 5, "ISA-02"),
@@ -463,9 +468,9 @@ def analyze(args: argparse.Namespace) -> dict:
             "priority": priority,
             "cost": cost,
             "score": score(impact, priority, cost),
-            "owner": owner,
+            "issue": issue,
         }
-        for gid, item, impact, priority, cost, owner in GAPS
+        for gid, item, impact, priority, cost, issue in GAPS
     ]
     gaps.sort(key=lambda gap: (-gap["score"], gap["id"]))
     return {
@@ -479,24 +484,31 @@ def analyze(args: argparse.Namespace) -> dict:
     }
 
 
-def render_markdown(payload: dict) -> str:
+ISA_START = "[//]: # (workload-coverage:start)"
+ISA_END = "[//]: # (workload-coverage:end)"
+ISSUES_START = "[//]: # (coverage-summary:start)"
+ISSUES_END = "[//]: # (coverage-summary:end)"
+
+
+def _counts(payload: dict) -> tuple[int, int, int]:
+    real = sum(1 for r in payload["rows"] if r["status"] == "real")
+    formal = sum(1 for r in payload["rows"] if r["status"] == "formal")
+    none = sum(1 for r in payload["rows"] if r["status"] == "none")
+    return real, formal, none
+
+
+def render_isa_block(payload: dict) -> str:
+    """Return the generated full report embedded in docs/ISA.md §8."""
     names = list(payload["workloads"])
     features = [f for f, _ in FEATURES]
     labels = dict(FEATURES)
     lines = [
-        "---",
-        "kind: doc",
-        "audience: user maintainer",
-        "updated: 2026-12-27",
-        "---",
-        "# Workload coverage report",
-        "",
         "Status legend: `R` = real effective coverage (sampled dump execution or runtime",
         "marker/counter evidence), `F` = formal coverage (static ELF disassembly or enabled",
         "profile only), `-` = not covered. Sampling uses `--dump-sample` and records the",
         "captured sequence range and decoded sample counts below.",
         "",
-        "## Evidence metadata",
+        "### Evidence metadata",
         "",
         "| Workload | Profile | Dump lines | Decoded samples | Seq range | Trap causes | Device accesses | Priv | Static insns | Runtime stop |",
         "|---|---|---:|---:|---|---:|---:|---|---:|---|",
@@ -511,7 +523,7 @@ def render_markdown(payload: dict) -> str:
             f"{','.join(str(c) for c in m['trap_causes']) or '-'} | {m['device_accesses']} | "
             f"{','.join(m['priv_modes']) or '-'} | {m['static_instructions']} | {stop} |"
         )
-    lines += ["", "## Coverage matrix", "", "| Feature | " + " | ".join(names) + " |",
+    lines += ["", "### Coverage matrix", "", "| Feature | " + " | ".join(names) + " |",
               "|---|" + "---|" * len(names)]
     by_key = {(r["workload"], r["feature"]): r for r in payload["rows"]}
     for feature in features:
@@ -523,16 +535,54 @@ def render_markdown(payload: dict) -> str:
             else:
                 cells.append({"real": "R", "formal": "F", "none": "-"}[row["status"]])
         lines.append(f"| {labels[feature]} (`{feature}`) | " + " | ".join(cells) + " |")
-    lines += ["", "## Gap priority ranking", "",
+    lines += ["", "### Gap priority ranking", "",
               "Score = 0.45×impact + 0.35×priority + 0.20×(6−cost), each dimension 1..5.", "",
-              "| Rank | ID | Gap | Impact | Priority | Cost | Score | Owner |",
+              "| Rank | ID | Gap | Impact | Priority | Cost | Score | Issue |",
               "|---:|---|---|---:|---:|---:|---:|---|"]
     for rank, gap in enumerate(payload["gaps"], 1):
+        anchor = gap["issue"].lower()
         lines.append(
             f"| {rank} | {gap['id']} | {gap['item']} | {gap['impact']} | {gap['priority']} | "
-            f"{gap['cost']} | {gap['score']} | {gap['owner']} |"
+            f"{gap['cost']} | {gap['score']} | [{gap['issue']}](ISSUES.md#{anchor}) |"
         )
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines)
+
+
+def render_issues_block(payload: dict) -> str:
+    """Return the compact coverage summary embedded in docs/ISSUES.md."""
+    names = list(payload["workloads"])
+    real, formal, none = _counts(payload)
+    lines = [
+        f"Latest workload coverage: `{real}` real / `{formal}` formal / `{none}` none cells.",
+        "Full per-feature matrix, evidence metadata, and gap ranking live in",
+        "[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). Coverage gaps are tracked",
+        "by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [ISA-04](#isa-04).",
+        "",
+        "| Workload | Profile | Real cells | Formal cells | None cells |",
+        "|---|---|---:|---:|---:|",
+    ]
+    for name in names:
+        rows = [r for r in payload["rows"] if r["workload"] == name]
+        r = sum(1 for x in rows if x["status"] == "real")
+        f = sum(1 for x in rows if x["status"] == "formal")
+        n = sum(1 for x in rows if x["status"] == "none")
+        lines.append(f"| {name} | {payload['workloads'][name]['profile']} | {r} | {f} | {n} |")
+    return "\n".join(lines)
+
+
+def render_markdown(payload: dict) -> str:
+    """Standalone report (written next to gitignored evidence logs)."""
+    return "# Workload coverage report\n\n" + render_isa_block(payload) + "\n"
+
+
+def _replace_block(path: Path, start: str, end: str, content: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    i = text.find(start)
+    j = text.find(end)
+    if i < 0 or j < 0 or j < i:
+        raise SystemExit(f"[coverage] marker block not found in {path}")
+    new = text[:i + len(start)] + "\n" + content + "\n" + text[j:]
+    path.write_text(new, encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -550,18 +600,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--objdump", default=default_objdump)
     parser.add_argument("--workloads", default=None)
-    parser.add_argument("--out", required=True)
-    parser.add_argument("--markdown", default=None)
+    parser.add_argument("--out", default=None, help="JSON report path (evidence log)")
+    parser.add_argument("--markdown", default=None, help="standalone Markdown report path")
+    parser.add_argument("--update-isa", default=None, help="update ISA.md coverage marker block")
+    parser.add_argument("--update-issues", default=None, help="update ISSUES.md summary marker block")
     args = parser.parse_args(argv)
+    if not any((args.out, args.markdown, args.update_isa, args.update_issues)):
+        parser.error("at least one of --out/--markdown/--update-isa/--update-issues is required")
     payload = analyze(args)
-    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.out).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.markdown:
+        Path(args.markdown).parent.mkdir(parents=True, exist_ok=True)
         Path(args.markdown).write_text(render_markdown(payload), encoding="utf-8")
-    real = sum(1 for r in payload["rows"] if r["status"] == "real")
-    formal = sum(1 for r in payload["rows"] if r["status"] == "formal")
-    none = sum(1 for r in payload["rows"] if r["status"] == "none")
-    print(f"[coverage] real={real} formal={formal} none={none} -> {args.out}", flush=True)
+    if args.update_isa:
+        _replace_block(Path(args.update_isa), ISA_START, ISA_END, render_isa_block(payload))
+    if args.update_issues:
+        _replace_block(Path(args.update_issues), ISSUES_START, ISSUES_END, render_issues_block(payload))
+    real, formal, none = _counts(payload)
+    targets = [p for p in (args.out, args.markdown, args.update_isa, args.update_issues) if p]
+    print(f"[coverage] real={real} formal={formal} none={none} -> {', '.join(targets)}", flush=True)
     return 0
 
 

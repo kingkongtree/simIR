@@ -3,11 +3,11 @@
 //! hart count. This is the first cut of the E7 wall-time cost profile (design question Q5).
 //!
 //! These rows measure the cost of the *functional* interpreter on the host. They are not timing
-//! model results, hardware predictions or QEMU cycle comparisons (docs/performance/r2-baseline.md, no perf claim).
+//! model results, hardware predictions or QEMU cycle comparisons (docs/performance/baseline.md, no perf claim).
 //! The measurement loop is host wall-clock; the simulated-time axis is the deterministic platform
 //! clock (one 10 MHz tick per dispatch by default), never the host clock.
 //!
-//! The ignored tests print compact `PERF_ROW` lines for the tables in docs/performance/r2-baseline.md. Reproduce
+//! The ignored tests print compact `PERF_ROW` lines for the tables in docs/performance/baseline.md. Reproduce
 //! from `src/rust`: `source ../../scripts/env.sh && cargo test -p simctl --test perf --release
 //! -- --ignored --nocapture`.
 
@@ -239,7 +239,7 @@ fn measure_smp_tier(
 }
 
 /// Derived KPI row from recorded counters of an already-evidenced run (Linux boot gates in
-/// docs/adr/0005 and docs/adr/0006), so the table in docs/performance/r2-baseline.md stays reproducible without
+/// docs/adr/0005 and docs/adr/0006), so the table in docs/performance/baseline.md stays reproducible without
 /// re-running a minutes-long cold boot.
 fn derived(workload: &'static str, harts: u32, steps: u64, traps: u64, wall_ms: u64) -> Kpi {
     Kpi {
@@ -341,7 +341,7 @@ fn dispatch_and_trap_accounting_is_exact_up_and_smp() {
 
 /// Single-hart cost profile of the functional interpreter (RTF / MIPS / step factor).
 #[test]
-#[ignore = "wall-time measurement; prints PERF_ROW for docs/performance/r2-baseline.md"]
+#[ignore = "wall-time measurement; prints PERF_ROW for docs/performance/baseline.md"]
 fn simulator_cost_kpis() {
     warm_up();
     for (name, code) in WORKLOADS {
@@ -353,7 +353,7 @@ fn simulator_cost_kpis() {
 
 /// L2 semantic tier single-hart cost rows for the same pinned workloads.
 #[test]
-#[ignore = "wall-time measurement; prints PERF_ROW for docs/performance/r2-baseline.md"]
+#[ignore = "wall-time measurement; prints PERF_ROW for docs/performance/baseline.md"]
 fn semantic_tier_kpis() {
     warm_up();
     for (name, code) in WORKLOADS {
@@ -396,7 +396,7 @@ fn semantic_tier_matches_default_observations_and_checkpoint() {
 /// L3 fast-tier throughput rows: pinned single-hart, multi-hart and boot-path idle workloads.
 /// These rows make no deterministic observation claim (ADR 0027).
 #[test]
-#[ignore = "wall-time measurement; prints PERF_ROW/PERF_BOOT for docs/performance/r2-baseline.md"]
+#[ignore = "wall-time measurement; prints PERF_ROW/PERF_BOOT for docs/performance/baseline.md"]
 fn l3_fast_tier_kpis() {
     warm_up();
     for (name, code) in FAST_WORKLOADS {
@@ -660,7 +660,7 @@ fn fast_tier_smp_idle_fast_forwards_and_preserves_hart_state() {
 
 /// Instruction count, wall time, step count and MIPS against hart count at fixed per-hart work.
 #[test]
-#[ignore = "wall-time measurement; prints PERF_ROW for docs/performance/r2-baseline.md"]
+#[ignore = "wall-time measurement; prints PERF_ROW for docs/performance/baseline.md"]
 fn smp_hart_count_scaling() {
     warm_up();
     for (name, code) in WORKLOADS {

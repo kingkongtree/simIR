@@ -1,5 +1,5 @@
 /* Minimal VS-mode guest payload for the simIR KVM host boot gate.
- * Built from source by simctl/tests/kvm_host_boot.rs as a flat binary loaded at
+ * Built from source by scripts/build-workload-rootfs.sh as a flat binary loaded at
  * guest physical 0x80000000 (KVM memslot 0). It runs in VS-mode with bare
  * VS-stage translation and prints SIMIR_KVM_GUEST_ENTRY_OK one byte at a time
  * through the virt UART (MMIO 0x10000000). That GPA is not backed by a

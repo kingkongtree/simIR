@@ -96,7 +96,7 @@ Three facts constrain any staging:
   project than the staged work; the existing env-gated probe remains a smoke test only.
 
 ## Consequences
-- The tracker (`track/FEATURES.md`, `track/ISSUES.md`, `track/ISA.md`) carries one row per
+- The tracker (`docs/FEATURES.md`, `docs/ISSUES.md`, `docs/ISA.md`) carries one row per
   stage with its oracle profile and evidence path, so a stage can be finished, parked or
   dropped without ambiguity.
 - ADR 0015 (X1) and ADR 0016 (GDB symbols) are the first two concrete instantiations; both

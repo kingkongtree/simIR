@@ -1,14 +1,14 @@
 # ADR 0004 — C4 privilege, Sv39+Sv48, PMP and synchronous traps
 
 **Status:** Accepted (C4 implementation, 2026-12-20; reviewed and pushed 194b1e1a)
-**Supersedes:** none. Extends ADR 0003 and the frozen C4/C5 decisions recorded in PLAN.md.
+**Supersedes:** none. Extends ADR 0003 and the frozen C4/C5 decisions recorded in the project plan.
 **Superseded in part by:** [0013](0013-real-tlb-translation-cache.md) — decision 4's "no TLB"
 and the `sfence.vma` ordering no-op. Everything else here (PTE format, A/D policy, PMP, trap
 priority) stands; the wording below is kept as the historical C4 record.
 
 ## Context
 
-The C4/C5 split (PLAN.md, 2026-12-20) set C4 = S/U, synchronous `medeleg`, Sv39+Sv48,
+The C4/C5 split (the project plan, 2026-12-20) set C4 = S/U, synchronous `medeleg`, Sv39+Sv48,
 PMP, aq/rl and H hook types; C5 = async IRQ/timers/PLIC/ACLINT/`mideleg`, Sv57 and
 boot/devices/Linux/SMP. That decision fixed the *scope*; this ADR records the implementation
 contract and the QEMU-oracle behaviour observed while building the `tests/guest/priv/`

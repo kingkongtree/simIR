@@ -115,13 +115,13 @@ least as strict as the oracle the differential gates compare against:
 - During early boot, while Linux is *writing* page tables, the epoch moves constantly and the
   cache degenerates to the uncached walker — the same work as before, plus the watch overhead.
 - `sfence.vma` now has a modelled effect, so any text claiming "no TLB / ordering NOP" is
-  stale: `docs/architecture/core-system-runtime.md` §2 and `hart/memory/mmu.rs`'s header are
+  stale: `docs/dev/core-system-runtime.md` §2 and `hart/memory/mmu.rs`'s header are
   updated by this change; ADR 0004/0005 keep their historical wording and are superseded here.
 - The H-track must widen the tag (stage/VMID), add HFENCE scoping, and make the G-stage watch
   set cover the second-stage PTE pages; the differential test must then run against a
   two-stage reference walker.
 - **No performance claim is made in this ADR.** Hit rates and wall-clock deltas belong in
-  `track/PERF.md` and only after the Linux UP/SMP gates measure them.
+  `docs/performance/baseline.md` and only after the Linux UP/SMP gates measure them.
 
 ## Later note (2026-12-23, ADR 0015)
 The TLB itself still serialises nothing and its design decisions above are unchanged. The

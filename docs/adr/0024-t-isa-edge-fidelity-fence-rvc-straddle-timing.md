@@ -75,9 +75,8 @@ Three verification/ISA fidelity seams remained after T-VERIFY-TOOLING:
    - Pipeline hazard fix: an AMO (memory read and write) is treated as a late-value producer
      for the one-cycle load-use stall, like a pure load; add an AMO immediate-consumer unit
      test (distance 1 stalls, distance 2 does not).
-   - Update `docs/track/PERF.md` with E6 (RVC layout/fetch) and E7 (AMO RMW) rows and
-     renumber the not-modeled wording; `docs/architecture/isa-ir.md` and
-     `docs/architecture/timing-perf.md` describe the typed fields, ordering suffix and AMO
+   - Update `docs/docs/performance/baseline.md` with E6 (RVC layout/fetch) and E7 (AMO RMW) rows and
+     renumber the not-modeled wording; `docs/dev/isa-ir.md` describes the typed fields, ordering suffix and AMO
      hazard; `simctl/tests/timing.rs` asserts both guests and emits `TIMING_ROW` lines.
 
 ## Alternatives rejected

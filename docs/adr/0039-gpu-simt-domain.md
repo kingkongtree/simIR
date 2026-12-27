@@ -104,7 +104,7 @@ accelerator domain and guest gates are unchanged.
    `LINUX_SIMT_OK 0xf64dc49795f803a6`, `LINUX_SIMT_SIMD_OK`). Baseline perf rows
    (`simt_kpis`: `simt_vec_mac` 2898 ns/command, `simt_dot_reduce` 2516 ns/command;
    Linux gate: 152,365,494 steps / 2,888 traps, 108.3 s L1 vs 97.5 s L2 cold) are recorded
-   in `docs/performance/r2-baseline.md` and `boot-baselines.md`. A co-sim/RTL adapter
+   in `docs/performance/baseline.md` and `boot-baselines.md`. A co-sim/RTL adapter
    remains optional and outside this slice: the typed command/event/memory contracts are
    the seam a future lockstep adapter would consume, with no RTL vendored or claimed.
 

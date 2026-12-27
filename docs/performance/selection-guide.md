@@ -1,20 +1,17 @@
----
-kind: doc
-audience: user maintainer
-updated: 2026-12-27
----
 # Acceleration option selection guide
 
 This guide is derived from the 3-repetition controlled matrices in
 [option-matrix.md](option-matrix.md): tiny bare-metal compute/idle guests (`run` and
 `timing`) and the real Linux workload set (`boot`). Use the scenario class first, then the
 per-workload notes. All options are CLI-only and resolve through `--accuracy` and `--speed`
-([CLI.md §2](../CLI.md#2-profiles-and-boards)); `--accel LEAF` / `--no-accel LEAF` tune
+([dev/cli-config-testing.md §1](../dev/cli-config-testing.md#two-axis-acceleration)); `--accel LEAF` / `--no-accel LEAF` tune
 individual leaves.
 
 ## Scenario 1 — Real Linux boot and workload runs
 
 Observed on all five Linux workloads (base, llama2-int8, isp-conv, crypto, kvm-guest):
+`llm-ops`, `stack`, and `kvm-smp` are pinned by the workload gate but are not yet in this
+perf matrix; refresh with the next baseline run.
 `reference+timing` was the fastest configuration; `semantic+timing` and `relaxed+state`
 measured 0.969–0.996x of reference wall time (1.7–3.1% slower on four workloads, within
 noise on kvm-guest), and steps/traps/checksums were identical. Disabling `irq-cache` was
@@ -24,7 +21,7 @@ slower. Choose by accuracy need:
 | Need | Recommended flags | Why / pitfall |
 |---|---|---|
 | Bit-exact timing, trace, or dump evidence; default real-Linux boot | `--accuracy timing --speed reference` | Fastest measured Linux boot row and full timing model; `--dump` requires events accuracy (or higher) and single-hart boot. |
-| Deterministic event order / checkpoint identity | `--accuracy events --speed semantic` | Semantic leaves are bit-exact and preserve event order<br>on this Linux boot baseline they cost 1.2–2.4% wall time vs reference. `--dump`/`--events-out` need events. |
+| Deterministic event order / checkpoint identity | `--accuracy events --speed semantic` | Semantic leaves are bit-exact and preserve event order; on this Linux boot baseline they cost 1.2–2.4% wall time vs reference. `--dump`/`--events-out` need events. |
 | Fastest state-only batch/checkpoint runs | `--accuracy state --speed relaxed` | Relaxed rejects timing/trace/dump; Linux boot showed 0.969–0.995x vs reference because no WFI idle loop is reached before the stop marker. |
 | Most complex KVM/hypervisor-aia boot | `--accuracy timing --speed reference` | `kvm-guest` uses `hypervisor-aia`; keep reference timing for the standardized baseline. |
 
@@ -37,7 +34,7 @@ same host and workload first.
 ## Scenario 2 — Compute-bound bare-metal / unit workloads
 
 From the 3-rep `run` matrix (2M dispatches, 4 tiny guests; see
-[option-matrix.md](option-matrix.md#run-matrix)):
+[option-matrix.md](option-matrix.md)):
 
 - **Default deterministic work**: `--accuracy timing --speed reference`.
 - **Bit-exact speedup for ALU/load-store loops**: `--accuracy timing --speed semantic`
@@ -87,7 +84,9 @@ cycles while keeping instructions/traps identical:
   accepted after the cadence-independence audit but rejects timing/trace/dump.
 - `parallel-batch` is only used by the independent-machine API (`machine::run_parallel`),
   not by single-machine CLI commands; do not expect a CLI speedup from enabling it.
-- For R3 regression tracking, compare same-host R2 baseline captures from
-  [r2-baseline.json](r2-baseline.json) and the four standardized boot dimensions in
-  [boot-baselines.json](boot-baselines.json); the 10% same-host wall budget is the
-  default pass threshold.
+- For regression tracking, compare same-host baseline captures from
+  [baseline.md](baseline.md) and the four standardized boot dimensions in
+  [boot-baselines.md](boot-baselines.md); the 10% same-host wall budget is the
+  default pass threshold. Every perf run also refreshes workload coverage in
+  [ISA.md §8](../ISA.md#8-workload-coverage-and-uncovered-items) and
+  [ISSUES.md](../ISSUES.md); see [README.md](README.md).

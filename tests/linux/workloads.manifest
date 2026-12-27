@@ -36,3 +36,23 @@ profile = hypervisor-aia
 append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=kvm-guest
 stop_marker = SIMIR_KVM_HOST_DONE
 markers = SIMIR_KVM_GUEST_ENTRY_OK,SIMIR_KVM_HOST_DONE
+
+[llm-ops]
+board = virt-full
+append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=llm-ops
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN llm-ops,SIMIR_WORKLOAD_DONE llm-ops,SIMIR_BOOT_OK
+
+[stack]
+board = virt-full
+append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=stack
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN stack,SIMIR_WORKLOAD_DONE stack,SIMIR_BOOT_OK
+
+[kvm-smp]
+board = virt-hypervisor-aia-1g
+harts = 2
+profile = hypervisor-aia
+append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=kvm-smp
+stop_marker = SIMIR_KVM_HOST_DONE
+markers = SIMIR_KVM_GUEST_ENTRY_OK,SIMIR_KVM_HOST_DONE

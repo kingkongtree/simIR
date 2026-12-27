@@ -204,7 +204,7 @@ TH1520 Buildroot initrd; they stay external via SIM_LINUX_* or CLI paths and are
   deterministic-source policy; rejected. Generated DTB is validated against QEMU boot.
 - Adding a TLB in C5-BOOT: would speed Linux boot, but C4 explicitly has no TLB and TLB
   semantics (ASID/global/sfence, PMP/SATP invalidation) are architectural work beyond this
-  boot slice; deferred (track/HOST-ACCEL or a later C5/perf cycle after profiling).
+  boot slice; deferred (host-acceleration issue tracking or a later C5/perf cycle after profiling).
 - Boot-time fast paths (DMI/JIT): still tracked as host acceleration and deferred; the
   canonical interpreter is the boot engine.
 

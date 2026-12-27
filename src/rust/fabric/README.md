@@ -29,8 +29,8 @@ external transports live in [vhost](../vhost/lib.rs) and [cosim-proto](../cosim-
   reports whether the plan needs contiguous shared RAM.
 - The machine crate owns address routing, board wiring, clock stepping, device registry
   discovery and combining IRQ lines with `mip`. See
-  [board-machine.md](../../../docs/architecture/board-machine.md) and
-  [core-system-runtime.md](../../../docs/architecture/core-system-runtime.md).
+  [board-machine.md](../../../docs/dev/board-machine.md) and
+  [core-system-runtime.md](../../../docs/dev/core-system-runtime.md).
 
 ## Verification
 

@@ -8,7 +8,7 @@ Dimensions:
   most_complex    kvm-guest workload, reference+timing (hypervisor-aia + KVM host/VS)
 
 Each dimension is written as an independent standardized record with its pass criteria so
-later R3 regression runs can compare against it without reinterpreting raw rows.
+later same-host regression runs can compare against it without reinterpreting raw rows.
 """
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def main() -> int:
                 "stop_marker": "manifest stop_marker reached",
                 "guest_markers": "all workload markers present",
                 "steps_traps_checksum": "exact match to the recorded values",
-                "wall_mean_s": "R3 regression gate: <= 1.10x this same-host mean (10% budget)",
+                "wall_mean_s": "regression gate: <= 1.10x this same-host mean (10% budget)",
                 "reps": ">= 3 repetitions",
             },
         })
@@ -82,11 +82,6 @@ def main() -> int:
     Path(args.out).write_text(json.dumps(out, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.markdown:
         lines = [
-            "---",
-            "kind: doc",
-            "audience: user maintainer",
-            "updated: 2026-12-27",
-            "---",
             "# Standardized Linux boot baselines",
             "",
             f"Source: `{args.matrix}`; build `{(payload.get('build') or {}).get('version_line', '')}`;",
@@ -105,7 +100,7 @@ def main() -> int:
             "",
             "Pass criteria per dimension: stop marker and all workload markers present;",
             "steps/traps/checksum exactly equal to the recorded values; at least 3 reps;",
-            "same-host R3 regression budget <= 1.10x the recorded wall mean.",
+            "same-host regression budget <= 1.10x the recorded wall mean.",
         ]
         Path(args.markdown).write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"[boot-baselines] wrote {args.out}")

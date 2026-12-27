@@ -1,24 +1,21 @@
----
-kind: architecture
-audience: contributor maintainer
-updated: 2026-12-26
----
 # Developer guide
 
-This directory is the third-party developer entry point for simIR. Release references in
-[docs/README.md](../README.md) define the user-facing contract. Architecture notes in
-[docs/architecture/](../architecture/README.md) explain design boundaries and evidence
-policy. Future capability planning and tracking live only in [TODO.md](../../TODO.md).
+This directory is the third-party developer entry point for simIR (human developers and
+AI agents). Release references in [docs/README.md](../README.md) define the user-facing
+contract. The guides below explain design boundaries, code organization, and extension
+points; writing rules live in [docs/DOCS.md](../DOCS.md). Open work is tracked in
+[ISSUES.md](../ISSUES.md) and mirrored in [TODO.md](../../TODO.md).
 
-## Reading paths
+## Where to start by task
 
-| Goal | Read in order |
+| Task | Start with |
 |---|---|
-| First contribution | [architecture.md](architecture.md) → [interfaces.md](interfaces.md) → [docs/architecture/extension-seams.md](../architecture/extension-seams.md) → run the gate |
-| ISA or profile work | [ISA.md](../ISA.md) → [data-structures.md](data-structures.md) → [interfaces.md](interfaces.md) → [cli-config-testing.md](../architecture/cli-config-testing.md) |
-| Device, board, or platform work | [board-machine.md](../architecture/board-machine.md) → [ir-dialects.md](ir-dialects.md) → [interfaces.md](interfaces.md) |
-| Timing or performance work | [performance/r2-baseline.md](../performance/r2-baseline.md) → [timing-perf.md](../architecture/timing-perf.md) → [interfaces.md](interfaces.md) |
-| Co-simulation or adapter work | [extension-seams.md](../architecture/extension-seams.md) → [ir-dialects.md](ir-dialects.md) → [TODO.md](../../TODO.md) |
+| New to the codebase | [architecture.md](architecture.md) → [interfaces.md](interfaces.md) → [extension-seams.md](extension-seams.md) → [scripts/check.sh](../../scripts/check.sh) |
+| ISA or profile work | [ISA.md](../ISA.md) → [isa-ir.md](isa-ir.md) → [data-structures.md](data-structures.md) → [interfaces.md](interfaces.md) |
+| Device, board, or platform work | [board-machine.md](board-machine.md) → [ir-dialects.md](ir-dialects.md) → [interfaces.md](interfaces.md) |
+| Timing or performance work | [performance/README.md](../performance/README.md) → [isa-ir.md §7](isa-ir.md) → [baseline.md](../performance/baseline.md) |
+| Co-simulation or adapter work | [extension-seams.md](extension-seams.md) → [ir-dialects.md](ir-dialects.md) → [ISSUES.md](../ISSUES.md) |
+| CLI, config, or test harness work | `simir --help` → [cli-config-testing.md](cli-config-testing.md) |
 
 ## Repository map
 
@@ -51,21 +48,23 @@ source scripts/env.sh
 bash scripts/check.sh
 ```
 
-the standard gate runs formatting, clippy with warnings denied, the docs gate and self-tests,
-workspace tests, KB ingest/tests, and KB evaluation at 100 percent. On x86-64 Linux,
-[src/rust/.cargo/config.toml](../../src/rust/.cargo/config.toml) selects `x86-64-v3` host
-codegen (no PGO/BOLT); other targets keep defaults. Targeted commands and
-environment variables are listed in [CLI.md §5](../CLI.md#5-scripts). The documentation rules for release, architecture, developer, and planning docs keep the
-release references current; uncovered work is tracked in [ISSUES.md](../../docs/ISSUES.md).
+The standard gate runs formatting, clippy with warnings denied, the docs gate and
+self-tests, performance tool tests, workspace tests, KB ingest/tests, and KB evaluation at
+100 percent. On x86-64 Linux, [src/rust/.cargo/config.toml](../../src/rust/.cargo/config.toml)
+selects `x86-64-v3` host codegen (no PGO/BOLT); other targets keep defaults. Targeted
+commands and environment variables are listed in
+[cli-config-testing.md §2](cli-config-testing.md#2-scripts-and-quality-gates).
+Documentation rules live in [docs/DOCS.md](../DOCS.md); uncovered work is tracked in
+[ISSUES.md](../ISSUES.md).
 
 ## Diagrams and documentation conventions
 
-Fenced diagrams and code blocks in this directory name the source they were read from on the
-line above the fence. Architecture and flow diagrams use Mermaid where it reduces ambiguity;
-the surrounding prose defines every term and links the implementation. When a public type,
-workspace boundary, or execution flow changes, update the matching developer document and
-its diagram in the same change, then update [ISSUES.md](../../docs/ISSUES.md) only if the
-issue tracking state changes.
+Fenced diagrams and code blocks in this directory name the source they were read from on
+the line above the fence. Architecture and flow diagrams use Mermaid where it reduces
+ambiguity; the surrounding prose defines every term and links the implementation. When a
+public type, workspace boundary, or execution flow changes, update the matching developer
+document and its diagram in the same change, then update [ISSUES.md](../ISSUES.md) only if
+the issue tracking state changes.
 
 Source: Workspace manifests in [Cargo.toml](../../src/rust/Cargo.toml) and the module roots
 listed in the repository map above.
