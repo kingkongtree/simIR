@@ -1560,6 +1560,22 @@
         "tracking",
         "audit"
       ]
+    },
+    {
+      "id": "added-218",
+      "question": "What does the optional decoupled queue and ROB local timing model report, and how is it enabled on the timing command?",
+      "expect_paths": [
+        "src/rust/timing/schema/config.rs",
+        "src/rust/timing/schema/report.rs",
+        "docs/dev/data-structures.md",
+        "docs/dev/isa-ir.md",
+        "docs/performance/option-matrix.md"
+      ],
+      "top_k": 5,
+      "tags": [
+        "timing",
+        "queue"
+      ]
     }
   ]
 }

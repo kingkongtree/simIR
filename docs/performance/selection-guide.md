@@ -73,6 +73,12 @@ cycles while keeping instructions/traps identical:
   them only for capacity/line-size experiments with a matching working set.
 - Wall time of the timing command tracks host cost, not modeled cycles; use the printed
   `cycles/ipc/cpi` and stall counters for timing conclusions.
+- `--queue` adds the decoupled queue/ROB sub-model rows (`queue:`, `queue-stalls:`,
+  `queue-occupancy:`, `queue-cache:`) without changing the 5-stage lines. Use
+  `--memory-hook 50` to see memory-command sensitivity, `--no-scoreboard` to isolate
+  register-dependency waits (`working_set` 1,502,485 -> 1,501,461 cycles), and
+  `--rob-depth`/`--rs-depth` to bound occupancy peaks; the model issues in order and
+  retires one command per cycle, so branch-heavy loops stay redirect-bound.
 
 ## Scenario 4 — Debugging, evidence, and checkpoints
 

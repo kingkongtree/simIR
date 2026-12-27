@@ -18,10 +18,10 @@ python3 tools/perf/option_matrix.py timing --reps 3 --jobs 30 \
 docs/performance/generate-baseline.sh --reps 3 --jobs 70 --full  # boot matrix + boot baselines + coverage sync
 ```
 
-Consistency: `run` 168/168 runs consistent; `timing` 180/180 runs consistent; `boot`
-210/210 runs consistent (`consistent=true`, zero errors in all three capture files). Boot
-steps/traps/checksums/markers were identical across all 14 acceleration configs for each
-workload.
+Consistency: `run` 168/168 runs consistent; `timing` 252/252 runs consistent (21 configs
+including six queue configs); `boot` 210/210 runs consistent (`consistent=true`, zero errors
+in all three capture files). Boot steps/traps/checksums/markers were identical across all 14
+acceleration configs for each workload.
 
 ## Run matrix (`simir run`, 2M dispatches, 4 tiny bare-metal guests)
 
@@ -61,6 +61,30 @@ Modeled cycles; instructions/traps stayed identical to `default` on every config
 Neutral on these guests (cycles equal to default): `l1i-8k`, `l1d-8k`, `l2-64k`,
 `l2-off`, `l3-off`, `l3-latency-40`, `line-bytes-32`. `l2-latency-16` adds 8,200 cycles
 (+1.1%) on `working_set`; `memory-latency-200` adds 102,500 (+14.2%) on `working_set`.
+The six `queue-*` configs keep the 5-stage columns byte-identical to `default` and add the
+decoupled sub-model rows below; the 60 pre-queue rows match the previous capture exactly.
+
+### Decoupled queue matrix (`simir timing --queue`, 200k dispatches)
+
+Modeled queue cycles; commands/instructions stayed identical to `default` on every config:
+
+| Config | spin | mem_loop | working_set | wfi_idle |
+|---|---:|---:|---:|---:|
+| queue-default | 800,127 | 550,254 | 1,502,485 | 800,127 |
+| queue-rob4 | 800,127 | 550,255 | 1,502,487 | 800,127 |
+| queue-rs2 | 800,127 | 550,254 | 1,502,485 | 800,127 |
+| queue-issue1 | 800,127 | 550,254 | 1,502,485 | 800,127 |
+| queue-no-scoreboard | 800,127 | 550,254 | 1,501,461 | 800,127 |
+| queue-memory-hook-50 | 800,127 | 3,050,204 | 1,604,885 | 800,127 |
+
+Queue-default occupancy peaks (commands for CQ/ROB, uops for UQ/RS): `spin` and
+`wfi_idle` CQ 1 / UQ 1 / RS 2 / ROB 2; `mem_loop` CQ 1 / UQ 1 / RS 3 / ROB 4;
+`working_set` CQ 1 / UQ 1 / RS 7 / ROB 7. `queue-rob4` caps `working_set` at RS 4 / ROB 4;
+`queue-rs2` caps RS 2 and raises UQ to 5. `queue-memory-hook-50` adds 50 cycles per
+memory command (`mem_loop` +2,499,950, `working_set` +102,400); `queue-no-scoreboard`
+removes 1,024 scoreboard-wait cycles on `working_set`. The branch-heavy `spin`/`wfi_idle`
+loops are dominated by the trace-sequential redirect rule (a taken `jal` holds fetch until
+retire), so queue depth and issue width do not change their rows.
 
 ## Linux boot matrix (`simir boot`, 8 workloads, 3 reps per group)
 

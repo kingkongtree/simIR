@@ -44,6 +44,17 @@ STALL_RE = re.compile(
     r"stalls: load_use=(\d+) operand_wait=(\d+) memory_busy=(\d+) "
     r"fetch_latency_extra=(\d+) redirect_blocked=(\d+)"
 )
+QUEUE_RE = re.compile(
+    r"queue: cycles=(\d+) commands=(\d+) uops=(\d+) traps=(\d+) ipc=([0-9.]+) cpi=([0-9.]+)"
+)
+QUEUE_OCC_RE = re.compile(
+    r"queue-occupancy: cq_peak=(\d+) uq_peak=(\d+) rs_peak=(\d+) rob_peak=(\d+)"
+)
+QUEUE_STALL_RE = re.compile(
+    r"queue-stalls: fetch_latency_extra=(\d+) memory_busy=(\d+) command_queue_full=(\d+) "
+    r"rob_full=(\d+) uop_queue_full=(\d+) reservation_full=(\d+) issue_busy=(\d+) "
+    r"scoreboard_wait=(\d+) throughput_wait=(\d+) redirect_blocked=(\d+)"
+)
 
 # Acceleration configs: every accuracy/speed preset plus per-leaf ablations.
 ACCEL_CONFIGS = [
@@ -113,6 +124,14 @@ TIMING_CONFIGS = [
             "200",
         ],
     ),
+    # Decoupled command/uop queue + ROB local model (ADR 0026). These rows exercise the
+    # optional sub-model and must keep the 5-stage `timing:` columns identical to `default`.
+    ("queue-default", ["--queue"]),
+    ("queue-rob4", ["--queue", "--rob-depth", "4"]),
+    ("queue-rs2", ["--queue", "--rs-depth", "2"]),
+    ("queue-issue1", ["--queue", "--issue-width", "1"]),
+    ("queue-no-scoreboard", ["--queue", "--no-scoreboard"]),
+    ("queue-memory-hook-50", ["--queue", "--memory-hook", "50"]),
 ]
 
 
@@ -371,6 +390,32 @@ def run_tiny_one(
                 fetch_latency_extra=int(s.group(4)),
                 redirect_blocked=int(s.group(5)),
             )
+        q = QUEUE_RE.search(proc.stdout)
+        qo = QUEUE_OCC_RE.search(proc.stdout)
+        qs = QUEUE_STALL_RE.search(proc.stdout)
+        if q:
+            row.update(
+                queue_cycles=int(q.group(1)),
+                queue_commands=int(q.group(2)),
+                queue_uops=int(q.group(3)),
+                queue_traps=int(q.group(4)),
+                queue_ipc=float(q.group(5)),
+                queue_cpi=float(q.group(6)),
+            )
+        if qo:
+            row.update(
+                cq_peak=int(qo.group(1)),
+                uq_peak=int(qo.group(2)),
+                rs_peak=int(qo.group(3)),
+                rob_peak=int(qo.group(4)),
+            )
+        if qs:
+            row.update(
+                scoreboard_wait=int(qs.group(8)),
+                throughput_wait=int(qs.group(9)),
+                queue_rob_full=int(qs.group(4)),
+                queue_reservation_full=int(qs.group(6)),
+            )
     return row
 
 
@@ -388,10 +433,27 @@ def aggregate(rows: list[dict], keys: tuple[str, ...], metric: str) -> list[dict
             entry["wall_min_s"] = round(min(walls), 4)
             entry["wall_max_s"] = round(max(walls), 4)
             entry["wall_stdev_s"] = round(statistics.stdev(walls), 4) if len(walls) > 1 else 0.0
-        for field in ("steps", "traps", "cycles", "instructions", "ipc", "cpi", "checksum"):
+        for field in (
+            "steps",
+            "traps",
+            "cycles",
+            "instructions",
+            "ipc",
+            "cpi",
+            "checksum",
+            "queue_cycles",
+            "queue_commands",
+            "queue_uops",
+            "queue_ipc",
+            "queue_cpi",
+            "cq_peak",
+            "uq_peak",
+            "rs_peak",
+            "rob_peak",
+        ):
             vals = [item[field] for item in items if item.get(field) is not None]
             if vals:
-                entry[field] = round(statistics.mean(vals), 4) if field in ("ipc", "cpi") else vals[0]
+                entry[field] = round(statistics.mean(vals), 4) if field in ("ipc", "cpi", "queue_ipc", "queue_cpi") else vals[0]
                 entry[f"{field}_distinct"] = sorted(set(vals))
         out.append(entry)
     return out
@@ -439,6 +501,25 @@ def verify(rows: list[dict], mode: str) -> list[str]:
                 cycles = {r.get("cycles") for r in items}
                 if len(cycles) > 1:
                     errors.append(f"{program}/{config}: non-deterministic cycles {sorted(cycles)}")
+                if base is not None and config.startswith("queue-"):
+                    # Queue-model knobs add the decoupled sub-model only; the 5-stage
+                    # `timing:` columns must stay byte-identical to the default row.
+                    for row in items:
+                        if row.get("cycles") != base.get("cycles"):
+                            errors.append(
+                                f"{program}/{config}/r{row['rep']}: 5-stage cycles {row.get('cycles')} != default {base.get('cycles')}"
+                            )
+                queue_cycles = {r.get("queue_cycles") for r in items if r.get("queue_cycles") is not None}
+                if len(queue_cycles) > 1:
+                    errors.append(f"{program}/{config}: non-deterministic queue cycles {sorted(queue_cycles)}")
+                if config.startswith("queue-"):
+                    for row in items:
+                        if row.get("queue_cycles") is None:
+                            errors.append(f"{program}/{config}/r{row['rep']}: missing queue report")
+                        elif base and row.get("queue_commands") != base.get("instructions"):
+                            errors.append(f"{program}/{config}: queue commands != instructions")
+                elif any(r.get("queue_cycles") is not None for r in items):
+                    errors.append(f"{program}/{config}: queue report without --queue")
             else:
                 # Relaxed WFI fast-forward may skip idle loop steps by contract.
                 if not config.startswith("relaxed") and program != "wfi_idle":
@@ -476,8 +557,8 @@ def render_markdown(rows: list[dict], mode: str, errors: list[str]) -> str:
     header = "| " + " | ".join(keys) + " | reps | wall mean (s) | stdev (s) |"
     sep = "|" + "---|" * (len(keys) + 3)
     if mode == "timing":
-        header += " cycles | instructions | traps | ipc | cpi |"
-        sep += "---|---:|---:|---:|---:|"
+        header += " cycles | instructions | traps | ipc | cpi | queue cycles | queue commands | queue uops | queue ipc | cq peak | uq peak | rs peak | rob peak |"
+        sep += "---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
     elif mode == "run":
         header += " steps | traps |"
         sep += "---|---:|"
@@ -490,6 +571,16 @@ def render_markdown(rows: list[dict], mode: str, errors: list[str]) -> str:
         cells += [str(row["reps"]), f"{row['wall_mean_s']:.4f}", f"{row['wall_stdev_s']:.4f}"]
         if mode == "timing":
             cells += [str(row.get("cycles", "")), str(row.get("instructions", "")), str(row.get("traps", "")), str(row.get("ipc", "")), str(row.get("cpi", ""))]
+            cells += [
+                str(row.get("queue_cycles", "")),
+                str(row.get("queue_commands", "")),
+                str(row.get("queue_uops", "")),
+                str(row.get("queue_ipc", "")),
+                str(row.get("cq_peak", "")),
+                str(row.get("uq_peak", "")),
+                str(row.get("rs_peak", "")),
+                str(row.get("rob_peak", "")),
+            ]
         elif mode == "run":
             cells += [str(row.get("steps", "")), str(row.get("traps", ""))]
         else:

@@ -18,13 +18,19 @@
 //! - Fetch: one instruction fetch at a time into IF/ID, with I-cache latency; a fetch miss
 //!   holds the IF stage. No speculation, OOO, branch prediction, store-load forwarding,
 //!   multi-issue, or coherent/shared-cache MP effects are modeled.
+//!
+//! This 5-stage model always runs. When `TimingConfig::queue` is set, the optional
+//! decoupled command/uop queue and ROB local model in `queue.rs` runs over the same parsed
+//! steps and its report is attached as `TimingReport::queue`; with the default config
+//! (`queue: None`) every field of the pipeline report is unchanged.
 
 use ir::event::{AccessEvent, AccessKind, CommitEvent, DomainKind, Event, EventTrace, TrapEvent};
 use ir::{Control, Effects, RegSet};
 use isa::Op;
 
 use crate::cache::CacheHierarchy;
-use crate::config::{BranchResolution, PipelineConfig, TimingConfig, TimingError};
+use crate::config::{BranchResolution, OpClass, PipelineConfig, TimingConfig, TimingError};
+use crate::queue;
 use crate::report::{CommitTiming, StallCounts, TimingReport};
 
 /// Reusable configured model. `simulate` is the stateless convenience entry point.
@@ -246,6 +252,10 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
             reason: "pipeline did not retire every committed instruction",
         });
     }
+    let queue = match &config.queue {
+        Some(queue_config) => Some(queue::run(&steps, config, queue_config)?),
+        None => None,
+    };
     Ok(TimingReport {
         cycles: cycle,
         instructions,
@@ -253,28 +263,30 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
         stalls,
         cache,
         commits,
+        queue,
     })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum StepKind {
+pub(crate) enum StepKind {
     Retired,
     Trap,
 }
 
-struct SimStep {
-    seq: u64,
-    pc: u64,
-    kind: StepKind,
-    effects: Effects,
+pub(crate) struct SimStep {
+    pub(crate) seq: u64,
+    pub(crate) pc: u64,
+    pub(crate) kind: StepKind,
+    pub(crate) effects: Effects,
+    pub(crate) op_class: OpClass,
     next_pc: u64,
     fallthrough_pc: u64,
-    fetch: Option<AccessEvent>,
-    data: Vec<AccessEvent>,
+    pub(crate) fetch: Option<AccessEvent>,
+    pub(crate) data: Vec<AccessEvent>,
 }
 
 impl SimStep {
-    fn redirect(&self) -> bool {
+    pub(crate) fn redirect(&self) -> bool {
         match self.kind {
             StepKind::Trap => true,
             StepKind::Retired => match self.effects.control {
@@ -476,6 +488,7 @@ fn build_steps(parsed: Vec<StepTrace>) -> Result<Vec<SimStep>, TimingError> {
                 pc: commit.pc,
                 kind: StepKind::Retired,
                 effects: commit.effects,
+                op_class: queue::classify(&commit.instruction, &commit.effects),
                 next_pc: commit.next_pc,
                 fallthrough_pc: commit.pc.wrapping_add(len),
                 fetch: step.fetch,
@@ -493,6 +506,7 @@ fn build_steps(parsed: Vec<StepTrace>) -> Result<Vec<SimStep>, TimingError> {
                 pc: trap.pc,
                 kind: StepKind::Trap,
                 effects: Effects::default(),
+                op_class: OpClass::System,
                 next_pc: trap.next_pc,
                 fallthrough_pc: trap.pc.wrapping_add(trap_len),
                 fetch: step.fetch,
@@ -507,7 +521,7 @@ fn build_steps(parsed: Vec<StepTrace>) -> Result<Vec<SimStep>, TimingError> {
     Ok(steps)
 }
 
-fn fetch_latency(step: &SimStep, hierarchy: &mut CacheHierarchy) -> u32 {
+pub(crate) fn fetch_latency(step: &SimStep, hierarchy: &mut CacheHierarchy) -> u32 {
     if let Some(fetch) = &step.fetch
         && fetch.kind == AccessKind::Fetch
         && fetch.attrs.cacheable
@@ -634,6 +648,7 @@ mod tests {
                 l3: None,
                 memory_latency_cycles: 1,
             },
+            queue: None,
         }
     }
 

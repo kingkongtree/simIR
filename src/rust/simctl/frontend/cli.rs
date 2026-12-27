@@ -14,7 +14,9 @@ use super::workloads::{DEFAULT_MANIFEST, load_workload};
 use crate::dump::{
     ALL_CATEGORIES, ALL_LAYERS, DumpArgs, DumpFilter, parse_categories, parse_layers,
 };
-use timing::{BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfig, TimingConfig};
+use timing::{
+    BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfig, QueueConfig, TimingConfig,
+};
 
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const PROFILE_NAME: &str = "rv64imafdc_zicsr_zifencei_zba_zbb_zbs";
@@ -1332,6 +1334,15 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     let mut accel = AccelParser::default();
     let mut events_out: Option<PathBuf> = None;
     let mut dump = DumpParser::default();
+    let mut queue_enabled = false;
+    let mut queue_knob: Option<&'static str> = None;
+    let mut cq_depth: Option<u32> = None;
+    let mut uq_depth: Option<u32> = None;
+    let mut rs_depth: Option<u32> = None;
+    let mut rob_depth: Option<u32> = None;
+    let mut issue_width: Option<u32> = None;
+    let mut scoreboard = true;
+    let mut memory_hook: Option<u32> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -1420,6 +1431,45 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 let value = next_value(args, &mut i, "--memory-latency")?;
                 memory_latency = parse_u32(&value, "--memory-latency")?;
             }
+            "--queue" => {
+                queue_enabled = true;
+                i += 1;
+            }
+            "--cq-depth" => {
+                let value = next_value(args, &mut i, "--cq-depth")?;
+                cq_depth = Some(parse_u32(&value, "--cq-depth")?);
+                queue_knob.get_or_insert("--cq-depth");
+            }
+            "--uq-depth" => {
+                let value = next_value(args, &mut i, "--uq-depth")?;
+                uq_depth = Some(parse_u32(&value, "--uq-depth")?);
+                queue_knob.get_or_insert("--uq-depth");
+            }
+            "--rs-depth" => {
+                let value = next_value(args, &mut i, "--rs-depth")?;
+                rs_depth = Some(parse_u32(&value, "--rs-depth")?);
+                queue_knob.get_or_insert("--rs-depth");
+            }
+            "--rob-depth" => {
+                let value = next_value(args, &mut i, "--rob-depth")?;
+                rob_depth = Some(parse_u32(&value, "--rob-depth")?);
+                queue_knob.get_or_insert("--rob-depth");
+            }
+            "--issue-width" => {
+                let value = next_value(args, &mut i, "--issue-width")?;
+                issue_width = Some(parse_u32(&value, "--issue-width")?);
+                queue_knob.get_or_insert("--issue-width");
+            }
+            "--no-scoreboard" => {
+                scoreboard = false;
+                queue_knob.get_or_insert("--no-scoreboard");
+                i += 1;
+            }
+            "--memory-hook" => {
+                let value = next_value(args, &mut i, "--memory-hook")?;
+                memory_hook = Some(parse_u32(&value, "--memory-hook")?);
+                queue_knob.get_or_insert("--memory-hook");
+            }
             "--events-out" => {
                 let value = next_value(args, &mut i, "--events-out")?;
                 if events_out.is_some() {
@@ -1482,6 +1532,24 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     if memory_latency == 0 {
         return Err("--memory-latency: must be > 0".into());
     }
+    if !queue_enabled && let Some(knob) = queue_knob {
+        return Err(format!("{knob} requires --queue"));
+    }
+    let queue = if queue_enabled {
+        let defaults = QueueConfig::default();
+        Some(QueueConfig {
+            command_queue: cq_depth.unwrap_or(defaults.command_queue),
+            uop_queue: uq_depth.unwrap_or(defaults.uop_queue),
+            reservation_stations: rs_depth.unwrap_or(defaults.reservation_stations),
+            rob_depth: rob_depth.unwrap_or(defaults.rob_depth),
+            issue_width: issue_width.unwrap_or(defaults.issue_width),
+            scoreboard,
+            memory_latency_hook: memory_hook.unwrap_or(defaults.memory_latency_hook),
+            classes: defaults.classes,
+        })
+    } else {
+        None
+    };
     let timing_config = TimingConfig {
         pipeline: PipelineConfig {
             forwarding,
@@ -1494,6 +1562,7 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             l3,
             memory_latency_cycles: memory_latency,
         },
+        queue,
     };
     timing_config.validate().map_err(|e| e.to_string())?;
     if !board_set && config.board.is_none() {
@@ -1512,7 +1581,24 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             ("board", board.name.to_string()),
             ("profile", profile.name().to_string()),
             ("max_steps", max_steps.to_string()),
+            (
+                "queue",
+                if timing_config.queue.is_some() {
+                    "on".to_string()
+                } else {
+                    "off".to_string()
+                },
+            ),
         ];
+        if let Some(queue) = &timing_config.queue {
+            entries.push(("cq_depth", queue.command_queue.to_string()));
+            entries.push(("uq_depth", queue.uop_queue.to_string()));
+            entries.push(("rs_depth", queue.reservation_stations.to_string()));
+            entries.push(("rob_depth", queue.rob_depth.to_string()));
+            entries.push(("issue_width", queue.issue_width.to_string()));
+            entries.push(("scoreboard", queue.scoreboard.to_string()));
+            entries.push(("memory_hook", queue.memory_latency_hook.to_string()));
+        }
         entries.extend(accel_config_entries(&accel, Surface::Timing));
         return Ok(Command::PrintConfig(entries));
     }
@@ -1962,6 +2048,14 @@ Timing options (defaults in parentheses):
   --l1i-kib K / --l1d-kib K (32)    L1 I/D sizes; 8-way
   --l2-kib K (256) / --l3-kib K (2048)  L2/L3 sizes; 0 disables; 8/16-way
   --l1-latency C (1) --l2-latency C (8) --l3-latency C (20) --memory-latency C (100)
+  --queue                           add the decoupled command/uop queue and ROB local model
+                                    (ADR 0026); the 5-stage report prints unchanged
+  --cq-depth N (8) --uq-depth N (16) --rs-depth N (8) --rob-depth N (16)
+                                    queue capacities in commands (CQ/ROB) or uops (UQ/RS)
+  --issue-width N (2)               maximum uops issued per cycle
+  --no-scoreboard                   disable register-dependency (scoreboard) waits
+  --memory-hook C (0)               extra data-access latency cycles for memory commands
+                                    (queue knobs require --queue)
 
 Boot options (defaults in parentheses):
   --bios F --kernel F --initrd F    external OpenSBI fw_dynamic, Linux Image, initrd (required)
@@ -2408,6 +2502,103 @@ mod tests {
             Some(CacheConfig::new(32, 16, 32, 12))
         );
         assert_eq!(timing.config.memory.memory_latency_cycles, 50);
+    }
+
+    #[test]
+    fn parses_timing_queue_flags() {
+        let Command::Timing(default_timing) = parse(&args(&["timing", "guest.elf"])).unwrap()
+        else {
+            panic!("expected timing");
+        };
+        assert!(default_timing.config.queue.is_none());
+
+        // --queue alone enables the decoupled model with its documented defaults.
+        let Command::Timing(timing) = parse(&args(&["timing", "guest.elf", "--queue"])).unwrap()
+        else {
+            panic!("expected timing");
+        };
+        assert_eq!(timing.config.queue, Some(QueueConfig::default()));
+
+        let Command::Timing(timing) = parse(&args(&[
+            "timing",
+            "guest.elf",
+            "--queue",
+            "--cq-depth",
+            "4",
+            "--uq-depth",
+            "8",
+            "--rs-depth",
+            "6",
+            "--rob-depth",
+            "12",
+            "--issue-width",
+            "3",
+            "--no-scoreboard",
+            "--memory-hook",
+            "7",
+        ]))
+        .unwrap() else {
+            panic!("expected timing");
+        };
+        let queue = timing.config.queue.expect("queue enabled");
+        assert_eq!(queue.command_queue, 4);
+        assert_eq!(queue.uop_queue, 8);
+        assert_eq!(queue.reservation_stations, 6);
+        assert_eq!(queue.rob_depth, 12);
+        assert_eq!(queue.issue_width, 3);
+        assert!(!queue.scoreboard);
+        assert_eq!(queue.memory_latency_hook, 7);
+
+        // Queue knobs require --queue; invalid values fail closed through validation.
+        for flag in [
+            "--cq-depth",
+            "--uq-depth",
+            "--rs-depth",
+            "--rob-depth",
+            "--issue-width",
+            "--no-scoreboard",
+            "--memory-hook",
+        ] {
+            let mut argv = vec!["timing", "guest.elf", flag];
+            if flag != "--no-scoreboard" {
+                argv.push("4");
+            }
+            assert!(parse(&args(&argv)).is_err(), "{flag} without --queue");
+        }
+        assert!(parse(&args(&["timing", "a", "--queue", "--cq-depth", "0"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--queue", "--rob-depth", "2048"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--queue", "--issue-width", "32"])).is_err());
+        assert!(
+            parse(&args(&[
+                "timing",
+                "a",
+                "--queue",
+                "--memory-hook",
+                "1000001"
+            ]))
+            .is_err()
+        );
+
+        // --print-config reports the queue toggle and its resolved parameters.
+        let Command::PrintConfig(entries) = parse_with_config(
+            &args(&["timing", "guest.elf", "--queue", "--rob-depth", "12"]),
+            &Config::default(),
+            true,
+        )
+        .unwrap() else {
+            panic!("expected print-config");
+        };
+        let get = |key: &str| {
+            entries
+                .iter()
+                .find_map(|(k, v)| (*k == key).then(|| v.clone()))
+                .unwrap()
+        };
+        assert_eq!(get("queue"), "on");
+        assert_eq!(get("cq_depth"), "8");
+        assert_eq!(get("rob_depth"), "12");
+        assert_eq!(get("issue_width"), "2");
+        assert_eq!(get("scoreboard"), "true");
     }
 
     #[test]
@@ -3752,6 +3943,7 @@ mod tests {
                 ("board", "virt-1g".into()),
                 ("profile", "sstc".into()),
                 ("max_steps", "123".into()),
+                ("queue", "off".into()),
                 ("accuracy", "timing".into()),
                 ("speed", "reference".into()),
                 ("leaves", "none".into()),

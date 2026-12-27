@@ -132,7 +132,7 @@ fn config_file_sets_defaults_and_cli_overrides() {
     assert_eq!(timing.code, 0, "stderr: {}", timing.stderr);
     assert_eq!(
         timing.stdout,
-        "board=virt-1g\nprofile=sstc\nmax_steps=500\n\
+        "board=virt-1g\nprofile=sstc\nmax_steps=500\nqueue=off\n\
          accuracy=timing\nspeed=reference\nleaves=none\nsurfaces=timing\n"
     );
 

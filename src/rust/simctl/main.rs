@@ -582,6 +582,43 @@ fn print_timing(report: &TimingReport) {
         report.cache.total_latency_cycles,
         report.cache.average_latency().unwrap_or(0.0)
     );
+    if let Some(queue) = &report.queue {
+        println!(
+            "queue: cycles={} commands={} uops={} traps={} ipc={:.4} cpi={:.4}",
+            queue.cycles,
+            queue.commands,
+            queue.uops,
+            queue.traps,
+            queue.ipc(),
+            queue.cpi()
+        );
+        println!(
+            "queue-stalls: fetch_latency_extra={} memory_busy={} command_queue_full={} rob_full={} uop_queue_full={} reservation_full={} issue_busy={} scoreboard_wait={} throughput_wait={} redirect_blocked={}",
+            queue.stalls.fetch_latency_extra,
+            queue.stalls.memory_busy,
+            queue.stalls.command_queue_full,
+            queue.stalls.rob_full,
+            queue.stalls.uop_queue_full,
+            queue.stalls.reservation_full,
+            queue.stalls.issue_busy,
+            queue.stalls.scoreboard_wait,
+            queue.stalls.throughput_wait,
+            queue.stalls.redirect_blocked
+        );
+        println!(
+            "queue-occupancy: cq_peak={} uq_peak={} rs_peak={} rob_peak={}",
+            queue.occupancy.command_queue_peak,
+            queue.occupancy.uop_queue_peak,
+            queue.occupancy.reservation_peak,
+            queue.occupancy.rob_peak
+        );
+        println!(
+            "queue-cache: accesses={} latency_cycles={} average_latency={:.2}",
+            queue.cache.total_accesses,
+            queue.cache.total_latency_cycles,
+            queue.cache.average_latency().unwrap_or(0.0)
+        );
+    }
 }
 
 fn cmd_ckpt(ckpt: CkptArgs) -> ExitCode {

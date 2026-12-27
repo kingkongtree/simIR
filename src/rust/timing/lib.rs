@@ -1,23 +1,27 @@
 // SPDX-FileCopyrightText: 2026 simIR contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Trace-driven 5-stage in-order pipeline and cache timing model.
+//! Trace-driven timing models: a 5-stage in-order pipeline with an LRU cache hierarchy, and
+//! an optional decoupled command/uop queue and ROB local model.
 //!
 //! Timing is a pure observer: it consumes the typed event trace emitted by a hart (fetch/data
 //! access events plus commit/trap events) and never mutates architectural state. Without a
-//! trace consumer the simulator and guest-visible behaviour are unchanged. The model is an
-//! analytical model with explicit parameters and limitations, not a hardware claim.
+//! trace consumer the simulator and guest-visible behaviour are unchanged. The models are
+//! analytical models with explicit parameters and limitations, not hardware claims.
 #![forbid(unsafe_code)]
 
 mod model;
 mod schema;
 
-pub(crate) use model::{cache, pipeline};
+pub(crate) use model::{cache, pipeline, queue};
 pub(crate) use schema::{config, report};
 
 pub use cache::{CacheReport, CacheStats};
 pub use config::{
-    BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfig, TimingConfig, TimingError,
+    BranchResolution, CacheConfig, MemoryHierarchyConfig, OpClass, OpClassConfig, OpClassesConfig,
+    PipelineConfig, QueueConfig, TimingConfig, TimingError,
 };
 pub use pipeline::{PipelineModel, simulate};
-pub use report::{CommitTiming, StallCounts, TimingReport};
+pub use report::{
+    CommitTiming, QueueOccupancy, QueueReport, QueueStalls, StallCounts, TimingReport,
+};
