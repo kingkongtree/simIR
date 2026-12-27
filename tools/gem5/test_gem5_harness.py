@@ -35,6 +35,8 @@ def load_module(name: str, path: Path):
 
 adapter = load_module("trace_adapter", HERE / "trace_adapter.py")
 harness = load_module("gem5_harness", HERE / "gem5_harness.py")
+vector_bench = load_module("vector_bench", HERE / "vector_bench.py")
+vector_harness = load_module("vector_harness", HERE / "vector_harness.py")
 
 TRACE = """; simIR event trace v1 (render only; never parsed)
 seq=0 fetch pc=0x80000000 addr=0x80000000 width=4
@@ -307,6 +309,148 @@ class HarnessTests(unittest.TestCase):
                 provenance["gem5_pinned_config_sha256"],
                 harness.sha256_file(HERE / "gem5_pinned.py"),
             )
+
+
+VECTOR_SIMIR_STDOUT = """timing: cycles=10 instructions=4 traps=0 ipc=0.4000 cpi=2.5000
+stalls: load_use=0 operand_wait=0 memory_busy=0 fetch_latency_extra=0 redirect_blocked=0
+queue: cycles=20 commands=4 uops=10 traps=0 ipc=0.2000 cpi=5.0000
+queue-stalls: fetch_latency_extra=0 memory_busy=0 command_queue_full=0 rob_full=0 uop_queue_full=0 reservation_full=2 issue_busy=0 scoreboard_wait=0 throughput_wait=3 redirect_blocked=0
+queue-occupancy: cq_peak=2 uq_peak=3 rs_peak=4 rob_peak=5
+queue-cache: accesses=0 latency_cycles=0 average_latency=0.00
+"""
+
+VECTOR_GEM5_STATS = """---------- Begin Simulation Statistics ----------
+simInsts                                   4                       # Number of instructions simulated
+board.processor.cores.core.numCycles                           25                       # Number of simulated cycles
+board.processor.cores.core.ipc                              0.160000                # IPC
+board.processor.cores.core.commitStats0.numVecInsts             3                # vector insts
+board.processor.cores.core.vecInstQueueReads                    6                # vector IQ reads
+board.processor.cores.core.vecInstQueueWrites                   5                # vector IQ writes
+board.processor.cores.core.vecInstQueueWakeupAccesses           4                # vector IQ wakeups
+board.processor.cores.core.vecAluAccesses                      5                # vector alu
+board.processor.cores.core.executeStats0.numVecRegReads        4                # vector reg reads
+board.processor.cores.core.executeStats0.numVecRegWrites       3                # vector reg writes
+board.processor.cores.core.rob.writes                          9                # rob writes
+board.processor.cores.core.rob.reads                           2                # rob reads
+board.processor.cores.core.iew.iqFullEvents                    0                # iq full
+---------- End Simulation Statistics ----------
+"""
+
+
+def fake_vector_simir() -> str:
+    return f"""#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if "--version" in args:
+    print("simir 0.2.0 fake")
+    raise SystemExit(0)
+sys.stdout.write({VECTOR_SIMIR_STDOUT!r})
+raise SystemExit(2)
+"""
+
+
+def fake_vector_gem5() -> str:
+    return f"""#!/usr/bin/env python3
+import sys, os
+args = sys.argv[1:]
+if "--version" in args or "--build-info" in args:
+    print("gem5 version 26.0.0.0 fake")
+    raise SystemExit(0)
+stats = args[args.index("--stats") + 1]
+outdir = args[args.index("--outdir") + 1]
+os.makedirs(outdir, exist_ok=True)
+with open(stats, "w", encoding="utf-8") as handle:
+    handle.write({VECTOR_GEM5_STATS!r})
+"""
+
+
+class VectorHarnessTests(unittest.TestCase):
+    def test_vector_bench_elfs_are_deterministic_and_length_matched(self) -> None:
+        for name in ("vec_alu", "vec_mem", "vec_fp"):
+            simir = vector_bench.elf_bytes(name, gem5_variant=False)
+            gem5 = vector_bench.elf_bytes(name, gem5_variant=True)
+            self.assertEqual(simir, vector_bench.elf_bytes(name, gem5_variant=False))
+            self.assertEqual(gem5, vector_bench.elf_bytes(name, gem5_variant=True))
+            self.assertEqual(simir[0:4], b"\x7fELF")
+            self.assertEqual(simir[4], 2)
+            self.assertEqual(struct.unpack_from("<Q", simir, 24)[0], 0x80000000)
+            self.assertEqual(len(simir), len(gem5), "setup variants must have equal length")
+            words_simir = vector_bench.kernel_words(name, False)
+            words_gem5 = vector_bench.kernel_words(name, True)
+            self.assertEqual(len(words_simir), len(words_gem5))
+            self.assertNotEqual(words_simir[:3], words_gem5[:3])
+            self.assertIn(0x00000013, words_gem5[:3], "GEM5 SE variant replaces CSR writes with NOPs")
+        self.assertEqual(vector_bench.KERNELS["vec_fp"]["profile"], "rvv-fp")
+
+    def test_vector_harness_absent_gem5_skips_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                rc = vector_harness.main(
+                    [
+                        "--gem5",
+                        str(Path(tmp) / "missing-gem5"),
+                        "--simir",
+                        str(Path(tmp) / "missing-simir"),
+                        "--out-dir",
+                        str(Path(tmp) / "out"),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("SKIP", stdout.getvalue())
+
+    def test_vector_harness_reports_vector_occupancy_with_fake_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            simir = write_executable(root / "simir", fake_vector_simir())
+            gem5 = write_executable(root / "gem5", fake_vector_gem5())
+            out_dir = root / "out"
+            report_path = root / "report.json"
+            markdown_path = root / "report.md"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = vector_harness.main(
+                    [
+                        "--gem5",
+                        str(gem5),
+                        "--simir",
+                        str(simir),
+                        "--out-dir",
+                        str(out_dir),
+                        "--max-steps",
+                        "4",
+                        "--kernels",
+                        "vec_alu,vec_fp",
+                        "--report",
+                        str(report_path),
+                        "--markdown",
+                        str(markdown_path),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["schema"], "simir-gem5-vector-reference-report-v1")
+            self.assertEqual(len(report["rows"]), 2)
+            self.assertEqual([row["kernel"] for row in report["rows"]], ["vec_alu", "vec_fp"])
+            self.assertEqual([row["profile"] for row in report["rows"]], ["rvv", "rvv-fp"])
+            row = report["rows"][0]
+            self.assertTrue(row["comparison"]["instructions_match"])
+            self.assertEqual(row["simir"]["occupancy"]["rob_peak"], 5)
+            self.assertEqual(row["simir"]["queue"]["cycles"], 20)
+            self.assertEqual(row["gem5"]["vector_instructions"], 3)
+            self.assertEqual(row["gem5"]["vec_inst_queue_reads"], 6)
+            self.assertEqual(row["gem5"]["rob_writes"], 9)
+            provenance = report["provenance"]
+            self.assertEqual(provenance["cpu_preset"], "RiscvO3CPU+RVV")
+            self.assertEqual(
+                provenance["gem5_pinned_config_sha256"],
+                harness.sha256_file(HERE / "gem5_pinned_rvv.py"),
+            )
+            self.assertNotEqual(
+                provenance["gem5_pinned_config_sha256"],
+                harness.sha256_file(HERE / "gem5_pinned_o3.py"),
+            )
+            self.assertFalse(report["runtime_inference"])
+            self.assertIn("GEM5 RVV vector reference rows", markdown_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

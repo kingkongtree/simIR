@@ -495,6 +495,49 @@ fn close_step(step: StepTrace, closed: &mut Vec<StepTrace>) -> Result<(), Timing
             });
         }
         let effects = commit.effects;
+        // Vector load/store instructions emit one data access per active vector element
+        // (multiple Loads or multiple Stores for one committed instruction); scalar
+        // instructions keep the exact single-access validation below.
+        if matches!(commit.instruction.op, Op::Vector(_)) {
+            if effects.has_memory() {
+                if step.data.is_empty() {
+                    return Err(TimingError::MalformedTrace {
+                        reason: "vector memory instruction has no access event",
+                    });
+                }
+                if effects.mem_read && !effects.mem_write {
+                    if step
+                        .data
+                        .iter()
+                        .any(|access| access.kind != AccessKind::Load)
+                    {
+                        return Err(TimingError::MalformedTrace {
+                            reason: "vector load instruction must have only Load access events",
+                        });
+                    }
+                } else if effects.mem_write && !effects.mem_read {
+                    if step
+                        .data
+                        .iter()
+                        .any(|access| access.kind != AccessKind::Store)
+                    {
+                        return Err(TimingError::MalformedTrace {
+                            reason: "vector store instruction must have only Store access events",
+                        });
+                    }
+                } else {
+                    return Err(TimingError::MalformedTrace {
+                        reason: "vector read-modify-write instruction is unsupported",
+                    });
+                }
+            } else if !step.data.is_empty() {
+                return Err(TimingError::MalformedTrace {
+                    reason: "non-memory instruction has an access event",
+                });
+            }
+            closed.push(step);
+            return Ok(());
+        }
         // SC may fail without touching memory, so it is the one write-only op that may have
         // zero data access events; a successful SC has exactly one Store.
         let conditional_sc = matches!(commit.instruction.op, Op::ScW | Op::ScD);
@@ -903,6 +946,59 @@ mod tests {
         assert_eq!(report.commits[0].cycle, 6);
         assert_eq!(report.commits[7].cycle, 13);
         assert_eq!(report.ipc(), 8.0 / 13.0);
+    }
+
+    #[test]
+    fn vector_memory_step_accepts_multiple_element_accesses_and_rejects_mixed_kinds() {
+        use isa::{MemKind, VecWidth, VectorInsn};
+
+        let vector_load = Op::Vector(VectorInsn::Mem {
+            is_store: false,
+            kind: MemKind::Unit,
+            width: VecWidth::E32,
+            nf: 1,
+            vd: 1,
+            rs1: 2,
+            rs2: 0,
+            vm: true,
+        });
+        let mut trace = EventTrace::new();
+        push_retired(
+            &mut trace,
+            0,
+            0x8000_0000,
+            ins(vector_load, Some(reg(1)), Some(reg(2)), None, None),
+            0x8000_0004,
+            &[
+                (AccessKind::Load, 0x8000_1000, MemoryAttrs::ram()),
+                (AccessKind::Load, 0x8000_1004, MemoryAttrs::ram()),
+                (AccessKind::Load, 0x8000_1008, MemoryAttrs::ram()),
+                (AccessKind::Load, 0x8000_100c, MemoryAttrs::ram()),
+            ],
+        );
+        let report = simulate(&trace, &base_config(true, BranchResolution::Ex)).unwrap();
+        assert_eq!(report.instructions, 1);
+        assert_eq!(report.cache.l1d.accesses, 4);
+        assert_eq!(report.cache.l1d.misses, 1);
+
+        let mut mixed = EventTrace::new();
+        push_retired(
+            &mut mixed,
+            0,
+            0x8000_0000,
+            ins(vector_load, Some(reg(1)), Some(reg(2)), None, None),
+            0x8000_0004,
+            &[
+                (AccessKind::Load, 0x8000_1000, MemoryAttrs::ram()),
+                (AccessKind::Store, 0x8000_1004, MemoryAttrs::ram()),
+            ],
+        );
+        assert_eq!(
+            simulate(&mixed, &base_config(true, BranchResolution::Ex)),
+            Err(TimingError::MalformedTrace {
+                reason: "vector load instruction must have only Load access events"
+            })
+        );
     }
 
     #[test]
