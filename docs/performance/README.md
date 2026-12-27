@@ -15,6 +15,7 @@ and tracked by issues in [ISSUES.md](../ISSUES.md).
 | [boot-baselines.md](boot-baselines.md) | Latest four standardized boot dimensions and supplementary boot gap tests |
 | [option-matrix.md](option-matrix.md) | Controlled 3-repetition option/ablation matrix and anomalies |
 | [selection-guide.md](selection-guide.md) | Scenario-based accuracy/speed option recommendations |
+| [gem5-reference.md](gem5-reference.md) | Pinned GEM5 SE reference rows, deltas, provenance, and skip rule |
 | [generate-baseline.sh](generate-baseline.sh) | Baseline generation script: capture, coverage sync, doc refresh |
 
 Raw JSON captures are not tracked in this directory; they stay under gitignored
@@ -64,6 +65,11 @@ All tools are stdlib Python and run from the repository root with `scripts/env.s
 | `tools/perf/affinity_probe.py` | Background and CPU-affinity verification |
 | `tools/workloads/coverage.py` | Sampled workload ISA/feature coverage and gap ranking; updates ISA/ISSUES marker blocks |
 | `scripts/collect-dump-evidence.sh` | Collects `boot --dump` evidence per manifest workload |
+| `tools/gem5/trace_adapter.py` | simIR event trace -> deterministic GEM5 SE replay ELF and summary; rejects trap steps |
+| `tools/gem5/gem5_pinned.py` | Pinned GEM5 v26.0.0.0 RISC-V SE configuration (RiscvTimingSimpleCPU, classic L1/L2, 2 GiB) |
+| `tools/gem5/gem5_harness.py` | Env-located (`SIM_GEM5`/PATH) GEM5 reference harness: IPC/stall/cache deltas, provenance and calibration feedback; clean SKIP without GEM5 |
+| `scripts/check-gem5.sh` | Optional GEM5 reference gate on the tiny spin guest; SKIPs without a GEM5 binary |
+| `tools/gem5/test_gem5_harness.py` | Hermetic fake-GEM5/fake-simir tests for adapter, harness, provenance, and SKIP path |
 
 ## Reading and updating baselines
 

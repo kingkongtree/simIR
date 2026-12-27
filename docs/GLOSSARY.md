@@ -54,7 +54,7 @@ internal codenames.
 | Write-back / write-allocate | Store policy: a store miss allocates a line and dirty evictions write back (counted without stalling). |
 | Working set | Set of addresses/lines repeatedly touched by a loop; compare its size with cache capacity to reason about hits. |
 | Trace-driven timing | Running the timing model over a recorded typed event trace, separate from functional execution. |
-| ROB / OOO | Reorder buffer / out-of-order issue; later timing topic, not in functional core. |
+| ROB / OOO | Reorder buffer / out-of-order issue; timing-only vocabulary (`simir timing --queue` local model), never the functional core. |
 | IPC / CPI | Instructions per cycle / cycles per instruction (timing model metrics). |
 | AMAT | Average memory access time = hit time + miss rate x miss penalty. |
 | Real Time Factor (RTF) | Host wall time divided by guest-visible simulated time (`steps x ticks x 100 ns`); RTF > 1 means slower than real time. Simulator cost metric, not a model result. |
@@ -88,7 +88,8 @@ internal codenames.
 | `hgatp` / `vsatp` | Hypervisor guest address translation and protection register (VMID + G-stage root PPN + mode) and virtual supervisor `satp` (active VS-stage root under V=1). |
 | `henvcfg.ADUE` / `menvcfg.ADUE` | Hardware A/D update enable bits: `henvcfg.ADUE` gates VS-stage A/D updates (needs `menvcfg.ADUE` too), `menvcfg.ADUE` gates G-stage A/D updates; ADUE=0 faults without write-back. |
 | HFENCE.VVMA / HFENCE.GVMA | Hypervisor fences: invalidate VS-stage TLB entries for the current VMID (optionally by GVA/ASID), or G-stage entries by GPA/VMID (rs2=x0 all VMIDs); `SFENCE.VMA` under V=1 targets VS entries. |
-| ROB local timing model | Deterministic analytic timing-only extension for decoupled vector/matrix queueing and ROB latency (ADR 0026). The functional hart stays synchronous and precise (ADR 0025). |
+| ROB local timing model | Deterministic analytic timing-only model for decoupled queueing and ROB latency (ADR 0026): `simir timing --queue` adds command/uop queues, reservation stations and a reorder buffer report with occupancy peaks and stall counters. The functional hart stays synchronous and precise; issue is in order and retirement is one command per cycle. |
+| GEM5 reference harness | Env-located pinned GEM5 SE comparison (`tools/gem5/gem5_harness.py`) that adapts a simIR event trace into a replay ELF and reports IPC/stall/cache deltas with provenance; skips cleanly when no GEM5 binary is found. |
 | `RvvCoreMini` / `CoreMini` / `VmeCoreMini` | Coral NPU configuration variants. The accelerator direction targets `RvvCoreMini` first with stable RVV 1.0. `CoreMini` is the fallback and experimental `VmeCoreMini`/`Zvt` is later. |
 | `hypervisor` profile | Opt-in `--profile hypervisor` (`Extension::H` bit 17, profile bits `0x27fff`, non-AIA PLIC board) delivering HS/VS CSRs and traps, two-stage translation, HFENCE, G-stage A/D and H checkpoints (ADR 0020); at GEILEN=0, so no guest interrupt files (those live on `hypervisor-aia`). |
 | `hypervisor-aia` profile | Opt-in `--profile hypervisor-aia` = AIA + H (bits `0x3ffff`, ADR 0021): H+AIA CSRs (`hvien`/`hvictl`/`hviprio1/2`/`vsiselect`/`vsireg`/`vstopei`/`vstopi`), `hstatus.VGEIN`, `hgeie`/`hgeip`, derived VSEIP/VSTIP, `virt-hypervisor-aia` boards and S-level IMSIC guest interrupt files. |

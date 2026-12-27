@@ -264,19 +264,23 @@ Hart::step / step_observed(&mut bus, optional sink)
 Modules: [timing/schema/config.rs](../../src/rust/timing/schema/config.rs),
 [timing/model/cache.rs](../../src/rust/timing/model/cache.rs),
 [timing/model/pipeline.rs](../../src/rust/timing/model/pipeline.rs),
+[timing/model/queue.rs](../../src/rust/timing/model/queue.rs),
 [timing/schema/report.rs](../../src/rust/timing/schema/report.rs).
 Companion data: [option-matrix.md](../performance/option-matrix.md),
-[baseline.md](../performance/baseline.md); decision: ADR 0001.
+[baseline.md](../performance/baseline.md); decisions: ADR 0001, ADR 0026.
 - **Observer boundaries:** functional execution never depends on timing; guest-visible time
   (CLINT/RTC) belongs to the functional model, not this model. The model consumes typed
   commit/access events (or typed IR) from the core/runtime; removing or changing timing
   cannot change guest results, checkpoint state, or test outputs. Trace-driven mode is a
   pure function of the typed trace: no text parsing and no host time in model math.
 - **Config:** `TimingConfig { pipeline: { forwarding, branch_resolution }, memory:
-  { l1i, l1d, l2, l3, memory_latency_cycles } }`. Validation rejects zero sets/ways/latency,
-  non-power-of-two or tiny lines, huge resource requests. Defaults (32 KiB 8-way L1I/L1D,
-  256 KiB L2, 2 MiB L3, 64 B lines, latencies 1/8/20, memory 100) are model parameters,
-  not hardware claims.
+  { l1i, l1d, l2, l3, memory_latency_cycles }, queue: Option<QueueConfig> }`. Validation
+  rejects zero sets/ways/latency, non-power-of-two or tiny lines, huge resource requests,
+  and invalid queue parameters: capacities 1..=1024 entries, issue width 1..=16, class
+  latency 1..=100000 cycles, throughput 1..=16 issues per cycle, uops 1..=64, memory hook
+  0..=1000000 cycles. Defaults (32 KiB 8-way L1I/L1D, 256 KiB L2, 2 MiB L3, 64 B lines,
+  latencies 1/8/20, memory 100) are model parameters, not hardware claims; `queue` defaults
+  to `None`, so the 5-stage report alone is the default row.
 - **Cache hierarchy:** each level is sets x ways with tag/valid/dirty/last_used; `probe`
   counts and updates LRU, `install` fills and counts evictions/writebacks. Device/
   non-cacheable accesses bypass and cost one cycle. Dirty writebacks count but do not stall
@@ -290,28 +294,48 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   late-value memory producer; without: operand waits until WB); taken control
   transfers block fetch until resolution (traps resolve in EX); fetch starts when unblocked;
   WB retires. Commit records must equal retired steps or the model returns a typed error.
+- **Decoupled queue and ROB local model:** runs only when `TimingConfig::queue` is set and
+  reports in `TimingReport::queue`; the 5-stage fields are identical with and without it.
+  Structures are the command queue (CQ, commands), uop queue (UQ, uops), reservation
+  stations (RS, uops), and reorder buffer (ROB, commands; one entry allocated at CQ intake,
+  released by in-order retirement of one command per cycle). Each cycle: issued uops count
+  down and complete; the completed ROB head retires; the oldest unissued RS uop issues in
+  order subject to issue width and per-class throughput; UQ dispatches into RS in order;
+  the CQ head expands into class uops (at most issue width per cycle); a single-outstanding
+  fetch charges I-cache latency. With `scoreboard` on, a uop waits until every X/F register
+  it reads has its youngest older writer completed (same-cycle completion is visible).
+  Class defaults: alu, load, store, atomic, control, system one uop at latency 1; mul/div
+  and float latency 4; vector latency 4 with 4 uops. The final uop of a command with data
+  accesses adds the cache-hierarchy access latency plus `memory_latency_hook`. A redirecting
+  control command holds fetch until it retires, then for the pipeline's redirect penalty
+  (ID 1, EX 2 cycles); a trap step drains the ROB, charges its fetch latency, and holds
+  fetch for the two-cycle EX trap penalty plus that latency allowance. Vector register
+  operands are outside `RegSet` and not scoreboarded; accelerator-domain events are ignored
+  by the CPU parser. The report carries cycles, commands, uops, traps, commit cycles, the
+  queue model's own cache report, occupancy peaks (CQ/UQ/RS/ROB), and stall counters
+  (`command_queue_full`, `rob_full`, `uop_queue_full`, `reservation_full`, `issue_busy`,
+  `scoreboard_wait`, `throughput_wait`, `redirect_blocked`, `memory_busy`,
+  `fetch_latency_extra`).
 - **CLI:** `simir timing <elf>` runs Machine with an EventTrace, simulates, prints
-  timing/stall/cache lines; exit codes match `run` (5 = timing internal error). Guest
-  payloads: tests/linux/workloads*.S, self-checking; most are `.option norvc`-pinned, while
-  `rvc_chain.S` pins prologue/epilogue and runs a `.option rvc` loop. Regenerate
-  experiment data: `cargo test -p simctl --test timing --release -- --nocapture`.
-- **Guest microbenchmarks:** binaries under [tests/linux/workloads](../../tests/linux/workloads)
-  run on simIR and QEMU for exit parity; cycle numbers come from the model only.
-  - `alu_chain.S`: dependent adds show no stalls with forwarding, 12,808 operand-wait
-    cycles without.
-  - `load_use.S`: 400 immediate load consumers yield 400 load-use stalls.
-  - `branch.S`: EX pays 1004 redirect cycles versus 502 with ID resolution.
-  - `cache_workingset.S`: 64 KiB set over two passes; a 128 KiB L1D turns pass two into
-    hits; removing L2/L3 raises cycles.
-  - `rvc_chain.S`: 6800 2-byte compressed loop commits; the 68-byte loop touches two 64 B
-    lines instead of three, cutting cold L1I misses from 4 to 3 and cycles from 7736 to
-    7608.
-  - `amo_chain.S`: 100 ordered `amoadd.d.aqrl` Load+Store pairs yield 201 L1D accesses, 100
-    load-use stalls, 228 memory-busy cycles, and 1313 total cycles.
-  - Validation: analytic UTs with hand-derived cycles and invariants plus trace
-    determinism; directed guest traces and QEMU exit parity (QEMU is not a cycle oracle).
-    Baseline rows are bit-identical across guest classes; the model has no per-class
-    parameters.
+  timing/stall/cache lines; exit codes match `run` (5 = timing internal error). `--queue`
+  enables the decoupled sub-model with `--cq-depth`, `--uq-depth`, `--rs-depth`,
+  `--rob-depth`, `--issue-width`, `--no-scoreboard`, and `--memory-hook` (queue knobs
+  require `--queue`); `--print-config` reports `queue` and its resolved parameters. When
+  enabled the report adds `queue:`, `queue-stalls:`, `queue-occupancy:`, and `queue-cache:`
+  lines after the unchanged 5-stage lines.
+- **Guest microbenchmarks and timing evidence:** tiny timing microbenchmarks (bare-metal
+  guests `spin`, `mem_loop`, `working_set`, `wfi_idle`) are generated by
+  [option_matrix.py](../../tools/perf/option_matrix.py); its `timing` mode records the
+  5-stage and queue columns in [option-matrix.md](../performance/option-matrix.md).
+  The env-located GEM5 comparison harness is [gem5_harness.py](../../tools/gem5/gem5_harness.py)
+  with the pinned configuration [gem5_pinned.py](../../tools/gem5/gem5_pinned.py); it
+  skips cleanly when GEM5 is absent and emits delta-only reference rows with provenance
+  recorded in [gem5-reference.md](../performance/gem5-reference.md).
+  Validation: analytic UTs with hand-derived queue cycles (two-command row, issue width and
+  throughput bounds, scoreboard chain, branch redirect penalty, trap drain, memory hook,
+  bounded-queue backpressure), trace determinism, and default-config identity. Cycle
+  numbers come from the model only; QEMU is not a cycle oracle and GEM5 is a reference
+  model, not a cycle oracle.
 
 ## 8. Invariants, honest limits and pitfalls
 - Timing is an observer: no functional state change, deterministic for a fixed
@@ -323,6 +347,12 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   coherence cost (the functional model has a real TLB since ADR 0013; the timing model
   charges no walk/miss), traps simplified to an EX redirect, unaligned line-crossing
   accesses use the start address, M ops one EX cycle.
+- Decoupled model limits (ADR 0026): issue is in order inside the reservation stations, so
+  a blocked uop holds younger uops behind it; retirement is one command per cycle; the
+  scoreboard covers X/F registers only (vector registers are outside `RegSet`); control
+  flow follows the executed trace and charges a fixed redirect penalty; no branch
+  prediction, speculation, store-load forwarding, memory-port or coherence contention; the
+  model is a local analytic timing model, not an out-of-order hardware claim.
 - Decoder pitfalls seen in practice: slli uses funct6=0 + 6-bit shamt, slliw funct7=0 +
   5-bit; srai checks upper bits, not just funct3; S/B/J immediate bit scrambling is easy to
   get wrong — when a layout feels wrong, write the expected word from the spec/objdump into
@@ -352,7 +382,8 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   [hart/execution/observe.rs](../../src/rust/hart/execution/observe.rs) ->
   [timing/schema/config.rs](../../src/rust/timing/schema/config.rs) ->
   [timing/model/cache.rs](../../src/rust/timing/model/cache.rs) ->
-  [timing/model/pipeline.rs](../../src/rust/timing/model/pipeline.rs) -> the timing CLI test.
+  [timing/model/pipeline.rs](../../src/rust/timing/model/pipeline.rs) ->
+  [timing/model/queue.rs](../../src/rust/timing/model/queue.rs) -> the timing tests.
 
 When adding an instruction:
 1. Add Op variant + mnemonic (+ required_extension and is_terminator if relevant).

@@ -258,8 +258,13 @@ evidenced.
   gate; external guest suites, upstream riscv-tests/Spike/Sail differentials, Linux 6.x
   assets, and cross glibc/gcc toolchain paths are not part of it.
 - TLB counters are covered by Rust tests; no standalone `tlb_stats` entry is maintained.
-- JIT code generation and decoupled timing/ROB models remain out of scope (ADR 0029 /
-  ADR 0026 / ADR 0042; timing tracked as [TIM-01](ISSUES.md#tim-01)); no JIT test entry is
+- Timing is a read-only analytic local model: the 5-stage in-order pipeline plus the
+  optional decoupled command/uop queue and ROB sub-model (`simir timing --queue`) are
+  deterministic trace consumers with no hardware-accuracy or out-of-order claim; the
+  decoupled model issues in order, retires one command per cycle, scoreboards X/F registers
+  only, and charges fixed redirect penalties (ADR 0001, ADR 0026). The GEM5 reference
+  harness reports deltas only and is not a cycle oracle.
+- JIT code generation remains out of scope (ADR 0029 / ADR 0042); no JIT test entry is
   maintained.
 - Full-rootfs claims, KVM deployment claims and formal ISA proofs are not made.
 

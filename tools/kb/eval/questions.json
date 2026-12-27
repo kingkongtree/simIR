@@ -1576,6 +1576,19 @@
         "timing",
         "queue"
       ]
+    },
+    {
+      "id": "added-219",
+      "question": "How does the env-located pinned GEM5 reference harness adapt simIR traces, compare rows, and behave when GEM5 is absent?",
+      "expect_paths": [
+        "docs/performance/README.md",
+        "docs/dev/isa-ir.md"
+      ],
+      "top_k": 5,
+      "tags": [
+        "timing",
+        "gem5"
+      ]
     }
   ]
 }

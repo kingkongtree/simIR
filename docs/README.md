@@ -29,6 +29,8 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
   baseline and simulator cost profile.
 - [performance/option-matrix.md](performance/option-matrix.md) — controlled 3-repetition
   acceleration and timing option matrices, anomalies, and affinity verification.
+- [performance/gem5-reference.md](performance/gem5-reference.md) — pinned GEM5 SE pipeline
+  reference rows, IPC/stall/cache deltas, provenance, and the clean-skip rule.
 - [performance/selection-guide.md](performance/selection-guide.md) — scenario-based
   acceleration option selection guide.
 - [performance/boot-baselines.md](performance/boot-baselines.md) — four standardized

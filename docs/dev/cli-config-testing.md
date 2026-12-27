@@ -128,7 +128,8 @@ checkpoint binding and debug state are in [core-system-runtime.md](core-system-r
 ## 2. Scripts and quality gates
 
 Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../../scripts/check-perf.sh),
-[scripts/kb.sh](../../scripts/kb.sh), and [scripts/test-check-docs.sh](../../scripts/test-check-docs.sh).
+[scripts/check-gem5.sh](../../scripts/check-gem5.sh), [scripts/kb.sh](../../scripts/kb.sh), and
+[scripts/test-check-docs.sh](../../scripts/test-check-docs.sh).
 
 - [scripts/env.sh](../../scripts/env.sh) resolves tool locations. Every entry point resolves
   the repository root from its own path and works from any working directory.
@@ -137,17 +138,22 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
   freestanding rootfs when missing, and writes `.stage/workload-env.sh`.
 - Scripts use `set -euo pipefail`. Failures print the exact command and the reason.
 - Logic beyond invocation belongs in Rust crates or the unified workload gate. Python is
-  used only for the knowledge base, the workload matrix, and offline performance baseline
-  tooling ([perf.py](../../tools/perf/perf.py)).
+  used only for the knowledge base, the workload matrix, offline performance baseline
+  tooling ([perf.py](../../tools/perf/perf.py)), and the GEM5 trace adapter/reference
+  harness ([gem5_harness.py](../../tools/gem5/gem5_harness.py)).
 - [scripts/check.sh](../../scripts/check.sh) runs formatting, clippy with warnings denied, the
-  docs gate, docs-gate self-tests, performance tool tests, the optional performance drift
-  gate skip check, workspace tests, KB ingest, KB tests, and KB evaluation at 100 percent.
+  docs gate, docs-gate self-tests, performance and GEM5 harness tool tests, the optional
+  performance drift/FFI/GEM5 gates, workspace tests, KB ingest, KB tests, and KB evaluation
+  at 100 percent.
 - [scripts/check-perf.sh](../../scripts/check-perf.sh) is the optional performance drift
   gate. It compares a candidate capture with the frozen baseline capture and skips cleanly
   when the candidate or baseline is absent.
 - [scripts/check-ffi.sh](../../scripts/check-ffi.sh) builds the `ffi` staticlib, compiles the
   external C fixture against [simir_ffi.h](../../src/rust/ffi/include/simir_ffi.h) and runs
   it; it skips cleanly when clang is unavailable.
+- [scripts/check-gem5.sh](../../scripts/check-gem5.sh) runs the pinned GEM5 reference
+  harness on the tiny spin timing guest; it skips cleanly when `SIM_GEM5`/PATH locates no
+  GEM5 binary or the `simir` binary is not built, and reports a real failure otherwise.
 - Acceleration is selected by `--accuracy`/`--speed` (`--accel`/`--no-accel` tune leaves)
   over the registry in [accel.rs](../../src/rust/machine/platform/accel.rs); `relaxed`
   adds the WFI/idle leaf in [fast.rs](../../src/rust/machine/runtime/fast.rs) and rejects
@@ -155,8 +161,8 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
 - Scripts do not write report directories, checksums, or dashboard files. Evidence logs
   live in the gitignored `evidence/log/` tree.
 - Bootstrap tool discovery uses only these environment variables:
-  `SIM_CC`, `SIM_LLD`, `SIM_OBJCOPY`, `SIM_OBJDUMP`, `SIM_QEMU`, `SIM_LLVM_MC` for
-  [scripts/env.sh](../../scripts/env.sh); `SIM_LINUX_FW`, `SIM_LINUX_KERNEL`,
+  `SIM_CC`, `SIM_LLD`, `SIM_OBJCOPY`, `SIM_OBJDUMP`, `SIM_QEMU`, `SIM_LLVM_MC`, `SIM_GEM5`
+  for [scripts/env.sh](../../scripts/env.sh); `SIM_LINUX_FW`, `SIM_LINUX_KERNEL`,
   `SIM_WORKLOAD_ROOTFS`, and `SIM_QEMU` for the unified workload gate. There are no
   `SIMIR_*` runtime switches.
 
@@ -168,6 +174,7 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
 | [scripts/test.sh](../../scripts/test.sh) | Cargo workspace tests |
 | [scripts/check.sh](../../scripts/check.sh) | Format, clippy, docs gate, self-tests, tests, KB eval |
 | [scripts/check-perf.sh](../../scripts/check-perf.sh) | Optional drift gate; skips without candidate/baseline |
+| [scripts/check-gem5.sh](../../scripts/check-gem5.sh) | Optional GEM5 reference gate; skips without GEM5 |
 | [scripts/build-base-kernel.sh](../../scripts/build-base-kernel.sh) | `LLVM=1` Linux 7.3 Image (lean base config) |
 | [scripts/build-workload-rootfs.sh](../../scripts/build-workload-rootfs.sh) | clang+lld freestanding ext4 rootfs (no libc/sysroot) |
 | [scripts/collect-dump-evidence.sh](../../scripts/collect-dump-evidence.sh) | Sampled dump evidence logs per Linux workload |
@@ -326,8 +333,9 @@ Coverage evidence by area:
   `timing` tests cover pipeline hazards, caches, branch resolution, report rows, KPI
   baselines, and the decoupled queue/ROB local model (hand-derived queue cycles, issue
   width and class throughput bounds, scoreboard chains, redirect penalty, trap drain,
-  memory hook, bounded-queue backpressure, and default-config report identity); two-axis
-  tests cover surface binding, fail-closed pairs, notices, relaxed
+  memory hook, bounded-queue backpressure, and default-config report identity); GEM5
+  harness tests cover the trace adapter, pinned invocation, delta report, provenance,
+  and clean SKIP; two-axis tests cover surface binding, fail-closed pairs, notices, relaxed
   cadence limits, and checkpoint equivalence; `accel`/`simt` tests cover mailbox/queue,
   TCM/DMA, matrix tiles, host-SIMD kernels, golden checksums, shared-trace replay, and
   split/resume; IR tests cover events/effects/rendering and the dump log; checkpoint/debug

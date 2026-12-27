@@ -46,3 +46,4 @@ export SIM_OBJDUMP="${SIM_OBJDUMP:-$(find_tool SIM_OBJDUMP llvm-objdump-21 llvm-
 export SIM_LLVM_MC="${SIM_LLVM_MC:-$(find_tool SIM_LLVM_MC llvm-mc-21 llvm-mc || true)}"
 export SIM_LLVM_BIN="${SIM_LLVM_BIN:-$(dirname "${SIM_OBJDUMP:-$SIM_CC}")}"
 export SIM_QEMU="${SIM_QEMU:-$(find_tool SIM_QEMU qemu-system-riscv64 || true)}"
+export SIM_GEM5="${SIM_GEM5:-$(find_tool SIM_GEM5 gem5.opt gem5 || true)}"
