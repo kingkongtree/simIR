@@ -53,8 +53,11 @@ consequences; one page each; add only when a decision is actually made.
 
 - [0045 — Admitted timing profiles and offline DSE loop admission evidence](0045-admitted-timing-profiles-and-offline-dse-loop.md) (accepted 2026-12-27: typed `CandidateIr`/named `timing::profile` presets with accuracy-timing gating; pinned `RiscvO3CPU` preset and separate provenance identity; offline `dse.py` features/surrogate/search/admit/plugin with replay identity, parallel exact replay archive/Pareto, measured-row admission, and clean plugin SKIP; admitted `prefetch-nextline` row and pinned O3 reference rows in [dse-loop.md](../performance/dse-loop.md))
 
+- [0046 — R2 scope: vector timing reference, exploratory bare-metal stress, and real Linux SMP/SIMT/SIMD gates](0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md) (accepted 2026-12-27: brings TIM-05 into R2, adds deterministic bare-metal fuzzy/stress timing tests and option-space invariants, and adds initramfs-based real Linux SMP/SIMT/SIMD workloads without rebuilding the frozen rootfs)
+
 Developer guides live in [docs/dev/](../dev/README.md). Host acceleration is tracked as
 tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029), the O3b two-stage
 TLB/permission cache is formally closed (ADR 0041), and native DBT/intra-machine threading
 is formally closed without adoption (ADR 0042). Timing local models, offline calibration,
-cache-dimension parity, and DSE admission boundaries are ADR 0026/0043/0044/0045.
+cache-dimension parity, DSE admission boundaries, and R2 scope are
+ADR 0026/0043/0044/0045/0046.

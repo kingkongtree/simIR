@@ -16,8 +16,8 @@ no prior labels are carried in this file.
 | Priority | Phase | Theme | State |
 |---:|---|---|---|
 | 0 | R0 | Baseline and pre-R1 closure | Completed |
-| 1 | R1 | Timing and pipeline simulation | Completed (TIM-05 deferred) |
-| 2 | R2 | ISA, extension, profile, runtime, board, and device expansion | Planned |
+| 1 | R1 | Timing and pipeline simulation | Completed |
+| 2 | R2 | ISA, extension, profile, runtime, board, and device expansion | Active |
 | 3 | R3 | Co-simulation, RTL, and DV | Backlog |
 | — | Continuous | Process, tracking, and tooling | Runs across all phases |
 
@@ -59,16 +59,16 @@ evidence is in [docs/performance/option-matrix.md](docs/performance/option-matri
 [docs/dev/isa-ir.md §7](docs/dev/isa-ir.md#7-timing-model-timing), [ADR 0043](docs/adr/0043-offline-o3-dse-surrogate-feedback-plugin.md),
 [ADR 0044](docs/adr/0044-cache-hierarchy-dialect-and-gem5-classic-dimension-mapping.md),
 [ADR 0045](docs/adr/0045-admitted-timing-profiles-and-offline-dse-loop.md), and the
-[R1 closure record](docs/audits/2026-12-27-r1-dse-closure.md). TIM-05 stays Deferred until
-a vector microbenchmark matrix is defined.
+[R1 closure record](docs/audits/2026-12-27-r1-dse-closure.md). TIM-05 moves into the R2
+delivery lane on its met trigger ([ADR 0046](docs/adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md)).
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---|---:|---:|---:|---:|---|---|
-| [TIM-05](docs/ISSUES.md#tim-05) | TIMING | GEM5 RVV vector timing reference rows | TIM-02 → TIM-05 | yes | 3 | 4 | 4 | 2.45 | Deferred | [TIM-05](docs/ISSUES.md#tim-05) |
 
 ## R2 — ISA, extension, profile, runtime, board, and device expansion
 
-Planned phase (after R1).
+Active phase: real Linux SMP/SIMT/SIMD gates, TIM-05 vector timing reference, and
+TIM-08 bare-metal fuzzy/stress timing tests (ADR 0046), plus the coverage backlog.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---|---:|---:|---:|---:|---|---|
@@ -85,6 +85,7 @@ Planned phase (after R1).
 | [COV-11](docs/ISSUES.md#cov-11) | COVERAGE | Full-tech-stack workload gate (kernel/drivers/middleware) | none (rootfs rebuild) | yes | 4 | 3 | 3 | 3.45 | Open | [COV-11](docs/ISSUES.md#cov-11) |
 | [HOST-02](docs/ISSUES.md#host-02) | RUNTIME | Linux 7.5 KVM RISC-V host delta adoption | HOST-01 → HOST-02 | no | 3 | 3 | 3 | 3.00 | Deferred | [HOST-02](docs/ISSUES.md#host-02) |
 | [ISA-05](docs/ISSUES.md#isa-05) | ISA | RVA23.1/RVB23.1 profile refresh and Zibi intake | PROC-01 → ISA-03 → ISA-05 | yes | 3 | 3 | 3 | 3.00 | Open | [ISA-05](docs/ISSUES.md#isa-05) |
+| [TIM-08](docs/ISSUES.md#tim-08) | TIMING | Bare-metal fuzzy/stress timing tests and option-space sweeps | TIM-03/TIM-06/TIM-07 closed | yes | 3 | 3 | 3 | 3.00 | Open | [TIM-08](docs/ISSUES.md#tim-08) |
 | [ISA-03](docs/ISSUES.md#isa-03) | ISA | Unprivileged ISA breadth groups | PROC-01 → ISA-03 | yes | 3 | 3 | 4 | 2.75 | Open | [ISA-03](docs/ISSUES.md#isa-03) |
 | [ISA-04](docs/ISSUES.md#isa-04) | ISA | Privileged and system ISA breadth groups | PROC-01 → ISA-04 | yes | 3 | 3 | 4 | 2.75 | Open | [ISA-04](docs/ISSUES.md#isa-04) |
 | [HOST-01](docs/ISSUES.md#host-01) | RUNTIME | KVM host completeness beyond marker gate | none (hypervisor-aia covered) | yes | 3 | 3 | 4 | 2.75 | Deferred | [HOST-01](docs/ISSUES.md#host-01) |
@@ -92,6 +93,7 @@ Planned phase (after R1).
 | [COV-06](docs/ISSUES.md#cov-06) | COVERAGE | Accelerator/SIMT Linux workload coverage | COV-02 | yes | 3 | 3 | 4 | 2.75 | Open | [COV-06](docs/ISSUES.md#cov-06) |
 | [PLAT-07](docs/ISSUES.md#plat-07) | PLATFORM | Community and vendor platform direction watchlist | PROC-01 scan; PLAT-02, ISA-05 | yes | 2 | 3 | 2 | 2.80 | Deferred | [PLAT-07](docs/ISSUES.md#plat-07) |
 | [PLAT-01](docs/ISSUES.md#plat-01) | PLATFORM | Demand-driven devices and board presets | none (trigger) | yes | 2 | 3 | 3 | 2.55 | Deferred | [PLAT-01](docs/ISSUES.md#plat-01) |
+| [TIM-05](docs/ISSUES.md#tim-05) | TIMING | GEM5 RVV vector timing reference rows | TIM-02 → TIM-05 | yes | 3 | 4 | 4 | 2.45 | Open | [TIM-05](docs/ISSUES.md#tim-05) |
 | [HOST-03](docs/ISSUES.md#host-03) | RUNTIME | KVM guest second-vCPU preemption gap | HOST-02 → HOST-03 | no | 3 | 4 | 4 | 2.45 | Deferred | [HOST-03](docs/ISSUES.md#host-03) |
 | [PLAT-04](docs/ISSUES.md#plat-04) | PLATFORM | OpenHarmony RISC-V platform entry | PLAT-01 → PLAT-04; COV-12 (standard system) | yes | 3 | 4 | 4 | 2.45 | Deferred | [PLAT-04](docs/ISSUES.md#plat-04) |
 | [PLAT-02](docs/ISSUES.md#plat-02) | PLATFORM | RISC-V Server Platform v1.0 baseline profile | PLAT-01 → PLAT-02 | no | 2 | 3 | 4 | 2.30 | Deferred | [PLAT-02](docs/ISSUES.md#plat-02) |
@@ -131,12 +133,11 @@ Cross-cutting; runs across all phases.
 
 Phase ladder: `R0 > R1 > R2 > R3` (Continuous across all). R0 and R1 are complete: R1
 closed TIM-01/TIM-02, then the ADR 0043 re-plan closed TIM-03/TIM-04, TIM-06, and TIM-07
-with pinned evidence rows; `TIM-05` stays on its vector microbenchmark trigger.
-R2 is next with the coverage backlog (`COV-01`, `COV-02`, `COV-03`, `COV-05`, `COV-07`,
-`COV-08`, `COV-04`, `COV-09`, `COV-10`, `COV-11`), ISA breadth (`ISA-03`, `ISA-04`,
-`ISA-05`), and runtime/platform (`HOST-01`, `HOST-02`, and the exploratory workload
-targets `PLAT-03` through `PLAT-07` on their triggers). R3 is lowest: `DV-01` → `DV-02`,
-then co-sim/RTL adapters. `PROC-01`, `TOOL-02`, `PROC-02` run across all phases.
+with pinned evidence rows. R2 is active: TIM-05 moved into R2, TIM-08 adds bare-metal
+fuzzy/stress timing tests, and real Linux SMP/SIMT/SIMD gates plus the coverage backlog
+(`COV-01`..`COV-11`) lead the phase; ISA breadth (`ISA-03`..`ISA-05`) and runtime/platform
+rows follow on their triggers. R3 is lowest: `DV-01` → `DV-02`, then co-sim/RTL adapters.
+`PROC-01`, `TOOL-02`, `PROC-02` run across all phases.
 
 ## Covered capabilities
 

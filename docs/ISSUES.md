@@ -62,7 +62,8 @@ by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [IS
 | [ISA-03](#isa-03) | Additional unprivileged ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-04](#isa-04) | Additional privileged and system ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-05](#isa-05) | RVA23.1/RVB23.1 profile refresh and Zibi intake | R5 | ISA | Open | P2 | 3 | 3 | 3 | 3.00 |
-| [TIM-05](#tim-05) | GEM5 RVV vector timing reference extension | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [TIM-05](#tim-05) | GEM5 RVV vector timing reference extension | R3 | TIMING | Open | P2 | 3 | 4 | 4 | 2.45 |
+| [TIM-08](#tim-08) | Bare-metal fuzzy/stress timing tests and option-space sweeps | R3 | TIMING | Open | P2 | 3 | 3 | 3 | 3.00 |
 | [COSIM-01](#cosim-01) | External co-sim bridge runtime | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [COSIM-02](#cosim-02) | TLM, Fast Models, and LISA adapters | R4 | COSIM | Deferred | P3 | 2 | 4 | 4 | 2.00 |
 | [RTL-01](#rtl-01) | RVFI trace and Verilator lockstep | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
@@ -294,14 +295,31 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **GEM5 RVV vector timing reference extension**
 
-- Stage/Category: R3 / TIMING | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
-- Trigger: TIM-02 harness accepted; a vector microbenchmark matrix is defined.
+- Stage/Category: R3 / TIMING | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
+- Trigger met: TIM-02 harness accepted; vector microbenchmark matrix defined in R2
+  ([ADR 0046](adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md)).
 - Goal: extend the reference harness with GEM5 RVV 1.0 support and vector issue-queue/ROB
   occupancy measurements so vector commands are calibrated against an open reference model.
-- Dependency: TIM-02 (sequential); can run in parallel with TIM-03/TIM-04 after TIM-02.
+- Dependency: TIM-02 (sequential); R2 delivery lane after R1 closure.
 - Phases: vector benchmark definition → GEM5 RVV model pin → occupancy comparison rows.
 - Acceptance: pinned RVV benchmark rows with documented GEM5 configuration and tolerances;
   absent GEM5 stays a clean skip.
+
+### TIM-08
+
+**Bare-metal fuzzy/stress timing tests and option-space sweeps**
+
+- Stage/Category: R3 / TIMING | Status: Open | Priority: P2 | Risk: 3 | Effort: 3
+- Goal: add deterministic bare-metal fuzzy and stress ELF tests over the timing option
+  space (pipeline, queue/ROB, hazards, TLB, cache dimensions, MSHR, prefetch, contention,
+  vector) with hermetic generator tests, invariant checks, and pinned cycle/host-walk rows.
+- Dependency: TIM-03/TIM-06/TIM-07 closed (R1); R2 exploratory lane per
+  [ADR 0046](adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md).
+- Phases: deterministic bare-metal generator + hermetic tests → stress invariant sweeps
+  across the option space → pinned rows and baseline doc updates.
+- Acceptance: fixed seeds replay identically across repeated runs; invariants fail closed
+  on broken models; default timing rows stay byte-identical; absent optional tooling skips
+  cleanly.
 
 ### COSIM-01
 
