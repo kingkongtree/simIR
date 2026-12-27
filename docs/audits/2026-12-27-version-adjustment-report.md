@@ -28,7 +28,7 @@ No release tags were created; the repository keeps a single local/remote branch 
 | System | Update status | Verification |
 |---|---|---|
 | Branch / remote | `main` only; local and origin synchronized after this adjustment | push verified |
-| Technical docs | DOCS map, README maps, BASELINES, R2 readiness report, perf docs refreshed | `scripts/check-docs.sh` OK (28 files), link scan 71 files bad=0 |
+| Technical docs | DOCS map, README maps, BASELINES, R2 readiness report, perf docs refreshed | `scripts/check-docs.sh` OK (29 files), link scan 71 files bad=0 |
 | CI/CD | `.github/workflows/ci.yml` runs `scripts/check.sh` on push/PR to `main` | workflow present and aligned with quality gate |
 | Dependencies | Cargo lockfile and pinned asset table unchanged by the adjustment | `scripts/check.sh` passes |
 | Issue/TODO consistency | single register and R0/R1/R2/R3 execution plan cross-checked | every TODO ID resolves to an issue anchor |

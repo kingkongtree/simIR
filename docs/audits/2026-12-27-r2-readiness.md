@@ -19,7 +19,7 @@ blocking defects. This is an append-only verification record; baseline hashes li
 ## Test execution evidence
 
 - `scripts/check.sh`: rc=0; includes `cargo fmt --check`, `clippy -D warnings`, docs gate
-  (26 files), docs self-test R1-R10, perf/FFI checks, `cargo test --workspace --release`,
+  (29 files), docs self-test R1-R10, perf/FFI checks, `cargo test --workspace --release`,
   KB unit tests, and KB eval 139/139 = 100%.
 - R2 domain tests are part of the workspace tests: `machine` accelerator/SIMT/leaf tests,
   ISA vector decode/execution tests, `accel`/`simt`/`hostsimd` unit tests, and the
