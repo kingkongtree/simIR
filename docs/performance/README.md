@@ -17,6 +17,7 @@ and tracked by issues in [ISSUES.md](../ISSUES.md).
 | [selection-guide.md](selection-guide.md) | Scenario-based accuracy/speed option recommendations |
 | [gem5-reference.md](gem5-reference.md) | Pinned GEM5 SE reference rows, deltas, provenance, and skip rule |
 | [memory-timing.md](memory-timing.md) | Optional hazard, TLB/page-walk, and multi-hart contention timing rows |
+| [offline-calibration.md](offline-calibration.md) | Offline calibration dataset/scorer/provenance schemas, pinned score rows, and op-graph/IREE adapter |
 | [generate-baseline.sh](generate-baseline.sh) | Baseline generation script: capture, coverage sync, doc refresh |
 
 Raw JSON captures are not tracked in this directory; they stay under gitignored
@@ -71,6 +72,9 @@ All tools are stdlib Python and run from the repository root with `scripts/env.s
 | `tools/gem5/gem5_harness.py` | Env-located (`SIM_GEM5`/PATH) GEM5 reference harness: IPC/stall/cache deltas, provenance and calibration feedback; clean SKIP without GEM5 |
 | `scripts/check-gem5.sh` | Optional GEM5 reference gate on the tiny spin guest; SKIPs without a GEM5 binary |
 | `tools/gem5/test_gem5_harness.py` | Hermetic fake-GEM5/fake-simir tests for adapter, harness, provenance, and SKIP path |
+| `tools/calib/calibration.py` | Offline calibration dataset builder, exact-rational scorer, and replay identity check; static provenance records |
+| `tools/calib/opgraph.py` | Optional offline IREE export adapter into the `timing-opgraph` dialect; clean SKIP when data is absent |
+| `tools/calib/test_calibration.py` | Hermetic tests for dataset/scorer/replay/provenance schemas, op-graph projection, and SKIP behavior |
 
 ## Reading and updating baselines
 

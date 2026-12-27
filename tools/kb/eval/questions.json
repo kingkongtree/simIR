@@ -13,7 +13,8 @@
       "id": "q-timing-plan",
       "question": "What are the timing model observer boundaries and guest microbenchmarks?",
       "expect_paths": [
-        "docs/dev/isa-ir.md"
+        "docs/dev/isa-ir.md",
+        "docs/performance/memory-timing.md"
       ],
       "top_k": 5
     },
@@ -1602,6 +1603,21 @@
       "tags": [
         "timing",
         "memory"
+      ]
+    },
+    {
+      "id": "added-221",
+      "question": "How do the offline calibration dataset, deterministic scorer, static provenance, and timing/op-graph dialect or IREE export adapter work?",
+      "expect_paths": [
+        "docs/performance/offline-calibration.md",
+        "docs/dev/ir-dialects.md",
+        "src/rust/timing/schema/opgraph.rs",
+        "tools/calib/calibration.py"
+      ],
+      "top_k": 5,
+      "tags": [
+        "timing",
+        "calibration"
       ]
     }
   ]

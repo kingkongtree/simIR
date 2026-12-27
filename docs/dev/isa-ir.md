@@ -375,6 +375,15 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   single-port fetch blocking, TLB LRU walk latency, shared-port contention), trace
   determinism, and default-config identity. Cycle numbers come from the model only; QEMU is
   not a cycle oracle and GEM5 is a reference model, not a cycle oracle.
+- **Offline calibration and op-graph dialect:** [calibration.py](../../tools/calib/calibration.py)
+  builds deterministic JSONL rows keyed by trace/config hashes from pinned GEM5 reports,
+  scores them with exact rational arithmetic and a static provenance record, and fails
+  closed unless replay produces an identical score document;
+  [opgraph.py](../../tools/calib/opgraph.py) projects an optional Tier 3 IREE export into
+  the typed `timing-opgraph` dialect ([opgraph.rs](../../src/rust/timing/schema/opgraph.rs))
+  and skips cleanly without data. All records carry `runtime_inference: false`;
+  [offline-calibration.md](../performance/offline-calibration.md) pins the schemas, rows,
+  and limits.
 
 ## 8. Invariants, honest limits and pitfalls
 - Timing is an observer: no functional state change, deterministic for a fixed

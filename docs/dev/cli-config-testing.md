@@ -139,12 +139,14 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
 - Scripts use `set -euo pipefail`. Failures print the exact command and the reason.
 - Logic beyond invocation belongs in Rust crates or the unified workload gate. Python is
   used only for the knowledge base, the workload matrix, offline performance baseline
-  tooling ([perf.py](../../tools/perf/perf.py)), and the GEM5 trace adapter/reference
-  harness ([gem5_harness.py](../../tools/gem5/gem5_harness.py)).
+  tooling ([perf.py](../../tools/perf/perf.py)), the GEM5 trace adapter/reference harness
+  ([gem5_harness.py](../../tools/gem5/gem5_harness.py)), and the offline calibration and
+  op-graph tooling ([calibration.py](../../tools/calib/calibration.py),
+  [opgraph.py](../../tools/calib/opgraph.py)).
 - [scripts/check.sh](../../scripts/check.sh) runs formatting, clippy with warnings denied, the
-  docs gate, docs-gate self-tests, performance and GEM5 harness tool tests, the optional
-  performance drift/FFI/GEM5 gates, workspace tests, KB ingest, KB tests, and KB evaluation
-  at 100 percent.
+  docs gate, docs-gate self-tests, performance, GEM5 harness, and calibration tool tests,
+  the optional performance drift/FFI/GEM5 gates, workspace tests, KB ingest, KB tests, and
+  KB evaluation at 100 percent.
 - [scripts/check-perf.sh](../../scripts/check-perf.sh) is the optional performance drift
   gate. It compares a candidate capture with the frozen baseline capture and skips cleanly
   when the candidate or baseline is absent.

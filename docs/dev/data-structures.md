@@ -140,6 +140,7 @@ Invariants:
 | `DeviceTxn`, `PassthroughContract` | [txn.rs](../../src/rust/platform-ir/model/txn.rs) | Normalized device transaction records and passthrough contract with canonical fallback policy. |
 | `LoweredDevice` / `LowerError` | [devir/lib.rs](../../src/rust/devir/lib.rs) | Compact numeric execution representation produced by `lower_device`; errors are typed and fail closed. |
 | Co-sim model | [cosim-proto/model/mod.rs](../../src/rust/cosim-proto/model/mod.rs) | TLM/AMBA transaction dialect payloads and message envelopes with dialect identity/version checks. |
+| `OpGraphIr` / `OpNode` / `OpEdge` / `FeatureColumn` | [timing/schema/opgraph.rs](../../src/rust/timing/schema/opgraph.rs) | Timing/op-graph dialect (`timing-opgraph` 1.0): op-class nodes with counts, typed dependency edges with distances, exact-integer feature columns (`count`/`cycles`/`bytes`/`ppm`); verified and deterministically rendered, never execution input. |
 | Co-sim wire/runtime | [codec.rs](../../src/rust/cosim-proto/wire/codec.rs), [loopback.rs](../../src/rust/cosim-proto/runtime/loopback.rs) | Deterministic wire encode/decode and loopback session; host transports stay outside the schema. |
 
 ## 8. Timing, CLI, and configuration types

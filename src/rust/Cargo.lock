@@ -130,6 +130,7 @@ dependencies = [
 name = "timing"
 version = "0.2.0"
 dependencies = [
+ "dialect",
  "ir",
  "isa",
 ]

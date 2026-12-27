@@ -14,7 +14,7 @@ mod model;
 mod schema;
 
 pub(crate) use model::{cache, memory, pipeline, queue};
-pub(crate) use schema::{config, report};
+pub(crate) use schema::{config, opgraph, report};
 
 pub use cache::{CacheReport, CacheStats};
 pub use config::{
@@ -22,6 +22,7 @@ pub use config::{
     OpClassConfig, OpClassesConfig, PipelineConfig, QueueConfig, TimingConfig, TimingError,
     TlbConfig,
 };
+pub use opgraph::{EdgeKind, FeatureColumn, FeatureUnit, OpEdge, OpGraphIr, OpNode};
 pub use pipeline::{PipelineModel, simulate};
 pub use report::{
     CommitTiming, ContentionReport, HazardReport, QueueOccupancy, QueueReport, QueueStalls,
