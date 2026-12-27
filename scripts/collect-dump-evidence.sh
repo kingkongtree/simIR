@@ -17,7 +17,7 @@ SAMPLE=25000
 MAX_STEPS=400000000
 STOP_MARKER=""
 JOBS=5
-WORKLOADS="base,llama2-int8,isp-conv,crypto,kvm-guest"
+WORKLOADS="base,llama2-int8,isp-conv,crypto,kvm-guest,llm-ops,stack,kvm-smp,simd,smp,simt"
 LAYERS="ir,dialect"
 CATEGORIES="decode,csr,control,memory,device,trap"
 while [ $# -gt 0 ]; do
@@ -48,22 +48,59 @@ SIMIR="$ROOT/target/release/simir"
 [ -x "$SIMIR" ] || { echo "[collect-dump] missing $SIMIR; run scripts/build.sh --release" >&2; exit 2; }
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR/summary.txt"
+INITRD_DIR="$ROOT/evidence/log/workloads/initrd"
+mkdir -p "$INITRD_DIR"
+for n in simd smp simt; do
+    python3 "$ROOT/tools/workloads/initrd.py" build --name "$n" --out-dir "$INITRD_DIR" --root "$ROOT" >/dev/null
+done
 IFS=',' read -r -a WL <<< "$WORKLOADS"
 running=0
 for w in "${WL[@]}"; do
     (
         extra=()
         [ -n "$STOP_MARKER" ] && extra+=(--stop-marker "$STOP_MARKER")
+        case "$w" in
+            simd|smp|simt) extra+=(--initrd "$INITRD_DIR/$w.cpio") ;;
+            *) extra+=(--rootfs "$SIM_WORKLOAD_ROOTFS") ;;
+        esac
         rc=0
-        "$SIMIR" boot linux \
-            --bios "$SIM_LINUX_FW" --kernel "$SIM_LINUX_KERNEL" \
-            --workload "$w" --manifest "$ROOT/tests/linux/workloads.manifest" \
-            --rootfs "$SIM_WORKLOAD_ROOTFS" --max-steps "$MAX_STEPS" \
-            --accuracy events --speed reference \
-            --dump "$OUT_DIR/$w.log" --dump-layer "$LAYERS" \
-            --dump-category "$CATEGORIES" --dump-sample "$SAMPLE" \
-            "${extra[@]}" \
-            > "$OUT_DIR/$w.out" 2> "$OUT_DIR/$w.err" || rc=$?
+        # Multi-hart boots reject --dump (single-hart evidence rule); capture their
+        # serial runtime markers only (coverage falls back to runtime-log evidence).
+        case "$w" in
+            smp|kvm-smp)
+                "$SIMIR" boot linux \
+                    --bios "$SIM_LINUX_FW" --kernel "$SIM_LINUX_KERNEL" \
+                    --workload "$w" --manifest "$ROOT/tests/linux/workloads.manifest" \
+                    --max-steps "$MAX_STEPS" --accuracy timing --speed reference \
+                    "${extra[@]}" \
+                    > "$OUT_DIR/$w.out" 2> "$OUT_DIR/$w.err" || rc=$?
+                ;;
+            *)
+                "$SIMIR" boot linux \
+                    --bios "$SIM_LINUX_FW" --kernel "$SIM_LINUX_KERNEL" \
+                    --workload "$w" --manifest "$ROOT/tests/linux/workloads.manifest" \
+                    --max-steps "$MAX_STEPS" \
+                    --accuracy events --speed reference \
+                    --dump "$OUT_DIR/$w.log" --dump-layer "$LAYERS" \
+                    --dump-category "$CATEGORIES" --dump-sample "$SAMPLE" \
+                    "${extra[@]}" \
+                    > "$OUT_DIR/$w.out" 2> "$OUT_DIR/$w.err" || rc=$?
+                if [ "$w" = kvm-guest ]; then
+                    # Supplementary early-boot CSR range dump (first 2M steps): captures
+                    # menvcfg/svadu, stimecmp/sstc, AIA, H and Zicntr/Zihpm CSR accesses that
+                    # sparse whole-boot sampling can miss; append to the same evidence log.
+                    "$SIMIR" boot linux \
+                        --bios "$SIM_LINUX_FW" --kernel "$SIM_LINUX_KERNEL" \
+                        --workload "$w" --manifest "$ROOT/tests/linux/workloads.manifest" \
+                        --rootfs "$SIM_WORKLOAD_ROOTFS" --max-steps 2000000 \
+                        --accuracy events --speed reference \
+                        --dump "$OUT_DIR/$w.early-csr.log" --dump-layer ir \
+                        --dump-category csr --dump-from 0 --dump-to 2000000 \
+                        --dump-sample 1 > /dev/null 2>&1 || true
+                    cat "$OUT_DIR/$w.early-csr.log" >> "$OUT_DIR/$w.log"
+                fi
+                ;;
+        esac
         echo "$w rc=$rc" >> "$OUT_DIR/summary.txt"
     ) &
     running=$((running + 1))

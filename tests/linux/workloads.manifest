@@ -56,3 +56,33 @@ profile = hypervisor-aia
 append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=kvm-smp
 stop_marker = SIMIR_KVM_HOST_DONE
 markers = SIMIR_KVM_GUEST_ENTRY_OK,SIMIR_KVM_HOST_DONE
+
+# R2 initrd workloads (ADR 0046): frozen rootfs untouched; gate builds /init initramfs
+# deterministically via tools/workloads/initrd.py and boots with --initrd.
+[simd]
+board = virt
+rootfs = none
+initrd = required
+profile = rvv-fp
+append = console=ttyS0 rdinit=/init simir.workload=simd
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN simd,LINUX_SIMD_OK,SIMIR_WORKLOAD_DONE simd,SIMIR_BOOT_OK
+
+[smp]
+board = virt
+harts = 2
+rootfs = none
+initrd = required
+profile = base
+append = console=ttyS0 rdinit=/init simir.workload=smp
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN smp,LINUX_SMP_OK,SIMIR_WORKLOAD_DONE smp,SIMIR_BOOT_OK
+
+[simt]
+board = virt-simt-1g
+rootfs = none
+initrd = required
+profile = rvv
+append = console=ttyS0 rdinit=/init simir.workload=simt
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN simt,LINUX_SIMD_OK,SIMIR_WORKLOAD_DONE simt,SIMIR_BOOT_OK

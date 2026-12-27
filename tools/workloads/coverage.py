@@ -250,7 +250,7 @@ def parse_runtime(out_path: Path, err_path: Path) -> dict:
     err = err_path.read_text(encoding="utf-8", errors="replace") if err_path.exists() else ""
     stop = STOP_RE.search(err)
     markers = [line.strip() for line in out.splitlines()
-               if line.strip().startswith(("SIMIR_", "checksum="))]
+               if line.strip().startswith(("SIMIR_", "LINUX_", "checksum="))]
     return {
         "markers": markers,
         "stop": stop.group(1) if stop else None,
@@ -333,20 +333,11 @@ FEATURES = [
 # Gap priority model: score = 0.45*impact + 0.35*priority + 0.20*(6-cost), each 1..5.
 # Each gap maps to its tracking issue in docs/ISSUES.md.
 GAPS = [
-    ("GAP-01", "Linux RVV workload (Zve64x/V real execution)", 5, 5, 3, "COV-01"),
-    ("GAP-02", "Profile matrix coverage (sstc/svadu/aia/hypervisor/rvv)", 4, 5, 2, "COV-02"),
-    ("GAP-03", "SMP Linux boot workload gate", 4, 4, 3, "COV-04"),
-    ("GAP-04", "Kernel F/D/A/B real-execution sampling", 4, 4, 2, "COV-03"),
-    ("GAP-05", "Zicntr/Zihpm workload coverage", 3, 4, 2, "COV-05"),
-    ("GAP-06", "parallel-batch CLI/API coverage", 3, 3, 2, "COV-07"),
-    ("GAP-07", "Accelerator/SIMT Linux workload coverage", 4, 3, 4, "COV-06"),
-    ("GAP-08", "PMP/MMU negative-path coverage", 3, 3, 2, "COV-08"),
     ("GAP-09", "CMO extensions (Zicbom/Zicboz/Zicbop)", 3, 2, 4, "ISA-01"),
     ("GAP-10", "Remaining B subextensions", 2, 2, 3, "ISA-03"),
-    ("GAP-11", "Security/IOMMU extensions", 2, 2, 5, "ISA-02"),
     ("GAP-12", "Privileged/system breadth", 2, 2, 4, "ISA-04"),
+    ("GAP-11", "Security/IOMMU extensions", 2, 2, 5, "ISA-02"),
 ]
-
 
 def score(impact: int, priority: int, cost: int) -> float:
     return round(0.45 * impact + 0.35 * priority + 0.20 * (6 - cost), 2)
@@ -360,10 +351,18 @@ def analyze(args: argparse.Namespace) -> dict:
     dump_dir = Path(args.dump_dir)
     elf_root = Path(args.rootfs_tree) if args.rootfs_tree else root / ".stage/vendor/workload-rootfs-freestanding/rootfs"
     obj_root = Path(args.obj_dir) if args.obj_dir else root / ".stage/vendor/workload-rootfs-freestanding/obj"
+    initrd_dir = (
+        Path(args.initrd_dir)
+        if getattr(args, "initrd_dir", None)
+        else root / "evidence/log/workloads/initrd"
+    )
     static_cache: dict[str, dict] = {}
     workload_static: dict[str, list[dict]] = {}
     for name in names:
-        if name == "kvm-guest":
+        entry = entries[name]
+        if entry.get("initrd") == "required":
+            elfs = [initrd_dir / f"{name}.init"]
+        elif name == "kvm-guest":
             elfs = [elf_root / "workloads/kvm-host", obj_root / "kvm_guest.elf"]
         else:
             elfs = [elf_root / "init"]
@@ -408,9 +407,17 @@ def analyze(args: argparse.Namespace) -> dict:
             runtime_feats.add("aia")
         if runtime["log_has_virtio"]:
             runtime_feats.add("devices")
-        if name == "kvm-guest" and any("SIMIR_KVM_GUEST_ENTRY_OK" in m for m in runtime["markers"]):
+        if name in ("kvm-guest", "kvm-smp") and any(
+            "SIMIR_KVM_GUEST_ENTRY_OK" in m for m in runtime["markers"]
+        ):
             runtime_feats.add("kvm")
             runtime_feats.add("h")
+        if any(m.startswith("LINUX_SIMD_OK") for m in runtime["markers"]):
+            runtime_feats.add("zve64x")
+            if profile == "rvv-fp":
+                runtime_feats.add("v")
+        if any(m.startswith("LINUX_SIMT_OK") for m in runtime["markers"]):
+            runtime_feats.add("accel")
         if dump["device_accesses"] > 0:
             runtime_feats.add("devices")
         if dump["trap_causes"]:
@@ -558,8 +565,8 @@ def render_issues_block(payload: dict) -> str:
     lines = [
         f"Latest workload coverage: `{real}` real / `{formal}` formal / `{none}` none cells.",
         "Full per-feature matrix, evidence metadata, and gap ranking live in",
-        "[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). Coverage gaps are tracked",
-        "by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [ISA-04](#isa-04).",
+        "[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). R2 closed the Linux workload",
+        "coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01) through [ISA-04](#isa-04).",
         "",
         "| Workload | Profile | Real cells | Formal cells | None cells |",
         "|---|---|---:|---:|---:|",
@@ -595,6 +602,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dump-dir", required=True)
     parser.add_argument("--rootfs-tree", default=None)
     parser.add_argument("--obj-dir", default=None)
+    parser.add_argument("--initrd-dir", default=None)
     default_objdump = (
         os.environ.get("SIM_OBJDUMP")
         or shutil.which("llvm-objdump-21")

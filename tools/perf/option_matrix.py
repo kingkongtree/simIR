@@ -438,12 +438,14 @@ def run_boot_one(args: argparse.Namespace, entry: dict, config: str, flags: list
         entry["name"],
         "--manifest",
         args.manifest,
-        "--rootfs",
-        args.rootfs,
         "--max-steps",
         str(args.max_steps),
         *flags,
     ]
+    if entry.get("initrd") == "required":
+        cmd += ["--initrd", args.initrd_paths[entry["name"]]]
+    else:
+        cmd += ["--rootfs", args.rootfs]
     proc, wall = run_cmd(cmd)
     stop = STOP_RE.search(proc.stderr)
     checksum_match = CHECKSUM_RE.search(proc.stdout)
@@ -805,6 +807,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--configs", default=None, help="comma list of config names")
     parser.add_argument("--manifest", default=None)
     parser.add_argument("--rootfs", default=None)
+    parser.add_argument("--initrd-dir", default=None)
     parser.add_argument("--bios", default=None)
     parser.add_argument("--kernel", default=None)
     parser.add_argument("--raw-dir", default=None)
@@ -820,8 +823,8 @@ def main(argv: list[str] | None = None) -> int:
         args.max_steps = 400_000_000 if args.mode == "boot" else DEFAULT_MAX_STEPS
     rows: list[dict] = []
     if args.mode == "boot":
-        if not (args.rootfs and args.bios and args.kernel):
-            raise SystemExit("boot mode requires --rootfs --bios --kernel")
+        if not (args.bios and args.kernel):
+            raise SystemExit("boot mode requires --bios --kernel")
         if args.manifest is None:
             args.manifest = str(root / "tests" / "linux" / "workloads.manifest")
         entries = parse_manifest(Path(args.manifest).read_text(encoding="utf-8"))
@@ -830,6 +833,22 @@ def main(argv: list[str] | None = None) -> int:
             if args.workloads
             else list(entries)
         )
+        needs_rootfs = any(entries[name].get("initrd") != "required" for name in names)
+        if needs_rootfs and not args.rootfs:
+            raise SystemExit("boot mode requires --rootfs for rootfs workloads")
+        initrd_dir = Path(args.initrd_dir) if args.initrd_dir else root / "evidence/log/workloads/initrd"
+        args.initrd_paths = {}
+        for name in names:
+            if entries[name].get("initrd") == "required":
+                initrd_dir.mkdir(parents=True, exist_ok=True)
+                proc = subprocess.run(
+                    [sys.executable, str(root / "tools/workloads/initrd.py"), "build", "--name", name, "--out-dir", str(initrd_dir), "--root", str(root)],
+                    text=True,
+                    capture_output=True,
+                )
+                if proc.returncode != 0:
+                    raise SystemExit(f"initrd build failed for {name}: {proc.stderr.strip()}")
+                args.initrd_paths[name] = str(initrd_dir / f"{name}.cpio")
         selected = set(args.configs.split(",")) if args.configs else None
         configs = [(n, f) for n, f in ACCEL_CONFIGS if selected is None or n in selected]
         tasks = [
