@@ -62,8 +62,6 @@ by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [IS
 | [ISA-03](#isa-03) | Additional unprivileged ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-04](#isa-04) | Additional privileged and system ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-05](#isa-05) | RVA23.1/RVB23.1 profile refresh and Zibi intake | R5 | ISA | Open | P2 | 3 | 3 | 3 | 3.00 |
-| [TIM-01](#tim-01) | ROB and decoupled queue local timing | R3 | TIMING | Open | P1 | 4 | 3 | 4 | 3.20 |
-| [TIM-02](#tim-02) | GEM5 pipeline reference harness | R3 | TIMING | Open | P1 | 4 | 3 | 4 | 3.20 |
 | [TIM-03](#tim-03) | Memory-system, multi-hart, and hazard timing | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [TIM-04](#tim-04) | Offline calibration and op-graph timing dialect | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [TIM-05](#tim-05) | GEM5 RVV vector timing reference extension | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
@@ -293,26 +291,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Dependency: PROC-01 (PROC-01 intake) before profile delta; overlaps ISA-03.
 - Acceptance: each delta is dispositioned as matrix update, ADR proposal, or documented
   no-action; frozen profiles and oracle strings unchanged; evidence row updated.
-
-### TIM-01
-
-**ROB and decoupled queue local timing**
-
-- Stage/Category: R3 / TIMING | Status: Open | Priority: P1 | Risk: 3 | Effort: 4
-- Goal: deterministic analytic ROB/decoupled-queue timing in the `timing` crate.
-- Dependency: pre-R3 gate (A/B/C bundles) closed; ADR 0026; R2 event vocabulary (covered).
-- Phases: T1 typed config → T2 queue sub-model → T3 optional ROB/scoreboard → T4 evidence rows.
-- Acceptance: replay determinism; existing timing rows byte-identical under default config.
-
-### TIM-02
-
-**GEM5 pipeline reference harness**
-
-- Stage/Category: R3 / TIMING | Status: Open | Priority: P1 | Risk: 3 | Effort: 4
-- Goal: env-located pinned GEM5 harness consuming simIR traces for IPC/stall/cache deltas.
-- Dependency: TIM-01 (trace/config schema); non-parallel with TIM-01.
-- Phases: G1 trace export adapter → G2 pinned harness → G3 comparison report → G4 calibration feedback.
-- Acceptance: reproducible reference rows with pinned provenance; absent GEM5 skips cleanly.
 
 ### TIM-03
 
@@ -641,6 +619,8 @@ and removed from tracking. This section is a summary index only.
 | Unified Linux workload harness (eight workloads, KVM UP/SMP host) | [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture) |
 | Linux workload baseline, option matrix, selection guide, boot baselines, coverage evidence | [docs/performance/README.md](performance/README.md), [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/performance/boot-baselines.md](performance/boot-baselines.md), [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items) |
 | Refreshed eight-workload Linux perf matrix and semantic boot-cost analysis (R0 closure of PERF-09/PERF-10) | [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture) |
+| Decoupled queue/ROB local timing model (R1 closure of TIM-01) | [docs/dev/isa-ir.md §7](dev/isa-ir.md#7-timing-model-timing), [docs/performance/option-matrix.md](performance/option-matrix.md), [ADR 0026](adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md) |
+| Pinned GEM5 pipeline reference harness (R1 closure of TIM-02) | [docs/performance/gem5-reference.md](performance/gem5-reference.md), [docs/performance/README.md](performance/README.md), [docs/dev/cli-config-testing.md §2](dev/cli-config-testing.md#2-scripts-and-quality-gates) |
 | Closed without adoption: O3b TLB/permission cache and native DBT/intra-machine threading leaves | [ADR 0041](adr/0041-o3b-two-stage-tlb-permission-cache-closed.md), [ADR 0042](adr/0042-native-dbt-and-intra-machine-threading-closed.md) |
 
 ## Maintenance rule

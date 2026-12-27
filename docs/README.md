@@ -23,6 +23,9 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
 - [audits/2026-12-27-platform-workload-ambition-assessment.md](audits/2026-12-27-platform-workload-ambition-assessment.md)
   — exploratory platform workload ambition assessment for AOSP Android, OpenHarmony, QNX 8,
   Zephyr RTOS, and community/vendor directions.
+- [audits/2026-12-27-r1-timing-closure.md](audits/2026-12-27-r1-timing-closure.md) — R1
+  closure record for TIM-01 (decoupled queue/ROB local timing) and TIM-02 (pinned GEM5
+  reference harness), evidence rows, and gate results.
 - [performance/README.md](performance/README.md) — performance verification guide and
   mandatory coverage-sync workflow.
 - [performance/baseline.md](performance/baseline.md) — latest same-host Linux workload
