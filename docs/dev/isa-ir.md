@@ -266,10 +266,12 @@ Modules: [timing/schema/config.rs](../../src/rust/timing/schema/config.rs),
 [timing/model/memory.rs](../../src/rust/timing/model/memory.rs),
 [timing/model/pipeline.rs](../../src/rust/timing/model/pipeline.rs),
 [timing/model/queue.rs](../../src/rust/timing/model/queue.rs),
-[timing/schema/report.rs](../../src/rust/timing/schema/report.rs).
+[timing/schema/report.rs](../../src/rust/timing/schema/report.rs),
+[timing/schema/cache_dialect.rs](../../src/rust/timing/schema/cache_dialect.rs).
 Companion data: [option-matrix.md](../performance/option-matrix.md),
 [memory-timing.md](../performance/memory-timing.md),
-[baseline.md](../performance/baseline.md); decisions: ADR 0001, ADR 0026.
+[cache-timing.md](../performance/cache-timing.md),
+[baseline.md](../performance/baseline.md); decisions: ADR 0001, ADR 0026, ADR 0044.
 - **Observer boundaries:** functional execution never depends on timing; guest-visible time
   (CLINT/RTC) belongs to the functional model, not this model. The model consumes typed
   commit/access events (or typed IR) from the core/runtime; removing or changing timing
@@ -284,10 +286,17 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   hook 0..=1000000 cycles. Hazard validation bounds the posted store buffer (0..=64),
   requires a buffer for forwarding, and bounds memory ports (0..=8); TLB entries are
   1..=1024, page bytes a power of two in 4096..=1073741824, walk latency 1..=100000
-  cycles; contention harts are 1..=8 and shared ports 1..=16. Defaults (32 KiB 8-way
-  L1I/L1D, 256 KiB L2, 2 MiB L3, 64 B lines, latencies 1/8/20, memory 100) are model
-  parameters, not hardware claims; `queue`, `hazards`, `tlb`, and `contention` default to
-  `None`, so the 5-stage report alone is the default row.
+  cycles; contention harts are 1..=8 and shared ports 1..=16. Each cache level validates
+  tag/data latencies 1..=100000, response latency 0..=100000, prefetcher degree 1..=64 and
+  distance 0..=64 with page bytes a power of two in 4096..=1073741824 (degree/distance 0
+  when kind is none), MSHRs 0..=1024 (0 = unlimited), targets 1..=64 when MSHRs > 0,
+  memory channels 1..=16, and memory bus bytes a power of two 1..=64. Defaults (32 KiB
+  8-way L1I/L1D, 256 KiB L2, 2 MiB L3, 64 B lines, latencies 1/8/20, memory 100,
+  single channel 8-byte bus) are model parameters, not hardware claims; `queue`,
+  `hazards`, `tlb`, and `contention` default to `None`, cache latencies default to
+  symmetric tag/data with zero response latency, replacement defaults to LRU, prefetch
+  to none, write allocate on, writeback clean off, MSHRs unlimited, so the 5-stage report
+  alone is the default row.
 - **Memory-system layer:** `MemorySystem` wraps the cache hierarchy with the optional TLB
   and contention rules; both the 5-stage and queue models consume it. With the default
   `None` fields it is a pass-through and all existing rows stay byte-identical.
@@ -311,10 +320,32 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   MEM lookup blocks a new fetch start (`structural_hazard`); other accesses keep the
   default pipeline. `HazardReport` carries the four counters; the queue sub-model does not
   apply the hazard config.
-- **Cache hierarchy:** each level is sets x ways with tag/valid/dirty/last_used; `probe`
-  counts and updates LRU, `install` fills and counts evictions/writebacks. Device/
-  non-cacheable accesses bypass and cost one cycle. Dirty writebacks count but do not stall
-  in v1.
+- **Cache hierarchy:** each level is sets x ways with tag/valid/dirty/last_used/fifo_order;
+  `probe` counts demand accesses and updates LRU (or keeps FIFO insertion order), `install`
+  fills and counts evictions/writebacks. Device/non-cacheable accesses bypass and cost one
+  cycle. Dirty writebacks count but do not stall. Extended dimensions (ADR 0044, all
+  default-off so prior rows stay byte-identical): hit latency is `tag + data` with
+  `sequential_access` else `max(tag, data)`; a miss adds `response_latency`;
+  `replacement = fifo` evicts the oldest inserted line; `write_allocate = false` skips the
+  L1D fill on a store miss; `writeback_clean` also counts clean evictions; `next-line`
+  prefetch fills `degree` consecutive lines and `stride` prefetch confirms a repeated line
+  index delta and fills `degree` targets starting `distance` skipped strides ahead, both
+  stopping at `page_bytes` and gated by `on_miss`/`on_read`/`on_write`/`on_data`/`on_inst`;
+  prefetch fills count in `prefetches` and never as demand accesses. MSHR bounds are
+  accounted in the memory layer: a missed level with `mshrs > 0` holds one target slot for
+  the miss latency and a later miss reserves the earliest freeing slot up to
+  `mshrs * tgts_per_mshr` targets, charging wait cycles into `mshr_wait_cycles`. Memory
+  channels and bus bytes scale effective shared memory ports in the contention rule.
+- **Cache-hierarchy dialect:** `CacheHierarchyIr`
+  ([cache_dialect.rs](../../src/rust/timing/schema/cache_dialect.rs)) names these
+  dimensions in simIR vocabulary (`timing-cache-hierarchy` 1.0) with a typed admission
+  step into the timing configuration and the pinned 1:1 `GEM5_CLASSIC_DIMENSIONS` mapping
+  record (modeled vs rejected-at-admission per GEM5 classic-cache parameter). Unmodeled
+  values (write-through, `mostly_excl`, random/tree-PLRU/weighted-LRU replacement, other
+  prefetcher classes or queued/virtual prefetch controls, `demand_mshr_reserve`,
+  `write_buffers`, `write_allocator`, `compressor`, `partitioning_manager`, warmup/miss
+  diagnostics, custom address ranges, unsupported topologies) fail admission with a typed
+  rejection naming the dimension rather than being ignored.
 - **Pipeline:** a cycle loop over parsed trace steps, not an interpreter. Trace parsing
   groups events by `seq` and fails closed on ordering/duplication/shape violations (rules:
   trap fallthrough derived from fetch width; failed SC may have zero data events;
@@ -353,18 +384,25 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   require `--queue`); `--store-buffer N`, `--store-forwarding` (requires a buffer), and
   `--memory-ports N` configure single-hart hazards; `--tlb` with `--tlb-entries`,
   `--tlb-page-bytes`, and `--tlb-walk-latency` configures translation; `--multihart N`
-  with `--shared-ports N` configures multi-hart contention. `--print-config` reports the
-  enabled toggles and resolved parameters; default `--print-config` and default report
-  lines stay unchanged. When enabled the report adds `queue:`, `queue-stalls:`,
-  `queue-occupancy:`, and `queue-cache:` (plus `queue-tlb:`/`queue-contention:` when
-  configured) after the 5-stage lines, and `tlb:`, `contention:`, and `hazards:` lines
-  when those models are enabled.
+  with `--shared-ports N` configures multi-hart contention; `--l1-sequential`/
+  `--l2-sequential`/`--l3-sequential`, `--l*-response-latency C`, `--l*-prefetch
+  none|next-line|stride` with `--prefetch-degree/--prefetch-distance/--prefetch-on-miss/
+  --no-prefetch-on-inst`, `--replacement lru|fifo`, `--no-write-allocate`,
+  `--writeback-clean`, `--l*-mshrs N` with `--mshr-targets N`, and `--memory-channels N`/
+  `--memory-bus-bytes B` configure the cache-dimension extensions (dependent knobs fail
+  closed; `--l2-*`/`--l3-*` require enabled levels). `--print-config` reports the enabled
+  toggles and resolved parameters; default `--print-config` and default report lines stay
+  unchanged. When enabled the report adds `queue:`, `queue-stalls:`, `queue-occupancy:`,
+  and `queue-cache:` (plus `queue-cache-model:`, `queue-tlb:`, `queue-contention:` when
+  configured) after the 5-stage lines, and `cache-model:`, `tlb:`, `contention:`, and
+  `hazards:` lines when those models are enabled.
 - **Guest microbenchmarks and timing evidence:** tiny timing microbenchmarks (bare-metal
   guests `spin`, `mem_loop`, `working_set`, `wfi_idle`, plus memory-system guests
-  `store_load` and `tlb_scan`) are generated by
+  `store_load`, `tlb_scan`, and branch-free `load_stream`) are generated by
   [option_matrix.py](../../tools/perf/option_matrix.py); its `timing` mode records the
-  5-stage and queue columns in [option-matrix.md](../performance/option-matrix.md) and the
-  memory-system rows in [memory-timing.md](../performance/memory-timing.md).
+  5-stage and queue columns in [option-matrix.md](../performance/option-matrix.md), the
+  memory-system rows in [memory-timing.md](../performance/memory-timing.md), and the
+  cache-dimension rows in [cache-timing.md](../performance/cache-timing.md).
   The env-located GEM5 comparison harness is [gem5_harness.py](../../tools/gem5/gem5_harness.py)
   with the pinned configuration [gem5_pinned.py](../../tools/gem5/gem5_pinned.py); it
   skips cleanly when GEM5 is absent and emits delta-only reference rows with provenance
@@ -372,9 +410,12 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   Validation: analytic UTs with hand-derived queue cycles (two-command row, issue width and
   throughput bounds, scoreboard chain, branch redirect penalty, trap drain, memory hook,
   bounded-queue backpressure), memory-system UTs (store-buffer drain/forwarding/backpressure,
-  single-port fetch blocking, TLB LRU walk latency, shared-port contention), trace
-  determinism, and default-config identity. Cycle numbers come from the model only; QEMU is
-  not a cycle oracle and GEM5 is a reference model, not a cycle oracle.
+  single-port fetch blocking, TLB LRU walk latency, shared-port contention), cache-dimension
+  UTs (FIFO vs LRU order, sequential/response latency, next-line/stride prefetch and page
+  stop, write-no-allocate/writeback-clean, MSHR slot serialization), dialect UTs (envelope,
+  duplicate/range errors, admission rejection per unmodeled dimension, mapping coverage),
+  trace determinism, and default-config identity. Cycle numbers come from the model only;
+  QEMU is not a cycle oracle and GEM5 is a reference model, not a cycle oracle.
 - **Offline calibration and op-graph dialect:** [calibration.py](../../tools/calib/calibration.py)
   builds deterministic JSONL rows keyed by trace/config hashes from pinned GEM5 reports,
   scores them with exact rational arithmetic and a static provenance record, and fails
@@ -397,8 +438,11 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   scoped there: the store buffer drains FIFO through one port with no MSHR or prefetch,
   the TLB is fully associative over one page size with a fixed walk latency, and multi-hart
   contention is the analytic shared-port rule for identical harts, not cycle-level SMP
-  interleaving or coherence. The functional model has a real TLB since ADR 0013; the
-  timing TLB is an independent observer.
+  interleaving or coherence. Cache-dimension extensions are local analytic rules: there is
+  no prefetch queue latency, coalescing, compression, partitioning, exclusive hierarchy,
+  or random replacement state; unmodeled GEM5 settings are rejected at dialect admission
+  (ADR 0044). The functional model has a real TLB since ADR 0013; the timing TLB is an
+  independent observer.
 - Decoupled model limits (ADR 0026): issue is in order inside the reservation stations, so
   a blocked uop holds younger uops behind it; retirement is one command per cycle; the
   scoreboard covers X/F registers only (vector registers are outside `RegSet`); control

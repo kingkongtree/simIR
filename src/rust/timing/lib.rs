@@ -14,17 +14,23 @@ mod model;
 mod schema;
 
 pub(crate) use model::{cache, memory, pipeline, queue};
-pub(crate) use schema::{config, opgraph, report};
+pub(crate) use schema::{cache_dialect, config, opgraph, report};
 
 pub use cache::{CacheReport, CacheStats};
+pub use cache_dialect::{
+    AdmissionRejection, CacheHierarchyIr, CacheLevelIr, CacheRole, CacheScope, ClusivityIr,
+    DimensionMapping, DimensionStatus, GEM5_CLASSIC_DIMENSIONS, MemoryIr, PrefetchIr,
+    PrefetchKindIr, ReplacementPolicyIr, WritePolicyIr,
+};
 pub use config::{
     BranchResolution, CacheConfig, ContentionConfig, HazardConfig, MemoryHierarchyConfig, OpClass,
     OpClassConfig, OpClassesConfig, PipelineConfig, QueueConfig, TimingConfig, TimingError,
     TlbConfig,
 };
+pub use config::{PrefetchConfig, PrefetchKind, ReplacementPolicy};
 pub use opgraph::{EdgeKind, FeatureColumn, FeatureUnit, OpEdge, OpGraphIr, OpNode};
 pub use pipeline::{PipelineModel, simulate};
 pub use report::{
-    CommitTiming, ContentionReport, HazardReport, QueueOccupancy, QueueReport, QueueStalls,
-    StallCounts, TimingReport, TlbReport,
+    CacheModelReport, CommitTiming, ContentionReport, HazardReport, QueueOccupancy, QueueReport,
+    QueueStalls, StallCounts, TimingReport, TlbReport,
 };

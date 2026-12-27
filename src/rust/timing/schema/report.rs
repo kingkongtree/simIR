@@ -85,6 +85,18 @@ pub struct HazardReport {
     pub structural_hazard: u64,
 }
 
+/// Extended cache-model report (present only when a cache-dimension extension is active).
+/// `mshr_wait_cycles` counts cycles added while waiting for a bounded MSHR target slot;
+/// `prefetches_*` count lines filled by each level's prefetcher.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheModelReport {
+    pub mshr_wait_cycles: u64,
+    pub prefetches_l1i: u64,
+    pub prefetches_l1d: u64,
+    pub prefetches_l2: u64,
+    pub prefetches_l3: u64,
+}
+
 /// Translation lookaside buffer report (present when `TimingConfig::tlb` is set).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TlbReport {
@@ -123,6 +135,8 @@ pub struct QueueReport {
     /// Cache-hierarchy report of the queue model's own access stream (fetch at front-end
     /// intake, data accesses at command decode).
     pub cache: CacheReport,
+    /// Extended cache-model report; `None` with the default cache dimensions.
+    pub cache_model: Option<CacheModelReport>,
     /// TLB report of the queue model's own access stream; `None` when TLB is disabled.
     pub tlb: Option<TlbReport>,
     /// Multi-hart contention report of the queue model's own access stream; `None` when
@@ -162,6 +176,8 @@ pub struct TimingReport {
     pub traps: u64,
     pub stalls: StallCounts,
     pub cache: CacheReport,
+    /// Extended cache-model report; `None` with the default cache dimensions.
+    pub cache_model: Option<CacheModelReport>,
     /// TLB report of the pipeline access stream; `None` when TLB is disabled.
     pub tlb: Option<TlbReport>,
     /// Multi-hart contention report of the pipeline access stream; `None` when disabled.

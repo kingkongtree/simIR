@@ -17,6 +17,7 @@ and tracked by issues in [ISSUES.md](../ISSUES.md).
 | [selection-guide.md](selection-guide.md) | Scenario-based accuracy/speed option recommendations |
 | [gem5-reference.md](gem5-reference.md) | Pinned GEM5 SE reference rows, deltas, provenance, and skip rule |
 | [memory-timing.md](memory-timing.md) | Optional hazard, TLB/page-walk, and multi-hart contention timing rows |
+| [cache-timing.md](cache-timing.md) | Cache-dimension parity rows: prefetch, replacement, write policy, latencies, MSHR, memory organization |
 | [offline-calibration.md](offline-calibration.md) | Offline calibration dataset/scorer/provenance schemas, pinned score rows, and op-graph/IREE adapter |
 | [generate-baseline.sh](generate-baseline.sh) | Baseline generation script: capture, coverage sync, doc refresh |
 

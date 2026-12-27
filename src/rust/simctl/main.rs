@@ -582,6 +582,16 @@ fn print_timing(report: &TimingReport) {
         report.cache.total_latency_cycles,
         report.cache.average_latency().unwrap_or(0.0)
     );
+    if let Some(model) = &report.cache_model {
+        println!(
+            "cache-model: mshr_wait_cycles={} prefetches_l1i={} prefetches_l1d={} prefetches_l2={} prefetches_l3={}",
+            model.mshr_wait_cycles,
+            model.prefetches_l1i,
+            model.prefetches_l1d,
+            model.prefetches_l2,
+            model.prefetches_l3
+        );
+    }
     if let Some(tlb) = &report.tlb {
         println!(
             "tlb: accesses={} hits={} misses={} walks={} walk_cycles={}",
@@ -642,6 +652,16 @@ fn print_timing(report: &TimingReport) {
             queue.cache.total_latency_cycles,
             queue.cache.average_latency().unwrap_or(0.0)
         );
+        if let Some(model) = &queue.cache_model {
+            println!(
+                "queue-cache-model: mshr_wait_cycles={} prefetches_l1i={} prefetches_l1d={} prefetches_l2={} prefetches_l3={}",
+                model.mshr_wait_cycles,
+                model.prefetches_l1i,
+                model.prefetches_l1d,
+                model.prefetches_l2,
+                model.prefetches_l3
+            );
+        }
         if let Some(tlb) = &queue.tlb {
             println!(
                 "queue-tlb: accesses={} hits={} misses={} walks={} walk_cycles={}",
@@ -1215,7 +1235,7 @@ fn main() -> ExitCode {
         }
         Ok(Command::Doctor) => cmd_doctor(loaded_config.as_ref().map(|(path, _)| path)),
         Ok(Command::Run(run)) => cmd_run(run),
-        Ok(Command::Timing(timing)) => cmd_timing(timing),
+        Ok(Command::Timing(timing)) => cmd_timing(*timing),
         Ok(Command::Boot(boot)) => cmd_boot(boot),
         Ok(Command::Inspect(inspect)) => cmd_inspect(inspect),
         Ok(Command::Ckpt(ckpt)) => cmd_ckpt(ckpt),

@@ -28,13 +28,134 @@ const MAX_TLB_PAGE_BYTES: u32 = 1 << 30;
 const MAX_CONTENTION_HARTS: u32 = 8;
 const MAX_SHARED_PORTS: u32 = 16;
 
-/// Geometry and hit latency of one cache level.
+/// Cache replacement policy. `Lru` is the default; `Fifo` keeps insertion order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReplacementPolicy {
+    #[default]
+    Lru,
+    Fifo,
+}
+
+impl ReplacementPolicy {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Lru => "lru",
+            Self::Fifo => "fifo",
+        }
+    }
+}
+
+/// Prefetcher kind modeled by the timing cache levels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PrefetchKind {
+    #[default]
+    None,
+    /// Consecutive lines after the accessed line (`degree` lines).
+    NextLine,
+    /// Repeated-stride lines (`degree` prefetches at `distance` skipped strides).
+    Stride,
+}
+
+impl PrefetchKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::NextLine => "next-line",
+            Self::Stride => "stride",
+        }
+    }
+}
+
+/// Per-level prefetcher parameters. Defaults disable prefetching, so existing rows are
+/// unchanged. `degree`/`distance` must be zero when the kind is `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrefetchConfig {
+    pub kind: PrefetchKind,
+    pub degree: u32,
+    pub distance: u32,
+    pub page_bytes: u32,
+    pub on_miss: bool,
+    pub on_read: bool,
+    pub on_write: bool,
+    pub on_data: bool,
+    pub on_inst: bool,
+}
+
+impl Default for PrefetchConfig {
+    fn default() -> Self {
+        Self {
+            kind: PrefetchKind::None,
+            degree: 0,
+            distance: 0,
+            page_bytes: 4096,
+            on_miss: false,
+            on_read: true,
+            on_write: true,
+            on_data: true,
+            on_inst: true,
+        }
+    }
+}
+
+impl PrefetchConfig {
+    pub(crate) fn validate(&self, field: &'static str) -> Result<(), TimingError> {
+        if self.kind == PrefetchKind::None {
+            if self.degree != 0 || self.distance != 0 {
+                return Err(TimingError::InvalidConfig {
+                    field,
+                    reason: "prefetch degree/distance must be 0 when prefetch is none",
+                });
+            }
+            return Ok(());
+        }
+        if self.degree == 0 || self.degree > 64 {
+            return Err(TimingError::InvalidConfig {
+                field,
+                reason: "prefetch degree must be in 1..=64",
+            });
+        }
+        if self.distance > 64 {
+            return Err(TimingError::InvalidConfig {
+                field,
+                reason: "prefetch distance must be in 0..=64",
+            });
+        }
+        if self.page_bytes < 4096
+            || !self.page_bytes.is_power_of_two()
+            || self.page_bytes > MAX_TLB_PAGE_BYTES
+        {
+            return Err(TimingError::InvalidConfig {
+                field,
+                reason: "prefetch page_bytes must be a power of two in 4096..=1073741824",
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Geometry, latencies, and cache-hierarchy policy of one cache level.
+///
+/// Hit latency is `tag_latency + data_latency` with `sequential_access`, or
+/// `max(tag_latency, data_latency)` otherwise. A miss additionally charges the level's
+/// `response_latency` on the return path. `CacheConfig::new` sets symmetric tag/data
+/// latencies with zero response latency so existing configurations stay byte-identical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheConfig {
     pub sets: u32,
     pub ways: u32,
     pub line_bytes: u32,
-    pub latency_cycles: u32,
+    pub tag_latency: u32,
+    pub data_latency: u32,
+    pub response_latency: u32,
+    pub sequential_access: bool,
+    pub replacement: ReplacementPolicy,
+    pub prefetch: PrefetchConfig,
+    pub write_allocate: bool,
+    pub writeback_clean: bool,
+    /// MSHR count; 0 keeps the analytic model unlimited (prior rows). Positive values bound
+    /// simultaneous misses to `mshrs * tgts_per_mshr` targets.
+    pub mshrs: u32,
+    pub tgts_per_mshr: u32,
 }
 
 impl CacheConfig {
@@ -43,7 +164,26 @@ impl CacheConfig {
             sets,
             ways,
             line_bytes,
-            latency_cycles,
+            tag_latency: latency_cycles,
+            data_latency: latency_cycles,
+            response_latency: 0,
+            sequential_access: false,
+            replacement: ReplacementPolicy::Lru,
+            prefetch: PrefetchConfig {
+                kind: PrefetchKind::None,
+                degree: 0,
+                distance: 0,
+                page_bytes: 4096,
+                on_miss: false,
+                on_read: true,
+                on_write: true,
+                on_data: true,
+                on_inst: true,
+            },
+            write_allocate: true,
+            writeback_clean: false,
+            mshrs: 0,
+            tgts_per_mshr: 0,
         }
     }
 
@@ -51,6 +191,29 @@ impl CacheConfig {
         u64::from(self.sets)
             .saturating_mul(u64::from(self.ways))
             .saturating_mul(u64::from(self.line_bytes))
+    }
+
+    /// Demand hit latency derived from tag/data latencies and the sequential-access mode.
+    pub fn hit_latency(&self) -> u32 {
+        if self.sequential_access {
+            self.tag_latency.saturating_add(self.data_latency)
+        } else {
+            self.tag_latency.max(self.data_latency)
+        }
+    }
+
+    /// True when any extended cache dimension differs from the default 5-stage behavior; the
+    /// CLI prints its optional `cache-model:` row only in this case.
+    pub fn uses_extended_dimensions(&self) -> bool {
+        self.tag_latency != self.data_latency
+            || self.response_latency != 0
+            || self.sequential_access
+            || self.replacement != ReplacementPolicy::Lru
+            || self.prefetch.kind != PrefetchKind::None
+            || !self.write_allocate
+            || self.writeback_clean
+            || self.mshrs != 0
+            || self.tgts_per_mshr != 0
     }
 
     pub(crate) fn validate(&self, field: &'static str) -> Result<(), TimingError> {
@@ -85,10 +248,42 @@ impl CacheConfig {
                 reason: "sets*ways must be <= 1048576 lines",
             });
         }
-        if self.latency_cycles == 0 || self.latency_cycles > MAX_CACHE_LATENCY_CYCLES {
+        if self.tag_latency == 0 || self.tag_latency > MAX_CACHE_LATENCY_CYCLES {
             return Err(TimingError::InvalidConfig {
                 field,
-                reason: "latency_cycles must be in 1..=100000",
+                reason: "tag_latency must be in 1..=100000",
+            });
+        }
+        if self.data_latency == 0 || self.data_latency > MAX_CACHE_LATENCY_CYCLES {
+            return Err(TimingError::InvalidConfig {
+                field,
+                reason: "data_latency must be in 1..=100000",
+            });
+        }
+        if self.response_latency > MAX_CACHE_LATENCY_CYCLES {
+            return Err(TimingError::InvalidConfig {
+                field,
+                reason: "response_latency must be in 0..=100000",
+            });
+        }
+        self.prefetch.validate(field)?;
+        if self.mshrs > MAX_TLB_ENTRIES {
+            return Err(TimingError::InvalidConfig {
+                field,
+                reason: "mshrs must be in 0..=1024",
+            });
+        }
+        if self.mshrs == 0 {
+            if self.tgts_per_mshr != 0 {
+                return Err(TimingError::InvalidConfig {
+                    field,
+                    reason: "tgts_per_mshr must be 0 when mshrs is 0",
+                });
+            }
+        } else if self.tgts_per_mshr == 0 || self.tgts_per_mshr > 64 {
+            return Err(TimingError::InvalidConfig {
+                field,
+                reason: "tgts_per_mshr must be in 1..=64 when mshrs > 0",
             });
         }
         Ok(())
@@ -96,6 +291,11 @@ impl CacheConfig {
 }
 
 /// Memory hierarchy: split L1 I/D plus optional unified L2/L3 and main memory.
+///
+/// `memory_channels` and `memory_bus_bytes` model the pinned memory organization; the
+/// multi-hart contention rule scales effective memory ports by
+/// `channels * max(1, bus_bytes / 8)`, so the single-channel 64-bit defaults keep the
+/// existing contention rows byte-identical.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryHierarchyConfig {
     pub l1i: CacheConfig,
@@ -103,6 +303,26 @@ pub struct MemoryHierarchyConfig {
     pub l2: Option<CacheConfig>,
     pub l3: Option<CacheConfig>,
     pub memory_latency_cycles: u32,
+    pub memory_channels: u32,
+    pub memory_bus_bytes: u32,
+}
+
+impl Default for MemoryHierarchyConfig {
+    fn default() -> Self {
+        Self {
+            // 32 KiB 8-way L1I and L1D (64 B lines, 1-cycle hit).
+            l1i: CacheConfig::new(64, 8, 64, 1),
+            l1d: CacheConfig::new(64, 8, 64, 1),
+            // 256 KiB 8-way L2, 8-cycle hit.
+            l2: Some(CacheConfig::new(512, 8, 64, 8)),
+            // 2 MiB 16-way L3, 20-cycle hit.
+            l3: Some(CacheConfig::new(2048, 16, 64, 20)),
+            // 100-cycle main memory, single 64-bit channel.
+            memory_latency_cycles: 100,
+            memory_channels: 1,
+            memory_bus_bytes: 8,
+        }
+    }
 }
 
 /// Where the branch decision is resolved (determines the flush penalty).
@@ -468,7 +688,7 @@ impl ContentionConfig {
 }
 
 /// Complete timing configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TimingConfig {
     pub pipeline: PipelineConfig,
     pub memory: MemoryHierarchyConfig,
@@ -483,29 +703,6 @@ pub struct TimingConfig {
     pub tlb: Option<TlbConfig>,
     /// Optional multi-hart shared-port contention model; `None` (default) is single-hart.
     pub contention: Option<ContentionConfig>,
-}
-
-impl Default for TimingConfig {
-    fn default() -> Self {
-        Self {
-            pipeline: PipelineConfig::default(),
-            memory: MemoryHierarchyConfig {
-                // 32 KiB 8-way L1I and L1D (64 B lines, 1-cycle hit).
-                l1i: CacheConfig::new(64, 8, 64, 1),
-                l1d: CacheConfig::new(64, 8, 64, 1),
-                // 256 KiB 8-way L2, 8-cycle hit.
-                l2: Some(CacheConfig::new(512, 8, 64, 8)),
-                // 2 MiB 16-way L3, 20-cycle hit.
-                l3: Some(CacheConfig::new(2048, 16, 64, 20)),
-                // 100-cycle main memory.
-                memory_latency_cycles: 100,
-            },
-            queue: None,
-            hazards: None,
-            tlb: None,
-            contention: None,
-        }
-    }
 }
 
 impl TimingConfig {
@@ -524,6 +721,21 @@ impl TimingConfig {
             return Err(TimingError::InvalidConfig {
                 field: "memory_latency_cycles",
                 reason: "must be in 1..=1000000",
+            });
+        }
+        if self.memory.memory_channels == 0 || self.memory.memory_channels > MAX_SHARED_PORTS {
+            return Err(TimingError::InvalidConfig {
+                field: "memory_channels",
+                reason: "must be in 1..=16 channels",
+            });
+        }
+        if self.memory.memory_bus_bytes == 0
+            || self.memory.memory_bus_bytes > 64
+            || !self.memory.memory_bus_bytes.is_power_of_two()
+        {
+            return Err(TimingError::InvalidConfig {
+                field: "memory_bus_bytes",
+                reason: "must be a power of two in 1..=64 bytes",
             });
         }
         if let Some(queue) = &self.queue {
@@ -633,12 +845,15 @@ mod tests {
             })
         );
         let mut config = TimingConfig::default();
-        config.memory.l1d.latency_cycles = 100_001;
+        config.memory.l1d = CacheConfig {
+            data_latency: 100_001,
+            ..config.memory.l1d
+        };
         assert_eq!(
             config.validate(),
             Err(TimingError::InvalidConfig {
                 field: "l1d",
-                reason: "latency_cycles must be in 1..=100000"
+                reason: "data_latency must be in 1..=100000"
             })
         );
         let mut config = TimingConfig::default();

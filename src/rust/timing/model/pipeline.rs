@@ -106,7 +106,7 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
         // Background store-buffer drain: the FIFO head performs its cache access and
         // counts down its service latency, one cycle of progress per cycle.
         if !store_buffer.is_empty() {
-            drain_store_buffer(&mut store_buffer, &mut memory, &mut hazard_stats);
+            drain_store_buffer(&mut store_buffer, &mut memory, cycle, &mut hazard_stats);
         }
 
         // MEM stage: first cycle looks up the cache; later cycles wait out the latency.
@@ -142,7 +142,7 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
                     hazard_stats.store_forwarded += 1;
                     mem.remaining = Some(1);
                 } else {
-                    let latency = memory_stage_latency(step, &mut memory);
+                    let latency = memory_stage_latency(step, &mut memory, cycle);
                     mem.remaining = Some(latency);
                 }
             }
@@ -226,7 +226,7 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
             } else {
                 let index = next_fetch;
                 next_fetch += 1;
-                let latency = fetch_latency(&steps[index], &mut memory);
+                let latency = fetch_latency(&steps[index], &mut memory, cycle);
                 stalls.fetch_latency_extra = stalls
                     .fetch_latency_extra
                     .saturating_add(u64::from(latency.saturating_sub(1)));
@@ -298,9 +298,10 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
     // Flush remaining buffered stores so the cache report includes every posted store's
     // access; the reported cycle count still ends at the last retirement.
     while !store_buffer.is_empty() {
-        drain_store_buffer(&mut store_buffer, &mut memory, &mut hazard_stats);
+        drain_store_buffer(&mut store_buffer, &mut memory, cycle, &mut hazard_stats);
     }
     let cache = memory.report_cache();
+    let cache_model = memory.report_cache_model();
     let tlb = memory.report_tlb();
     let contention = memory.report_contention();
     let hazards_report = config.hazards.map(|_| hazard_stats);
@@ -324,6 +325,7 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
         traps,
         stalls,
         cache,
+        cache_model,
         tlb,
         contention,
         hazards: hazards_report,
@@ -629,13 +631,14 @@ fn forward_match(buffer: &VecDeque<StoreBufferEntry>, load: &AccessEvent) -> boo
 fn drain_store_buffer(
     buffer: &mut VecDeque<StoreBufferEntry>,
     memory: &mut MemorySystem,
+    cycle: u64,
     stats: &mut HazardReport,
 ) {
     let Some(head) = buffer.front_mut() else {
         return;
     };
     if head.remaining.is_none() {
-        let outcome = memory.access(AccessKind::Store, head.addr);
+        let outcome = memory.access(AccessKind::Store, head.addr, cycle);
         head.remaining = Some(outcome.latency_cycles);
     }
     let remaining = head.remaining.unwrap_or(1);
@@ -647,25 +650,29 @@ fn drain_store_buffer(
     }
 }
 
-pub(crate) fn fetch_latency(step: &SimStep, memory: &mut MemorySystem) -> u32 {
+pub(crate) fn fetch_latency(step: &SimStep, memory: &mut MemorySystem, cycle: u64) -> u32 {
     if let Some(fetch) = &step.fetch
         && fetch.kind == AccessKind::Fetch
         && fetch.attrs.cacheable
         && !fetch.attrs.device
     {
-        return memory.access(AccessKind::Fetch, fetch.addr).latency_cycles;
+        return memory
+            .access(AccessKind::Fetch, fetch.addr, cycle)
+            .latency_cycles;
     }
     1
 }
 
-fn memory_stage_latency(step: &SimStep, memory: &mut MemorySystem) -> u32 {
+fn memory_stage_latency(step: &SimStep, memory: &mut MemorySystem, cycle: u64) -> u32 {
     if step.data.is_empty() {
         return 1;
     }
     let mut latency = 0u32;
     for access in &step.data {
         let access_latency = if access.attrs.cacheable && !access.attrs.device {
-            memory.access(access.kind, access.addr).latency_cycles
+            memory
+                .access(access.kind, access.addr, cycle)
+                .latency_cycles
         } else {
             1
         };
@@ -688,7 +695,12 @@ pub(crate) fn max_access_latency(config: &TimingConfig, extra: u32) -> u64 {
     .into_iter()
     .flatten()
     {
-        max_latency = max_latency.saturating_add(u64::from(cache.latency_cycles));
+        max_latency = max_latency
+            .saturating_add(u64::from(cache.hit_latency()))
+            .saturating_add(u64::from(cache.response_latency));
+        if cache.mshrs > 0 {
+            max_latency = max_latency.saturating_mul(2);
+        }
     }
     if let Some(tlb) = &config.tlb {
         max_latency = max_latency.saturating_add(u64::from(tlb.walk_latency_cycles));
@@ -705,7 +717,7 @@ fn cycle_bound(step_count: usize, config: &TimingConfig) -> u64 {
     // Generous safety bound: a few memory latencies and pipeline slots per instruction.
     (step_count as u64)
         .saturating_add(1)
-        .saturating_mul(max_latency.saturating_mul(4).saturating_add(64))
+        .saturating_mul(max_latency.saturating_mul(8).saturating_add(64))
         .saturating_add(64)
 }
 
@@ -785,6 +797,8 @@ mod tests {
                 l2: None,
                 l3: None,
                 memory_latency_cycles: 1,
+                memory_channels: 1,
+                memory_bus_bytes: 8,
             },
             queue: None,
             hazards: None,

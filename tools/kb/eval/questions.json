@@ -1619,6 +1619,21 @@
         "timing",
         "calibration"
       ]
+    },
+    {
+      "id": "added-222",
+      "question": "Which GEM5 classic-cache dimensions are modeled in the cache-hierarchy dialect and timing cache model, and which are rejected at admission?",
+      "expect_paths": [
+        "docs/adr/0044-cache-hierarchy-dialect-and-gem5-classic-dimension-mapping.md",
+        "docs/performance/cache-timing.md",
+        "src/rust/timing/schema/cache_dialect.rs",
+        "docs/dev/isa-ir.md"
+      ],
+      "top_k": 5,
+      "tags": [
+        "timing",
+        "cache"
+      ]
     }
   ]
 }

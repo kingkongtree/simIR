@@ -16,6 +16,7 @@ defines both, their contracts, and the checklist for adding a dialect.
 | Platform/device dialects | [platform-ir/lib.rs](../../src/rust/platform-ir/lib.rs) | `DeviceIr`, `PlatformIr`, `DeviceTxn`, `PassthroughContract` | Board/device description, verification, transactions | Physical addresses inside `DeviceIr` |
 | Co-sim dialect | [cosim-proto/lib.rs](../../src/rust/cosim-proto/lib.rs) | the message model, AMBA/TLM payloads, wire codec/stream | External transaction messaging and probes | Host I/O or SDK handles in schema |
 | Timing/op-graph dialect | [timing/schema/opgraph.rs](../../src/rust/timing/schema/opgraph.rs) | `OpGraphIr`: op-class nodes, typed dependency edges, exact-integer feature columns | Offline calibration features, DSE inputs, external export projection | Functional instruction execution, runtime inference, cycle truth |
+| Cache-hierarchy dialect | [timing/schema/cache_dialect.rs](../../src/rust/timing/schema/cache_dialect.rs) | `CacheHierarchyIr`: level role/scope, geometry, latency split, MSHRs, prefetcher, replacement/write policy, memory organization | Candidate cache profiles, GEM5 classic-cache dimension parity and admission | Functional instruction IR, runtime inference, hardware claims |
 
 Source: crate module roots linked in the table above.
 ```mermaid
@@ -127,6 +128,7 @@ Source: [platform-ir/lib.rs](../../src/rust/platform-ir/lib.rs),
 | `passthrough` | [platform-ir/model/txn.rs](../../src/rust/platform-ir/model/txn.rs) | `PassthroughContract`: normalized device transaction and canonical fallback policy. | Used with backend/route decisions and transaction evidence; unclaimed routes fail closed. |
 | `cosim-proto` | [cosim-proto/model/msg.rs](../../src/rust/cosim-proto/model/msg.rs), [model/amba.rs](../../src/rust/cosim-proto/model/amba.rs), [model/tlm.rs](../../src/rust/cosim-proto/model/tlm.rs) | Typed transaction/message dialect with envelope identity/version, TLM/AMBA payloads, deterministic codec and stream framing. | Loopback runtime and env-gated probes; external host adapters remain outside the schema. |
 | `timing-opgraph` | [timing/schema/opgraph.rs](../../src/rust/timing/schema/opgraph.rs) | `OpGraphIr` 1.0: named op-class nodes with counts, typed dependency edges (`data`/`control`/`resource`) with positive distances, and exact-integer feature columns (`count`/`cycles`/`bytes`/`ppm`); fails closed on envelope, duplicate/dangling/self/zero-distance, and ppm range errors; deterministic text rendering is never parsed back. | Offline calibration feature input and external IREE export projection ([offline-calibration.md](../performance/offline-calibration.md)); never execution semantics, runtime inference, or a cycle oracle. |
+| `timing-cache-hierarchy` | [timing/schema/cache_dialect.rs](../../src/rust/timing/schema/cache_dialect.rs) | `CacheHierarchyIr` 1.0: cache levels in simIR vocabulary (role, scope, geometry, tag/data/response latency split, sequential access, MSHRs/targets, prefetcher, replacement/write policy, allocate/clean, read-only) plus memory latency/channels/bus bytes; fails closed on envelope, duplicate names, and ranges; `admit()` converts to the timing model or returns a typed `AdmissionRejection` per unmodeled dimension. | Cache-dimension parity with the pinned GEM5 classic-cache mapping record (`GEM5_CLASSIC_DIMENSIONS`, [ADR 0044](../adr/0044-cache-hierarchy-dialect-and-gem5-classic-dimension-mapping.md)); candidate cache profiles ([cache-timing.md](../performance/cache-timing.md)); never execution semantics, runtime inference, or a cycle oracle. |
 
 ### 3.3 `DeviceIr` definition checklist
 
@@ -170,8 +172,6 @@ Source: [cosim-proto/lib.rs](../../src/rust/cosim-proto/lib.rs),
 
 Planning for these boundaries is tracked only in [TODO.md](../../TODO.md):
 
-- A cache-hierarchy dialect remains a future typed schema; it must stay a declarative
-  resource schema, never functional instruction IR or runtime inference input.
 - Accelerator domains reuse typed events and fabric contracts, not CPU instruction
   semantics; their dialect identity and verification rules are defined before execution code.
 - External compiler ecosystems such as IREE/MLIR are offline reference or export adapters,

@@ -36,6 +36,8 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
   reference rows, IPC/stall/cache deltas, provenance, and the clean-skip rule.
 - [performance/memory-timing.md](performance/memory-timing.md) — optional hazard,
   TLB/page-walk, and multi-hart contention timing rows.
+- [performance/cache-timing.md](performance/cache-timing.md) — cache-dimension parity rows
+  (prefetch, replacement, write policy, latencies, MSHR, memory organization).
 - [performance/offline-calibration.md](performance/offline-calibration.md) — offline
   calibration dataset/scorer/provenance schemas, pinned score rows, and the op-graph adapter.
 - [performance/selection-guide.md](performance/selection-guide.md) — scenario-based

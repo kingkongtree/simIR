@@ -270,9 +270,16 @@ evidenced.
   a posted store buffer with matching-address forwarding, a single shared memory-port
   structural rule, a fully-associative LRU TLB with fixed page-walk latency, and an analytic
   multi-hart shared-port contention rule (`simir timing --store-buffer/--tlb/--multihart`);
-  they are disabled by default, do not model prefetching, MSHRs, coherence, or cycle-level
-  SMP interleaving, and do not claim hardware accuracy. The GEM5 reference harness reports
-  deltas only and is not a cycle oracle.
+  they are disabled by default, do not model coherence or cycle-level SMP interleaving,
+  and do not claim hardware accuracy. Cache-dimension parity extensions add typed
+  latency-split, next-line/stride prefetch, LRU/FIFO replacement, write-allocate/clean,
+  bounded MSHR target slots, and memory channel/bus organization (`simir timing
+  --l1-sequential/--l1-prefetch/--replacement/--no-write-allocate/--l1-mshrs/
+  --memory-channels`), also default-off; unmodeled GEM5 classic-cache dimensions (write-through,
+  exclusive clusivity, other replacement/prefetcher classes, write buffers/allocator,
+  compression, partitioning, diagnostics, custom ranges) fail the typed cache-hierarchy
+  dialect admission (ADR 0044), and no prefetch queue latency or coalescing is modeled.
+  The GEM5 reference harness reports deltas only and is not a cycle oracle.
 - JIT code generation remains out of scope (ADR 0029 / ADR 0042); no JIT test entry is
   maintained.
 - Full-rootfs claims, KVM deployment claims and formal ISA proofs are not made.

@@ -65,6 +65,14 @@ HAZARD_RE = re.compile(
     r"hazards: store_buffer_full=(\d+) store_forwarded=(\d+) "
     r"store_buffer_drained=(\d+) structural_hazard=(\d+)"
 )
+CACHE_MODEL_RE = re.compile(
+    r"cache-model: mshr_wait_cycles=(\d+) prefetches_l1i=(\d+) prefetches_l1d=(\d+) "
+    r"prefetches_l2=(\d+) prefetches_l3=(\d+)"
+)
+QUEUE_CACHE_MODEL_RE = re.compile(
+    r"queue-cache-model: mshr_wait_cycles=(\d+) prefetches_l1i=(\d+) prefetches_l1d=(\d+) "
+    r"prefetches_l2=(\d+) prefetches_l3=(\d+)"
+)
 
 # Acceleration configs: every accuracy/speed preset plus per-leaf ablations.
 ACCEL_CONFIGS = [
@@ -152,6 +160,43 @@ TIMING_MEMORY_CONFIGS = [
     ("hazard-single-port", ["--memory-ports", "1"]),
     ("tlb-8x4k-walk20", ["--tlb", "--tlb-entries", "8", "--tlb-walk-latency", "20"]),
     ("multihart-2", ["--multihart", "2"]),
+    (
+        "cache-prefetch-next",
+        [
+            "--l1-prefetch",
+            "next-line",
+            "--l2-prefetch",
+            "next-line",
+            "--prefetch-degree",
+            "2",
+            "--prefetch-on-miss",
+        ],
+    ),
+    (
+        "cache-prefetch-stride",
+        [
+            "--l1-prefetch",
+            "stride",
+            "--l2-prefetch",
+            "stride",
+            "--prefetch-degree",
+            "4",
+            "--prefetch-on-miss",
+        ],
+    ),
+    ("cache-replacement-fifo", ["--replacement", "fifo"]),
+    ("cache-no-write-allocate", ["--no-write-allocate"]),
+    ("cache-writeback-clean", ["--writeback-clean"]),
+    ("cache-sequential", ["--l1-sequential", "--l2-sequential"]),
+    (
+        "cache-response-latency",
+        ["--l1-response-latency", "4", "--l2-response-latency", "4"],
+    ),
+    (
+        "queue-mshr-1",
+        ["--queue", "--l1-mshrs", "1", "--mshr-targets", "1"],
+    ),
+    ("cache-memory-channels-2", ["--multihart", "2", "--memory-channels", "2"]),
 ]
 
 
@@ -290,6 +335,17 @@ def programs() -> dict[str, list[int]]:
         enc_r(0x20, 30, 5, 0, 5, 0x33),  # sub t0, t0, t5
         enc_b(-24, 0, 0, 0, 0x63),  # beq x0, x0, outer
     ]
+    # load_stream: 32 unrolled loads to distinct cold lines (no branches) so several
+    # misses are in flight at once (MSHR capacity/MLP probe), then a self loop.
+    load_stream = [
+        enc_i(1, 0, 0, 5, 0x13),  # addi t0, x0, 1
+        0x01F2_9293,  # slli t0, t0, 31
+        enc_i(0x100, 5, 0, 5, 0x13),  # addi t0, t0, 0x100
+    ]
+    for _ in range(32):
+        load_stream.append(enc_i(0, 5, 2, 29, 0x03))  # lw t4, 0(t0)
+        load_stream.append(enc_i(64, 5, 0, 5, 0x13))  # addi t0, t0, 64
+    load_stream.append(0x0000_006F)  # jal x0, 0
     return {
         "spin": spin,
         "mem_loop": mem,
@@ -297,6 +353,7 @@ def programs() -> dict[str, list[int]]:
         "wfi_idle": wfi_idle,
         "store_load": store_load,
         "tlb_scan": tlb_scan,
+        "load_stream": load_stream,
     }
 
 
@@ -521,6 +578,21 @@ def run_tiny_one(
                 hazard_store_buffer_drained=int(hazards.group(3)),
                 hazard_structural=int(hazards.group(4)),
             )
+        cache_model = CACHE_MODEL_RE.search(proc.stdout)
+        if cache_model:
+            row.update(
+                cache_mshr_wait=int(cache_model.group(1)),
+                cache_prefetches_l1i=int(cache_model.group(2)),
+                cache_prefetches_l1d=int(cache_model.group(3)),
+                cache_prefetches_l2=int(cache_model.group(4)),
+                cache_prefetches_l3=int(cache_model.group(5)),
+            )
+        queue_cache_model = QUEUE_CACHE_MODEL_RE.search(proc.stdout)
+        if queue_cache_model:
+            row.update(
+                queue_cache_mshr_wait=int(queue_cache_model.group(1)),
+                queue_cache_prefetches_l1d=int(queue_cache_model.group(3)),
+            )
     return row
 
 
@@ -634,6 +706,10 @@ def verify(rows: list[dict], mode: str) -> list[str]:
                             errors.append(f"{program}/{config}/r{row['rep']}: missing tlb report")
                         if config.startswith("multihart-") and row.get("contention_harts") is None:
                             errors.append(f"{program}/{config}/r{row['rep']}: missing contention report")
+                        if config.startswith(("cache-", "queue-mshr")) and row.get("cache_mshr_wait") is None:
+                            errors.append(f"{program}/{config}/r{row['rep']}: missing cache-model report")
+                        if config == "queue-mshr-1" and row.get("queue_cache_mshr_wait") is None:
+                            errors.append(f"{program}/{config}/r{row['rep']}: missing queue cache-model report")
                 elif any(
                     r.get(field) is not None
                     for r in items
@@ -641,6 +717,7 @@ def verify(rows: list[dict], mode: str) -> list[str]:
                         "tlb_misses",
                         "contention_harts",
                         "hazard_store_buffer_drained",
+                        "cache_mshr_wait",
                     )
                 ):
                     errors.append(f"{program}/{config}: memory-system report without flag")
