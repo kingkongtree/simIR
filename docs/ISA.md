@@ -262,8 +262,13 @@ evidenced.
   optional decoupled command/uop queue and ROB sub-model (`simir timing --queue`) are
   deterministic trace consumers with no hardware-accuracy or out-of-order claim; the
   decoupled model issues in order, retires one command per cycle, scoreboards X/F registers
-  only, and charges fixed redirect penalties (ADR 0001, ADR 0026). The GEM5 reference
-  harness reports deltas only and is not a cycle oracle.
+  only, and charges fixed redirect penalties (ADR 0001, ADR 0026). Optional extensions add
+  a posted store buffer with matching-address forwarding, a single shared memory-port
+  structural rule, a fully-associative LRU TLB with fixed page-walk latency, and an analytic
+  multi-hart shared-port contention rule (`simir timing --store-buffer/--tlb/--multihart`);
+  they are disabled by default, do not model prefetching, MSHRs, coherence, or cycle-level
+  SMP interleaving, and do not claim hardware accuracy. The GEM5 reference harness reports
+  deltas only and is not a cycle oracle.
 - JIT code generation remains out of scope (ADR 0029 / ADR 0042); no JIT test entry is
   maintained.
 - Full-rootfs claims, KVM deployment claims and formal ISA proofs are not made.

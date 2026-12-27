@@ -331,9 +331,11 @@ Coverage evidence by area:
 - **Implementation features** — `machine` UTs and integration tests cover boot, DTB,
   virtio, UART, fw_cfg, PLIC/CLINT/IMSIC/APLIC, SMP, checkpoints, and exit status;
   `timing` tests cover pipeline hazards, caches, branch resolution, report rows, KPI
-  baselines, and the decoupled queue/ROB local model (hand-derived queue cycles, issue
+  baselines, the decoupled queue/ROB local model (hand-derived queue cycles, issue
   width and class throughput bounds, scoreboard chains, redirect penalty, trap drain,
-  memory hook, bounded-queue backpressure, and default-config report identity); GEM5
+  memory hook, bounded-queue backpressure), and the memory-system extensions (posted store
+  buffer, forwarding, single-port fetch blocking, TLB LRU walk latency, shared-port
+  contention, and default-config report identity); GEM5
   harness tests cover the trace adapter, pinned invocation, delta report, provenance,
   and clean SKIP; two-axis tests cover surface binding, fail-closed pairs, notices, relaxed
   cadence limits, and checkpoint equivalence; `accel`/`simt` tests cover mailbox/queue,

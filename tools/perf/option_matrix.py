@@ -55,6 +55,16 @@ QUEUE_STALL_RE = re.compile(
     r"rob_full=(\d+) uop_queue_full=(\d+) reservation_full=(\d+) issue_busy=(\d+) "
     r"scoreboard_wait=(\d+) throughput_wait=(\d+) redirect_blocked=(\d+)"
 )
+TLB_RE = re.compile(
+    r"tlb: accesses=(\d+) hits=(\d+) misses=(\d+) walks=(\d+) walk_cycles=(\d+)"
+)
+CONTENTION_RE = re.compile(
+    r"contention: harts=(\d+) shared_ports=(\d+) shared_accesses=(\d+) contention_cycles=(\d+)"
+)
+HAZARD_RE = re.compile(
+    r"hazards: store_buffer_full=(\d+) store_forwarded=(\d+) "
+    r"store_buffer_drained=(\d+) structural_hazard=(\d+)"
+)
 
 # Acceleration configs: every accuracy/speed preset plus per-leaf ablations.
 ACCEL_CONFIGS = [
@@ -134,6 +144,16 @@ TIMING_CONFIGS = [
     ("queue-memory-hook-50", ["--queue", "--memory-hook", "50"]),
 ]
 
+# Memory-system, hazard, TLB, and multi-hart contention rows (kept separate from the default
+# matrix so the pinned default capture stays reproducible; selected with --configs).
+TIMING_MEMORY_CONFIGS = [
+    ("hazard-store-buffer", ["--store-buffer", "8"]),
+    ("hazard-store-forward", ["--store-buffer", "8", "--store-forwarding"]),
+    ("hazard-single-port", ["--memory-ports", "1"]),
+    ("tlb-8x4k-walk20", ["--tlb", "--tlb-entries", "8", "--tlb-walk-latency", "20"]),
+    ("multihart-2", ["--multihart", "2"]),
+]
+
 
 def enc_i(imm: int, rs1: int, funct3: int, rd: int, opcode: int) -> int:
     return ((imm & 0xFFF) << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
@@ -160,6 +180,17 @@ def enc_b(imm: int, rs2: int, rs1: int, funct3: int, opcode: int) -> int:
         | (funct3 << 12)
         | (((u >> 1) & 0xF) << 8)
         | (((u >> 11) & 1) << 7)
+        | opcode
+    )
+
+
+def enc_r(funct7: int, rs2: int, rs1: int, funct3: int, rd: int, opcode: int) -> int:
+    return (
+        ((funct7 & 0x7F) << 25)
+        | (rs2 << 20)
+        | (rs1 << 15)
+        | (funct3 << 12)
+        | (rd << 7)
         | opcode
     )
 
@@ -217,7 +248,56 @@ def programs() -> dict[str, list[int]]:
         enc_b(-20, 7, 6, 4, 0x63),  # blt t1, t2, loop
         0x0000_006F,  # jal x0, 0
     ]
-    return {"spin": spin, "mem_loop": mem, "working_set": working, "wfi_idle": wfi_idle}
+    # store_load: repeatedly stream 1024 x 64-byte lines with a store followed by a load to
+    # the same address (store-buffer drain, forwarding, and backpressure probe).
+    store_load = [
+        enc_i(1, 0, 0, 5, 0x13),  # addi t0, x0, 1
+        0x01F2_9293,  # slli t0, t0, 31
+        enc_i(0x100, 5, 0, 5, 0x13),  # addi t0, t0, 0x100
+        enc_i(0, 0, 0, 9, 0x13),  # addi s1, x0, 0 (store value)
+        enc_i(1024, 0, 0, 7, 0x13),  # addi t2, x0, 1024
+        enc_i(1, 0, 0, 30, 0x13),  # addi t5, x0, 1
+        enc_i(16, 30, 1, 30, 0x13),  # slli t5, t5, 16 (1024 lines * 64 bytes)
+        # outer:
+        enc_i(0, 0, 0, 6, 0x13),  # addi t1, x0, 0
+        # inner:
+        enc_s(0, 9, 5, 2, 0x23),  # sw s1, 0(t0)
+        enc_i(0, 5, 2, 29, 0x03),  # lw t4, 0(t0)
+        enc_i(64, 5, 0, 5, 0x13),  # addi t0, t0, 64
+        enc_i(1, 6, 0, 6, 0x13),  # addi t1, t1, 1
+        enc_b(-16, 7, 6, 4, 0x63),  # blt t1, t2, inner
+        enc_r(0x20, 30, 5, 0, 5, 0x33),  # sub t0, t0, t5
+        enc_b(-28, 0, 0, 0, 0x63),  # beq x0, x0, outer
+    ]
+    # tlb_scan: repeatedly cycle over 64 pages (4 KiB stride) with one load per page so a
+    # small TLB misses on every load while the touched lines stay resident in the default L1D.
+    tlb_scan = [
+        enc_i(1, 0, 0, 5, 0x13),  # addi t0, x0, 1
+        0x01F2_9293,  # slli t0, t0, 31
+        enc_i(0x100, 5, 0, 5, 0x13),  # addi t0, t0, 0x100
+        enc_i(1, 0, 0, 28, 0x13),  # addi t3, x0, 1
+        enc_i(12, 28, 1, 28, 0x13),  # slli t3, t3, 12 (4096-byte page stride)
+        enc_i(1, 0, 0, 30, 0x13),  # addi t5, x0, 1
+        enc_i(18, 30, 1, 30, 0x13),  # slli t5, t5, 18 (64 pages * 4096)
+        enc_i(64, 0, 0, 7, 0x13),  # addi t2, x0, 64
+        # outer:
+        enc_i(0, 0, 0, 6, 0x13),  # addi t1, x0, 0
+        # inner:
+        enc_i(0, 5, 2, 29, 0x03),  # lw t4, 0(t0)
+        enc_r(0, 28, 5, 0, 5, 0x33),  # add t0, t0, t3
+        enc_i(1, 6, 0, 6, 0x13),  # addi t1, t1, 1
+        enc_b(-12, 7, 6, 4, 0x63),  # blt t1, t2, inner
+        enc_r(0x20, 30, 5, 0, 5, 0x33),  # sub t0, t0, t5
+        enc_b(-24, 0, 0, 0, 0x63),  # beq x0, x0, outer
+    ]
+    return {
+        "spin": spin,
+        "mem_loop": mem,
+        "working_set": working,
+        "wfi_idle": wfi_idle,
+        "store_load": store_load,
+        "tlb_scan": tlb_scan,
+    }
 
 
 def write_programs(dir_path: Path) -> dict[str, Path]:
@@ -416,6 +496,31 @@ def run_tiny_one(
                 queue_rob_full=int(qs.group(4)),
                 queue_reservation_full=int(qs.group(6)),
             )
+        tlb = TLB_RE.search(proc.stdout)
+        if tlb:
+            row.update(
+                tlb_accesses=int(tlb.group(1)),
+                tlb_hits=int(tlb.group(2)),
+                tlb_misses=int(tlb.group(3)),
+                tlb_walks=int(tlb.group(4)),
+                tlb_walk_cycles=int(tlb.group(5)),
+            )
+        contention = CONTENTION_RE.search(proc.stdout)
+        if contention:
+            row.update(
+                contention_harts=int(contention.group(1)),
+                contention_shared_ports=int(contention.group(2)),
+                contention_shared_accesses=int(contention.group(3)),
+                contention_cycles=int(contention.group(4)),
+            )
+        hazards = HAZARD_RE.search(proc.stdout)
+        if hazards:
+            row.update(
+                hazard_store_buffer_full=int(hazards.group(1)),
+                hazard_store_forwarded=int(hazards.group(2)),
+                hazard_store_buffer_drained=int(hazards.group(3)),
+                hazard_structural=int(hazards.group(4)),
+            )
     return row
 
 
@@ -520,6 +625,25 @@ def verify(rows: list[dict], mode: str) -> list[str]:
                             errors.append(f"{program}/{config}: queue commands != instructions")
                 elif any(r.get("queue_cycles") is not None for r in items):
                     errors.append(f"{program}/{config}: queue report without --queue")
+                memory_configs = {name for name, _ in TIMING_MEMORY_CONFIGS}
+                if config in memory_configs:
+                    for row in items:
+                        if config.startswith("hazard-") and row.get("hazard_store_buffer_drained") is None:
+                            errors.append(f"{program}/{config}/r{row['rep']}: missing hazards report")
+                        if config.startswith("tlb-") and row.get("tlb_misses") is None:
+                            errors.append(f"{program}/{config}/r{row['rep']}: missing tlb report")
+                        if config.startswith("multihart-") and row.get("contention_harts") is None:
+                            errors.append(f"{program}/{config}/r{row['rep']}: missing contention report")
+                elif any(
+                    r.get(field) is not None
+                    for r in items
+                    for field in (
+                        "tlb_misses",
+                        "contention_harts",
+                        "hazard_store_buffer_drained",
+                    )
+                ):
+                    errors.append(f"{program}/{config}: memory-system report without flag")
             else:
                 # Relaxed WFI fast-forward may skip idle loop steps by contract.
                 if not config.startswith("relaxed") and program != "wfi_idle":
@@ -653,6 +777,8 @@ def main(argv: list[str] | None = None) -> int:
         selected = set(args.configs.split(",")) if args.configs else None
         source = ACCEL_CONFIGS if args.mode == "run" else TIMING_CONFIGS
         configs = [(n, f) for n, f in source if selected is None or n in selected]
+        if args.mode == "timing" and selected is not None:
+            configs += [(n, f) for n, f in TIMING_MEMORY_CONFIGS if n in selected]
         tasks = [
             (name, paths[name], cfg, flags, rep)
             for name in names

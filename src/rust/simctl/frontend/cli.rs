@@ -15,7 +15,8 @@ use crate::dump::{
     ALL_CATEGORIES, ALL_LAYERS, DumpArgs, DumpFilter, parse_categories, parse_layers,
 };
 use timing::{
-    BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfig, QueueConfig, TimingConfig,
+    BranchResolution, CacheConfig, ContentionConfig, HazardConfig, MemoryHierarchyConfig,
+    PipelineConfig, QueueConfig, TimingConfig, TlbConfig,
 };
 
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -1343,6 +1344,16 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     let mut issue_width: Option<u32> = None;
     let mut scoreboard = true;
     let mut memory_hook: Option<u32> = None;
+    let mut store_buffer: Option<u32> = None;
+    let mut store_forwarding = false;
+    let mut memory_ports: Option<u32> = None;
+    let mut tlb_enabled = false;
+    let mut tlb_knob: Option<&'static str> = None;
+    let mut tlb_entries: Option<u32> = None;
+    let mut tlb_page_bytes: Option<u32> = None;
+    let mut tlb_walk_latency: Option<u32> = None;
+    let mut multihart: Option<u32> = None;
+    let mut shared_ports: Option<u32> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -1470,6 +1481,45 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 memory_hook = Some(parse_u32(&value, "--memory-hook")?);
                 queue_knob.get_or_insert("--memory-hook");
             }
+            "--store-buffer" => {
+                let value = next_value(args, &mut i, "--store-buffer")?;
+                store_buffer = Some(parse_u32(&value, "--store-buffer")?);
+            }
+            "--store-forwarding" => {
+                store_forwarding = true;
+                i += 1;
+            }
+            "--memory-ports" => {
+                let value = next_value(args, &mut i, "--memory-ports")?;
+                memory_ports = Some(parse_u32(&value, "--memory-ports")?);
+            }
+            "--tlb" => {
+                tlb_enabled = true;
+                i += 1;
+            }
+            "--tlb-entries" => {
+                let value = next_value(args, &mut i, "--tlb-entries")?;
+                tlb_entries = Some(parse_u32(&value, "--tlb-entries")?);
+                tlb_knob.get_or_insert("--tlb-entries");
+            }
+            "--tlb-page-bytes" => {
+                let value = next_value(args, &mut i, "--tlb-page-bytes")?;
+                tlb_page_bytes = Some(parse_u32(&value, "--tlb-page-bytes")?);
+                tlb_knob.get_or_insert("--tlb-page-bytes");
+            }
+            "--tlb-walk-latency" => {
+                let value = next_value(args, &mut i, "--tlb-walk-latency")?;
+                tlb_walk_latency = Some(parse_u32(&value, "--tlb-walk-latency")?);
+                tlb_knob.get_or_insert("--tlb-walk-latency");
+            }
+            "--multihart" => {
+                let value = next_value(args, &mut i, "--multihart")?;
+                multihart = Some(parse_u32(&value, "--multihart")?);
+            }
+            "--shared-ports" => {
+                let value = next_value(args, &mut i, "--shared-ports")?;
+                shared_ports = Some(parse_u32(&value, "--shared-ports")?);
+            }
             "--events-out" => {
                 let value = next_value(args, &mut i, "--events-out")?;
                 if events_out.is_some() {
@@ -1535,6 +1585,18 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     if !queue_enabled && let Some(knob) = queue_knob {
         return Err(format!("{knob} requires --queue"));
     }
+    if store_forwarding && store_buffer.is_none() {
+        return Err("--store-forwarding requires --store-buffer".into());
+    }
+    if store_buffer == Some(0) {
+        return Err("--store-buffer: must be > 0".into());
+    }
+    if !tlb_enabled && let Some(knob) = tlb_knob {
+        return Err(format!("{knob} requires --tlb"));
+    }
+    if multihart.is_none() && shared_ports.is_some() {
+        return Err("--shared-ports requires --multihart".into());
+    }
     let queue = if queue_enabled {
         let defaults = QueueConfig::default();
         Some(QueueConfig {
@@ -1550,6 +1612,25 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     } else {
         None
     };
+    let hazards = if store_buffer.is_some() || memory_ports.is_some() || store_forwarding {
+        Some(HazardConfig {
+            store_buffer_entries: store_buffer.unwrap_or(0),
+            store_forwarding,
+            memory_ports: memory_ports.unwrap_or(0),
+        })
+    } else {
+        None
+    };
+    let tlb = if tlb_enabled {
+        Some(TlbConfig::new(
+            tlb_entries.unwrap_or(16),
+            tlb_page_bytes.unwrap_or(4096),
+            tlb_walk_latency.unwrap_or(20),
+        ))
+    } else {
+        None
+    };
+    let contention = multihart.map(|harts| ContentionConfig::new(harts, shared_ports.unwrap_or(1)));
     let timing_config = TimingConfig {
         pipeline: PipelineConfig {
             forwarding,
@@ -1563,6 +1644,9 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             memory_latency_cycles: memory_latency,
         },
         queue,
+        hazards,
+        tlb,
+        contention,
     };
     timing_config.validate().map_err(|e| e.to_string())?;
     if !board_set && config.board.is_none() {
@@ -1598,6 +1682,23 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             entries.push(("issue_width", queue.issue_width.to_string()));
             entries.push(("scoreboard", queue.scoreboard.to_string()));
             entries.push(("memory_hook", queue.memory_latency_hook.to_string()));
+        }
+        if let Some(hazards) = &timing_config.hazards {
+            entries.push(("hazards", "on".to_string()));
+            entries.push(("store_buffer", hazards.store_buffer_entries.to_string()));
+            entries.push(("store_forwarding", hazards.store_forwarding.to_string()));
+            entries.push(("memory_ports", hazards.memory_ports.to_string()));
+        }
+        if let Some(tlb) = &timing_config.tlb {
+            entries.push(("tlb", "on".to_string()));
+            entries.push(("tlb_entries", tlb.entries.to_string()));
+            entries.push(("tlb_page_bytes", tlb.page_bytes.to_string()));
+            entries.push(("tlb_walk_latency", tlb.walk_latency_cycles.to_string()));
+        }
+        if let Some(contention) = &timing_config.contention {
+            entries.push(("contention", "on".to_string()));
+            entries.push(("harts", contention.harts.to_string()));
+            entries.push(("shared_ports", contention.shared_ports.to_string()));
         }
         entries.extend(accel_config_entries(&accel, Surface::Timing));
         return Ok(Command::PrintConfig(entries));
@@ -2056,6 +2157,17 @@ Timing options (defaults in parentheses):
   --no-scoreboard                   disable register-dependency (scoreboard) waits
   --memory-hook C (0)               extra data-access latency cycles for memory commands
                                     (queue knobs require --queue)
+  --store-buffer N                  post cacheable stores into an N-entry FIFO store buffer
+                                    (1..=64; store cache access drains in the background)
+  --store-forwarding                forward buffered store data to a younger matching load
+                                    (requires --store-buffer)
+  --memory-ports N                  0 = no port conflict rule (default); 1 = single shared
+                                    memory port (a data lookup blocks a new fetch start)
+  --tlb                             enable the LRU TLB/page-walk latency model
+  --tlb-entries N (16) --tlb-page-bytes B (4096) --tlb-walk-latency C (20)
+                                    TLB parameters (knobs require --tlb)
+  --multihart N (2..=8)             multi-hart shared-port contention model
+  --shared-ports N (1)              shared request slots serving --multihart harts
 
 Boot options (defaults in parentheses):
   --bios F --kernel F --initrd F    external OpenSBI fw_dynamic, Linux Image, initrd (required)
@@ -2599,6 +2711,129 @@ mod tests {
         assert_eq!(get("rob_depth"), "12");
         assert_eq!(get("issue_width"), "2");
         assert_eq!(get("scoreboard"), "true");
+    }
+
+    #[test]
+    fn parses_timing_hazard_tlb_and_contention_flags() {
+        let Command::Timing(default_timing) = parse(&args(&["timing", "guest.elf"])).unwrap()
+        else {
+            panic!("expected timing");
+        };
+        assert!(default_timing.config.hazards.is_none());
+        assert!(default_timing.config.tlb.is_none());
+        assert!(default_timing.config.contention.is_none());
+
+        let Command::Timing(timing) = parse(&args(&[
+            "timing",
+            "guest.elf",
+            "--store-buffer",
+            "6",
+            "--store-forwarding",
+            "--memory-ports",
+            "1",
+            "--tlb",
+            "--tlb-entries",
+            "32",
+            "--tlb-page-bytes",
+            "8192",
+            "--tlb-walk-latency",
+            "25",
+            "--multihart",
+            "4",
+            "--shared-ports",
+            "2",
+        ]))
+        .unwrap() else {
+            panic!("expected timing");
+        };
+        let hazards = timing.config.hazards.expect("hazards enabled");
+        assert_eq!(hazards.store_buffer_entries, 6);
+        assert!(hazards.store_forwarding);
+        assert_eq!(hazards.memory_ports, 1);
+        let tlb = timing.config.tlb.expect("tlb enabled");
+        assert_eq!(tlb.entries, 32);
+        assert_eq!(tlb.page_bytes, 8192);
+        assert_eq!(tlb.walk_latency_cycles, 25);
+        let contention = timing.config.contention.expect("contention enabled");
+        assert_eq!(contention.harts, 4);
+        assert_eq!(contention.shared_ports, 2);
+
+        // TLB defaults when --tlb alone is given.
+        let Command::Timing(tlb_default) = parse(&args(&["timing", "guest.elf", "--tlb"])).unwrap()
+        else {
+            panic!("expected timing");
+        };
+        assert_eq!(
+            tlb_default.config.tlb,
+            Some(timing::TlbConfig::new(16, 4096, 20))
+        );
+        let Command::Timing(ports) =
+            parse(&args(&["timing", "guest.elf", "--memory-ports", "1"])).unwrap()
+        else {
+            panic!("expected timing");
+        };
+        assert_eq!(ports.config.hazards.unwrap().memory_ports, 1);
+        assert_eq!(ports.config.hazards.unwrap().store_buffer_entries, 0);
+
+        // Dependent knobs fail closed.
+        assert!(parse(&args(&["timing", "a", "--store-forwarding"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--tlb-entries", "8"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--tlb-page-bytes", "4096"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--tlb-walk-latency", "4"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--shared-ports", "2"])).is_err());
+        // Ranges fail closed through validation.
+        assert!(parse(&args(&["timing", "a", "--store-buffer", "0"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--store-buffer", "65"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--memory-ports", "9"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--tlb", "--tlb-entries", "0"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--tlb", "--tlb-page-bytes", "1024"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--tlb", "--tlb-walk-latency", "0"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--multihart", "0"])).is_err());
+        assert!(parse(&args(&["timing", "a", "--multihart", "9"])).is_err());
+        assert!(
+            parse(&args(&[
+                "timing",
+                "a",
+                "--multihart",
+                "2",
+                "--shared-ports",
+                "0"
+            ]))
+            .is_err()
+        );
+
+        // --print-config reports the enabled toggles and their resolved parameters.
+        let Command::PrintConfig(entries) = parse_with_config(
+            &args(&[
+                "timing",
+                "guest.elf",
+                "--store-buffer",
+                "3",
+                "--tlb",
+                "--multihart",
+                "2",
+            ]),
+            &Config::default(),
+            true,
+        )
+        .unwrap() else {
+            panic!("expected print-config");
+        };
+        let get = |key: &str| {
+            entries
+                .iter()
+                .find_map(|(k, v)| (*k == key).then(|| v.clone()))
+                .unwrap()
+        };
+        assert_eq!(get("hazards"), "on");
+        assert_eq!(get("store_buffer"), "3");
+        assert_eq!(get("store_forwarding"), "false");
+        assert_eq!(get("memory_ports"), "0");
+        assert_eq!(get("tlb"), "on");
+        assert_eq!(get("tlb_entries"), "16");
+        assert_eq!(get("contention"), "on");
+        assert_eq!(get("harts"), "2");
+        assert_eq!(get("shared_ports"), "1");
     }
 
     #[test]

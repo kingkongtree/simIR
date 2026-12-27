@@ -146,13 +146,16 @@ Invariants:
 
 | Type | Source | Meaning and invariants |
 |---|---|---|
-| `TimingConfig` | [config.rs](../../src/rust/timing/schema/config.rs) | Validated pipeline, cache, memory-hierarchy, and optional `queue` parameters. Invalid configs fail closed. |
+| `TimingConfig` | [config.rs](../../src/rust/timing/schema/config.rs) | Validated pipeline, cache, memory-hierarchy, and optional `queue`, `hazards`, `tlb`, and `contention` parameters. Invalid configs fail closed. |
 | `PipelineConfig` / `CacheConfig` / `MemoryHierarchyConfig` / `BranchResolution` | [config.rs](../../src/rust/timing/schema/config.rs) | Typed timing parameters with explicit defaults and validation rules. |
 | `QueueConfig` / `OpClass` / `OpClassConfig` / `OpClassesConfig` | [config.rs](../../src/rust/timing/schema/config.rs) | Decoupled queue/ROB parameters: capacities, issue width, scoreboard toggle, memory hook, and per-class latency/throughput/uops. `None` in `TimingConfig` keeps the 5-stage report only. |
-| `TimingReport` | [report.rs](../../src/rust/timing/schema/report.rs) | Deterministic result: cycles, instructions, traps, stall counts, cache report, commit timeline, and optional `queue` sub-model report. |
+| `HazardConfig` / `TlbConfig` / `ContentionConfig` | [config.rs](../../src/rust/timing/schema/config.rs) | Optional 5-stage hazard (store-buffer entries, forwarding, memory ports), LRU TLB/page-walk, and multi-hart shared-port contention parameters. All `None` by default. |
+| `TimingReport` | [report.rs](../../src/rust/timing/schema/report.rs) | Deterministic result: cycles, instructions, traps, stall counts, cache report, optional `tlb`, `contention`, and `hazards` reports, commit timeline, and optional `queue` sub-model report. |
 | `StallCounts` / `CommitTiming` | [report.rs](../../src/rust/timing/schema/report.rs) | Typed stall categories and per-commit cycle/pc timing rows. |
-| `QueueReport` / `QueueStalls` / `QueueOccupancy` | [report.rs](../../src/rust/timing/schema/report.rs) | Decoupled sub-model result: cycles, commands, uops, traps, stall cycles, CQ/UQ/RS/ROB occupancy peaks, its own cache report, and commit cycles. |
+| `HazardReport` / `TlbReport` / `ContentionReport` | [report.rs](../../src/rust/timing/schema/report.rs) | Store-buffer full/forwarded/drained and structural-hazard counts, TLB accesses/hits/misses/walks/walk cycles, and shared harts/ports/accesses/contention cycles. |
+| `QueueReport` / `QueueStalls` / `QueueOccupancy` | [report.rs](../../src/rust/timing/schema/report.rs) | Decoupled sub-model result: cycles, commands, uops, traps, stall cycles, CQ/UQ/RS/ROB occupancy peaks, its own cache/tlb/contention reports, and commit cycles. |
 | `PipelineModel` | [pipeline.rs](../../src/rust/timing/model/pipeline.rs) | Deterministic state machine fed by `EventTrace`; read-only with respect to guest state; attaches the queue sub-model when configured. |
+| `MemorySystem` | [memory.rs](../../src/rust/timing/model/memory.rs) | Shared cache-hierarchy layer plus optional LRU TLB and multi-hart shared-port contention; pass-through with the default fields. |
 | `queue::run` | [queue.rs](../../src/rust/timing/model/queue.rs) | Pure decoupled command/uop queue and ROB simulation over parsed trace steps with integer cycle arithmetic. |
 | `Command` / `Config` / `GlobalArgs` | [cli.rs](../../src/rust/simctl/frontend/cli.rs) | Closed CLI command enum, validated config key/value model, and global arguments. |
 | Subcommand args | [cli.rs](../../src/rust/simctl/frontend/cli.rs) | Typed `RunArgs`, `TimingArgs`, `BootArgs`, `InspectArgs`, `CkptArgs`, `DebugArgs`, backend bindings, and `PerfTier`. |

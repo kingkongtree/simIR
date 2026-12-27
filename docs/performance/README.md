@@ -16,6 +16,7 @@ and tracked by issues in [ISSUES.md](../ISSUES.md).
 | [option-matrix.md](option-matrix.md) | Controlled 3-repetition option/ablation matrix and anomalies |
 | [selection-guide.md](selection-guide.md) | Scenario-based accuracy/speed option recommendations |
 | [gem5-reference.md](gem5-reference.md) | Pinned GEM5 SE reference rows, deltas, provenance, and skip rule |
+| [memory-timing.md](memory-timing.md) | Optional hazard, TLB/page-walk, and multi-hart contention timing rows |
 | [generate-baseline.sh](generate-baseline.sh) | Baseline generation script: capture, coverage sync, doc refresh |
 
 Raw JSON captures are not tracked in this directory; they stay under gitignored

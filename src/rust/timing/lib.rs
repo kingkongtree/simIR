@@ -13,15 +13,17 @@
 mod model;
 mod schema;
 
-pub(crate) use model::{cache, pipeline, queue};
+pub(crate) use model::{cache, memory, pipeline, queue};
 pub(crate) use schema::{config, report};
 
 pub use cache::{CacheReport, CacheStats};
 pub use config::{
-    BranchResolution, CacheConfig, MemoryHierarchyConfig, OpClass, OpClassConfig, OpClassesConfig,
-    PipelineConfig, QueueConfig, TimingConfig, TimingError,
+    BranchResolution, CacheConfig, ContentionConfig, HazardConfig, MemoryHierarchyConfig, OpClass,
+    OpClassConfig, OpClassesConfig, PipelineConfig, QueueConfig, TimingConfig, TimingError,
+    TlbConfig,
 };
 pub use pipeline::{PipelineModel, simulate};
 pub use report::{
-    CommitTiming, QueueOccupancy, QueueReport, QueueStalls, StallCounts, TimingReport,
+    CommitTiming, ContentionReport, HazardReport, QueueOccupancy, QueueReport, QueueStalls,
+    StallCounts, TimingReport, TlbReport,
 };

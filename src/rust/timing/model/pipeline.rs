@@ -24,14 +24,16 @@
 //! steps and its report is attached as `TimingReport::queue`; with the default config
 //! (`queue: None`) every field of the pipeline report is unchanged.
 
+use std::collections::VecDeque;
+
 use ir::event::{AccessEvent, AccessKind, CommitEvent, DomainKind, Event, EventTrace, TrapEvent};
 use ir::{Control, Effects, RegSet};
 use isa::Op;
 
-use crate::cache::CacheHierarchy;
 use crate::config::{BranchResolution, OpClass, PipelineConfig, TimingConfig, TimingError};
+use crate::memory::MemorySystem;
 use crate::queue;
-use crate::report::{CommitTiming, StallCounts, TimingReport};
+use crate::report::{CommitTiming, HazardReport, StallCounts, TimingReport};
 
 /// Reusable configured model. `simulate` is the stateless convenience entry point.
 #[derive(Debug, Clone)]
@@ -63,10 +65,20 @@ pub fn simulate(trace: &EventTrace, config: &TimingConfig) -> Result<TimingRepor
 fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingReport, TimingError> {
     let parsed = parse_trace(trace)?;
     let steps = build_steps(parsed)?;
-    let mut hierarchy = CacheHierarchy::new(&config.memory);
+    let mut memory = MemorySystem::new(
+        &config.memory,
+        config.tlb.as_ref(),
+        config.contention.as_ref(),
+    );
     let mut stalls = StallCounts::default();
     let mut commits = Vec::new();
     let mut traps = 0u64;
+    let hazards = config.hazards;
+    let store_buffer_entries = hazards.map_or(0, |h| h.store_buffer_entries);
+    let single_memory_port = hazards.is_some_and(|h| h.memory_ports == 1);
+    let store_forwarding = hazards.is_some_and(|h| h.store_forwarding);
+    let mut store_buffer: VecDeque<StoreBufferEntry> = VecDeque::new();
+    let mut hazard_stats = HazardReport::default();
 
     let mut if_id: Option<usize> = None;
     let mut id_ex: Option<usize> = None;
@@ -91,23 +103,63 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
             });
         }
 
+        // Background store-buffer drain: the FIFO head performs its cache access and
+        // counts down its service latency, one cycle of progress per cycle.
+        if !store_buffer.is_empty() {
+            drain_store_buffer(&mut store_buffer, &mut memory, &mut hazard_stats);
+        }
+
         // MEM stage: first cycle looks up the cache; later cycles wait out the latency.
         let mut mem_completes = false;
         let mut front_stall = false;
+        let mut data_port_busy = false;
+        let mut posted_store: Option<StoreBufferEntry> = None;
         if let Some(mem) = ex_mem.as_mut() {
             if mem.remaining.is_none() {
-                let latency = memory_stage_latency(&steps[mem.step], &mut hierarchy);
-                mem.remaining = Some(latency);
+                let step = &steps[mem.step];
+                if step_has_data(step) {
+                    data_port_busy = true;
+                }
+                if store_buffer_entries > 0 && postable_store(step) {
+                    if store_buffer.len() >= store_buffer_entries as usize {
+                        // Buffer full: hold the store in MEM until the FIFO head drains.
+                        hazard_stats.store_buffer_full += 1;
+                        stalls.memory_busy += 1;
+                        front_stall = true;
+                    } else {
+                        let access = &step.data[0];
+                        posted_store = Some(StoreBufferEntry {
+                            addr: access.addr,
+                            width: access.width,
+                            remaining: None,
+                        });
+                        mem.remaining = Some(1);
+                    }
+                } else if store_forwarding
+                    && plain_load(step)
+                    && forward_match(&store_buffer, &step.data[0])
+                {
+                    hazard_stats.store_forwarded += 1;
+                    mem.remaining = Some(1);
+                } else {
+                    let latency = memory_stage_latency(step, &mut memory);
+                    mem.remaining = Some(latency);
+                }
             }
-            let remaining = mem.remaining.unwrap_or(1);
-            let next = remaining.saturating_sub(1);
-            mem.remaining = Some(next);
-            if next == 0 {
-                mem_completes = true;
-            } else {
-                front_stall = true;
-                stalls.memory_busy += 1;
+            if !front_stall || mem.remaining.is_some() {
+                let remaining = mem.remaining.unwrap_or(1);
+                let next = remaining.saturating_sub(1);
+                mem.remaining = Some(next);
+                if next == 0 {
+                    mem_completes = true;
+                } else {
+                    front_stall = true;
+                    stalls.memory_busy += 1;
+                }
             }
+        }
+        if mem_completes && let Some(entry) = posted_store.take() {
+            store_buffer.push_back(entry);
         }
 
         // ID hazard detection against in-flight producers (EX and MEM). MEM/WB producers are
@@ -169,10 +221,12 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
         if fetch_structurally_ready {
             if redirect_block {
                 stalls.redirect_blocked += 1;
+            } else if single_memory_port && data_port_busy {
+                hazard_stats.structural_hazard += 1;
             } else {
                 let index = next_fetch;
                 next_fetch += 1;
-                let latency = fetch_latency(&steps[index], &mut hierarchy);
+                let latency = fetch_latency(&steps[index], &mut memory);
                 stalls.fetch_latency_extra = stalls
                     .fetch_latency_extra
                     .saturating_add(u64::from(latency.saturating_sub(1)));
@@ -241,7 +295,15 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
         if_id = new_if_id;
     }
 
-    let cache = hierarchy.report();
+    // Flush remaining buffered stores so the cache report includes every posted store's
+    // access; the reported cycle count still ends at the last retirement.
+    while !store_buffer.is_empty() {
+        drain_store_buffer(&mut store_buffer, &mut memory, &mut hazard_stats);
+    }
+    let cache = memory.report_cache();
+    let tlb = memory.report_tlb();
+    let contention = memory.report_contention();
+    let hazards_report = config.hazards.map(|_| hazard_stats);
     let instructions = commits.len() as u64;
     let expected = steps
         .iter()
@@ -262,6 +324,9 @@ fn simulate_with(config: &TimingConfig, trace: &EventTrace) -> Result<TimingRepo
         traps,
         stalls,
         cache,
+        tlb,
+        contention,
+        hazards: hazards_report,
         commits,
         queue,
     })
@@ -521,27 +586,86 @@ fn build_steps(parsed: Vec<StepTrace>) -> Result<Vec<SimStep>, TimingError> {
     Ok(steps)
 }
 
-pub(crate) fn fetch_latency(step: &SimStep, hierarchy: &mut CacheHierarchy) -> u32 {
+/// One posted store waiting in the single-hart store buffer. `remaining` is `None` until the
+/// FIFO head starts its background drain; then it counts down the service latency.
+struct StoreBufferEntry {
+    addr: u64,
+    width: u32,
+    remaining: Option<u32>,
+}
+
+fn step_has_data(step: &SimStep) -> bool {
+    !step.data.is_empty()
+}
+
+/// A cacheable, non-device plain store (one Store access, no read) eligible for posting.
+fn postable_store(step: &SimStep) -> bool {
+    step.kind == StepKind::Retired
+        && step.data.len() == 1
+        && step.data[0].kind == AccessKind::Store
+        && step.data[0].attrs.cacheable
+        && !step.data[0].attrs.device
+}
+
+/// A cacheable, non-device plain load eligible for store-buffer forwarding.
+fn plain_load(step: &SimStep) -> bool {
+    step.kind == StepKind::Retired
+        && step.data.len() == 1
+        && step.data[0].kind == AccessKind::Load
+        && step.data[0].attrs.cacheable
+        && !step.data[0].attrs.device
+}
+
+/// True when a buffered store's byte range covers the load address (youngest wins).
+fn forward_match(buffer: &VecDeque<StoreBufferEntry>, load: &AccessEvent) -> bool {
+    buffer.iter().rev().any(|entry| {
+        let end = entry.addr.saturating_add(u64::from(entry.width));
+        load.addr >= entry.addr && load.addr < end
+    })
+}
+
+/// Advance the FIFO store buffer by one cycle: the head performs its cache access, then the
+/// service latency counts down and the entry leaves the buffer when it reaches zero.
+fn drain_store_buffer(
+    buffer: &mut VecDeque<StoreBufferEntry>,
+    memory: &mut MemorySystem,
+    stats: &mut HazardReport,
+) {
+    let Some(head) = buffer.front_mut() else {
+        return;
+    };
+    if head.remaining.is_none() {
+        let outcome = memory.access(AccessKind::Store, head.addr);
+        head.remaining = Some(outcome.latency_cycles);
+    }
+    let remaining = head.remaining.unwrap_or(1);
+    if remaining <= 1 {
+        buffer.pop_front();
+        stats.store_buffer_drained += 1;
+    } else {
+        head.remaining = Some(remaining - 1);
+    }
+}
+
+pub(crate) fn fetch_latency(step: &SimStep, memory: &mut MemorySystem) -> u32 {
     if let Some(fetch) = &step.fetch
         && fetch.kind == AccessKind::Fetch
         && fetch.attrs.cacheable
         && !fetch.attrs.device
     {
-        return hierarchy
-            .access(AccessKind::Fetch, fetch.addr)
-            .latency_cycles;
+        return memory.access(AccessKind::Fetch, fetch.addr).latency_cycles;
     }
     1
 }
 
-fn memory_stage_latency(step: &SimStep, hierarchy: &mut CacheHierarchy) -> u32 {
+fn memory_stage_latency(step: &SimStep, memory: &mut MemorySystem) -> u32 {
     if step.data.is_empty() {
         return 1;
     }
     let mut latency = 0u32;
     for access in &step.data {
         let access_latency = if access.attrs.cacheable && !access.attrs.device {
-            hierarchy.access(access.kind, access.addr).latency_cycles
+            memory.access(access.kind, access.addr).latency_cycles
         } else {
             1
         };
@@ -550,7 +674,9 @@ fn memory_stage_latency(step: &SimStep, hierarchy: &mut CacheHierarchy) -> u32 {
     latency.max(1)
 }
 
-fn cycle_bound(step_count: usize, config: &TimingConfig) -> u64 {
+/// Shared max-access bound helper used by both local models (accounts for TLB walks and the
+/// multi-hart contention factor so validation never trips on a reachable configuration).
+pub(crate) fn max_access_latency(config: &TimingConfig, extra: u32) -> u64 {
     let memory = &config.memory;
     let mut max_latency = u64::from(memory.memory_latency_cycles);
     for cache in [
@@ -564,6 +690,18 @@ fn cycle_bound(step_count: usize, config: &TimingConfig) -> u64 {
     {
         max_latency = max_latency.saturating_add(u64::from(cache.latency_cycles));
     }
+    if let Some(tlb) = &config.tlb {
+        max_latency = max_latency.saturating_add(u64::from(tlb.walk_latency_cycles));
+    }
+    if let Some(contention) = &config.contention {
+        let factor = u64::from(contention.harts.div_ceil(contention.shared_ports).max(1));
+        max_latency = max_latency.saturating_mul(factor);
+    }
+    max_latency.saturating_add(u64::from(extra))
+}
+
+fn cycle_bound(step_count: usize, config: &TimingConfig) -> u64 {
+    let max_latency = max_access_latency(config, 0);
     // Generous safety bound: a few memory latencies and pipeline slots per instruction.
     (step_count as u64)
         .saturating_add(1)
@@ -574,7 +712,7 @@ fn cycle_bound(step_count: usize, config: &TimingConfig) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{CacheConfig, MemoryHierarchyConfig};
+    use crate::config::{CacheConfig, HazardConfig, MemoryHierarchyConfig};
     use ir::event::EventSink;
     use ir::event::{DomainTag, MemoryAttrs};
     use isa::{Imm, Instruction, Op, Privilege, RawInsn, Reg};
@@ -649,6 +787,9 @@ mod tests {
                 memory_latency_cycles: 1,
             },
             queue: None,
+            hazards: None,
+            tlb: None,
+            contention: None,
         }
     }
 
@@ -1360,5 +1501,165 @@ mod tests {
         assert!(report.commits[0].cycle < report.commits[1].cycle);
         assert!(report.commits[1].cycle < report.commits[2].cycle);
         assert_eq!(report.commits[2].pc, 0x8000_1004);
+    }
+
+    fn store_load_trace() -> EventTrace {
+        let mut trace = EventTrace::new();
+        push_retired(
+            &mut trace,
+            0,
+            0x8000_0000,
+            store(1, 2),
+            0x8000_0004,
+            &[(AccessKind::Store, 0x2000, MemoryAttrs::ram())],
+        );
+        push_retired(
+            &mut trace,
+            1,
+            0x8000_0004,
+            load(3, 4),
+            0x8000_0008,
+            &[(AccessKind::Load, 0x2000, MemoryAttrs::ram())],
+        );
+        trace
+    }
+
+    #[test]
+    fn store_buffer_and_forwarding_change_cycles_and_report_hazards() {
+        use crate::config::{ContentionConfig, TlbConfig};
+        let trace = store_load_trace();
+        let mut base = base_config(true, BranchResolution::Ex);
+        // A two-cycle L1 hit latency makes a forwarded load visibly faster than a hit.
+        base.memory.l1d = CacheConfig::new(64, 4, 64, 2);
+        let plain = simulate(&trace, &base).unwrap();
+        assert!(plain.hazards.is_none());
+        assert!(plain.tlb.is_none());
+        assert!(plain.contention.is_none());
+
+        let mut buffered_config = base.clone();
+        buffered_config.hazards = Some(HazardConfig {
+            store_buffer_entries: 4,
+            store_forwarding: false,
+            memory_ports: 0,
+        });
+        let buffered = simulate(&trace, &buffered_config).unwrap();
+        let buffered_hazards = buffered.hazards.unwrap();
+        assert_eq!(buffered_hazards.store_forwarded, 0);
+        assert_eq!(buffered_hazards.store_buffer_drained, 1);
+        assert_eq!(buffered.cache.l1d.accesses, 2, "store drains, load probes");
+        assert_eq!(buffered.cache.l1d.hits, 1);
+        assert!(buffered.cycles <= plain.cycles);
+
+        let mut forwarded_config = buffered_config.clone();
+        forwarded_config.hazards = Some(HazardConfig {
+            store_buffer_entries: 4,
+            store_forwarding: true,
+            memory_ports: 0,
+        });
+        let forwarded = simulate(&trace, &forwarded_config).unwrap();
+        let forwarded_hazards = forwarded.hazards.unwrap();
+        assert_eq!(forwarded_hazards.store_forwarded, 1);
+        assert_eq!(forwarded_hazards.store_buffer_drained, 1);
+        // The forwarded load never probes the cache; only the drained store touches L1D.
+        assert_eq!(forwarded.cache.l1d.accesses, 1);
+        assert_eq!(forwarded.cache.l1d.misses, 1);
+        assert!(
+            forwarded.cycles < buffered.cycles,
+            "forwarding skips the load probe: forwarded={} buffered={}",
+            forwarded.cycles,
+            buffered.cycles
+        );
+        assert!(forwarded.cycles < plain.cycles);
+
+        // A one-entry buffer backpressures a burst of stores to distinct lines.
+        let mut burst = EventTrace::new();
+        for (index, addr) in [0x2000u64, 0x3000, 0x4000].into_iter().enumerate() {
+            let pc = 0x8000_0000 + index as u64 * 4;
+            push_retired(
+                &mut burst,
+                index as u64,
+                pc,
+                store(1, 2),
+                pc + 4,
+                &[(AccessKind::Store, addr, MemoryAttrs::ram())],
+            );
+        }
+        let mut slow_memory = base.clone();
+        slow_memory.memory.memory_latency_cycles = 5;
+        let mut tight = slow_memory.clone();
+        tight.hazards = Some(HazardConfig {
+            store_buffer_entries: 1,
+            store_forwarding: false,
+            memory_ports: 0,
+        });
+        let tight_report = simulate(&burst, &tight).unwrap();
+        assert!(tight_report.hazards.unwrap().store_buffer_full > 0);
+        assert_eq!(tight_report.hazards.unwrap().store_buffer_drained, 3);
+
+        // TLB: two pages (fetch and data) miss once each and charge the walk latency.
+        let mut tlb_config = base.clone();
+        tlb_config.tlb = Some(TlbConfig::new(4, 4096, 10));
+        let with_tlb = simulate(&trace, &tlb_config).unwrap();
+        assert_eq!(with_tlb.cycles, plain.cycles + 20);
+        let tlb_report = with_tlb.tlb.unwrap();
+        assert_eq!(tlb_report.misses, 2);
+        assert_eq!(tlb_report.walks, 2);
+        assert_eq!(tlb_report.walk_cycles, 20);
+
+        // Multi-hart contention: fetch and data cold L1 misses each pay the shared latency.
+        let mut contended_config = base.clone();
+        contended_config.memory.memory_latency_cycles = 5;
+        contended_config.contention = Some(ContentionConfig::new(2, 1));
+        let one = simulate(&trace, &contended_config).unwrap();
+        contended_config.contention = None;
+        let solo = simulate(&trace, &contended_config).unwrap();
+        let contention = one.contention.unwrap();
+        assert_eq!(contention.harts, 2);
+        assert_eq!(contention.shared_ports, 1);
+        assert_eq!(contention.shared_accesses, 2);
+        // Fetch cold miss 1 + 5 = 6; data cold miss 2 + 5 = 7; both pay the shared latency.
+        assert_eq!(contention.contention_cycles, 13);
+        assert_eq!(one.cycles, solo.cycles + 13);
+    }
+
+    #[test]
+    fn single_memory_port_blocks_fetch_starts_on_data_lookup_cycles() {
+        let mut trace = EventTrace::new();
+        for index in 0..12u64 {
+            let pc = 0x8000_0000 + index * 4;
+            push_retired(
+                &mut trace,
+                index,
+                pc,
+                load(1, 2),
+                pc + 4,
+                &[(AccessKind::Load, 0x2000, MemoryAttrs::ram())],
+            );
+        }
+        let base = base_config(true, BranchResolution::Ex);
+        let plain = simulate(&trace, &base).unwrap();
+        let mut port_config = base.clone();
+        port_config.hazards = Some(HazardConfig {
+            store_buffer_entries: 0,
+            store_forwarding: false,
+            memory_ports: 1,
+        });
+        let ported = simulate(&trace, &port_config).unwrap();
+        let hazards = ported.hazards.unwrap();
+        assert!(hazards.structural_hazard > 0);
+        assert!(
+            ported.cycles > plain.cycles,
+            "single port adds fetch bubbles"
+        );
+        // Two or more ports never conflict in the single-issue pipeline.
+        let mut wide = port_config;
+        wide.hazards = Some(HazardConfig {
+            store_buffer_entries: 0,
+            store_forwarding: false,
+            memory_ports: 2,
+        });
+        let wide_report = simulate(&trace, &wide).unwrap();
+        assert_eq!(wide_report.hazards.unwrap().structural_hazard, 0);
+        assert_eq!(wide_report.cycles, plain.cycles);
     }
 }

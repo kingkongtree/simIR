@@ -72,6 +72,40 @@ pub struct QueueStalls {
     pub redirect_blocked: u64,
 }
 
+/// Single-hart hazard statistics of the 5-stage pipeline (present when
+/// `TimingConfig::hazards` is set). `store_buffer_full` counts MEM cycles a store waited for
+/// a buffer slot; `store_forwarded` counts loads served by a buffered store's data;
+/// `store_buffer_drained` counts buffered stores that completed their cache access;
+/// `structural_hazard` counts fetch starts blocked by the shared memory port.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HazardReport {
+    pub store_buffer_full: u64,
+    pub store_forwarded: u64,
+    pub store_buffer_drained: u64,
+    pub structural_hazard: u64,
+}
+
+/// Translation lookaside buffer report (present when `TimingConfig::tlb` is set).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TlbReport {
+    pub accesses: u64,
+    pub hits: u64,
+    pub misses: u64,
+    pub walks: u64,
+    pub walk_cycles: u64,
+}
+
+/// Multi-hart shared-port contention report (present when `TimingConfig::contention` is
+/// set). `shared_accesses` counts accesses that missed L1 and paid the contention rule;
+/// `contention_cycles` is the total added latency.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContentionReport {
+    pub harts: u32,
+    pub shared_ports: u32,
+    pub shared_accesses: u64,
+    pub contention_cycles: u64,
+}
+
 /// Report of the decoupled queue/ROB local model (present when `TimingConfig::queue` is set).
 /// It is a self-contained pure-model result: same trace + config gives the same report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +123,11 @@ pub struct QueueReport {
     /// Cache-hierarchy report of the queue model's own access stream (fetch at front-end
     /// intake, data accesses at command decode).
     pub cache: CacheReport,
+    /// TLB report of the queue model's own access stream; `None` when TLB is disabled.
+    pub tlb: Option<TlbReport>,
+    /// Multi-hart contention report of the queue model's own access stream; `None` when
+    /// contention is disabled.
+    pub contention: Option<ContentionReport>,
     pub commits: Vec<CommitTiming>,
 }
 
@@ -123,6 +162,12 @@ pub struct TimingReport {
     pub traps: u64,
     pub stalls: StallCounts,
     pub cache: CacheReport,
+    /// TLB report of the pipeline access stream; `None` when TLB is disabled.
+    pub tlb: Option<TlbReport>,
+    /// Multi-hart contention report of the pipeline access stream; `None` when disabled.
+    pub contention: Option<ContentionReport>,
+    /// Single-hart hazard report; `None` when the hazard model is disabled.
+    pub hazards: Option<HazardReport>,
     pub commits: Vec<CommitTiming>,
     /// Decoupled queue/ROB sub-model report; `None` under the default config.
     pub queue: Option<QueueReport>,

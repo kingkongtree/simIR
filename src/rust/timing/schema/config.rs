@@ -21,6 +21,12 @@ const MAX_CLASS_LATENCY_CYCLES: u32 = 100_000;
 const MAX_CLASS_THROUGHPUT: u32 = 16;
 const MAX_CLASS_UOPS: u32 = 64;
 const MAX_MEMORY_HOOK_CYCLES: u32 = 1_000_000;
+const MAX_STORE_BUFFER_ENTRIES: u32 = 64;
+const MAX_MEMORY_PORTS: u32 = 8;
+const MAX_TLB_ENTRIES: u32 = 1024;
+const MAX_TLB_PAGE_BYTES: u32 = 1 << 30;
+const MAX_CONTENTION_HARTS: u32 = 8;
+const MAX_SHARED_PORTS: u32 = 16;
 
 /// Geometry and hit latency of one cache level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,6 +349,124 @@ impl QueueConfig {
     }
 }
 
+/// Single-hart hazard parameters for the 5-stage pipeline.
+///
+/// All values are model parameters, not hardware measurements. `store_buffer_entries = 0`
+/// keeps stores synchronous in MEM; a positive capacity posts cacheable plain stores into a
+/// FIFO store buffer whose head drains its cache access in the background. `memory_ports`
+/// models structural hazards: `0` means no port conflict rule, `1` blocks a new instruction
+/// fetch while the MEM stage holds a data-access step. `store_forwarding` forwards a
+/// buffered store's data to a younger load to an address inside the store's byte range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HazardConfig {
+    pub store_buffer_entries: u32,
+    pub store_forwarding: bool,
+    pub memory_ports: u32,
+}
+
+impl HazardConfig {
+    pub fn validate(&self) -> Result<(), TimingError> {
+        if self.store_buffer_entries > MAX_STORE_BUFFER_ENTRIES {
+            return Err(TimingError::InvalidConfig {
+                field: "hazards.store_buffer_entries",
+                reason: "must be in 0..=64 entries",
+            });
+        }
+        if self.store_forwarding && self.store_buffer_entries == 0 {
+            return Err(TimingError::InvalidConfig {
+                field: "hazards.store_forwarding",
+                reason: "requires store_buffer_entries > 0",
+            });
+        }
+        if self.memory_ports > MAX_MEMORY_PORTS {
+            return Err(TimingError::InvalidConfig {
+                field: "hazards.memory_ports",
+                reason: "must be in 0..=8 ports",
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Fully-associative LRU translation lookaside buffer parameters. A miss charges
+/// `walk_latency_cycles` and fills the entry; device/non-cacheable accesses bypass it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TlbConfig {
+    pub entries: u32,
+    pub page_bytes: u32,
+    pub walk_latency_cycles: u32,
+}
+
+impl TlbConfig {
+    pub const fn new(entries: u32, page_bytes: u32, walk_latency_cycles: u32) -> Self {
+        Self {
+            entries,
+            page_bytes,
+            walk_latency_cycles,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), TimingError> {
+        if self.entries == 0 || self.entries > MAX_TLB_ENTRIES {
+            return Err(TimingError::InvalidConfig {
+                field: "tlb.entries",
+                reason: "must be in 1..=1024 entries",
+            });
+        }
+        if self.page_bytes < 4096
+            || !self.page_bytes.is_power_of_two()
+            || self.page_bytes > MAX_TLB_PAGE_BYTES
+        {
+            return Err(TimingError::InvalidConfig {
+                field: "tlb.page_bytes",
+                reason: "must be a power of two in 4096..=1073741824",
+            });
+        }
+        if self.walk_latency_cycles == 0 || self.walk_latency_cycles > MAX_CACHE_LATENCY_CYCLES {
+            return Err(TimingError::InvalidConfig {
+                field: "tlb.walk_latency_cycles",
+                reason: "must be in 1..=100000",
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Multi-hart shared-memory contention parameters. `harts` identical harts share the
+/// hierarchy's shared levels and memory over `shared_ports` request slots; an access that
+/// misses L1 pays `ceil(harts / shared_ports) - 1` extra times its shared latency. This is
+/// an analytic contention model, not a cycle-accurate SMP simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContentionConfig {
+    pub harts: u32,
+    pub shared_ports: u32,
+}
+
+impl ContentionConfig {
+    pub const fn new(harts: u32, shared_ports: u32) -> Self {
+        Self {
+            harts,
+            shared_ports,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), TimingError> {
+        if self.harts == 0 || self.harts > MAX_CONTENTION_HARTS {
+            return Err(TimingError::InvalidConfig {
+                field: "contention.harts",
+                reason: "must be in 1..=8 harts",
+            });
+        }
+        if self.shared_ports == 0 || self.shared_ports > MAX_SHARED_PORTS {
+            return Err(TimingError::InvalidConfig {
+                field: "contention.shared_ports",
+                reason: "must be in 1..=16 ports",
+            });
+        }
+        Ok(())
+    }
+}
+
 /// Complete timing configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimingConfig {
@@ -352,6 +476,13 @@ pub struct TimingConfig {
     /// 5-stage model only, so existing rows stay byte-identical; `Some` adds the decoupled
     /// sub-model report alongside the pipeline report.
     pub queue: Option<QueueConfig>,
+    /// Optional 5-stage single-hart hazard model (posted store buffer, forwarding, shared
+    /// memory ports); `None` (default) keeps the existing pipeline rows.
+    pub hazards: Option<HazardConfig>,
+    /// Optional TLB/page-walk latency model; `None` (default) charges no walk cost.
+    pub tlb: Option<TlbConfig>,
+    /// Optional multi-hart shared-port contention model; `None` (default) is single-hart.
+    pub contention: Option<ContentionConfig>,
 }
 
 impl Default for TimingConfig {
@@ -370,6 +501,9 @@ impl Default for TimingConfig {
                 memory_latency_cycles: 100,
             },
             queue: None,
+            hazards: None,
+            tlb: None,
+            contention: None,
         }
     }
 }
@@ -394,6 +528,15 @@ impl TimingConfig {
         }
         if let Some(queue) = &self.queue {
             queue.validate()?;
+        }
+        if let Some(hazards) = &self.hazards {
+            hazards.validate()?;
+        }
+        if let Some(tlb) = &self.tlb {
+            tlb.validate()?;
+        }
+        if let Some(contention) = &self.contention {
+            contention.validate()?;
         }
         Ok(())
     }
@@ -686,5 +829,117 @@ mod tests {
             assert!(class.index() < OpClass::COUNT);
             assert!(!class.name().is_empty());
         }
+    }
+
+    #[test]
+    fn default_hazard_tlb_and_contention_models_are_disabled_and_validated() {
+        let config = TimingConfig::default();
+        assert!(config.hazards.is_none());
+        assert!(config.tlb.is_none());
+        assert!(config.contention.is_none());
+
+        let hazards = HazardConfig {
+            store_buffer_entries: 4,
+            store_forwarding: true,
+            memory_ports: 1,
+        };
+        assert!(hazards.validate().is_ok());
+        assert_eq!(
+            HazardConfig {
+                store_buffer_entries: 65,
+                ..HazardConfig::default()
+            }
+            .validate(),
+            Err(TimingError::InvalidConfig {
+                field: "hazards.store_buffer_entries",
+                reason: "must be in 0..=64 entries"
+            })
+        );
+        assert_eq!(
+            HazardConfig {
+                store_buffer_entries: 0,
+                store_forwarding: true,
+                memory_ports: 0,
+            }
+            .validate(),
+            Err(TimingError::InvalidConfig {
+                field: "hazards.store_forwarding",
+                reason: "requires store_buffer_entries > 0"
+            })
+        );
+        assert!(matches!(
+            HazardConfig {
+                memory_ports: 9,
+                ..HazardConfig::default()
+            }
+            .validate(),
+            Err(TimingError::InvalidConfig {
+                field: "hazards.memory_ports",
+                ..
+            })
+        ));
+
+        let tlb = TlbConfig::new(16, 4096, 20);
+        assert!(tlb.validate().is_ok());
+        assert_eq!(
+            TlbConfig::new(0, 4096, 20).validate(),
+            Err(TimingError::InvalidConfig {
+                field: "tlb.entries",
+                reason: "must be in 1..=1024 entries"
+            })
+        );
+        assert_eq!(
+            TlbConfig::new(16, 2048, 20).validate(),
+            Err(TimingError::InvalidConfig {
+                field: "tlb.page_bytes",
+                reason: "must be a power of two in 4096..=1073741824"
+            })
+        );
+        assert_eq!(
+            TlbConfig::new(16, 4096, 0).validate(),
+            Err(TimingError::InvalidConfig {
+                field: "tlb.walk_latency_cycles",
+                reason: "must be in 1..=100000"
+            })
+        );
+
+        let contention = ContentionConfig::new(2, 1);
+        assert!(contention.validate().is_ok());
+        assert!(matches!(
+            ContentionConfig::new(9, 1).validate(),
+            Err(TimingError::InvalidConfig {
+                field: "contention.harts",
+                ..
+            })
+        ));
+        assert!(matches!(
+            ContentionConfig::new(2, 0).validate(),
+            Err(TimingError::InvalidConfig {
+                field: "contention.shared_ports",
+                ..
+            })
+        ));
+
+        assert!(
+            TimingConfig {
+                hazards: Some(hazards),
+                tlb: Some(tlb),
+                contention: Some(contention),
+                ..TimingConfig::default()
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(matches!(
+            TimingConfig {
+                tlb: Some(TlbConfig::new(16, 4096, 0)),
+                ..TimingConfig::default()
+            }
+            .validate(),
+            Err(TimingError::InvalidConfig {
+                field: "tlb.walk_latency_cycles",
+                ..
+            })
+        ));
     }
 }

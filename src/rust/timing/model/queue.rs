@@ -35,9 +35,9 @@ use std::collections::VecDeque;
 use ir::{Control, Effects, RegSet};
 use isa::{Instruction, Op};
 
-use crate::cache::CacheHierarchy;
 use crate::config::{BranchResolution, OpClass, QueueConfig, TimingConfig, TimingError};
-use crate::pipeline::{SimStep, StepKind, fetch_latency};
+use crate::memory::MemorySystem;
+use crate::pipeline::{SimStep, StepKind, fetch_latency, max_access_latency};
 use crate::report::{CommitTiming, QueueOccupancy, QueueReport, QueueStalls};
 
 /// Classify an instruction into the decoupled model's operation classes. Classification is a
@@ -134,17 +134,17 @@ fn reg_bit(reg: isa::Reg) -> usize {
     }
 }
 
-/// Data-access latency hook for one command: sum of the cache-hierarchy latencies of its
-/// data accesses (device/non-cacheable accesses cost one cycle), plus the configured
+/// Data-access latency hook for one command: sum of the memory-system latencies of its data
+/// accesses (device/non-cacheable accesses cost one cycle), plus the configured
 /// memory-latency hook; zero for a command without data accesses.
-fn data_latency(step: &SimStep, hierarchy: &mut CacheHierarchy, hook: u32) -> u32 {
+fn data_latency(step: &SimStep, memory: &mut MemorySystem, hook: u32) -> u32 {
     if step.data.is_empty() {
         return 0;
     }
     let mut latency = 0u32;
     for access in &step.data {
         let access_latency = if access.attrs.cacheable && !access.attrs.device {
-            hierarchy.access(access.kind, access.addr).latency_cycles
+            memory.access(access.kind, access.addr).latency_cycles
         } else {
             1
         };
@@ -164,22 +164,8 @@ fn uop_latency(commands: &[CommandState], queue: &QueueConfig, cmd: usize, index
 }
 
 fn queue_cycle_bound(step_count: usize, config: &TimingConfig, queue: &QueueConfig) -> u64 {
-    let memory = &config.memory;
-    let mut max_access_latency = u64::from(memory.memory_latency_cycles);
-    for cache in [
-        Some(&memory.l1i),
-        Some(&memory.l1d),
-        memory.l2.as_ref(),
-        memory.l3.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        max_access_latency = max_access_latency.saturating_add(u64::from(cache.latency_cycles));
-    }
-    max_access_latency = max_access_latency
-        .saturating_add(u64::from(queue.memory_latency_hook))
-        .saturating_add(1);
+    let max_access_latency =
+        max_access_latency(config, queue.memory_latency_hook).saturating_add(1);
     let mut max_class_latency = 1u64;
     let mut max_uops = 1u64;
     for class in [
@@ -215,7 +201,11 @@ pub(crate) fn run(
     config: &TimingConfig,
     queue: &QueueConfig,
 ) -> Result<QueueReport, TimingError> {
-    let mut hierarchy = CacheHierarchy::new(&config.memory);
+    let mut memory = MemorySystem::new(
+        &config.memory,
+        config.tlb.as_ref(),
+        config.contention.as_ref(),
+    );
     let mut stalls = QueueStalls::default();
     let mut occupancy = QueueOccupancy::default();
     let mut commits: Vec<CommitTiming> = Vec::new();
@@ -364,11 +354,8 @@ pub(crate) fn run(
             }
             if commands[cmd_id].uops_decoded == 0 {
                 let step_index = commands[cmd_id].step;
-                let latency = data_latency(
-                    &steps[step_index],
-                    &mut hierarchy,
-                    queue.memory_latency_hook,
-                );
+                let latency =
+                    data_latency(&steps[step_index], &mut memory, queue.memory_latency_hook);
                 commands[cmd_id].memory_latency = latency;
                 stalls.memory_busy += u64::from(latency.saturating_sub(1));
             }
@@ -416,7 +403,7 @@ pub(crate) fn run(
             let step = &steps[next_step];
             if step.kind == StepKind::Trap {
                 if rob.is_empty() {
-                    let latency = fetch_latency(step, &mut hierarchy);
+                    let latency = fetch_latency(step, &mut memory);
                     stalls.fetch_latency_extra += u64::from(latency.saturating_sub(1));
                     traps += 1;
                     redirect_until = cycle
@@ -433,7 +420,7 @@ pub(crate) fn run(
             } else if cq.len() >= queue.command_queue as usize {
                 stalls.command_queue_full += 1;
             } else {
-                let latency = fetch_latency(step, &mut hierarchy);
+                let latency = fetch_latency(step, &mut memory);
                 stalls.fetch_latency_extra += u64::from(latency.saturating_sub(1));
                 fetch = Some(FetchState {
                     step: next_step,
@@ -466,7 +453,9 @@ pub(crate) fn run(
         traps,
         stalls,
         occupancy,
-        cache: hierarchy.report(),
+        cache: memory.report_cache(),
+        tlb: memory.report_tlb(),
+        contention: memory.report_contention(),
         commits,
     })
 }
@@ -573,6 +562,9 @@ mod tests {
                 memory_latency_cycles: 1,
             },
             queue: Some(QueueConfig::default()),
+            hazards: None,
+            tlb: None,
+            contention: None,
         }
     }
 

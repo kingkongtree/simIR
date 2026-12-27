@@ -263,10 +263,12 @@ Hart::step / step_observed(&mut bus, optional sink)
 ## 7. Timing model (timing)
 Modules: [timing/schema/config.rs](../../src/rust/timing/schema/config.rs),
 [timing/model/cache.rs](../../src/rust/timing/model/cache.rs),
+[timing/model/memory.rs](../../src/rust/timing/model/memory.rs),
 [timing/model/pipeline.rs](../../src/rust/timing/model/pipeline.rs),
 [timing/model/queue.rs](../../src/rust/timing/model/queue.rs),
 [timing/schema/report.rs](../../src/rust/timing/schema/report.rs).
 Companion data: [option-matrix.md](../performance/option-matrix.md),
+[memory-timing.md](../performance/memory-timing.md),
 [baseline.md](../performance/baseline.md); decisions: ADR 0001, ADR 0026.
 - **Observer boundaries:** functional execution never depends on timing; guest-visible time
   (CLINT/RTC) belongs to the functional model, not this model. The model consumes typed
@@ -274,13 +276,41 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   cannot change guest results, checkpoint state, or test outputs. Trace-driven mode is a
   pure function of the typed trace: no text parsing and no host time in model math.
 - **Config:** `TimingConfig { pipeline: { forwarding, branch_resolution }, memory:
-  { l1i, l1d, l2, l3, memory_latency_cycles }, queue: Option<QueueConfig> }`. Validation
-  rejects zero sets/ways/latency, non-power-of-two or tiny lines, huge resource requests,
-  and invalid queue parameters: capacities 1..=1024 entries, issue width 1..=16, class
-  latency 1..=100000 cycles, throughput 1..=16 issues per cycle, uops 1..=64, memory hook
-  0..=1000000 cycles. Defaults (32 KiB 8-way L1I/L1D, 256 KiB L2, 2 MiB L3, 64 B lines,
-  latencies 1/8/20, memory 100) are model parameters, not hardware claims; `queue` defaults
-  to `None`, so the 5-stage report alone is the default row.
+  { l1i, l1d, l2, l3, memory_latency_cycles }, queue: Option<QueueConfig>, hazards:
+  Option<HazardConfig>, tlb: Option<TlbConfig>, contention: Option<ContentionConfig> }`.
+  Validation rejects zero sets/ways/latency, non-power-of-two or tiny lines, huge resource
+  requests, and invalid queue parameters: capacities 1..=1024 entries, issue width 1..=16,
+  class latency 1..=100000 cycles, throughput 1..=16 issues per cycle, uops 1..=64, memory
+  hook 0..=1000000 cycles. Hazard validation bounds the posted store buffer (0..=64),
+  requires a buffer for forwarding, and bounds memory ports (0..=8); TLB entries are
+  1..=1024, page bytes a power of two in 4096..=1073741824, walk latency 1..=100000
+  cycles; contention harts are 1..=8 and shared ports 1..=16. Defaults (32 KiB 8-way
+  L1I/L1D, 256 KiB L2, 2 MiB L3, 64 B lines, latencies 1/8/20, memory 100) are model
+  parameters, not hardware claims; `queue`, `hazards`, `tlb`, and `contention` default to
+  `None`, so the 5-stage report alone is the default row.
+- **Memory-system layer:** `MemorySystem` wraps the cache hierarchy with the optional TLB
+  and contention rules; both the 5-stage and queue models consume it. With the default
+  `None` fields it is a pass-through and all existing rows stay byte-identical.
+  - **TLB/page-walk:** fully-associative LRU over one page size; a cacheable access whose
+    page misses charges `walk_latency_cycles` and fills the entry. Device/non-cacheable
+    accesses bypass. `TlbReport` counts accesses, hits, misses, walks, and walk cycles;
+    the cache report stays cache-only.
+  - **Multi-hart contention:** an analytic shared-port rule for identical harts: an access
+    that misses L1 pays `ceil(harts / shared_ports) - 1` extra times its cache latency on
+    the shared portion; L1 hits pay none. `ContentionReport` counts harts, shared ports,
+    shared accesses, and contention cycles. It is not a cycle-level SMP simulation.
+- **Single-hart hazards (5-stage pipeline):** active only when `TimingConfig::hazards` is
+  set. `store_buffer_entries > 0` posts cacheable plain stores into a FIFO buffer: the
+  store completes MEM in one cycle, its cache access drains in the background at the FIFO
+  head (one cycle of service progress per cycle), a full buffer holds the store in MEM
+  and counts `store_buffer_full`, and remaining entries flush after the last retirement so
+  the cache report stays complete without extending the reported cycle count.
+  `store_forwarding` serves a plain load from the youngest buffered store whose byte range
+  covers the load address (one MEM cycle, no cache probe, counted as `store_forwarded`).
+  `memory_ports = 1` models a single shared memory port: a cycle holding a data-access
+  MEM lookup blocks a new fetch start (`structural_hazard`); other accesses keep the
+  default pipeline. `HazardReport` carries the four counters; the queue sub-model does not
+  apply the hazard config.
 - **Cache hierarchy:** each level is sets x ways with tag/valid/dirty/last_used; `probe`
   counts and updates LRU, `install` fills and counts evictions/writebacks. Device/
   non-cacheable accesses bypass and cost one cycle. Dirty writebacks count but do not stall
@@ -320,33 +350,46 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   timing/stall/cache lines; exit codes match `run` (5 = timing internal error). `--queue`
   enables the decoupled sub-model with `--cq-depth`, `--uq-depth`, `--rs-depth`,
   `--rob-depth`, `--issue-width`, `--no-scoreboard`, and `--memory-hook` (queue knobs
-  require `--queue`); `--print-config` reports `queue` and its resolved parameters. When
-  enabled the report adds `queue:`, `queue-stalls:`, `queue-occupancy:`, and `queue-cache:`
-  lines after the unchanged 5-stage lines.
+  require `--queue`); `--store-buffer N`, `--store-forwarding` (requires a buffer), and
+  `--memory-ports N` configure single-hart hazards; `--tlb` with `--tlb-entries`,
+  `--tlb-page-bytes`, and `--tlb-walk-latency` configures translation; `--multihart N`
+  with `--shared-ports N` configures multi-hart contention. `--print-config` reports the
+  enabled toggles and resolved parameters; default `--print-config` and default report
+  lines stay unchanged. When enabled the report adds `queue:`, `queue-stalls:`,
+  `queue-occupancy:`, and `queue-cache:` (plus `queue-tlb:`/`queue-contention:` when
+  configured) after the 5-stage lines, and `tlb:`, `contention:`, and `hazards:` lines
+  when those models are enabled.
 - **Guest microbenchmarks and timing evidence:** tiny timing microbenchmarks (bare-metal
-  guests `spin`, `mem_loop`, `working_set`, `wfi_idle`) are generated by
+  guests `spin`, `mem_loop`, `working_set`, `wfi_idle`, plus memory-system guests
+  `store_load` and `tlb_scan`) are generated by
   [option_matrix.py](../../tools/perf/option_matrix.py); its `timing` mode records the
-  5-stage and queue columns in [option-matrix.md](../performance/option-matrix.md).
+  5-stage and queue columns in [option-matrix.md](../performance/option-matrix.md) and the
+  memory-system rows in [memory-timing.md](../performance/memory-timing.md).
   The env-located GEM5 comparison harness is [gem5_harness.py](../../tools/gem5/gem5_harness.py)
   with the pinned configuration [gem5_pinned.py](../../tools/gem5/gem5_pinned.py); it
   skips cleanly when GEM5 is absent and emits delta-only reference rows with provenance
   recorded in [gem5-reference.md](../performance/gem5-reference.md).
   Validation: analytic UTs with hand-derived queue cycles (two-command row, issue width and
   throughput bounds, scoreboard chain, branch redirect penalty, trap drain, memory hook,
-  bounded-queue backpressure), trace determinism, and default-config identity. Cycle
-  numbers come from the model only; QEMU is not a cycle oracle and GEM5 is a reference
-  model, not a cycle oracle.
+  bounded-queue backpressure), memory-system UTs (store-buffer drain/forwarding/backpressure,
+  single-port fetch blocking, TLB LRU walk latency, shared-port contention), trace
+  determinism, and default-config identity. Cycle numbers come from the model only; QEMU is
+  not a cycle oracle and GEM5 is a reference model, not a cycle oracle.
 
 ## 8. Invariants, honest limits and pitfalls
 - Timing is an observer: no functional state change, deterministic for a fixed
   trace/config. Do not add timing reads to hart/machine execution; do not duplicate ISA
   semantics in timing; do not parse rendered text.
-- Model limits ([option-matrix.md](../performance/option-matrix.md), ADR 0001): single issue, in-order,
-  no speculation/branch prediction, no store-load forwarding, no structural/memory-port
-  hazards, no TLB-miss or
-  coherence cost (the functional model has a real TLB since ADR 0013; the timing model
-  charges no walk/miss), traps simplified to an EX redirect, unaligned line-crossing
-  accesses use the start address, M ops one EX cycle.
+- Model limits ([option-matrix.md](../performance/option-matrix.md), ADR 0001): single
+  issue, in-order, no speculation/branch prediction, traps simplified to an EX redirect,
+  unaligned line-crossing accesses use the start address, M ops one EX cycle. The default
+  pipeline still has no store-load forwarding, memory-port structural hazard, or TLB-walk
+  cost; those exist only in the optional hazard/TLB/contention models and their limits are
+  scoped there: the store buffer drains FIFO through one port with no MSHR or prefetch,
+  the TLB is fully associative over one page size with a fixed walk latency, and multi-hart
+  contention is the analytic shared-port rule for identical harts, not cycle-level SMP
+  interleaving or coherence. The functional model has a real TLB since ADR 0013; the
+  timing TLB is an independent observer.
 - Decoupled model limits (ADR 0026): issue is in order inside the reservation stations, so
   a blocked uop holds younger uops behind it; retirement is one command per cycle; the
   scoreboard covers X/F registers only (vector registers are outside `RegSet`); control
@@ -382,6 +425,7 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   [hart/execution/observe.rs](../../src/rust/hart/execution/observe.rs) ->
   [timing/schema/config.rs](../../src/rust/timing/schema/config.rs) ->
   [timing/model/cache.rs](../../src/rust/timing/model/cache.rs) ->
+  [timing/model/memory.rs](../../src/rust/timing/model/memory.rs) ->
   [timing/model/pipeline.rs](../../src/rust/timing/model/pipeline.rs) ->
   [timing/model/queue.rs](../../src/rust/timing/model/queue.rs) -> the timing tests.
 

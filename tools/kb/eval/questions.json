@@ -1589,6 +1589,20 @@
         "timing",
         "gem5"
       ]
+    },
+    {
+      "id": "added-220",
+      "question": "What do the optional store-buffer, single memory port, TLB page-walk, and multi-hart contention timing models cover, and what are their limits?",
+      "expect_paths": [
+        "docs/dev/isa-ir.md",
+        "docs/performance/memory-timing.md",
+        "src/rust/timing/model/memory.rs"
+      ],
+      "top_k": 5,
+      "tags": [
+        "timing",
+        "memory"
+      ]
     }
   ]
 }

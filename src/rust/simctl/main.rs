@@ -582,6 +582,30 @@ fn print_timing(report: &TimingReport) {
         report.cache.total_latency_cycles,
         report.cache.average_latency().unwrap_or(0.0)
     );
+    if let Some(tlb) = &report.tlb {
+        println!(
+            "tlb: accesses={} hits={} misses={} walks={} walk_cycles={}",
+            tlb.accesses, tlb.hits, tlb.misses, tlb.walks, tlb.walk_cycles
+        );
+    }
+    if let Some(contention) = &report.contention {
+        println!(
+            "contention: harts={} shared_ports={} shared_accesses={} contention_cycles={}",
+            contention.harts,
+            contention.shared_ports,
+            contention.shared_accesses,
+            contention.contention_cycles
+        );
+    }
+    if let Some(hazards) = &report.hazards {
+        println!(
+            "hazards: store_buffer_full={} store_forwarded={} store_buffer_drained={} structural_hazard={}",
+            hazards.store_buffer_full,
+            hazards.store_forwarded,
+            hazards.store_buffer_drained,
+            hazards.structural_hazard
+        );
+    }
     if let Some(queue) = &report.queue {
         println!(
             "queue: cycles={} commands={} uops={} traps={} ipc={:.4} cpi={:.4}",
@@ -618,6 +642,21 @@ fn print_timing(report: &TimingReport) {
             queue.cache.total_latency_cycles,
             queue.cache.average_latency().unwrap_or(0.0)
         );
+        if let Some(tlb) = &queue.tlb {
+            println!(
+                "queue-tlb: accesses={} hits={} misses={} walks={} walk_cycles={}",
+                tlb.accesses, tlb.hits, tlb.misses, tlb.walks, tlb.walk_cycles
+            );
+        }
+        if let Some(contention) = &queue.contention {
+            println!(
+                "queue-contention: harts={} shared_ports={} shared_accesses={} contention_cycles={}",
+                contention.harts,
+                contention.shared_ports,
+                contention.shared_accesses,
+                contention.contention_cycles
+            );
+        }
     }
 }
 
