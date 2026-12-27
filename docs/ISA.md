@@ -254,8 +254,8 @@ evidenced.
   assets, and cross glibc/gcc toolchain paths are not part of it.
 - TLB counters are covered by Rust tests; no standalone `tlb_stats` entry is maintained.
 - JIT code generation and decoupled timing/ROB models remain out of scope (ADR 0029 /
-  ADR 0026; tracked as [PERF-08](ISSUES.md#perf-08) and [TIM-01](ISSUES.md#tim-01)); no
-  JIT test entry is maintained.
+  ADR 0026 / ADR 0042; timing tracked as [TIM-01](ISSUES.md#tim-01)); no JIT test entry is
+  maintained.
 - Full-rootfs claims, KVM deployment claims and formal ISA proofs are not made.
 
 ## 7. ISA completeness and specification stages

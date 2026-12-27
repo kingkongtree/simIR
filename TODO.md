@@ -15,8 +15,8 @@ no prior labels are carried in this file.
 
 | Priority | Phase | Theme | State |
 |---:|---|---|---|
-| 0 | R0 | Baseline and pre-R1 closure | Baseline commit landed; closure rows active |
-| 1 | R1 | Timing and pipeline simulation | Next after R0 closure |
+| 0 | R0 | Baseline and pre-R1 closure | Completed |
+| 1 | R1 | Timing and pipeline simulation | Active (new iteration R1 baseline) |
 | 2 | R2 | ISA, extension, profile, runtime, board, and device expansion | Planned |
 | 3 | R3 | Co-simulation, RTL, and DV | Backlog |
 | — | Continuous | Process, tracking, and tooling | Runs across all phases |
@@ -34,16 +34,15 @@ no prior labels are carried in this file.
 
 ## R0 — Baseline and pre-R1 closure
 
-Closure rows must close before R1 starts.
+Completed: baseline commit landed; PERF-09/PERF-10 delivered and PERF-06/PERF-08 formally
+closed by ADR 0041/0042; no open rows remain.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---|---:|---:|---:|---:|---|---|
-| [PERF-08](docs/ISSUES.md#perf-08) | PERF | Native DBT and intra-machine hart threading | ADR 0029 spike gate | — | 3 | 5 | 4 | 2.15 | Open | [PERF-08](docs/ISSUES.md#perf-08) |
-| [PERF-06](docs/ISSUES.md#perf-06) | PERF | O3b two-stage TLB/permission cache | entry gates not met | — | 2 | 5 | 4 | 1.70 | Open | [PERF-06](docs/ISSUES.md#perf-06) |
 
 ## R1 — Timing and pipeline simulation
 
-Active phase after R0 closure.
+Active phase (new iteration R1 baseline).
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---|---:|---:|---:|---:|---|---|
@@ -111,9 +110,9 @@ Cross-cutting; runs across all phases.
 
 ## Execution order
 
-Phase ladder: `R0 > R1 > R2 > R3` (Continuous across all). Close the R0 pre-R1 closure
-rows, then start R1: `TIM-01` → `TIM-02` (serial); `TIM-03`/`TIM-04`/`TIM-05` enter on
-their triggers. R2 follows with the coverage backlog (`COV-01`, `COV-02`, `COV-03`,
+Phase ladder: `R0 > R1 > R2 > R3` (Continuous across all). R0 is complete, so active work
+starts in R1: `TIM-01` → `TIM-02` (serial); `TIM-03`/`TIM-04`/`TIM-05` enter on their
+triggers. R2 follows with the coverage backlog (`COV-01`, `COV-02`, `COV-03`,
 `COV-05`, `COV-07`, `COV-08`, `COV-04`, `COV-09`, `COV-10`, `COV-11`), ISA breadth
 (`ISA-03`, `ISA-04`, `ISA-05`), and runtime/platform (`HOST-01`, `HOST-02`). R3 is lowest:
 `DV-01` → `DV-02`, then co-sim/RTL adapters. `PROC-01`, `TOOL-02`, `PROC-02` run across

@@ -140,7 +140,8 @@ never new guest semantics:
   [fast.rs](../../src/rust/machine/runtime/fast.rs) (ADR 0027) and independent-machine host
   batch execution in [parallel.rs](../../src/rust/machine/runtime/parallel.rs) (ADR 0033).
   Single-machine SMP harts stay cooperative; timing/trace/checkpoint/debug surfaces reject
-  `fast`. The O3b two-stage TLB/permission cache has no leaf ([PERF-06](../ISSUES.md#perf-06)).
+  `fast`. The O3b two-stage TLB/permission cache has no leaf (ADR 0013, formally closed by
+  [ADR 0041](../adr/0041-o3b-two-stage-tlb-permission-cache-closed.md)).
 
 ## 3. Adding a host backend (partial passthrough)
 Modules: [vhost/lib.rs](../../src/rust/vhost/lib.rs),

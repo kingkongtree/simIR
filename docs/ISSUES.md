@@ -84,8 +84,6 @@ by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [IS
 | [PROC-02](#proc-02) | Documentation drift and developer-experience gate | Continuous | TOOLING | Open | P2 | 3 | 2 | 3 | 3.30 |
 | [TOOL-01](#tool-01) | Hybrid knowledge-base retrieval | Continuous | TOOLING | Deferred | P3 | 2 | 3 | 3 | 2.55 |
 | [TOOL-02](#tool-02) | Renderer-safe Markdown maintenance | Continuous | TOOLING | Open | P2 | 3 | 2 | 2 | 3.55 |
-| [PERF-06](#perf-06) | O3b two-stage TLB/permission cache | R1 | PERF | Open | P3 | 2 | 5 | 4 | 1.70 |
-| [PERF-08](#perf-08) | Native DBT and intra-machine hart threading | R1 | PERF | Open | P2 | 3 | 5 | 4 | 2.15 |
 
 Covered capabilities (已覆盖) are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
@@ -546,25 +544,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Acceptance: `scripts/check-docs.sh` rejects raw HTML-only constructs in docs; all
   links/anchors and marker updates pass; no renderer-specific syntax remains.
 
-### PERF-06
-
-**O3b two-stage TLB/permission cache**
-
-- Stage/Category: R1 / PERF | Status: Open | Priority: P3 | Risk: 5 | Effort: 4
-- Decision: entry gates not met (no VS-heavy gate, no measured win); canonical path unchanged.
-- Re-evaluation: remains Rejected; revisit only if a VS-heavy gate and paired rows exist.
-- Rejection conditions: any permission/A-D/fault divergence, L1 cost, or checkpoint/ABI change.
-
-### PERF-08
-
-**Native DBT and intra-machine hart threading**
-
-- Stage/Category: R1 / PERF | Status: Open | Priority: P2 | Risk: 5 | Effort: 4
-- Trigger: ADR 0029 spike gate passes kill-or-adopt evaluation.
-- Goal: isolated DBT and intra-machine threading leaves behind spike-gated re-adoption.
-- Dependency: none active; re-adoption ADR required before implementation.
-- Acceptance: real-workload makespan and equivalence evidence; until then `native` stays unavailable.
-
 ## Covered capabilities
 
 Capabilities below are covered (已覆盖): delivered, evidenced in the release documents,
@@ -579,6 +558,7 @@ and removed from tracking. This section is a summary index only.
 | Unified Linux workload harness (eight workloads, KVM UP/SMP host) | [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture) |
 | Linux workload baseline, option matrix, selection guide, boot baselines, coverage evidence | [docs/performance/README.md](performance/README.md), [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/performance/boot-baselines.md](performance/boot-baselines.md), [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items) |
 | Refreshed eight-workload Linux perf matrix and semantic boot-cost analysis (R0 closure of PERF-09/PERF-10) | [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture) |
+| Closed without adoption: O3b TLB/permission cache and native DBT/intra-machine threading leaves | [ADR 0041](adr/0041-o3b-two-stage-tlb-permission-cache-closed.md), [ADR 0042](adr/0042-native-dbt-and-intra-machine-threading-closed.md) |
 
 ## Maintenance rule
 
