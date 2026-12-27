@@ -11,6 +11,7 @@ use std::fmt;
 
 use fabric::BackendPlan;
 use hart::Hart;
+use ir::event::EventSink;
 use isa::{Extension, Profile};
 
 use crate::board::{BoardSpec, DeviceSpec, MemRegion, PAGE_SIZE, VIRT_RAM_BASE};
@@ -747,6 +748,14 @@ impl BootMachine {
         self.step_budget(1)
     }
 
+    /// Observed single-hart step: identical execution path, emitting typed events into `sink`.
+    fn step_observed(&mut self, sink: &mut dyn EventSink) -> StepOutcome {
+        match &mut self.engine {
+            BootEngine::Up(machine) => machine.step_observed(sink),
+            BootEngine::Smp(smp) => smp.step(),
+        }
+    }
+
     fn step_budget(&mut self, remaining: u64) -> StepOutcome {
         match &mut self.engine {
             BootEngine::Up(machine) => machine.step_budget(remaining),
@@ -833,6 +842,53 @@ impl BootMachine {
             let after_len = self.memory().uart_output_len();
             // Scan only when the console grew or the cursor was reset by an external
             // drain; steady-state steps avoid touching the UART output slice.
+            if (after_len != before_len || after_len != self.scan_pos)
+                && let Some(hit) = self.scan_new_output(stop_marker, forbidden, overlap)
+            {
+                stop = hit;
+                break;
+            }
+            if let StepOutcome::Exited(code) = outcome {
+                stop = BootStop::Exit(code);
+                break;
+            }
+        }
+        if stop == BootStop::MaxSteps
+            && let Some(hit) = self.scan_new_output(stop_marker, forbidden, overlap)
+        {
+            stop = hit;
+        }
+        BootResult {
+            output: self.take_new_output(),
+            steps: self.steps(),
+            traps: self.traps(),
+            pc: self.pc(),
+            stop,
+        }
+    }
+
+    /// Observed twin of [`BootMachine::run`]: identical stop semantics and guest results,
+    /// emitting typed events into `sink` for the single-hart engine. Used only when the
+    /// caller requests `--dump`; the plain `run` path keeps the fast path.
+    pub fn run_observed(
+        &mut self,
+        max_steps: u64,
+        stop_marker: Option<&str>,
+        forbidden: &[&str],
+        sink: &mut dyn EventSink,
+    ) -> BootResult {
+        let mut stop = BootStop::MaxSteps;
+        let max_len = stop_marker
+            .map(str::len)
+            .into_iter()
+            .chain(forbidden.iter().map(|m| m.len()))
+            .max()
+            .unwrap_or(0);
+        let overlap = max_len.saturating_sub(1);
+        while self.steps() < max_steps {
+            let before_len = self.memory().uart_output_len();
+            let outcome = self.step_observed(sink);
+            let after_len = self.memory().uart_output_len();
             if (after_len != before_len || after_len != self.scan_pos)
                 && let Some(hit) = self.scan_new_output(stop_marker, forbidden, overlap)
             {

@@ -1,7 +1,7 @@
 ---
 kind: doc
 audience: user maintainer
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 # Documentation map
 
@@ -12,17 +12,23 @@ Documentation rules live in [DOCS.md](DOCS.md). Each fact has one home.
 - [ISA.md](ISA.md) — ISA architecture and extension contracts, extension dependencies,
   runtime profile compositions, official specification stages, and the ratified-manual
   completeness matrix.
-- [CLI.md](CLI.md) — `simctl` commands, options, profiles, boards, config, doctor, output
+- [CLI.md](CLI.md) — `simir` commands, options, profiles, boards, config, doctor, output
   files, exit codes, scripts, and tool environment variables.
 - [FEATURES.md](FEATURES.md) — hierarchical implementation features and subfeatures with
   source-code homes and links to ISA contracts.
 - [VERIFICATION.md](VERIFICATION.md) — evidence rules, test inventory, profile/oracle
   matrix, coverage matrix, Linux gates, known limitations, and release exclusions.
-- [performance/README.md](performance/README.md) — performance baseline home: cost KPIs,
-  boot gates, host profiles, timing rows, acceleration tiers (L1 default, L2
-  semantic-equivalent, L3 speed-over-determinism), and baseline-capture schema.
+- [performance/README.md](performance/README.md) — performance baseline home: current R2
+  baseline, option matrix, selection guide, coverage evidence, boot baselines, two-axis
+  acceleration model, and baseline-capture schema.
 - [performance/baseline.md](performance/baseline.md) — baseline capture schema, capture
   automation, frozen baseline, drift gate, and review workflow.
+- [performance/coverage.md](performance/coverage.md) — workload ISA/feature coverage
+  evidence report (real vs formal) and weighted gap ranking.
+- [performance/selection-guide.md](performance/selection-guide.md) — scenario-based
+  acceleration option selection guide.
+- [performance/cleanup.md](performance/cleanup.md) — performance directory cleanup and
+  structure verification report.
 - [performance/profile.md](performance/profile.md) — cycle-sampled host profile baseline and
   optimization decisions.
 - [REFERENCES.md](REFERENCES.md) — external reading, upstream version pins, and borrowing
@@ -64,7 +70,12 @@ Documentation rules live in [DOCS.md](DOCS.md). Each fact has one home.
 ## Planning
 
 - [TODO.md](../TODO.md) — single planning and tracking document for capabilities outside
-  this release, with priority, risk/benefit, impact, and phased plans.
+  this release, with priority, risk/benefit, impact, phased plans, and the R2 coverage
+  priority ranking.
+- [BRANCH_POLICY.md](BRANCH_POLICY.md) — single-`master` branch policy, cleanup
+  confirmation report, and team sync announcement.
+- [DELIVERY_R2.md](DELIVERY_R2.md) — R2 delivery checklist with status, deliverables,
+  verification links, and reproducible commands.
 
 ## Tools
 

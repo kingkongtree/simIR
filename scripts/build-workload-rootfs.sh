@@ -3,16 +3,17 @@
 #
 # Usage: scripts/build-workload-rootfs.sh <out-dir>
 #   Produces <out-dir>/rootfs/ (tree) and <out-dir>/rootfs.ext4 (32 MiB, fixed UUID).
-# Assets (env overrides):
-#   SIM_CC       clang (default /usr/lib/llvm-21/bin/clang)
-#   SIM_LLD      ld.lld (default toolchain/llvm/root/.../ld.lld)
-#   SIM_OBJCOPY  llvm-objcopy (default /usr/lib/llvm-21/bin/llvm-objcopy)
+# Assets (env overrides; discovered through scripts/env.sh when unset):
+#   SIM_CC       clang (LLVM 21)
+#   SIM_LLD      ld.lld (LLVM 21)
+#   SIM_OBJCOPY  llvm-objcopy (LLVM 21)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/env.sh"
 OUT="${1:?usage: build-workload-rootfs.sh <out-dir>}"
-CC="${SIM_CC:-/usr/lib/llvm-21/bin/clang}"
-LLD="${SIM_LLD:-$ROOT/toolchain/llvm/root/usr/lib/llvm-21/bin/ld.lld}"
-OBJCOPY="${SIM_OBJCOPY:-/usr/lib/llvm-21/bin/llvm-objcopy}"
+CC="${SIM_CC:?SIM_CC (clang 21) not found; set SIM_CC}"
+LLD="${SIM_LLD:?SIM_LLD (ld.lld 21) not found; set SIM_LLD}"
+OBJCOPY="${SIM_OBJCOPY:?SIM_OBJCOPY (llvm-objcopy 21) not found; set SIM_OBJCOPY}"
 for p in "$CC" "$LLD" "$OBJCOPY"; do
     [ -x "$p" ] || { echo "missing tool: $p" >&2; exit 1; }
 done

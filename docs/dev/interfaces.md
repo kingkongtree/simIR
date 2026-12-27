@@ -127,8 +127,10 @@ Source: [timing/lib.rs](../../src/rust/timing/lib.rs),
 
 `timing::simulate` consumes a validated `TimingConfig` and an `EventTrace` and returns a
 `TimingReport`. It is a pure function over trace/config data. Configuration validation is
-explicit and errors are typed. `--perf-tier default` is the only accepted tier in this
-release; reserved tier names fail closed in the CLI parser.
+explicit and errors are typed. Acceleration is selected with `--accuracy
+timing|events|state` and `--speed reference|semantic|relaxed|native` (plus
+`--accel`/`--no-accel` leaf controls); there are no legacy tier aliases and unavailable
+pairs fail closed in the CLI parser.
 
 ### 3.7 CLI and config contract
 

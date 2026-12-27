@@ -59,6 +59,8 @@ pub(crate) struct DumpFilter {
     pub categories: u16,
     pub from: Option<u64>,
     pub to: Option<u64>,
+    /// Emit only every Nth event sequence (`1` = every event; sampling keeps evidence logs small).
+    pub sample: u64,
 }
 
 impl Default for DumpFilter {
@@ -68,6 +70,7 @@ impl Default for DumpFilter {
             categories: ALL_CATEGORIES,
             from: None,
             to: None,
+            sample: 1,
         }
     }
 }
@@ -82,7 +85,9 @@ impl DumpFilter {
     }
 
     pub fn in_range(&self, seq: u64) -> bool {
-        self.from.is_none_or(|from| seq >= from) && self.to.is_none_or(|to| seq <= to)
+        let in_steps =
+            self.from.is_none_or(|from| seq >= from) && self.to.is_none_or(|to| seq <= to);
+        in_steps && (self.sample <= 1 || seq.is_multiple_of(self.sample))
     }
 }
 
@@ -562,6 +567,19 @@ mod tests {
         assert!(!control.contains("seq=0"));
         assert!(control.contains("layer=ir category=control seq=1"));
         assert!(control.contains("control=jump"));
+
+        let sampled = render_to_file(
+            DumpFilter {
+                layers: LAYER_IR | LAYER_DIALECT,
+                categories: CAT_DECODE | CAT_DEVICE,
+                sample: 2,
+                ..DumpFilter::default()
+            },
+            events.clone(),
+        );
+        assert!(sampled.contains("category=decode seq=0"));
+        assert!(!sampled.contains("seq=1"));
+        assert!(sampled.contains("category=device seq=2"));
 
         let ranged = render_to_file(
             DumpFilter {

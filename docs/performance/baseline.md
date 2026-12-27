@@ -15,12 +15,11 @@ The frozen machine-readable capture is [baseline-capture.json](baseline-capture.
 ## Tier contract
 
 The two-axis accuracy × speed contract is defined in [README.md](README.md) and
-[ADR 0040](../adr/0040-two-axis-accuracy-speed-acceleration-model.md). Legacy tier names
-`default` (L1), `semantic` (L2), and `fast` (L3) remain CLI aliases for
-`reference+timing`, `semantic+timing`, and `relaxed+state`; new captures record the
-resolved `accuracy`, `speed`, and leaf set. `relaxed` speed is explicit opt-in
-speed-over-determinism, rejects timing and trace surfaces, and keeps state-bound checkpoint
-and debug gdb after the cadence-independence audit.
+[ADR 0040](../adr/0040-two-axis-accuracy-speed-acceleration-model.md). There are no
+legacy tier aliases; captures record the resolved `accuracy`, `speed`, and leaf set.
+`relaxed` speed is explicit opt-in speed-over-determinism, rejects timing and trace
+surfaces, and keeps state-bound checkpoint and debug gdb after the cadence-independence
+audit.
 
 ## Capture identity
 
@@ -83,10 +82,9 @@ Capture runs two invocations per suite by default. Deterministic fields (`steps`
 must match exactly across repetitions. Host metrics are bounded per row group by the
 declared noise bound (default 5 percent, matching the sub-second host variance in
 [kpis.md](kpis.md)). The capture JSON records each group's minimum, maximum, median, delta,
-and delta percent, and the command exits non-zero when the bound is exceeded. The legacy
-Linux 6.6 phased-boot suite (`boot`/`linux_boot_phased_harts_N`) was retired in the
-2026-12-26 baseline reset; Linux 7.3 boot gates remain cached external evidence in
-[boot.md](boot.md).
+and delta percent, and the command exits non-zero when the bound is exceeded. Linux 7.3
+boot gates remain cached external evidence in [boot.md](boot.md); the current R2 workload
+baseline is [r2-baseline.md](r2-baseline.md).
 
 The report command renders a Markdown summary and a JSON summary from a capture. Both carry
 the build, tier, profile, board, and host identity, and the JSON summary keeps every raw
@@ -110,8 +108,8 @@ The capture JSON top-level fields are `schema` (1), `captured_at`, `suites`, `re
 [baseline-capture.json](baseline-capture.json) is the frozen capture for the default suites
 (`derived`, `kpi`, `scale`, `timing`, `semantic`) with two repetitions per suite. It records
 the build, profile, board, tier, host, thresholds, noise bounds, and raw rows. The current
-file includes both L1 `default` and L2 `semantic` rows; earlier capture rows remain in the
-record table and [kpis.md](kpis.md). The optional `fast` suite is captured separately for
+file includes both L1 `default` and L2 `semantic` rows; current release records are in
+[kpis.md](kpis.md). The optional `fast` suite is captured separately for
 L3 throughput evidence (`python3 tools/perf/perf.py capture --suite fast --out ...`) and is
 not part of the frozen deterministic comparison input. The Markdown baseline pages remain
 the human-readable record; this file is the machine-readable comparison input.
@@ -123,9 +121,9 @@ the human-readable record; this file is the machine-readable comparison input.
    any deterministic mismatch, noise breach, or host metric breach before continuing.
 3. Render the report: `python3 tools/perf/perf.py report --capture .stage/perf/candidate.json
    --markdown-out .stage/perf/summary.md --json-out .stage/perf/summary.json`.
-4. Append before/after rows to the table below and update the matching baseline page
-   ([kpis.md](kpis.md), [boot.md](boot.md), [profile.md](profile.md), or
-   [timing.md](timing.md)) in the same change. Historical rows stay append-only.
+4. Update the table below and the matching baseline page ([kpis.md](kpis.md),
+   [boot.md](boot.md), [profile.md](profile.md), [timing.md](timing.md), or
+   [r2-baseline.md](r2-baseline.md)) in the same change; keep only current release records.
 5. After accepting the change, update the frozen baseline in one step:
    - `scripts/rebaseline-perf.sh --from .stage/perf/candidate.json` adopts the accepted
      capture atomically; or
@@ -137,15 +135,16 @@ the human-readable record; this file is the machine-readable comparison input.
 
 Every accepted optimization has before/after rows and a release-doc update in the same
 change. Captures are host- and build-specific; never compare wall metrics across hosts or
-builds without a paired capture. The R2 Linux workload matrix and its two-axis consistency
-rows are recorded in [workloads.md](workloads.md); R3/R5 coverage is tracked in
-[README.md](README.md#workload-coverage-roadmap-r2r3r5).
+builds without a paired capture. The R2 Linux workload baseline and its two-axis
+consistency rows are recorded in [r2-baseline.md](r2-baseline.md) and
+[workloads.md](workloads.md); coverage gaps are tracked in
+[ISA.md §8](../ISA.md#8-workload-coverage-and-completion-priority).
 
 ## Baseline records
 
-The table below records measured baselines and optimization-track candidates. Each row uses
-the identity and metrics above and links the matching command and evidence report; historical
-rows remain append-only when a re-baseline is recorded.
+The table below records current measured baselines and optimization-track candidates. Each
+row uses the identity and metrics above and links the matching command and evidence report;
+superseded rows are replaced when a re-baseline is recorded.
 
 | Capture | Tier | Build identity | Workload | `ns_per_dispatch` | `RTF` | `MIPS` | Report |
 |---|---|---|---|---|---|---|---|
@@ -173,5 +172,4 @@ rows remain append-only when a re-baseline is recorded.
 | ACC-03 host-SIMD 8-lane VecMac | `semantic` (L1 paired) | same host; `host_simd_kpis`; AVX2 probe | `virt-accel` 8-lane `VecMac` Mac, 500k commands, two reps; output checksum identical | `545.7 / 546.3 -> 546.9 / 547.1` | `5.457 / 5.463 -> 5.469 / 5.471` | `1.832 / 1.830 -> 1.828 / 1.828` | [kpis.md](kpis.md) |
 | ACC-04 SIMT device `simt_vec_mac` | `default` (device has no tier switch) | release profile with `x86-64-v3` host codegen; same host; `simt_kpis`; golden checksum asserted | direct `SimtDevice`, 500k `Run VecMac` commands, queue-depth batches, two reps | `1449.0 / 1448.7 ms` (`2898.0 / 2897.4 ns/cmd`) | `28.98 / 28.97` | `0.3451 / 0.3451` | [kpis.md](kpis.md) |
 | ACC-04 SIMT device `simt_dot_reduce` | `default` | same host; `simt_kpis`; golden checksum asserted | direct `SimtDevice`, 500k `Run DotReduce` commands, queue-depth batches, two reps | `1257.8 / 1257.7 ms` (`2515.7 / 2515.3 ns/cmd`) | `25.16 / 25.15` | `0.3975 / 0.3976` | [kpis.md](kpis.md) |
-| ACC-04 real Linux SIMT/SIMD gate | `default` + `semantic` (paired counters) | release profile; same host; `linux_simt_simd.rs`; Linux 6.12 Image + OpenSBI v1.9; `virt-simt-1g` rvv profile; single cold run per tier | initramfs `/init`: RVV Zve64x `vadd.vv` + SIMT mailbox `simt_warp8` via `/dev/mem`; QEMU SIMD-only oracle; identical L1/L2 logs | `152,365,494 steps / 2,888 traps`; wall `108.3 -> 97.5 s` (`710.8 -> 639.6 ns/dispatch`) | `7.11 -> 6.40` | `1.407 -> 1.563` | [boot.md](boot.md) |
-| 2026-12-27 R2 Linux workload matrix | `reference`/`semantic`/`relaxed` | release profile; clang/LLD Linux 7.3 lean Image + OpenSBI v1.9 + ext4 base rootfs; same host; 15 parallel jobs | 5 workloads (`base`, `llama2-int8`, `isp-conv`, `crypto`, `kvm-guest`) × 3 combinations; steps, traps, and checksums identical across combinations | wall `146.3-176.2 s`; speedup `0.96-1.00x` vs reference; steps/traps identical | `—` | `—` | [workloads.md](workloads.md) |
+| 2026-12-27 R2 Linux workload baseline | `reference`/`semantic`/`relaxed` | release profile; clang/LLD Linux 7.3 lean Image + OpenSBI v1.9 + freestanding ext4 rootfs; same host; 3 reps per group | 5 workloads (`base`, `llama2-int8`, `isp-conv`, `crypto`, `kvm-guest`) × 3 core combinations; steps, traps, and checksums identical across combinations | recorded in [r2-baseline.json](r2-baseline.json) and [r2-baseline.md](r2-baseline.md) | `—` | `—` | [workloads.md](workloads.md) |

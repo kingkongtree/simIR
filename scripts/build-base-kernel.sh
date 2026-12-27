@@ -4,21 +4,22 @@
 # Usage: scripts/build-base-kernel.sh <kernel-src> <build-dir>
 #   <kernel-src> must be a clean Linux 7.3 source tree (run `make mrproper` and remove
 #   arch/riscv/include/generated first when reusing an in-tree build).
-# Assets (env overrides):
-#   SIM_CC       clang (default /usr/lib/llvm-21/bin/clang)
-#   SIM_LLD      ld.lld (default toolchain/llvm/root/.../ld.lld, symlinked into PATH)
+# Assets (env overrides; discovered through scripts/env.sh when unset):
+#   SIM_CC       clang (LLVM 21)
+#   SIM_LLD      ld.lld (LLVM 21, symlinked into PATH)
 # Output: <build-dir>/arch/riscv/boot/Image
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/env.sh"
 SRC="${1:?usage: build-base-kernel.sh <kernel-src> <build-dir>}"
 BUILD="${2:?usage: build-base-kernel.sh <kernel-src> <build-dir>}"
 SRC="$(cd "$SRC" && pwd)"
 mkdir -p "$BUILD"
 BUILD="$(cd "$BUILD" && pwd)"
-CC="${SIM_CC:-/usr/lib/llvm-21/bin/clang}"
-LLD="${SIM_LLD:-$ROOT/toolchain/llvm/root/usr/lib/llvm-21/bin/ld.lld}"
+CC="${SIM_CC:?SIM_CC (clang 21) not found; set SIM_CC}"
+LLD="${SIM_LLD:?SIM_LLD (ld.lld 21) not found; set SIM_LLD}"
 [ -x "$CC" ] && [ -x "$LLD" ] || { echo "missing clang/lld ($CC, $LLD)" >&2; exit 1; }
-LLVM_BIN="${SIM_LLVM_BIN:-/usr/lib/llvm-21/bin}"
+LLVM_BIN="${SIM_LLVM_BIN:?SIM_LLVM_BIN not found; set SIM_LLVM_BIN}"
 LLD_DIR="$BUILD/.lld-bin"
 mkdir -p "$LLD_DIR"
 ln -sf "$LLD" "$LLD_DIR/ld.lld"

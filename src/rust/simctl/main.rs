@@ -903,6 +903,10 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
         );
     }
     let paused_now = boot.checkpoint_at.is_some_and(|at| machine.steps() >= at);
+    let mut dump_sink = match open_dump(&boot.dump) {
+        Ok(sink) => sink,
+        Err(code) => return code,
+    };
     let (output, steps, traps, pc, stop) = if paused_now {
         (
             String::new(),
@@ -915,7 +919,11 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
         let limit = boot
             .checkpoint_at
             .map_or(boot.max_steps, |at| at.min(boot.max_steps));
-        let result = machine.run(limit, Some(&boot.stop_marker), LINUX_FORBIDDEN);
+        let result = if let Some(dump) = dump_sink.as_mut() {
+            machine.run_observed(limit, Some(&boot.stop_marker), LINUX_FORBIDDEN, dump)
+        } else {
+            machine.run(limit, Some(&boot.stop_marker), LINUX_FORBIDDEN)
+        };
         let stop = if boot
             .checkpoint_at
             .is_some_and(|at| result.stop == BootStop::MaxSteps && result.steps >= at)
@@ -926,6 +934,9 @@ fn cmd_boot(boot: BootArgs) -> ExitCode {
         };
         (result.output, result.steps, result.traps, result.pc, stop)
     };
+    if let Err(code) = finish_dump(dump_sink) {
+        return code;
+    }
     let paused = stop == BootStop::Checkpoint;
     print!("{output}");
     if let Some(path) = &boot.checkpoint_out {

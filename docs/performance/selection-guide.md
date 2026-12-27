@@ -1,0 +1,93 @@
+---
+kind: doc
+audience: user maintainer
+updated: 2026-12-27
+---
+# Acceleration option selection guide
+
+This guide is derived from the 3-repetition controlled matrices in
+[option-matrix.md](option-matrix.md): tiny bare-metal compute/idle guests (`run` and
+`timing`) and the real Linux workload set (`boot`). Use the scenario class first, then the
+per-workload notes. All options are CLI-only and resolve through `--accuracy` and `--speed`
+([CLI.md §2](../CLI.md#2-profiles-and-boards)); `--accel LEAF` / `--no-accel LEAF` tune
+individual leaves.
+
+## Scenario 1 — Real Linux boot and workload runs
+
+Observed on all five Linux workloads (base, llama2-int8, isp-conv, crypto, kvm-guest):
+`reference+timing` was the fastest configuration; `semantic+timing` and `relaxed+state`
+measured 0.969–0.996x of reference wall time (1.7–3.1% slower on four workloads, within
+noise on kvm-guest), and steps/traps/checksums were identical. Disabling `irq-cache` was
+2.3–3.5% faster than the full semantic row, while disabling `ram-page-cache` was 0.5–1.9%
+slower. Choose by accuracy need:
+
+| Need | Recommended flags | Why / pitfall |
+|---|---|---|
+| Bit-exact timing, trace, or dump evidence; default real-Linux boot | `--accuracy timing --speed reference` | Fastest measured Linux boot row and full timing model; `--dump` requires events accuracy (or higher) and single-hart boot. |
+| Deterministic event order / checkpoint identity | `--accuracy events --speed semantic` | Semantic leaves are bit-exact and preserve event order; on this Linux boot baseline they cost 1.2–2.4% wall time vs reference. `--dump`/`--events-out` need events. |
+| Fastest state-only batch/checkpoint runs | `--accuracy state --speed relaxed` | Relaxed rejects timing/trace/dump; Linux boot showed 0.969–0.995x vs reference because no WFI idle loop is reached before the stop marker. |
+| Most complex KVM/hypervisor-aia boot | `--accuracy timing --speed reference` | `kvm-guest` uses `hypervisor-aia`; keep reference timing for the standardized baseline. |
+
+Pitfalls: `--accuracy timing`/`events` with `--speed relaxed` fails closed; `native` is
+unavailable (spike-gated); `--dump` is single-hart only; relaxed cadence can change step
+counts on WFI-idle loops, so compare guest checksums/markers, not steps, when relaxed is
+used on an idle workload; do not assume semantic leaves speed up Linux boot—measure on the
+same host and workload first.
+
+## Scenario 2 — Compute-bound bare-metal / unit workloads
+
+From the 3-rep `run` matrix (2M dispatches, 4 tiny guests; see
+[option-matrix.md](option-matrix.md#run-matrix)):
+
+- **Default deterministic work**: `--accuracy timing --speed reference`.
+- **Bit-exact speedup for ALU/load-store loops**: `--accuracy timing --speed semantic`
+  gave 1.24x on `spin`, 1.38x on `mem_loop`, 1.27x on `working_set`, and 1.22x on
+  `wfi_idle` versus `reference+timing` (mean wall time).
+- **Speed-over-determinism batch**: `--accuracy state --speed relaxed` adds WFI/idle
+  fast-forward: `wfi_idle` drops from 0.936 s to 0.037 s (about 25x); non-idle guests gain
+  only the semantic leaves (about 1.25–1.31x).
+- **Leaf guidance**: `ram-page-cache` and `irq-cache` account for most of the semantic
+  gain on these tiny guests (removing either raises wall time by ~9–26% depending on the
+  guest); `effects-fusion` shows a clear gain on `mem_loop` (~13%) and `working_set` (~5%);
+  `direct-memory` and `hostsimd` are neutral/noisy on scalar tiny guests and should be
+  judged on their target domains (bulk shared-RAM transfers, RVV/accel kernels).
+- **Anomaly note**: ablation rows on sub-second tiny guests have 5–10% host noise; a few
+  ablations (`no-direct-memory` on `spin`, `no-hostsimd` on `spin`/`mem_loop`) measured
+  faster than the full semantic row. Treat those as neutral rather than a speedup claim;
+  the deterministic counters and guest results were identical on every row.
+
+## Scenario 3 — Timing-model exploration
+
+The `timing` matrix (`--max-steps 200000`, 3 reps) shows the timing options that change
+cycles while keeping instructions/traps identical:
+
+- `--branch-resolve id` reduces cycles on the branch-heavy `spin` loop by 25.0%
+  (400,130 -> 300,131 cycles), on `mem_loop` by 16.7% (300,258 -> 250,259), and on
+  `working_set` by 26.7% (721,972 -> 529,148).
+- `--no-forwarding` penalizes load-use `mem_loop` by 33% (300,258 -> 400,260 cycles);
+  `spin` is unchanged because it has no load-use dependency.
+- `--l1-latency 2` doubles cycles on `spin`/`mem_loop`/`wfi_idle` (400,130 -> 600,130;
+  300,258 -> 600,256) and raises `working_set` from 721,972 to 922,996.
+- `--memory-latency 200` raises `working_set` cycles from 721,972 to 824,472 (+14%);
+  `--l2-latency 16` adds ~8k cycles on `working_set`; `--line-bytes 128` lowers
+  `working_set` cycles from 721,972 to 656,436 (-9%).
+- Cache size/line options that do not change the working set reuse pattern
+  (`l1i-8k`, `l1d-8k`, `l2-64k`, `line-bytes 32`) are neutral on these guests; choose
+  them only for capacity/line-size experiments with a matching working set.
+- Wall time of the timing command tracks host cost, not modeled cycles; use the printed
+  `cycles/ipc/cpi` and stall counters for timing conclusions.
+
+## Scenario 4 — Debugging, evidence, and checkpoints
+
+- Use `--dump FILE --dump-layer ir,dialect --dump-category decode,csr,memory,device,trap
+  --dump-sample N` with `--accuracy events --speed reference` for sampled evidence on
+  `run`, `timing`, or single-hart `boot`; keep the run log beside the dump log. Disabled
+  runs keep the plain fast path.
+- Checkpoint/resume and GDB require state accuracy (`--accuracy state`); relaxed is
+  accepted after the cadence-independence audit but rejects timing/trace/dump.
+- `parallel-batch` is only used by the independent-machine API (`machine::run_parallel`),
+  not by single-machine CLI commands; do not expect a CLI speedup from enabling it.
+- For R3 regression tracking, compare same-host R2 baseline captures from
+  [r2-baseline.json](r2-baseline.json) and the four standardized boot dimensions in
+  [boot-baselines.json](boot-baselines.json); the 10% same-host wall budget is the
+  default pass threshold.

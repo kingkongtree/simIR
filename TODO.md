@@ -10,7 +10,6 @@ in the current release. Release references describe current behaviour only. This
 future priorities, risk/benefit assessment, impact scope, phased plans, and cross-release
 tracking. Detailed design appendices in [docs/notes/](docs/notes/) remain reference material
 only; every planning field lives here.
-
 ## Planning model
 
 ### Status values
@@ -142,13 +141,38 @@ bundles — tracked as PERF-08 (A) and WORK-01 (B, C) — are the R1→R3 releas
 | Bundle | Content | Exit |
 |---|---|---|
 | A — two-axis model | accuracy/speed intent words, auto-select fastest, `--accel`/`--no-accel`/`--accel-list`, surface rejection by binding class, cadence audit (PERF-08 N1–N2) | Done: CLI/surface tests pass; reference and semantic contracts byte-unchanged (ADR 0040) |
-| B — toolchain verify | upstream clang 21 + lld, apt cross-glibc sysroot, LLVM=1 Linux 7.3 Image, QEMU rva23 ↔ clang 21 alignment (WORK-01 W0) | Done: probes logged and pinned in REFERENCES; clang-built dynamic workloads boot on the base |
-| C — workload matrix | unified base + `simir boot --workload` manifest entry, virtio-blk `root=/dev/vda` gate, llama2.c int8 / ISP conv / software crypto / KVM-guest gates (WORK-01 W1–W2) | Done: deterministic steps/traps and checksums per workload; R2 speed×accuracy rows in [docs/performance/workloads.md](docs/performance/workloads.md) |
+| B — toolchain verify | clang 21 + lld discovery, freestanding static rootfs, LLVM=1 Linux 7.3 Image, QEMU rva23 ↔ clang 21 alignment (WORK-01 W0) | Done: probes logged and pinned in REFERENCES; freestanding workloads boot on the base |
+| C — workload matrix | unified base + `simir boot --workload` manifest entry, virtio-blk `root=/dev/vda` gate, llama2.c int8 / ISP conv / software crypto / KVM-guest gates (WORK-01 W1–W2) | Done: deterministic steps/traps and checksums per workload; 3-rep R2 speed×accuracy baseline in [docs/performance/r2-baseline.md](docs/performance/r2-baseline.md) |
 
 The pre-R3 gate is closed: A, B, and C are complete and the R2 baseline matrix is recorded.
 Native leaves (PERF-08 N3–N4: DBT and intra-machine hart threading) stay spike-gated by
 ADR 0029 §4 and do not block this gate.
+## R2 workload coverage priority ranking (2026-12-27)
 
+Measured from the sampled dump + runtime/static evidence in
+[docs/performance/coverage.md](docs/performance/coverage.md) and
+[docs/ISA.md §8](docs/ISA.md#8-workload-coverage-and-completion-priority). Score =
+`0.45 × impact + 0.35 × priority + 0.20 × (6 − cost)`, each dimension 1..5.
+
+| Rank | ID | Gap | Impact | Priority | Cost | Score | Owner |
+|---:|---|---|---:|---:|---:|---:|---|
+| 1 | GAP-01 | Linux RVV workload (`Zve64x`/`V` real execution) | 5 | 5 | 3 | 4.60 | ISA-03 / R2 vector lane |
+| 2 | GAP-02 | Profile matrix coverage (`sstc`/`svadu`/`aia`/`hypervisor`/`rvv`) | 4 | 5 | 2 | 4.35 | WORK-01 / ISA-04 |
+| 3 | GAP-04 | Kernel F/D/A/B real-execution sampling | 4 | 4 | 2 | 4.00 | WORK-01 |
+| 4 | GAP-03 | SMP Linux boot workload gate | 4 | 4 | 3 | 3.80 | WORK-01 / PLAT-01 |
+| 5 | GAP-05 | Zicntr/Zihpm workload coverage | 3 | 4 | 2 | 3.55 | ISA-03 / ISA-04 |
+| 6 | GAP-07 | Accelerator/SIMT Linux workload coverage | 4 | 3 | 4 | 3.25 | ACC-01..04 |
+| 7 | GAP-06 | `parallel-batch` CLI/API coverage | 3 | 3 | 2 | 3.20 | PERF-08 |
+| 8 | GAP-08 | PMP/MMU negative-path coverage | 3 | 3 | 2 | 3.20 | ISA-04 / DV-01 |
+| 9 | GAP-09 | CMO extensions (`Zicbom`/`Zicboz`/`Zicbop`) | 3 | 2 | 4 | 2.45 | ISA-01 |
+| 10 | GAP-10 | Remaining B subextensions | 2 | 2 | 3 | 2.20 | ISA-03 |
+| 11 | GAP-12 | Privileged/system breadth | 2 | 2 | 4 | 2.00 | ISA-04 |
+| 12 | GAP-11 | Security/IOMMU extensions | 2 | 2 | 5 | 1.80 | ISA-02 |
+
+Executed supplementary coverage tests (SMP short boot, all profile short boots, checkpoint
+split/resume, sampled dump boot) are in
+[docs/performance/boot-gap-tests.md](docs/performance/boot-gap-tests.md); the remaining
+gaps above stay open until a real Linux workload or targeted gate closes them.
 ## R1 — Performance optimization and baseline
 
 Measured release baselines live in [docs/performance/kpis.md](docs/performance/kpis.md),
@@ -195,25 +219,23 @@ and WORK-01 (harness and assets), rephased ahead of R2/R5 breadth.
 
 - Priority: P0
 - Lane: R1
-- Status: W0–W2 Done; W3 Scoped
+- Status: W0–W2 Done; W3 KVM guest UP Done, SMP/Zk Scoped
 - Risk: asset/toolchain drift breaks digest-cached gates; initramfs bloat; vendor fork
-  contamination; touching testkit/linux_boot.rs invalidates existing gate caches.
-- Benefit: one pinned upstream base (OpenSBI v1.9 + Linux 7.3 LTS + base rootfs) serves
-  all real workloads (For_AI llama2.c int8, ISP conv, software crypto, KVM Linux guest);
-  deltas via initramfs overlay / virtio-blk disk / `.ko`; LLVM-preferred toolchain; boot
-  checkpoint residency for demo iteration. Measurement base for PERF-08 native spikes.
-- Impact: new `tools/` harness + independent test files (no testkit/linux_boot.rs edits),
-  `simir boot --workload` manifest entry, virtio-blk Linux gate, asset digests; REFERENCES
-  pins for clang/lld/sysroot/kernel.
+  contamination; touching `simctl/tests/workloads_linux.rs` invalidates existing gate caches.
+- Benefit: one pinned upstream base (OpenSBI v1.9 + Linux 7.3 LTS + freestanding ext4
+  rootfs) serves all real workloads (For_AI llama2.c int8, ISP conv, software crypto, KVM
+  Linux guest); LLVM-preferred toolchain; boot checkpoint residency for demo iteration.
+  Measurement base for PERF-08 native spikes and the R2/R3 baseline.
+- Impact: `tools/` harness, independent test files, `simir boot --workload` manifest entry,
+  virtio-blk Linux gate, asset digests; REFERENCES pins for clang/lld/kernel.
 - Phased plan:
 
 | Phase | Module boundary | Deliverable | Measurable exit |
 |---|---|---|---|
-| W0 | Probes | virtio-blk `root=/dev/vda` Linux gate; clang+sysroot dynamic bin; LLVM=1 `.ko` insmod; QEMU rva23 ↔ clang 21 alignment; ckpt tick audit | each probe logged; gates digest-cached |
-| W1 | Base + manifest | LLVM=1 7.3 Image, base rootfs, workload manifest + unified boot entry | QEMU differential on shared manifest; legacy gates migrate incrementally |
-| W2 | Workload gates | llama2.c int8 + mt/SIMT offload, ISP conv, software crypto gates + boot ckpt | deterministic steps/traps + checksums; speed/accuracy rows recorded |
+| W0 | Probes | virtio-blk `root=/dev/vda` Linux gate; freestanding static rootfs; LLVM=1 `.ko` insmod; QEMU rva23 ↔ clang 21 alignment; ckpt tick audit | each probe logged; gates digest-cached |
+| W1 | Base + manifest | LLVM=1 7.3 Image, freestanding ext4 base rootfs, workload manifest + unified boot entry | QEMU differential on shared manifest; legacy gates retired |
+| W2 | Workload gates | llama2.c int8, ISP conv, software crypto, KVM guest gates + boot ckpt + sampled dump evidence | deterministic steps/traps + checksums; 3-rep speed/accuracy rows recorded |
 | W3 | KVM guest + crypto A/B | Linux-as-KVM-guest (UP→SMP) on same 7.3 tree; Zk A/B after RVA23 | marker/differential gates; asset pins recorded |
-
 ## R2 — CPU vector, matrix, SIMD, and NPU domains
 
 Reference inputs: [notes/x-rvv-profile-plan.md](docs/notes/x-rvv-profile-plan.md),
@@ -425,16 +447,14 @@ reference-accuracy baseline or profiles.
   fails closed on corrupt, cross-board (`virt`/`virt-accel` <-> `virt-simt`) and
   cross-profile restore; board identity appends SIMT geometry only for boards with `simt`.
   Evidence: `simt` UTs, `machine/tests/simt.rs` (geometry, MMIO, trace/replay, L1/L2
-  equivalence, checkpoint split/resume), `tests/README.md` via
-  `simctl/tests/simt_guest.rs` on `virt-simt` (rejected on `virt`), and optional
-  `SIM_SIMT_PROBE`/`docs/VERIFICATION.md`. Real Linux SIMT/SIMD gate
-  (`simctl/tests/linux_simt_simd.rs` + `tests/linux/workloads/init.c`) boots OpenSBI +
-  Linux 6.12 on `virt-simt-1g`/`rvv`, runs RVV `vadd.vv` and the SIMT mailbox via `/dev/mem`,
-  matches the QEMU SIMD-only oracle and byte-identical L1/L2 logs (152,365,494 steps /
-  2,888 traps); baseline perf rows are in `docs/performance/kpis.md`, `baseline.md` and
-  `boot.md`. Optional co-sim/RTL adapter remains outside this slice; no CPU ISA/profile,
-  accelerator or default-suite change. Decision: [ADR 0039](docs/adr/0039-gpu-simt-domain.md).
-
+  equivalence, checkpoint split/resume) and the unified Linux workload gate. The old
+  Linux 6.12 SIMT/SIMD guest gate was retired with the legacy guest suite; real Linux
+  SIMT/SIMD workload coverage is tracked as GAP-07 in
+  [docs/ISA.md §8](docs/ISA.md#8-workload-coverage-and-completion-priority) and
+  [docs/performance/coverage.md](docs/performance/coverage.md). Baseline perf rows are in
+  `docs/performance/kpis.md` and `baseline.md`. Optional co-sim/RTL adapter remains
+  outside this slice; no CPU ISA/profile, accelerator or default-suite change. Decision:
+  [ADR 0039](docs/adr/0039-gpu-simt-domain.md).
 ## R3 — Timing and pipeline simulation
 
 Baseline timing data lives in [docs/performance/timing.md](docs/performance/timing.md) and
@@ -527,7 +547,6 @@ TIM-02 stays an optional external harness that skips cleanly when absent.
 | T4-2 | Static parameter provenance | Calibration fields linked to ADR/row evidence and baseline records | Accepted parameters are static typed values with no runtime inference dependency |
 | T4-3 | Timing/op-graph dialect | Separate typed schedule/resource/latency schema with `Verify` and `Render` contracts | Verify/render tests and loopback/roundtrip checks; no CPU execution semantics |
 | T4-4 | External feedback adapter | Optional IREE-style HAL profile trace import for offline comparison | Missing data skips cleanly; adapter never enters core dependency graph |
-
 ## R4 — Co-simulation, RTL, and DV
 
 Existing boundaries: [docs/architecture/extension-seams.md](docs/architecture/extension-seams.md),
@@ -616,7 +635,6 @@ the dialect-first template and prove their own claim.
 | D2 | Random differential growth | Expanded generator seeds, constraints, and coverage buckets over ISA/profile matrix | Seeded run reports coverage buckets and reproduces failures |
 | D3 | Formal/Sail hooks | Bounded property tests or external formal/Sail comparison recipe | Documented claim scope and reproducible result; no unqualified formal-proof claim |
 | D4 | Coverage integration | Map new evidence to [VERIFICATION.md](docs/VERIFICATION.md) coverage matrix | Each capability row has an evidence link and known limitations |
-
 ## R5 — ISA, extension, profile, board, and device expansion
 
 These items activate on a concrete consumer or an official/community change captured by
@@ -769,7 +787,6 @@ optional suites with cached Linux 7.3 gates; legacy Linux 6.6 perf boot cases st
 | P2 | Native device and registry | Device state machine implementing `Device` with effect/DMA hooks and fail-closed codec | Unit tests and MMIO/edge tests; no board addresses in core hart |
 | P3 | Machine/CLI integration | Board preset, FDT validation, IRQ lowering, optional backend binding | Board appears in CLI and boot tests; default boards unchanged |
 | P4 | Oracle evidence | Guest or Linux test and QEMU golden comparison where a QEMU model exists | Evidence row in verification docs; otherwise limitation recorded |
-
 ## Continuous — Process, tracking, and tooling
 
 ### PROC-01 — Official list and dependency change tracking
@@ -867,7 +884,6 @@ optional suites with cached Linux 7.3 gates; legacy Linux 6.6 perf boot cases st
   divergence; any L1/default cost or checkpoint/ABI change; any unsafe/global-lock design;
   or an invalidation matrix that cannot be fully tested. If any condition holds, record the
   kill decision and keep O3b rejected; do not add a partial cache to the default path.
-
 ## Completed items (archive)
 
 Move finished capabilities here with a one-line link to the release doc that owns the

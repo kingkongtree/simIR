@@ -56,7 +56,8 @@ target/release/simir --help
   `--speed reference|semantic|relaxed|native` (see
   [docs/performance/README.md](docs/performance/README.md)); long options only, no aliases.
 - Observation logs: `--events-out`, `--rvfi-out`, and filterable `--dump FILE`
-  (`--dump-layer`, `--dump-category`, `--dump-from`, `--dump-to`) on `run`/`timing`.
+  (`--dump-layer`, `--dump-category`, `--dump-from`, `--dump-to`, `--dump-sample`) on
+  `run`/`timing` and single-hart `boot`.
 - Configuration: global `--config FILE` in flat `key=value` form, `--print-config`, and
   read-only `simir doctor`. Tool lookup uses environment variables; there are no runtime
   environment switches.
@@ -72,8 +73,12 @@ target/release/simir --help
   code homes.
 - [docs/VERIFICATION.md](docs/VERIFICATION.md) — evidence, test inventory, coverage,
   Linux gates, known limitations, and release exclusions.
-- [docs/performance/README.md](docs/performance/README.md) — performance baseline (cost KPIs,
-  boot gates, host profiles, timing rows), acceleration tiers, and baseline-capture schema.
+- [docs/performance/README.md](docs/performance/README.md) — current R2 baseline, option
+  matrix, selection guide, coverage evidence, boot baselines/gap tests, and capture schema.
+- [docs/BRANCH_POLICY.md](docs/BRANCH_POLICY.md) — single-`master` branch policy, cleanup
+  report, and team sync announcement.
+- [docs/DELIVERY_R2.md](docs/DELIVERY_R2.md) — R2 delivery checklist with status,
+  deliverables, verification links, and reproducible commands.
 - [docs/dev/README.md](docs/dev/README.md) — third-party developer guide: code organization,
   control/data flow, data structures, interfaces, IR, and dialects with diagrams.
 - [docs/architecture/](docs/architecture/README.md) — architecture and code walkthroughs.

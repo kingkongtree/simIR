@@ -6,15 +6,23 @@
 #   --rebuild-rootfs    rebuild the freestanding workload rootfs image
 #   --print-env         print the workload asset exports and exit
 #
-# Same-host layout (override with env):
-#   LLVM 21              /usr/lib/llvm-21/bin + toolchain/llvm/.../ld.lld
-#   Rust/cargo           toolchain/cargo + toolchain/rustup
-#   QEMU 11.1.3          ../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64
-#   OpenSBI v1.9         .stage/vendor/opensbi-build-v19/platform/generic/firmware/fw_dynamic.bin
-#   Linux 7.3 Image      .stage/vendor/linux-7.3-clang-build/arch/riscv/boot/Image
-#   Workload rootfs      .stage/vendor/workload-rootfs-freestanding/rootfs.ext4
+# External dependencies (override with env; no host-specific paths are hardcoded):
+#   LLVM 21              SIM_CC / SIM_LLD / SIM_OBJCOPY / SIM_OBJDUMP / SIM_LLVM_MC
+#   Rust/cargo           SIM_CARGO / toolchain/cargo + toolchain/rustup
+#   QEMU 11.1.3          SIM_QEMU or qemu-system-riscv64 in PATH
+#   OpenSBI v1.9         SIM_LINUX_FW (default .stage/vendor/opensbi-build-v19/...)
+#   Linux 7.3 Image      SIM_LINUX_KERNEL (default .stage/vendor/linux-7.3-clang-build/...)
+#   Workload rootfs      SIM_WORKLOAD_ROOTFS (default .stage/vendor/workload-rootfs-freestanding/...)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -f "$ROOT/.stage/workload-env.sh" ]; then
+    # Reuse the previously generated asset/QEMU environment when variables are unset.
+    set -a
+    # shellcheck disable=SC1091
+    source "$ROOT/.stage/workload-env.sh"
+    set +a
+fi
+source "$ROOT/scripts/env.sh"
 CHECK_ONLY=0
 REBUILD_ROOTFS=0
 PRINT_ENV=0
@@ -67,7 +75,7 @@ for tool in make mkfs.ext4 python3; do
     [ -n "$path" ] && ok "$tool: $path" || bad "$tool missing"
 done
 
-QEMU="${SIM_QEMU:-$ROOT/../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64}"
+QEMU="${SIM_QEMU:-}"
 if [ -x "$QEMU" ]; then
     qemu_version="$("$QEMU" --version | head -1)"
     if printf '%s' "$qemu_version" | grep -q "11\.1\.3"; then
@@ -76,7 +84,7 @@ if [ -x "$QEMU" ]; then
         bad "qemu version does not contain 11.1.3: $qemu_version"
     fi
 else
-    bad "qemu missing: $QEMU (set SIM_QEMU)"
+    bad "qemu 11.1.3 missing: set SIM_QEMU or put qemu-system-riscv64 in PATH"
 fi
 
 FW="${SIM_LINUX_FW:-$ROOT/.stage/vendor/opensbi-build-v19/platform/generic/firmware/fw_dynamic.bin}"

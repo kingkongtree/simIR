@@ -16,7 +16,7 @@ use timing::{BranchResolution, CacheConfig, MemoryHierarchyConfig, PipelineConfi
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const PROFILE_NAME: &str = "rv64imafdc_zicsr_zifencei_zba_zbb_zbs";
 
-/// Typed `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv`: base is the frozen
+/// Typed `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp`: base is the frozen
 /// profile, sstc adds Sstc/Zicntr/Zihpm (ADR 0015), svadu adds Svadu/ADUE (ADR 0017), aia
 /// adds Smaia/Ssaia on top of svadu (ADR 0019), hypervisor adds the hypervisor extension H
 /// on top of svadu (ADR 0020, non-AIA virt), hypervisor-aia adds H on top of aia
@@ -331,6 +331,7 @@ struct DumpParser {
     categories: Option<u16>,
     from: Option<u64>,
     to: Option<u64>,
+    sample: Option<u64>,
 }
 
 impl DumpParser {
@@ -374,15 +375,29 @@ impl DumpParser {
         Ok(())
     }
 
+    fn set_sample(&mut self, value: &str) -> Result<(), String> {
+        if self.sample.is_some() {
+            return Err("--dump-sample may only be given once".into());
+        }
+        let sample = parse_u64(value, "--dump-sample")?;
+        if sample == 0 {
+            return Err("--dump-sample must be > 0".into());
+        }
+        self.sample = Some(sample);
+        Ok(())
+    }
+
     fn finish(self) -> Result<Option<DumpArgs>, String> {
         let Some(path) = self.path else {
             if self.layers.is_some()
                 || self.categories.is_some()
                 || self.from.is_some()
                 || self.to.is_some()
+                || self.sample.is_some()
             {
                 return Err(
-                    "--dump-layer/--dump-category/--dump-from/--dump-to require --dump FILE".into(),
+                    "--dump-layer/--dump-category/--dump-from/--dump-to/--dump-sample require --dump FILE"
+                        .into(),
                 );
             }
             return Ok(None);
@@ -399,6 +414,7 @@ impl DumpParser {
                 categories: self.categories.unwrap_or(ALL_CATEGORIES),
                 from: self.from,
                 to: self.to,
+                sample: self.sample.unwrap_or(1),
             },
         }))
     }
@@ -635,6 +651,8 @@ pub(crate) struct BootArgs {
     pub checkpoint_at: Option<u64>,
     /// Cold backend bindings (canonical-blk disk images on `virt-full`).
     pub backends: Vec<BackendArgBinding>,
+    /// Optional streaming IR/dialect/event dump log.
+    pub dump: Option<DumpArgs>,
     /// Resolved acceleration choice (accuracy, speed, leaves).
     pub accel: AccelArgs,
 }
@@ -1183,6 +1201,11 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
             dump.set_to(&value)?;
             continue;
         }
+        if a == "--dump-sample" {
+            let value = next_value(args, &mut i, "--dump-sample")?;
+            dump.set_sample(&value)?;
+            continue;
+        }
         if a.starts_with('-') {
             return Err(format!("unknown option for run: {a}"));
         }
@@ -1421,6 +1444,10 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 let value = next_value(args, &mut i, "--dump-to")?;
                 dump.set_to(&value)?;
             }
+            "--dump-sample" => {
+                let value = next_value(args, &mut i, "--dump-sample")?;
+                dump.set_sample(&value)?;
+            }
             _ if a.starts_with('-') => {
                 return Err(format!("unknown option for timing: {a}"));
             }
@@ -1539,6 +1566,7 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
     let mut profile_cli = false;
     let mut profile = config.profile.unwrap_or(ProfileArg::Base);
     let mut accel = AccelParser::default();
+    let mut dump = DumpParser::default();
     let mut backends: Vec<BackendArgBinding> = Vec::new();
     let mut i = 1;
     while i < args.len() {
@@ -1601,6 +1629,30 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
             "--no-accel" => {
                 let value = next_value(args, &mut i, "--no-accel")?;
                 accel.add_no_accel(&value)?;
+            }
+            "--dump" => {
+                let value = next_value(args, &mut i, "--dump")?;
+                dump.set_path(&value)?;
+            }
+            "--dump-layer" => {
+                let value = next_value(args, &mut i, "--dump-layer")?;
+                dump.set_layers(&value)?;
+            }
+            "--dump-category" => {
+                let value = next_value(args, &mut i, "--dump-category")?;
+                dump.set_categories(&value)?;
+            }
+            "--dump-from" => {
+                let value = next_value(args, &mut i, "--dump-from")?;
+                dump.set_from(&value)?;
+            }
+            "--dump-to" => {
+                let value = next_value(args, &mut i, "--dump-to")?;
+                dump.set_to(&value)?;
+            }
+            "--dump-sample" => {
+                let value = next_value(args, &mut i, "--dump-sample")?;
+                dump.set_sample(&value)?;
             }
             "--backend" => {
                 let value = next_value(args, &mut i, "--backend")?;
@@ -1734,7 +1786,19 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
     let mut board = board.with_harts(harts);
     board.default_profile = profile.profile();
     board.validate().map_err(|error| error.to_string())?;
-    let accel = accel.resolve(Surface::State)?;
+    let dump = dump.finish()?;
+    if dump.is_some() && board.harts != 1 {
+        return Err(format!(
+            "--dump requires a single-hart boot (got --harts {})",
+            board.harts
+        ));
+    }
+    let surface = if dump.is_some() {
+        Surface::Events
+    } else {
+        Surface::State
+    };
+    let accel = accel.resolve(surface)?;
     if print_config {
         let mut entries = vec![
             ("board", board.name.to_string()),
@@ -1747,7 +1811,7 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
         if let Some(name) = &resolved_workload {
             entries.push(("workload", name.clone()));
         }
-        entries.extend(accel_config_entries(&accel, Surface::State));
+        entries.extend(accel_config_entries(&accel, surface));
         return Ok(Command::PrintConfig(entries));
     }
     Ok(Command::Boot(BootArgs {
@@ -1763,6 +1827,7 @@ fn parse_boot(args: &[String], config: &Config, print_config: bool) -> Result<Co
         checkpoint_out,
         checkpoint_at,
         backends,
+        dump,
         accel,
     }))
 }
@@ -1778,32 +1843,33 @@ Global options (before the command):
   --accel-list                       print the acceleration leaf registry and exit 0
 
 Config keys (flat key=value, full-line # comments, no inline comments, no duplicates):
-  board NAME, profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv, harts N, max_steps N,
+  board NAME, profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp, harts N, max_steps N,
   stop_marker S, append S   (CLI flags override config; config overrides defaults)
 
 Usage:
   simir run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
-                   [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
+                   [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp]
                    [--accuracy timing|events|state] [--speed reference|semantic|relaxed|native]
                    [--accel LEAF]... [--no-accel LEAF]...
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
                    [--rvfi-out FILE] [--events-out FILE]
                    [--dump FILE] [--dump-layer LIST] [--dump-category LIST]
-                   [--dump-from N] [--dump-to N]
+                   [--dump-from N] [--dump-to N] [--dump-sample N]
   simir timing <elf> [options] [--events-out FILE] [--dump FILE]  timing model over the same board
   simir boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
   simir boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
-  simir boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
+  simir boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp]
                   [--workload NAME] [--manifest FILE] [--rootfs FILE]
                   [--backend SEL=SPEC]... [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
                   [--checkpoint-in FILE] [--checkpoint-out FILE]
-                  [--checkpoint-at N]
+                  [--checkpoint-at N] [--dump FILE] [--dump-layer LIST] [--dump-category LIST]
+                  [--dump-from N] [--dump-to N] [--dump-sample N]
   simir inspect dtb <file>                         verify + discovery summary (no execution)
   simir ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
   simir doctor                                     host/toolchain/config diagnostics
   simir debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
-                 [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv]
+                 [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp]
                  [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
                  [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
@@ -1821,7 +1887,7 @@ must fit the board's RAM; --harts N (1..=8) selects the hart count (1 = Machine,
 2..=8 = deterministic round-robin SmpMachine).
 
 Profile options (ADR 0015/0017/0019/0020/0021/0025; base is the frozen default, no runtime env switches):
-  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv (base)  base = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
+  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp (base)  base = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
                                     sstc = base + Sstc/Zicntr/Zihpm; svadu = sstc + Svadu
                                     (hardware A/D gated by menvcfg.ADUE); aia = svadu + Smaia/Ssaia
                                     and defaults to virt-aia (boot: virt-aia-1g);
@@ -1848,12 +1914,13 @@ Acceleration (two axes, ADR 0040; applies to run, timing, boot and debug gdb):
   events accuracy rejects relaxed/native; relaxed keeps checkpoint and debug gdb and rejects
   timing/trace surfaces. `--print-config` reports accuracy, speed, leaves and surfaces.
 
-Dump log options (run and timing; observation-only, attached only when --dump is given):
+Dump log options (run, timing and boot; observation-only, attached only when --dump is given):
   --dump FILE                       stream IR/dialect/event dump lines to FILE ('-' = stderr)
   --dump-layer LIST                 comma list: ir,dialect,event or all (default all)
   --dump-category LIST              comma list: decode,effects,memory,csr,control,device,trap,commit
                                     or all (default all)
   --dump-from N / --dump-to N       inclusive event seq (0-based step) range
+  --dump-sample N                   emit only every Nth event seq (default 1; sampling)
   A dump requires events accuracy (like trace export); single-hart run only.
 
 Run platform options:
@@ -1878,7 +1945,7 @@ Debug options (ADR 0012; minimal RSP leaf, zero external crates):
   --board NAME (virt)          board preset (same as run)
   --harts N (1)                     hart count 1..=8 (1 = Machine, 2..=8 = SmpMachine)
   --port N (1234)                   TCP port on 127.0.0.1; 0 asks the OS for a free port
-  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv (base)  ISA profile (same as run)
+  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp (base)  ISA profile (same as run)
   --symbols FILE                    extra ELF symbols layered over the target ELF (repeatable;
                                     ADR 0016); target ELF symtab is loaded automatically
   --checkpoint-in FILE              restore FILE before serving (after ELF + board load)
@@ -2416,6 +2483,7 @@ mod tests {
         assert_eq!(boot.checkpoint_in, None);
         assert_eq!(boot.checkpoint_out, None);
         assert_eq!(boot.checkpoint_at, None);
+        assert_eq!(boot.dump, None);
 
         let Command::Boot(boot) = parse(&args(&[
             "boot",
@@ -3717,6 +3785,7 @@ mod tests {
                     categories: ALL_CATEGORIES,
                     from: None,
                     to: None,
+                    sample: 1,
                 },
             })
         );
@@ -3733,6 +3802,8 @@ mod tests {
             "10",
             "--dump-to",
             "20",
+            "--dump-sample",
+            "5",
         ]))
         .unwrap();
         let Command::Run(run) = filtered else {
@@ -3750,12 +3821,49 @@ mod tests {
         );
         assert_eq!(dump.filter.from, Some(10));
         assert_eq!(dump.filter.to, Some(20));
+        assert_eq!(dump.filter.sample, 5);
 
         let timing = parse(&args(&["timing", "guest.elf", "--dump", "t.log"])).unwrap();
         let Command::Timing(timing) = timing else {
             panic!("expected timing");
         };
         assert!(timing.dump.is_some());
+
+        let boot = parse(&args(&[
+            "boot",
+            "linux",
+            "--bios",
+            "fw.bin",
+            "--kernel",
+            "Image",
+            "--initrd",
+            "initrd.img",
+            "--dump",
+            "b.log",
+            "--dump-sample",
+            "7",
+        ]))
+        .unwrap();
+        let Command::Boot(boot) = boot else {
+            panic!("expected boot");
+        };
+        assert_eq!(boot.dump.unwrap().filter.sample, 7);
+        let err = parse(&args(&[
+            "boot",
+            "linux",
+            "--bios",
+            "fw.bin",
+            "--kernel",
+            "Image",
+            "--initrd",
+            "initrd.img",
+            "--harts",
+            "2",
+            "--dump",
+            "b.log",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("single-hart boot"), "{err}");
 
         for bad in [
             vec!["run", "guest.elf", "--dump-layer", "ir"],
@@ -3799,5 +3907,6 @@ mod tests {
         assert!(help.contains("--dump-layer LIST"));
         assert!(help.contains("--dump-category LIST"));
         assert!(help.contains("--dump-from N"));
+        assert!(help.contains("--dump-sample N"));
     }
 }
