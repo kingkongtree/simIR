@@ -50,8 +50,8 @@ coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01),
 | ID | Title | Stage | Category | Status | Priority | P | R | E | Score |
 |---|---|---|---|---|---|---:|---:|---:|---:|
 | [COV-12](#cov-12) | Full-kernel, driver, and distro-rootfs coverage | R5 | COVERAGE | Deferred | P2 | 3 | 4 | 5 | 2.20 |
-| [COV-13](#cov-13) | Real-data workload realism (synthetic-input boundary) | R5 | COVERAGE | Deferred | P2 | 3 | 3 | 4 | 2.75 |
-| [ISA-01](#isa-01) | CMO extensions Zicbom/Zicboz/Zicbop | R5 | ISA | Deferred | P2 | 2 | 3 | 4 | 2.30 |
+| [COV-13](#cov-13) | Real-data workload realism (synthetic-input boundary) | R5 | COVERAGE | Deferred | P2 | 3 | 3 | 3 | 3.00 |
+| [ISA-01](#isa-01) | CMO extensions Zicbom/Zicboz/Zicbop | R5 | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-02](#isa-02) | Security, isolation, and IOMMU extensions | R5 | ISA | Deferred | P3 | 2 | 5 | 5 | 1.45 |
 | [ISA-06](#isa-06) | Remaining unprivileged ISA breadth | R5 | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-07](#isa-07) | Accelerator ISA domains (Zve/Zvt, NPU matrix/tensor) | R5 | ISA | Deferred | P3 | 2 | 4 | 4 | 2.00 |
@@ -70,7 +70,7 @@ coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01),
 | [HOST-03](#host-03) | KVM guest second-vCPU preemption gap | R5 | RUNTIME | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [PLAT-01](#plat-01) | Additional platform devices and board presets | R5 | PLATFORM | Deferred | P3 | 2 | 3 | 3 | 2.55 |
 | [PLAT-02](#plat-02) | RISC-V Server Platform v1.0 baseline profile | R5 | PLATFORM | Deferred | P3 | 2 | 3 | 4 | 2.30 |
-| [PLAT-03](#plat-03) | Zephyr RTOS boot and SMP workload gate | R5 | PLATFORM | Deferred | P2 | 3 | 2 | 2 | 3.55 |
+| [PLAT-03](#plat-03) | Zephyr RTOS boot and SMP workload gate | R5 | PLATFORM | Open | P2 | 3 | 2 | 2 | 3.55 |
 | [PLAT-04](#plat-04) | OpenHarmony RISC-V platform entry | R5 | PLATFORM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [PLAT-05](#plat-05) | AOSP Android RVA23 target study | R5 | PLATFORM | Deferred | P2 | 3 | 5 | 5 | 1.90 |
 | [PLAT-06](#plat-06) | QNX 8 RISC-V evaluation watch | R5 | PLATFORM | Deferred | P3 | 2 | 5 | 4 | 1.70 |
@@ -92,6 +92,8 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Stage/Category: R5 / COVERAGE | Status: Deferred (consumer required) | Priority: P2
 - Source: [ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations),
   [workload analysis audit](audits/2026-12-27-workload-verification-analysis.md)
+- Trigger: a concrete consumer supplies a pinned full-config kernel + distro-rootfs image
+  or build recipe; the frozen lean gate stays unchanged.
 - TODO: extend beyond the lean kernel + freestanding rootfs with an opt-in
   full-config kernel/distro-rootfs scenario (NET/PCI/virtio-net/virtio-fs, glibc/gcc
   toolchain path, mainstream middleware stack) while keeping the lean gate frozen.
@@ -105,6 +107,8 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 - Stage/Category: R5 / COVERAGE | Status: Deferred (dataset required) | Priority: P2
 - Source: [workload analysis audit](audits/2026-12-27-workload-verification-analysis.md)
+- Trigger: a pinned real-data dataset (or deterministic file-backed input) with a recorded
+  digest; existing initrd workload wiring and frozen lean pins stay unchanged.
 - TODO: add at least one real-data workload (pinned dataset or deterministic
   file-backed input) on top of the LCG/fixed-point workloads; keep synthetic pins frozen.
 - Acceptance: a manifest workload consumes pinned real input with markers/checksum
@@ -117,6 +121,8 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 - Stage/Category: R5 / ISA | Status: Deferred (concrete consumer required) | Priority: P2
 - Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
+- Trigger: a concrete consumer needs CMO instructions (for example the RVA23 platform
+  route or a kernel/OS using Zicbom/Zicboz/Zicbop).
 - TODO: Gap GAP-09 — implement CMO after a consumer defines observable effects.
 - Acceptance: ADR with profile impact and oracle; typed decode/execution and guest evidence.
 
@@ -126,6 +132,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 - Stage/Category: R5 / ISA | Status: Deferred (concrete scenario required) | Priority: P3
 - Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
+- Trigger: a concrete threat model and first ADR selecting an implementable subset.
 - TODO: Gap GAP-11 — Smmtt, CoVE/AP-TEE, IOMMU/IOPMP after a threat model and first ADR.
 - Acceptance: ADR selects a first implementable subset; guest/negative tests prove the
   isolation property.
@@ -136,7 +143,8 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 - Stage/Category: R5 / ISA | Status: Deferred (concrete consumer required) | Priority: P2
 - Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md)
-- Trigger: a concrete guest or workload needs a remaining ratified unprivileged group.
+- Trigger: a concrete RV64 guest or workload needs a remaining ratified unprivileged group;
+  RV32I/RV32E/RV64E also require an architecture-width ADR before intake.
 - TODO: Gap GAP-10 — RV32I/RV32E/RV64E, Q 2.2, Zfh/Zfhmin, BF16, Zfa, Zfinx family,
   Zvfh, Zc*, Zawrs, Zabha, Zalasr, Ztso, vector crypto, Zilsd/Zclsd, Zicfilp/Zicfiss.
 - Acceptance: each accepted ratified group closes its completeness-matrix row with decode
@@ -174,7 +182,8 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Stage/Category: R5 / ISA | Status: Deferred (toolchain and oracle required) | Priority: P2
 - Source: [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md)
 - Trigger: a consumer needs an RVA23.1/RVB23.1 optional extension or Zibi, and the pinned
-  LLVM MC/QEMU oracle accepts its encodings.
+  LLVM MC/QEMU oracle accepts its encodings (LLVM 21 and the staged QEMU 11.2.0 reference
+  checked 2026-12-28 do not accept Zibi).
 - TODO: Svrsw60t59b, Smdbltrp/Ssdbltrp, Smcdeleg/Ssccfg, Ssctr/Sscsrind, Ssqosid, and Zibi
   (`beqi`/`bnei`); add assembler and oracle support and disposition each delta.
 - Acceptance: each accepted delta gets an ADR/profile update with decode and execution
@@ -185,9 +194,10 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 **External co-sim bridge runtime**
 
 - Stage/Category: R4 / COSIM | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
-- Trigger: TIM-01 trace schema available and a real endpoint is selectable.
+- Trigger: a real external endpoint is selectable or pinned (QEMU chardev, SystemC/TLM
+  model, or third-party bridge); the TIM-01 trace schema is available.
 - Goal: real bridge forwarding selected MMIO/IRQ transactions with native path as default.
-- Dependency: TIM-01; B1/B2 may run in parallel with TIM-02 after TIM-01.
+- Dependency: TIM-01 (covered); B1/B2 can proceed once triggered, B3 needs the endpoint.
 - Phases: B1 adapter boundary → B2 MMIO/IRQ forwarding → B3 real-endpoint probe → B4 evidence.
 - Acceptance: loopback plus one pinned real-endpoint probe; per-device equivalence tests.
 
@@ -207,10 +217,11 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 **RVFI trace and Verilator lockstep**
 
 - Stage/Category: R4 / COSIM | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
-- Trigger: TIM-01 trace export and a pinned RTL target (Rocket/CVA6/BOOM/Coral NPU candidate).
+- Trigger: a pinned RTL target and toolchain (Rocket/CVA6/BOOM/Coral NPU); RVFI-style
+  retire export already exists via `--rvfi-out` and `tooling.trace`.
 - Goal: RVFI-compatible retire trace and env-gated Verilator lockstep with first-difference.
-- Dependency: TIM-01; R1 schema can run in parallel with TIM-02.
-- Phases: R1 RVFI schema/export → R2 target pin/harness → R3 lockstep evidence.
+- Dependency: TIM-01 (covered).
+- Phases: R1 RVFI schema/export (available) → R2 target pin/harness → R3 lockstep evidence.
 - Acceptance: first-difference reporting on pinned workloads; missing toolchain skips cleanly.
 
 ### DV-01
@@ -252,10 +263,13 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 - Stage/Category: R4 / DV | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 3
 - Trigger: a milestone needs a behaviour fixed after 11.1.3 (IMSIC stride, G-stage A/D
-  write permission, Svnapot PTE check, virtual-instruction on svinval, LCOFI), or an
-  oracle-release ADR is opened.
-- Goal: probe QEMU 11.2.0/master deltas against the frozen 11.1.3 oracle and record the
-  decision (keep 11.1.3, re-pin, or add a reference-only fork) without silent drift.
+  write permission, Svnapot/PBMT PTE check, virtual-instruction on svinval, LCOFI), or an
+  oracle-release ADR is opened. The staged QEMU 11.2.0 tarball is reference only; a
+  2026-12-28 source check against 11.1.3 found no required delta yet.
+- Goal: probe QEMU 11.2.0/master deltas (IMSIC stride, G-stage A/D write permission,
+  Svnapot/PBMT PTE checks, virtual-instruction on svinval, LCOFI) against the frozen
+  11.1.3 oracle and record the decision (keep 11.1.3, re-pin, or add a reference-only
+  fork) without silent drift.
 - Dependency: none active; can run alongside R3 once triggered.
 - Phases: delta inventory → behavioural probes → ADR decision.
 - Acceptance: each delta has a probe and a row in
@@ -280,7 +294,8 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 **KVM host completeness**
 
 - Stage/Category: R5 / RUNTIME | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 4
-- Trigger: hypervisor-aia gates (covered) and a concrete guest-OS scenario.
+- Trigger: a concrete guest-OS or KVM runtime scenario needs SBI/interrupts, guest
+  checkpointing, or SMP beyond the flat VS payload (hypervisor-aia gates are covered).
 - Goal: move beyond marker-level KVM gate to SBI/interrupts, guest OS, checkpoint, SMP.
 - Dependency: hypervisor-aia gates; can run in parallel with TIM-01.
 - Phases: K1 gate gap matrix → K2 interrupts/guest OS → K3 checkpoint/SMP → K4 evidence.
@@ -291,7 +306,8 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 **Linux 7.5 KVM RISC-V host delta adoption**
 
 - Stage/Category: R5 / RUNTIME | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 3
-- Trigger: HOST-01 K1 gap matrix accepted; Linux 7.5 KVM RISC-V change set pinned.
+- Trigger: HOST-01 K1 gap matrix accepted and the Linux 7.5 KVM RISC-V change set pinned
+  (current mainline is Linux 7.3 LTS; 7.4 tarball staged).
 - Goal: cover Linux 7.5 KVM RISC-V deltas: G-stage PTE age, XArray hart-vCPU MSI
   injection, misaligned MMIO fault redirect, dirty-log and G-stage TLB flush/yield
   callbacks, IMSIC `vsfile_lock`, and PREEMPT_RT fixes.
@@ -318,7 +334,8 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 **Additional platform devices and board presets**
 
 - Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P3 | Risk: 3 | Effort: 3
-- Trigger: concrete consumer or board requirement.
+- Trigger: a concrete consumer or board requirement (for example a PLAT-02 Server
+  Platform or PLAT-05 device gap list).
 - Goal: demand-driven devices, services, and board presets with QEMU golden-gate equivalence.
 - Dependency: external consumer; can run in parallel with all tracks.
 - Phases: P1 board/device contract → P2 native device/registry → P3 machine/CLI → P4 oracle evidence.
@@ -340,11 +357,13 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **Zephyr RTOS boot and SMP workload gate**
 
-- Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P2 | Risk: 2 | Effort: 2
-- Trigger: an RTOS or embedded consumer, or R2 workload headroom.
+- Stage/Category: R5 / PLATFORM | Status: Open | Priority: P2 | Risk: 2 | Effort: 2
+- Trigger (met): R2 workload headroom is available after the ADR 0046/0047/0048 closures;
+  P1 still needs an env-located Zephyr image or build recipe.
 - Goal: boot an upstream Zephyr RISC-V image on the `virt` board to a shell or sample marker
   and cover deterministic SMP plus one driver path.
-- Dependency: PLAT-01 (device presets); can run in parallel with the Linux workload rows.
+- Dependency: none (the `virt` board already provides ACLINT/PLIC/UART/AIA; optional
+  PLAT-01 presets are not required for the baseline gate); parallel with other rows.
 - Phases: P1 env-located asset pin and build note → P2 marker gate → P3 SMP and
   shell/sample gate → P4 evidence row or recorded limitation.
 - Acceptance: pinned image digest; marker/console gate passes; evidence row or recorded
@@ -370,11 +389,11 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 **AOSP Android RVA23 target study**
 
 - Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P2 | Risk: 5 | Effort: 5
-- Trigger: an RVA23 profile and device route, an A3 rich-OS gate, and a concrete consumer
-  with an env-located AOSP image.
+- Trigger: RVA23 profile gap closure (ISA-01/ISA-06/ISA-08), a device route, an A3 rich-OS
+  gate, and a concrete consumer with an env-located AOSP image.
 - Goal: headless marker-class RVA23 AOSP boot study; framework, graphics, and conformance
   workloads stay outside this release.
-- Dependency: ISA-01, ISA-09 → PLAT-05; PLAT-01, COV-12.
+- Dependency: ISA-01, ISA-06, ISA-08, ISA-09 → PLAT-05; PLAT-01, COV-12.
 - Phases: P1 profile/device gap matrix → P2 boot-chain inventory → P3 marker or shell gate
   or recorded exclusion.
 - Acceptance: gap matrix published; no display, graphics, or conformance claim without
@@ -408,9 +427,12 @@ largest completed groups are summarized in the [covered section](#covered-capabi
   UEFI/ACPI, FreeBSD/Xen/OP-TEE, the RTOS family, and vendor boards and verticals; spin off
   a dedicated issue only on trigger.
 - Dependency: PLAT-02 (Server Platform), ISA-09 (profile refresh follow-up), PROC-01 (scan).
+- Review: watchlist rows re-checked on 2026-12-28; profile-delta mapping moved from ISA-05
+  to ISA-09 and the RTOS row points at PLAT-03; details in
+  [deferred re-evaluation](audits/2026-12-28-issue-replan.md).
 - Phases: W1 watchlist entries and signals → W2 trigger review per direction → W3 spin-off
   issue or recorded exclusion.
-- Acceptance: watchlist rows in the assessment stay current at each R2 review; every
+- Acceptance: watchlist rows in the assessment stay current at each phase review; every
   trigger decision is recorded.
 - Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
 
@@ -440,7 +462,8 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 **Hybrid knowledge-base retrieval**
 
 - Stage/Category: Continuous / TOOLING | Status: Deferred | Priority: P3 | Risk: 3 | Effort: 3
-- Trigger: KB corpus size or user need justifies semantic retrieval.
+- Trigger: lexical KB eval falls below 100% or a documented query class fails lexical
+  retrieval (150/150 at the 2026-12-28 re-evaluation).
 - Goal: optional semantic retrieval over the deterministic lexical KB path.
 - Dependency: none internal; can run in parallel when triggered.
 - Phases: K1 evaluation extension → K2 optional index backend → K3 retrieval quality gate.

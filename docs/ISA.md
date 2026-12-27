@@ -332,7 +332,7 @@ entries are tracked by the named issue in [ISSUES.md](ISSUES.md).
 | Privileged: Sstc 1.0; Svadu; Svpbmt/Svinval/Svade/Svvptc (`sv`) | Ratified |
 | Privileged: H 1.0 | Ratified |
 | Privileged: AIA Smaia/Ssaia | Ratified |
-| Profiles: RVA23/RVB23 mandatory groups; RVA23.1/RVB23.1 adds optional extensions only (§7.4) | Ratified |
+| Profile revisions: RVA23.1/RVB23.1 add no mandatory-group delta beyond RVA23 (optional additions in §7.4) | Ratified |
 
 ### 7.4 Uncovered specs — tracked by issues
 
