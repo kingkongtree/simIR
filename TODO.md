@@ -1,9 +1,11 @@
 # Global issue-scheduled TODO
 
 The TODO is expressed only as issues with one acceptance criterion each. All issues live
-in [docs/ISSUES.md](docs/ISSUES.md) as one register. This file is the single execution
-plan: it adds phase, dependency order, parallel flags, risk/effort scoring, and goal
-ownership to that register.
+in [docs/ISSUES.md](docs/ISSUES.md) as one register. Future capabilities outside this
+release are tracked here with priority, risk and benefit, impact, effort, dependency
+order, and phased plans; this file is the single execution plan that adds phase,
+dependency order, parallel flags, risk/effort scoring, and goal ownership to that
+register.
 
 ## Phase model and priority
 
