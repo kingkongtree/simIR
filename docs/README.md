@@ -40,6 +40,8 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
   (prefetch, replacement, write policy, latencies, MSHR, memory organization).
 - [performance/offline-calibration.md](performance/offline-calibration.md) — offline
   calibration dataset/scorer/provenance schemas, pinned score rows, and the op-graph adapter.
+- [performance/dse-loop.md](performance/dse-loop.md) — offline DSE search/surrogate/admission
+  rows, pinned GEM5 O3 reference rows, timing profiles, and plugin SKIP.
 - [performance/selection-guide.md](performance/selection-guide.md) — scenario-based
   acceleration option selection guide.
 - [performance/boot-baselines.md](performance/boot-baselines.md) — four standardized

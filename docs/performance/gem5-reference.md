@@ -62,6 +62,9 @@ Readings:
   prefetcher, so its L1D misses are much lower. The delta is a reference-policy
   difference, not a claim about either model's accuracy.
 
+The separate pinned `RiscvO3CPU` preset (`--cpu o3`) is a distinct provenance identity;
+its delta-only reference rows are in [dse-loop.md](dse-loop.md).
+
 ## Provenance
 
 Each report records the pinned configuration hash, trace hash, replay ELF hash, guest ELF

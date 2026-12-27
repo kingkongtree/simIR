@@ -146,6 +146,8 @@ def row_from_report(report: dict, source_sha: str) -> dict:
         "max_steps": provenance.get("max_steps"),
         "simir_version": provenance["simir_version"],
     }
+    if "cpu_preset" in provenance:
+        config_record["cpu_preset"] = provenance["cpu_preset"]
     config_hash = sha256_text(canonical_json(config_record))
     row_id = f"{workload_key}:{config_hash[:16]}"
 
@@ -209,6 +211,14 @@ def row_from_report(report: dict, source_sha: str) -> dict:
             for level in CACHE_LEVELS
         },
     }
+    tools = {
+        "simir_version": provenance["simir_version"],
+        "gem5_version": provenance["gem5_version"],
+        "gem5_pinned_config_sha256": provenance["gem5_pinned_config_sha256"],
+        "report_sha256": source_sha,
+    }
+    if "cpu_preset" in provenance:
+        tools["cpu_preset"] = provenance["cpu_preset"]
     return {
         "schema": DATASET_ROW_SCHEMA,
         "row_id": row_id,
@@ -219,12 +229,7 @@ def row_from_report(report: dict, source_sha: str) -> dict:
             "trace_sha256": provenance["trace_sha256"],
             "replay_sha256": provenance["replay_sha256"],
         },
-        "tools": {
-            "simir_version": provenance["simir_version"],
-            "gem5_version": provenance["gem5_version"],
-            "gem5_pinned_config_sha256": provenance["gem5_pinned_config_sha256"],
-            "report_sha256": source_sha,
-        },
+        "tools": tools,
         "capture": {
             "max_steps": provenance.get("max_steps"),
             "max_insts": provenance.get("max_insts"),

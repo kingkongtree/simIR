@@ -267,11 +267,12 @@ Modules: [timing/schema/config.rs](../../src/rust/timing/schema/config.rs),
 [timing/model/pipeline.rs](../../src/rust/timing/model/pipeline.rs),
 [timing/model/queue.rs](../../src/rust/timing/model/queue.rs),
 [timing/schema/report.rs](../../src/rust/timing/schema/report.rs),
-[timing/schema/cache_dialect.rs](../../src/rust/timing/schema/cache_dialect.rs).
+[timing/schema/cache_dialect.rs](../../src/rust/timing/schema/cache_dialect.rs),
+[timing/schema/candidate.rs](../../src/rust/timing/schema/candidate.rs).
 Companion data: [option-matrix.md](../performance/option-matrix.md),
 [memory-timing.md](../performance/memory-timing.md),
-[cache-timing.md](../performance/cache-timing.md),
-[baseline.md](../performance/baseline.md); decisions: ADR 0001, ADR 0026, ADR 0044.
+[cache-timing.md](../performance/cache-timing.md), [dse-loop.md](../performance/dse-loop.md),
+[baseline.md](../performance/baseline.md); decisions: ADR 0001, ADR 0026, ADR 0044, ADR 0045.
 - **Observer boundaries:** functional execution never depends on timing; guest-visible time
   (CLINT/RTC) belongs to the functional model, not this model. The model consumes typed
   commit/access events (or typed IR) from the core/runtime; removing or changing timing
@@ -389,8 +390,11 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   none|next-line|stride` with `--prefetch-degree/--prefetch-distance/--prefetch-on-miss/
   --no-prefetch-on-inst`, `--replacement lru|fifo`, `--no-write-allocate`,
   `--writeback-clean`, `--l*-mshrs N` with `--mshr-targets N`, and `--memory-channels N`/
-  `--memory-bus-bytes B` configure the cache-dimension extensions (dependent knobs fail
-  closed; `--l2-*`/`--l3-*` require enabled levels). `--print-config` reports the enabled
+  `--memory-bus-bytes B`, per-level tag/data latency, ways, MSHR targets, and prefetch
+  page-bytes configure the cache-dimension extensions (dependent knobs fail closed;
+  `--l2-*`/`--l3-*` require enabled levels). `--timing-profile NAME` selects a static named
+  preset (`default` or one of the admitted profiles); non-default requires accuracy
+  `timing` and is mutually exclusive with individual timing-model flags. `--print-config` reports the enabled
   toggles and resolved parameters; default `--print-config` and default report lines stay
   unchanged. When enabled the report adds `queue:`, `queue-stalls:`, `queue-occupancy:`,
   and `queue-cache:` (plus `queue-cache-model:`, `queue-tlb:`, `queue-contention:` when
@@ -425,6 +429,20 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   and skips cleanly without data. All records carry `runtime_inference: false`;
   [offline-calibration.md](../performance/offline-calibration.md) pins the schemas, rows,
   and limits.
+- **Typed candidates, timing profiles, and DSE loop:** `CandidateIr`
+  ([candidate.rs](../../src/rust/timing/schema/candidate.rs)) validates typed pipeline,
+  queue, cache-hierarchy dialect, hazard, TLB, and contention parameters and admits to a
+  `TimingConfig`; unmodeled cache dimensions fail with a typed `CandidateError` naming the
+  dimension. Named static presets (`default`, `prefetch-nextline`, `prefetch-stride-4`,
+  `pinned-gem5-classic`) resolve through `timing::profile`; `default` equals
+  `TimingConfig::default`, non-default profiles require accuracy `timing`, and their rows
+  are pinned in [dse-loop.md](../performance/dse-loop.md) with admitted provenance (ADR
+  0045). [dse.py](../../tools/dse/dse.py) runs the offline loop (`features`, exact-rational
+  surrogate `score`/`replay`, staged grid plus active-neighbor `search` with parallel
+  exact simIR replay archive/Pareto/mapping, measured-row-only `admit`, and env-located
+  `plugin` with clean SKIP). Surrogate predictions never admit candidates or become
+  evidence; the `RiscvO3CPU` pinned preset is a separate GEM5 reference provenance
+  identity; no runtime inference, plugin ABI, or default-gate dependency is introduced.
 
 ## 8. Invariants, honest limits and pitfalls
 - Timing is an observer: no functional state change, deterministic for a fixed

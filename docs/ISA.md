@@ -259,9 +259,13 @@ evidenced.
   assets, and cross glibc/gcc toolchain paths are not part of it.
 - TLB counters are covered by Rust tests; no standalone `tlb_stats` entry is maintained.
 - Offline calibration tooling ([calibration.py](../tools/calib/calibration.py),
-  [opgraph.py](../tools/calib/opgraph.py)) is stdlib-only, file-based, and never linked
-  into `simir` or run in the guest/timing path; it produces ranking inputs with static
+  [opgraph.py](../tools/calib/opgraph.py)) and the offline DSE loop
+  ([dse.py](../tools/dse/dse.py)) are stdlib-only, file-based, and never linked into
+  `simir` or run in the guest/timing path; they produce ranking/proposal inputs with static
   provenance and `runtime_inference: false`, never timing evidence rows, gates, or releases.
+  Candidate admission requires exact deterministic replay rows; the pinned GEM5
+  `RiscvO3CPU` preset is a separate reference provenance identity, and named timing
+  profiles are static typed presets gated by accuracy `timing` (ADR 0045).
 - Timing is a read-only analytic local model: the 5-stage in-order pipeline plus the
   optional decoupled command/uop queue and ROB sub-model (`simir timing --queue`) are
   deterministic trace consumers with no hardware-accuracy or out-of-order claim; the

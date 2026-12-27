@@ -1372,12 +1372,22 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     let mut l1_response: Option<u32> = None;
     let mut l2_response: Option<u32> = None;
     let mut l3_response: Option<u32> = None;
+    let mut l1_tag: Option<u32> = None;
+    let mut l1_data: Option<u32> = None;
+    let mut l2_tag: Option<u32> = None;
+    let mut l2_data: Option<u32> = None;
+    let mut l3_tag: Option<u32> = None;
+    let mut l3_data: Option<u32> = None;
+    let mut l1_ways: Option<u32> = None;
+    let mut l2_ways: Option<u32> = None;
+    let mut l3_ways: Option<u32> = None;
     let mut l1_prefetch: Option<PrefetchKind> = None;
     let mut l2_prefetch: Option<PrefetchKind> = None;
     let mut l3_prefetch: Option<PrefetchKind> = None;
     let mut prefetch_knob: Option<&'static str> = None;
     let mut prefetch_degree: Option<u32> = None;
     let mut prefetch_distance: Option<u32> = None;
+    let mut prefetch_page_bytes: Option<u32> = None;
     let mut prefetch_on_miss = false;
     let mut prefetch_on_inst = true;
     let mut replacement: Option<ReplacementPolicy> = None;
@@ -1386,10 +1396,14 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     let mut l1_mshrs: Option<u32> = None;
     let mut l2_mshrs: Option<u32> = None;
     let mut l3_mshrs: Option<u32> = None;
+    let mut l1_targets: Option<u32> = None;
+    let mut l2_targets: Option<u32> = None;
+    let mut l3_targets: Option<u32> = None;
     let mut mshr_targets: Option<u32> = None;
     let mut mshr_knob: Option<&'static str> = None;
     let mut memory_channels: Option<u32> = None;
     let mut memory_bus_bytes: Option<u32> = None;
+    let mut timing_profile: Option<String> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -1580,6 +1594,42 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 let value = next_value(args, &mut i, "--l3-response-latency")?;
                 l3_response = Some(parse_u32(&value, "--l3-response-latency")?);
             }
+            "--l1-tag-latency" => {
+                let value = next_value(args, &mut i, "--l1-tag-latency")?;
+                l1_tag = Some(parse_u32(&value, "--l1-tag-latency")?);
+            }
+            "--l1-data-latency" => {
+                let value = next_value(args, &mut i, "--l1-data-latency")?;
+                l1_data = Some(parse_u32(&value, "--l1-data-latency")?);
+            }
+            "--l2-tag-latency" => {
+                let value = next_value(args, &mut i, "--l2-tag-latency")?;
+                l2_tag = Some(parse_u32(&value, "--l2-tag-latency")?);
+            }
+            "--l2-data-latency" => {
+                let value = next_value(args, &mut i, "--l2-data-latency")?;
+                l2_data = Some(parse_u32(&value, "--l2-data-latency")?);
+            }
+            "--l3-tag-latency" => {
+                let value = next_value(args, &mut i, "--l3-tag-latency")?;
+                l3_tag = Some(parse_u32(&value, "--l3-tag-latency")?);
+            }
+            "--l3-data-latency" => {
+                let value = next_value(args, &mut i, "--l3-data-latency")?;
+                l3_data = Some(parse_u32(&value, "--l3-data-latency")?);
+            }
+            "--l1-ways" => {
+                let value = next_value(args, &mut i, "--l1-ways")?;
+                l1_ways = Some(parse_u32(&value, "--l1-ways")?);
+            }
+            "--l2-ways" => {
+                let value = next_value(args, &mut i, "--l2-ways")?;
+                l2_ways = Some(parse_u32(&value, "--l2-ways")?);
+            }
+            "--l3-ways" => {
+                let value = next_value(args, &mut i, "--l3-ways")?;
+                l3_ways = Some(parse_u32(&value, "--l3-ways")?);
+            }
             "--l1-prefetch" => {
                 let value = next_value(args, &mut i, "--l1-prefetch")?;
                 l1_prefetch = Some(parse_prefetch_kind(&value, "--l1-prefetch")?);
@@ -1604,6 +1654,11 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 let value = next_value(args, &mut i, "--prefetch-distance")?;
                 prefetch_distance = Some(parse_u32(&value, "--prefetch-distance")?);
                 prefetch_knob.get_or_insert("--prefetch-distance");
+            }
+            "--prefetch-page-bytes" => {
+                let value = next_value(args, &mut i, "--prefetch-page-bytes")?;
+                prefetch_page_bytes = Some(parse_u32(&value, "--prefetch-page-bytes")?);
+                prefetch_knob.get_or_insert("--prefetch-page-bytes");
             }
             "--prefetch-on-miss" => {
                 prefetch_on_miss = true;
@@ -1653,6 +1708,21 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 mshr_targets = Some(parse_u32(&value, "--mshr-targets")?);
                 mshr_knob.get_or_insert("--mshr-targets");
             }
+            "--l1-mshr-targets" => {
+                let value = next_value(args, &mut i, "--l1-mshr-targets")?;
+                l1_targets = Some(parse_u32(&value, "--l1-mshr-targets")?);
+                mshr_knob.get_or_insert("--l1-mshr-targets");
+            }
+            "--l2-mshr-targets" => {
+                let value = next_value(args, &mut i, "--l2-mshr-targets")?;
+                l2_targets = Some(parse_u32(&value, "--l2-mshr-targets")?);
+                mshr_knob.get_or_insert("--l2-mshr-targets");
+            }
+            "--l3-mshr-targets" => {
+                let value = next_value(args, &mut i, "--l3-mshr-targets")?;
+                l3_targets = Some(parse_u32(&value, "--l3-mshr-targets")?);
+                mshr_knob.get_or_insert("--l3-mshr-targets");
+            }
             "--memory-channels" => {
                 let value = next_value(args, &mut i, "--memory-channels")?;
                 memory_channels = Some(parse_u32(&value, "--memory-channels")?);
@@ -1660,6 +1730,13 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             "--memory-bus-bytes" => {
                 let value = next_value(args, &mut i, "--memory-bus-bytes")?;
                 memory_bus_bytes = Some(parse_u32(&value, "--memory-bus-bytes")?);
+            }
+            "--timing-profile" => {
+                let value = next_value(args, &mut i, "--timing-profile")?;
+                if timing_profile.is_some() {
+                    return Err("--timing-profile may only be given once".into());
+                }
+                timing_profile = Some(value);
             }
             "--events-out" => {
                 let value = next_value(args, &mut i, "--events-out")?;
@@ -1708,17 +1785,29 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     let elf = elf.ok_or_else(|| "timing: missing <elf>".to_string())?;
     // Ways are fixed defaults: L1/L2 8-way, L3 16-way. The library API exposes every knob;
     // the CLI keeps the experiment surface small and derives set counts from KiB sizes.
-    let l1i = cache_from_kib(l1i_kib, 8, line_bytes, l1_latency, "l1i")?;
-    let l1d = cache_from_kib(l1d_kib, 8, line_bytes, l1_latency, "l1d")?;
+    let l1i = cache_from_kib(l1i_kib, l1_ways.unwrap_or(8), line_bytes, l1_latency, "l1i")?;
+    let l1d = cache_from_kib(l1d_kib, l1_ways.unwrap_or(8), line_bytes, l1_latency, "l1d")?;
     let l2 = if l2_kib == 0 {
         None
     } else {
-        Some(cache_from_kib(l2_kib, 8, line_bytes, l2_latency, "l2")?)
+        Some(cache_from_kib(
+            l2_kib,
+            l2_ways.unwrap_or(8),
+            line_bytes,
+            l2_latency,
+            "l2",
+        )?)
     };
     let l3 = if l3_kib == 0 {
         None
     } else {
-        Some(cache_from_kib(l3_kib, 16, line_bytes, l3_latency, "l3")?)
+        Some(cache_from_kib(
+            l3_kib,
+            l3_ways.unwrap_or(16),
+            line_bytes,
+            l3_latency,
+            "l3",
+        )?)
     };
     if memory_latency == 0 {
         return Err("--memory-latency: must be > 0".into());
@@ -1800,9 +1889,40 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
         return Err("--l2-* options require an enabled L2 (--l2-kib > 0)".into());
     }
     if l3.is_none()
-        && (l3_sequential || l3_response.is_some() || l3_prefetch.is_some() || l3_mshrs.is_some())
+        && (l3_sequential
+            || l3_response.is_some()
+            || l3_prefetch.is_some()
+            || l3_mshrs.is_some()
+            || l3_tag.is_some()
+            || l3_data.is_some()
+            || l3_ways.is_some()
+            || l3_targets.is_some())
     {
         return Err("--l3-* options require an enabled L3 (--l3-kib > 0)".into());
+    }
+    if l2.is_none()
+        && (l2_tag.is_some() || l2_data.is_some() || l2_ways.is_some() || l2_targets.is_some())
+    {
+        return Err("--l2-* options require an enabled L2 (--l2-kib > 0)".into());
+    }
+    for (name, ways) in [
+        ("--l1-ways", l1_ways),
+        ("--l2-ways", l2_ways),
+        ("--l3-ways", l3_ways),
+    ] {
+        if ways == Some(0) {
+            return Err(format!("{name}: must be > 0"));
+        }
+    }
+    if (l1_targets.is_some() && l1_mshrs == Some(0)) || (l1_targets.is_some() && l1_mshrs.is_none())
+    {
+        return Err("--l1-mshr-targets requires --l1-mshrs > 0".into());
+    }
+    if l2_targets.is_some() && l2_mshrs.unwrap_or(0) == 0 {
+        return Err("--l2-mshr-targets requires --l2-mshrs > 0".into());
+    }
+    if l3_targets.is_some() && l3_mshrs.unwrap_or(0) == 0 {
+        return Err("--l3-mshr-targets requires --l3-mshrs > 0".into());
     }
     let defaults = PrefetchConfig::default();
     let make_prefetch = |kind: Option<PrefetchKind>| match kind {
@@ -1812,7 +1932,7 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             kind: PrefetchKind::NextLine,
             degree: prefetch_degree.unwrap_or(1),
             distance: prefetch_distance.unwrap_or(0),
-            page_bytes: 4096,
+            page_bytes: prefetch_page_bytes.unwrap_or(4096),
             on_miss: prefetch_on_miss,
             on_read: true,
             on_write: true,
@@ -1823,7 +1943,7 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             kind: PrefetchKind::Stride,
             degree: prefetch_degree.unwrap_or(4),
             distance: prefetch_distance.unwrap_or(0),
-            page_bytes: 4096,
+            page_bytes: prefetch_page_bytes.unwrap_or(4096),
             on_miss: prefetch_on_miss,
             on_read: true,
             on_write: true,
@@ -1834,11 +1954,20 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     let apply = |cache: &mut CacheConfig,
                  sequential: bool,
                  response: Option<u32>,
+                 tag: Option<u32>,
+                 data: Option<u32>,
                  prefetch: Option<PrefetchKind>,
-                 mshrs: Option<u32>| {
+                 mshrs: Option<u32>,
+                 targets: Option<u32>| {
         cache.sequential_access = sequential;
         if let Some(value) = response {
             cache.response_latency = value;
+        }
+        if let Some(value) = tag {
+            cache.tag_latency = value;
+        }
+        if let Some(value) = data {
+            cache.data_latency = value;
         }
         cache.prefetch = make_prefetch(prefetch);
         if let Some(policy) = replacement {
@@ -1851,7 +1980,7 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
             cache.tgts_per_mshr = if count == 0 {
                 0
             } else {
-                mshr_targets.unwrap_or(1)
+                targets.or(mshr_targets).unwrap_or(1)
             };
         }
     };
@@ -1859,13 +1988,49 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     let mut l1d = l1d;
     let mut l2 = l2;
     let mut l3 = l3;
-    apply(&mut l1i, l1_sequential, l1_response, l1_prefetch, l1_mshrs);
-    apply(&mut l1d, l1_sequential, l1_response, l1_prefetch, l1_mshrs);
+    apply(
+        &mut l1i,
+        l1_sequential,
+        l1_response,
+        l1_tag,
+        l1_data,
+        l1_prefetch,
+        l1_mshrs,
+        l1_targets,
+    );
+    apply(
+        &mut l1d,
+        l1_sequential,
+        l1_response,
+        l1_tag,
+        l1_data,
+        l1_prefetch,
+        l1_mshrs,
+        l1_targets,
+    );
     if let Some(level) = l2.as_mut() {
-        apply(level, l2_sequential, l2_response, l2_prefetch, l2_mshrs);
+        apply(
+            level,
+            l2_sequential,
+            l2_response,
+            l2_tag,
+            l2_data,
+            l2_prefetch,
+            l2_mshrs,
+            l2_targets,
+        );
     }
     if let Some(level) = l3.as_mut() {
-        apply(level, l3_sequential, l3_response, l3_prefetch, l3_mshrs);
+        apply(
+            level,
+            l3_sequential,
+            l3_response,
+            l3_tag,
+            l3_data,
+            l3_prefetch,
+            l3_mshrs,
+            l3_targets,
+        );
     }
     let cache_extended_used = replacement.is_some()
         || !write_allocate
@@ -1876,6 +2041,19 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
         || l1_response.is_some()
         || l2_response.is_some()
         || l3_response.is_some()
+        || l1_tag.is_some()
+        || l1_data.is_some()
+        || l2_tag.is_some()
+        || l2_data.is_some()
+        || l3_tag.is_some()
+        || l3_data.is_some()
+        || l1_ways.is_some()
+        || l2_ways.is_some()
+        || l3_ways.is_some()
+        || l1_targets.is_some()
+        || l2_targets.is_some()
+        || l3_targets.is_some()
+        || prefetch_page_bytes.is_some()
         || l1_prefetch.is_some()
         || l2_prefetch.is_some()
         || l3_prefetch.is_some()
@@ -1884,7 +2062,7 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
         || l3_mshrs.is_some()
         || memory_channels.is_some()
         || memory_bus_bytes.is_some();
-    let timing_config = TimingConfig {
+    let mut timing_config = TimingConfig {
         pipeline: PipelineConfig {
             forwarding,
             branch_resolution,
@@ -1915,6 +2093,45 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     board.validate().map_err(|error| error.to_string())?;
     let dump = dump.finish()?;
     let accel = accel.resolve(Surface::Timing)?;
+    if let Some(name) = &timing_profile
+        && name != timing::DEFAULT_PROFILE
+    {
+        if accel.accuracy != Accuracy::Timing {
+            return Err(format!(
+                "--timing-profile {name} requires accuracy 'timing', got '{}'",
+                accel.accuracy.name()
+            ));
+        }
+        const PROFILE_ALLOWED: &[&str] = &[
+            "--timing-profile",
+            "--accuracy",
+            "--speed",
+            "--accel",
+            "--no-accel",
+            "--accel-list",
+            "--perf-tier",
+            "--max-steps",
+            "--board",
+            "--profile",
+            "--events-out",
+            "--dump",
+            "--dump-layer",
+            "--dump-category",
+            "--dump-from",
+            "--dump-to",
+            "--dump-sample",
+            "--help",
+        ];
+        for token in args {
+            if token.starts_with("--") && !PROFILE_ALLOWED.contains(&token.as_str()) {
+                return Err(format!(
+                    "--timing-profile cannot be combined with timing-model option {token}"
+                ));
+            }
+        }
+        timing_config = timing::profile(name).map_err(|e| e.to_string())?;
+        timing_config.validate().map_err(|e| e.to_string())?;
+    }
     if print_config {
         let mut entries = vec![
             ("board", board.name.to_string()),
@@ -1929,6 +2146,9 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 },
             ),
         ];
+        if let Some(name) = &timing_profile {
+            entries.push(("timing_profile", name.clone()));
+        }
         if let Some(queue) = &timing_config.queue {
             entries.push(("cq_depth", queue.command_queue.to_string()));
             entries.push(("uq_depth", queue.uop_queue.to_string()));
@@ -1979,12 +2199,25 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 ("l1_response_latency", l1_response),
                 ("l2_response_latency", l2_response),
                 ("l3_response_latency", l3_response),
-                ("l1_mshrs", l1_mshrs.as_ref().map(|v| *v)),
-                ("l2_mshrs", l2_mshrs.as_ref().map(|v| *v)),
-                ("l3_mshrs", l3_mshrs.as_ref().map(|v| *v)),
-                ("mshr_targets", mshr_targets.as_ref().map(|v| *v)),
-                ("memory_channels", memory_channels.as_ref().map(|v| *v)),
-                ("memory_bus_bytes", memory_bus_bytes.as_ref().map(|v| *v)),
+                ("l1_tag_latency", l1_tag),
+                ("l1_data_latency", l1_data),
+                ("l2_tag_latency", l2_tag),
+                ("l2_data_latency", l2_data),
+                ("l3_tag_latency", l3_tag),
+                ("l3_data_latency", l3_data),
+                ("l1_ways", l1_ways),
+                ("l2_ways", l2_ways),
+                ("l3_ways", l3_ways),
+                ("l1_mshrs", l1_mshrs),
+                ("l2_mshrs", l2_mshrs),
+                ("l3_mshrs", l3_mshrs),
+                ("l1_mshr_targets", l1_targets),
+                ("l2_mshr_targets", l2_targets),
+                ("l3_mshr_targets", l3_targets),
+                ("mshr_targets", mshr_targets),
+                ("prefetch_page_bytes", prefetch_page_bytes),
+                ("memory_channels", memory_channels),
+                ("memory_bus_bytes", memory_bus_bytes),
             ] {
                 if let Some(value) = value {
                     entries.push((name, value.to_string()));
@@ -2476,8 +2709,12 @@ Timing options (defaults in parentheses):
   --l1-sequential/--l2-sequential/--l3-sequential  sequential tag+data hit latency
   --l1-response-latency C / --l2-response-latency C / --l3-response-latency C (0)
                                     extra latency on a miss at that level
+  --l1-tag-latency C / --l1-data-latency C / --l2-tag-latency C / --l2-data-latency C /
+  --l3-tag-latency C / --l3-data-latency C  per-level tag/data latency split
+  --l1-ways N (8) --l2-ways N (8) --l3-ways N (16)   per-level set associativity
   --l1-prefetch K / --l2-prefetch K / --l3-prefetch K  prefetcher kind: none|next-line|stride
   --prefetch-degree N (1/4) --prefetch-distance N (0)  prefetch depth and stride skip
+  --prefetch-page-bytes B (4096)    prefetch page boundary
   --prefetch-on-miss                only prefetch on misses (default: every access)
   --no-prefetch-on-inst             do not notify prefetchers for fetches
   --replacement lru|fifo (lru)      cache replacement policy
@@ -2485,7 +2722,13 @@ Timing options (defaults in parentheses):
   --writeback-clean                 count clean evictions as writebacks
   --l1-mshrs N / --l2-mshrs N / --l3-mshrs N  MSHR count (0 = unlimited default; >=1 bounds)
   --mshr-targets N (1)              targets per MSHR when MSHRs are enabled
+  --l1-mshr-targets N / --l2-mshr-targets N / --l3-mshr-targets N  per-level target override
   --memory-channels N (1) --memory-bus-bytes B (8)  memory organization dimensions
+  --timing-profile NAME             named timing-model preset selecting pipeline, queue,
+                                    and cache hierarchy together
+                                    (default|prefetch-nextline|prefetch-stride-4|pinned-gem5-classic);
+                                    non-default requires --accuracy timing and cannot be
+                                    combined with individual timing-model options
   --tlb                             enable the LRU TLB/page-walk latency model
   --tlb-entries N (16) --tlb-page-bytes B (4096) --tlb-walk-latency C (20)
                                     TLB parameters (knobs require --tlb)
@@ -3327,6 +3570,135 @@ mod tests {
         assert_eq!(get("mshr_targets"), "4");
         assert_eq!(get("memory_channels"), "2");
         assert_eq!(get("memory_bus_bytes"), "16");
+    }
+
+    #[test]
+    fn parses_named_timing_profiles_and_gates_them_by_accuracy() {
+        let Command::Timing(default_named) = parse(&args(&[
+            "timing",
+            "guest.elf",
+            "--timing-profile",
+            "default",
+        ]))
+        .unwrap() else {
+            panic!("expected timing");
+        };
+        assert_eq!(default_named.config, TimingConfig::default());
+
+        let Command::Timing(nextline) = parse(&args(&[
+            "timing",
+            "guest.elf",
+            "--timing-profile",
+            "prefetch-nextline",
+        ]))
+        .unwrap() else {
+            panic!("expected timing");
+        };
+        assert_eq!(
+            nextline.config.memory.l1d.prefetch.kind,
+            timing::PrefetchKind::NextLine
+        );
+        assert_eq!(nextline.config.memory.l1d.prefetch.degree, 2);
+        assert!(nextline.config.memory.l1d.prefetch.on_miss);
+        assert!(nextline.config.queue.is_none());
+
+        let Command::Timing(pinned) = parse(&args(&[
+            "timing",
+            "guest.elf",
+            "--timing-profile",
+            "pinned-gem5-classic",
+            "--accuracy",
+            "timing",
+        ]))
+        .unwrap() else {
+            panic!("expected timing");
+        };
+        let l2 = pinned.config.memory.l2.unwrap();
+        assert_eq!(l2.ways, 4);
+        assert_eq!(l2.tag_latency, 10);
+        assert_eq!(l2.mshrs, 20);
+        assert_eq!(l2.tgts_per_mshr, 12);
+        assert_eq!(pinned.config.memory.l1d.response_latency, 1);
+
+        assert!(parse(&args(&["timing", "a", "--timing-profile", "unknown"])).is_err());
+        assert!(
+            parse(&args(&[
+                "timing",
+                "a",
+                "--timing-profile",
+                "prefetch-nextline",
+                "--l1-latency",
+                "2"
+            ]))
+            .is_err()
+        );
+        assert!(
+            parse(&args(&[
+                "timing",
+                "a",
+                "--timing-profile",
+                "prefetch-nextline",
+                "--queue"
+            ]))
+            .is_err()
+        );
+        assert!(
+            parse(&args(&[
+                "timing",
+                "a",
+                "--timing-profile",
+                "prefetch-nextline",
+                "--accuracy",
+                "state"
+            ]))
+            .is_err()
+        );
+        assert!(
+            parse(&args(&[
+                "timing",
+                "a",
+                "--timing-profile",
+                "prefetch-nextline",
+                "--accuracy",
+                "timing",
+                "--speed",
+                "relaxed"
+            ]))
+            .is_err()
+        );
+        assert!(
+            parse(&args(&[
+                "timing",
+                "a",
+                "--timing-profile",
+                "default",
+                "--timing-profile",
+                "default"
+            ]))
+            .is_err()
+        );
+
+        let Command::PrintConfig(entries) = parse_with_config(
+            &args(&[
+                "timing",
+                "guest.elf",
+                "--timing-profile",
+                "prefetch-nextline",
+            ]),
+            &Config::default(),
+            true,
+        )
+        .unwrap() else {
+            panic!("expected print-config");
+        };
+        let get = |key: &str| {
+            entries
+                .iter()
+                .find_map(|(k, v)| (*k == key).then(|| v.clone()))
+                .unwrap()
+        };
+        assert_eq!(get("timing_profile"), "prefetch-nextline");
+        assert_eq!(get("queue"), "off");
     }
 
     #[test]

@@ -257,6 +257,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--markdown", default=None, help="comparison report Markdown path")
     parser.add_argument("--feedback", default=None, help="calibration feedback JSON path")
     parser.add_argument("--timeout", type=float, default=600.0)
+    parser.add_argument(
+        "--cpu",
+        choices=("timing-simple", "o3"),
+        default="timing-simple",
+        help="pinned CPU preset: RiscvTimingSimpleCPU (default) or RiscvO3CPU",
+    )
     args = parser.parse_args(argv)
 
     gem5 = locate_gem5(args.gem5)
@@ -306,7 +312,12 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(adapted, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
 
-    pinned_config = Path(__file__).resolve().parent / "gem5_pinned.py"
+    if args.cpu == "o3":
+        pinned_config = Path(__file__).resolve().parent / "gem5_pinned_o3.py"
+        cpu_preset = "RiscvO3CPU"
+    else:
+        pinned_config = Path(__file__).resolve().parent / "gem5_pinned.py"
+        cpu_preset = "RiscvTimingSimpleCPU"
     gem5_out = out_dir / "gem5"
     stats_path = gem5_out / "stats.txt"
     gem5_proc = run(
@@ -336,6 +347,13 @@ def main(argv: list[str] | None = None) -> int:
     if gem5_row.get("cycles") is None and gem5_row.get("ticks") is not None:
         gem5_row["cycles"] = int(gem5_row["ticks"] // 1000)
         gem5_row["cycles_key"] = "simTicks/1000"
+    if (
+        gem5_row.get("ipc") is None
+        and gem5_row.get("instructions") is not None
+        and gem5_row.get("cycles")
+    ):
+        gem5_row["ipc"] = round(gem5_row["instructions"] / gem5_row["cycles"], 4)
+        gem5_row["ipc_key"] = "simInsts/numCycles"
 
     version_proc = run([gem5, "--build-info"], timeout=30.0)
     if version_proc.returncode != 0 or "gem5 version" not in version_proc.stdout:
@@ -356,6 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         "trace_sha256": adapted["trace_sha256"],
         "replay_sha256": adapted["replay_sha256"],
         "elf_sha256": sha256_file(Path(args.elf)),
+        "cpu_preset": cpu_preset,
         "gem5_pinned_config_sha256": sha256_file(pinned_config),
         "gem5_binary": gem5,
         "gem5_version": gem5_version,
@@ -375,8 +394,9 @@ def main(argv: list[str] | None = None) -> int:
         "gem5_stat_keys": {k: v[0] for k, v in resolved.items()},
         "notes": "GEM5 is an external reference model, not a cycle oracle; rows carry "
         "deltas only and make no hardware claim. The pinned classic cache hierarchy keeps "
-        "gem5 default prefetcher and replacement policies, so cache deltas reflect "
-        "reference-model policy differences (simIR has no prefetcher).",
+        "gem5 default prefetcher and replacement policies; simIR default timing rows have "
+        "no prefetcher, while admitted cache-dimension profiles can select one. The CPU "
+        "preset is a separate provenance identity (RiscvTimingSimpleCPU or RiscvO3CPU).",
     }
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)

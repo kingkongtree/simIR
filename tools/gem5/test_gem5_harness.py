@@ -254,6 +254,7 @@ class HarnessTests(unittest.TestCase):
             )
             self.assertTrue(report_path.exists())
             self.assertIn("GEM5 pipeline reference comparison", markdown_path.read_text(encoding="utf-8"))
+            self.assertEqual(provenance["cpu_preset"], "RiscvTimingSimpleCPU")
             feedback = json.loads(feedback_path.read_text(encoding="utf-8"))
             self.assertFalse(feedback["runtime_inference"])
             self.assertEqual(feedback["provenance"]["trace_sha256"], provenance["trace_sha256"])
@@ -265,6 +266,47 @@ class HarnessTests(unittest.TestCase):
             self.assertEqual(report["comparison"], second["comparison"])
             self.assertEqual(report["simir"], second["simir"])
             self.assertEqual(report["gem5"], second["gem5"])
+
+    def test_o3_cpu_preset_is_a_separate_provenance_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            simir = write_executable(root / "simir", fake_simir())
+            gem5 = write_executable(root / "gem5", fake_gem5())
+            elf = root / "guest.elf"
+            elf.write_bytes(b"\x7fELFguest")
+            out_dir = root / "out-o3"
+            report_path = root / "report-o3.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = harness.main(
+                    [
+                        "--gem5",
+                        str(gem5),
+                        "--simir",
+                        str(simir),
+                        "--elf",
+                        str(elf),
+                        "--max-steps",
+                        "4",
+                        "--cpu",
+                        "o3",
+                        "--out-dir",
+                        str(out_dir),
+                        "--report",
+                        str(report_path),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            provenance = report["provenance"]
+            self.assertEqual(provenance["cpu_preset"], "RiscvO3CPU")
+            self.assertEqual(
+                provenance["gem5_pinned_config_sha256"],
+                harness.sha256_file(HERE / "gem5_pinned_o3.py"),
+            )
+            self.assertNotEqual(
+                provenance["gem5_pinned_config_sha256"],
+                harness.sha256_file(HERE / "gem5_pinned.py"),
+            )
 
 
 if __name__ == "__main__":

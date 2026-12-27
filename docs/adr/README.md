@@ -51,8 +51,10 @@ consequences; one page each; add only when a decision is actually made.
 
 - [0044 — Cache-hierarchy dialect and pinned GEM5 classic-cache dimension mapping](0044-cache-hierarchy-dialect-and-gem5-classic-dimension-mapping.md) (accepted 2026-12-27: typed `timing-cache-hierarchy` 1.0 dialect with verify/admit and typed rejections; pinned 1:1 `GEM5_CLASSIC_DIMENSIONS` record with modeled vs rejected-at-admission status per GEM5 classic-cache parameter; model extensions for latency split, prefetching, replacement, write allocate/clean, MSHR target bounds, and memory channels/bus scaled into contention; default rows byte-identical, pinned rows in [cache-timing.md](../performance/cache-timing.md))
 
+- [0045 — Admitted timing profiles and offline DSE loop admission evidence](0045-admitted-timing-profiles-and-offline-dse-loop.md) (accepted 2026-12-27: typed `CandidateIr`/named `timing::profile` presets with accuracy-timing gating; pinned `RiscvO3CPU` preset and separate provenance identity; offline `dse.py` features/surrogate/search/admit/plugin with replay identity, parallel exact replay archive/Pareto, measured-row admission, and clean plugin SKIP; admitted `prefetch-nextline` row and pinned O3 reference rows in [dse-loop.md](../performance/dse-loop.md))
+
 Developer guides live in [docs/dev/](../dev/README.md). Host acceleration is tracked as
 tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029), the O3b two-stage
 TLB/permission cache is formally closed (ADR 0041), and native DBT/intra-machine threading
-is formally closed without adoption (ADR 0042). Timing local models and offline calibration
-boundaries are ADR 0026/0043.
+is formally closed without adoption (ADR 0042). Timing local models, offline calibration,
+cache-dimension parity, and DSE admission boundaries are ADR 0026/0043/0044/0045.

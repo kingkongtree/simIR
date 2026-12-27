@@ -144,9 +144,9 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
   op-graph tooling ([calibration.py](../../tools/calib/calibration.py),
   [opgraph.py](../../tools/calib/opgraph.py)).
 - [scripts/check.sh](../../scripts/check.sh) runs formatting, clippy with warnings denied, the
-  docs gate, docs-gate self-tests, performance, GEM5 harness, and calibration tool tests,
-  the optional performance drift/FFI/GEM5 gates, workspace tests, KB ingest, KB tests, and
-  KB evaluation at 100 percent.
+  docs gate, docs-gate self-tests, performance, GEM5 harness, calibration, and DSE tool
+  tests, the optional performance drift/FFI/GEM5 gates, workspace tests, KB ingest, KB
+  tests, and KB evaluation at 100 percent.
 - [scripts/check-perf.sh](../../scripts/check-perf.sh) is the optional performance drift
   gate. It compares a candidate capture with the frozen baseline capture and skips cleanly
   when the candidate or baseline is absent.
@@ -340,10 +340,13 @@ Coverage evidence by area:
   contention), and the cache-dimension extensions and dialect (FIFO/LRU order,
   sequential/response latencies, next-line/stride prefetch with page stop,
   write-no-allocate/writeback-clean, MSHR slot serialization, admission rejections, and
-  default-config report identity); GEM5 harness tests cover the trace adapter, pinned
-  invocation, delta report, provenance, and clean SKIP; two-axis tests cover surface
-  binding, fail-closed pairs, notices, relaxed
-  cadence limits, and checkpoint equivalence; `accel`/`simt` tests cover mailbox/queue,
+  default-config report identity); named timing-profile tests cover static presets,
+  accuracy gating, and mutual exclusion with timing-model flags; GEM5 harness tests cover
+  the trace adapter, pinned timing-simple/O3 presets, delta report, provenance, and clean
+  SKIP; DSE tool tests cover surrogate score/replay identity, staged parallel search
+  archive/mapping/Pareto, measured-row admission denial, rejected cache dimensions, and
+  plugin SKIP/failure; two-axis tests cover surface binding, fail-closed pairs, notices,
+  relaxed cadence limits, and checkpoint equivalence; `accel`/`simt` tests cover mailbox/queue,
   TCM/DMA, matrix tiles, host-SIMD kernels, golden checksums, shared-trace replay, and
   split/resume; IR tests cover events/effects/rendering and the dump log; checkpoint/debug
   tests cover identity binding, tamper rejection, and GDB RSP.

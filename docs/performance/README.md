@@ -19,6 +19,7 @@ and tracked by issues in [ISSUES.md](../ISSUES.md).
 | [memory-timing.md](memory-timing.md) | Optional hazard, TLB/page-walk, and multi-hart contention timing rows |
 | [cache-timing.md](cache-timing.md) | Cache-dimension parity rows: prefetch, replacement, write policy, latencies, MSHR, memory organization |
 | [offline-calibration.md](offline-calibration.md) | Offline calibration dataset/scorer/provenance schemas, pinned score rows, and op-graph/IREE adapter |
+| [dse-loop.md](dse-loop.md) | Offline DSE search/surrogate/admission rows, pinned GEM5 O3 reference rows, timing profiles, and plugin SKIP |
 | [generate-baseline.sh](generate-baseline.sh) | Baseline generation script: capture, coverage sync, doc refresh |
 
 Raw JSON captures are not tracked in this directory; they stay under gitignored
@@ -76,6 +77,9 @@ All tools are stdlib Python and run from the repository root with `scripts/env.s
 | `tools/calib/calibration.py` | Offline calibration dataset builder, exact-rational scorer, and replay identity check; static provenance records |
 | `tools/calib/opgraph.py` | Optional offline IREE export adapter into the `timing-opgraph` dialect; clean SKIP when data is absent |
 | `tools/calib/test_calibration.py` | Hermetic tests for dataset/scorer/replay/provenance schemas, op-graph projection, and SKIP behavior |
+| `tools/dse/dse.py` | Offline DSE features, deterministic surrogate score/replay, staged parallel search archive, measured-row admission, and external plugin contract |
+| `tools/dse/test_dse.py` | Hermetic fake-simir/fake-plugin DSE tests (determinism, replay, search mapping, admission denial, rejected dimensions, SKIP) |
+| `tools/gem5/gem5_pinned_o3.py` | Pinned GEM5 `RiscvO3CPU` SE reference preset (separate provenance identity) |
 
 ## Reading and updating baselines
 

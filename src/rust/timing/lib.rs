@@ -14,13 +14,16 @@ mod model;
 mod schema;
 
 pub(crate) use model::{cache, memory, pipeline, queue};
-pub(crate) use schema::{cache_dialect, config, opgraph, report};
+pub(crate) use schema::{cache_dialect, candidate, config, opgraph, report};
 
 pub use cache::{CacheReport, CacheStats};
 pub use cache_dialect::{
     AdmissionRejection, CacheHierarchyIr, CacheLevelIr, CacheRole, CacheScope, ClusivityIr,
     DimensionMapping, DimensionStatus, GEM5_CLASSIC_DIMENSIONS, MemoryIr, PrefetchIr,
     PrefetchKindIr, ReplacementPolicyIr, WritePolicyIr,
+};
+pub use candidate::{
+    CandidateError, CandidateIr, DEFAULT_PROFILE, profile, profile_candidate, profile_names,
 };
 pub use config::{
     BranchResolution, CacheConfig, ContentionConfig, HazardConfig, MemoryHierarchyConfig, OpClass,

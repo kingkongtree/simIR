@@ -1634,6 +1634,21 @@
         "timing",
         "cache"
       ]
+    },
+    {
+      "id": "added-223",
+      "question": "How does the offline DSE loop rank candidates, admit profiles from exact replay rows, pin GEM5 O3 reference rows, and handle the external plugin contract?",
+      "expect_paths": [
+        "docs/adr/0045-admitted-timing-profiles-and-offline-dse-loop.md",
+        "docs/performance/dse-loop.md",
+        "tools/dse/dse.py",
+        "src/rust/timing/schema/candidate.rs"
+      ],
+      "top_k": 5,
+      "tags": [
+        "timing",
+        "dse"
+      ]
     }
   ]
 }
