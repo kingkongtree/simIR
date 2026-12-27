@@ -48,7 +48,7 @@ third-party crates, so the source package builds offline with a stable Rust tool
 
 ## Interfaces
 
-- Profiles: `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp`, default `base`. Composition and extension
+- Profiles: `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv`, default `base`. Composition and extension
   dependencies are defined in [docs/ISA.md](docs/ISA.md#5-runtime-profiles).
 - Boards: `virt`, `virt-1g`, `virt-full`, `virt-aia`,
   `virt-aia-1g`, `virt-hypervisor-aia`, `virt-hypervisor-aia-1g`, `virt-accel`,

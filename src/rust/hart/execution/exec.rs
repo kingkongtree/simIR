@@ -232,7 +232,10 @@ impl Hart {
             | Op::AmoMinD
             | Op::AmoMaxD
             | Op::AmoMinuD
-            | Op::AmoMaxuD => self.exec_atomic(ins, a, b, pc, next, bus, obs),
+            | Op::AmoMaxuD
+            | Op::AmoCasW
+            | Op::AmoCasD
+            | Op::AmoCasQ => self.exec_atomic(ins, a, b, pc, next, bus, obs),
             // B: Zba/Zbb/Zbs (integer register operations).
             Op::Sh1Add
             | Op::Sh2Add
@@ -273,8 +276,16 @@ impl Hart {
             | Op::Binv
             | Op::Binvi
             | Op::Bset
-            | Op::Bseti => {
+            | Op::Bseti
+            | Op::Clmulr
+            | Op::CzeroEqz
+            | Op::CzeroNez => {
                 self.state.write_x(rd, exec_b(ins.op, a, b, ins.imm));
+                Exec::Next(next)
+            }
+            // Zihintntl hints and Zimop may-be-operations write zero to rd (NTL writes x0).
+            Op::Ntl(_) | Op::MopR(_) | Op::MopRr(_) => {
+                self.state.write_x(rd, 0);
                 Exec::Next(next)
             }
             // Scalar cryptography (ADR 0047): Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh.
@@ -403,7 +414,7 @@ impl Hart {
                     illegal(pc, ins.raw.bits)
                 }
             }
-            Op::SfenceVma => {
+            Op::SfenceVma | Op::SinvalVma | Op::SfenceWInval | Op::SfenceInvalIr => {
                 // sfence.vma: legal in M and S; U illegal; S with TVM illegal. It orders the
                 // preceding page-table writes before the following accesses and drops the
                 // matching cached translations (rs1 = address, rs2 = ASID, x0 = all). A satp
@@ -421,10 +432,12 @@ impl Hart {
                             pc,
                         ))
                     } else {
-                        let addr = self.operand_or_all(ins.rs1);
-                        let asid = self.operand_or_all(ins.rs2).map(|v| (v & 0xffff) as u16);
-                        let vmid = mmu::hgatp_vmid(self.state.hgatp);
-                        self.sfence_guest(vmid, addr, asid);
+                        if matches!(ins.op, Op::SfenceVma | Op::SinvalVma) {
+                            let addr = self.operand_or_all(ins.rs1);
+                            let asid = self.operand_or_all(ins.rs2).map(|v| (v & 0xffff) as u16);
+                            let vmid = mmu::hgatp_vmid(self.state.hgatp);
+                            self.sfence_guest(vmid, addr, asid);
+                        }
                         Exec::Next(next)
                     }
                 } else {
@@ -434,9 +447,11 @@ impl Hart {
                         Privilege::User => false,
                     };
                     if legal {
-                        let addr = self.operand_or_all(ins.rs1);
-                        let asid = self.operand_or_all(ins.rs2).map(|v| (v & 0xffff) as u16);
-                        self.sfence_vma(addr, asid);
+                        if matches!(ins.op, Op::SfenceVma | Op::SinvalVma) {
+                            let addr = self.operand_or_all(ins.rs1);
+                            let asid = self.operand_or_all(ins.rs2).map(|v| (v & 0xffff) as u16);
+                            self.sfence_vma(addr, asid);
+                        }
                         Exec::Next(next)
                     } else {
                         illegal(pc, ins.raw.bits)
@@ -596,6 +611,130 @@ impl Hart {
                 Exec::Next(next)
             }
         }
+    }
+
+    /// Zacas compare-and-swap (`amocas.w/d/q`): read the current value, compare with `rs2`
+    /// (even register pair for q), swap in `rs2` on equality, and return the old value in
+    /// `rd` (even register pair for q).
+    #[allow(clippy::too_many_arguments)]
+    fn exec_amocas(
+        &mut self,
+        ins: &Instruction,
+        va: u64,
+        b: u64,
+        pa: u64,
+        pc: u64,
+        next: u64,
+        bus: &mut impl Bus,
+        obs: &mut Observation<'_>,
+        mode: Privilege,
+        is_q: bool,
+        is_d: bool,
+    ) -> Exec {
+        let width = if is_q {
+            16
+        } else if is_d {
+            8
+        } else {
+            4
+        };
+        if is_q {
+            let rs2_idx = ins.rs2.unwrap_or(Reg::ZERO).index();
+            let cmp_lo = b;
+            let cmp_hi = self
+                .state
+                .read_x(Reg::x((rs2_idx + 1) as u8).unwrap_or(Reg::ZERO));
+            let old_lo = match bus.read(pa, 8) {
+                Ok(v) => v,
+                Err(_) => return Exec::Trap(Trap::new(TrapCause::StoreAccess, va, pc)),
+            };
+            let old_hi = match bus.read(pa.wrapping_add(8), 8) {
+                Ok(v) => v,
+                Err(_) => return Exec::Trap(Trap::new(TrapCause::StoreAccess, va, pc)),
+            };
+            if old_lo == cmp_lo && old_hi == cmp_hi {
+                if bus.write(pa, 8, cmp_lo).is_err()
+                    || bus.write(pa.wrapping_add(8), 8, cmp_hi).is_err()
+                {
+                    return Exec::Trap(Trap::new(TrapCause::StoreAccess, va, pc));
+                }
+                if obs.is_active() {
+                    let attrs = bus.memory_attrs(pa);
+                    obs.access_as(pc, AccessKind::Load, va, 8, Some(old_lo), attrs, mode);
+                    obs.access_as(
+                        pc,
+                        AccessKind::Load,
+                        va.wrapping_add(8),
+                        8,
+                        Some(old_hi),
+                        attrs,
+                        mode,
+                    );
+                    obs.access_as(pc, AccessKind::Store, va, 8, Some(cmp_lo), attrs, mode);
+                    obs.access_as(
+                        pc,
+                        AccessKind::Store,
+                        va.wrapping_add(8),
+                        8,
+                        Some(cmp_hi),
+                        attrs,
+                        mode,
+                    );
+                }
+            } else if obs.is_active() {
+                let attrs = bus.memory_attrs(pa);
+                obs.access_as(pc, AccessKind::Load, va, 8, Some(old_lo), attrs, mode);
+                obs.access_as(
+                    pc,
+                    AccessKind::Load,
+                    va.wrapping_add(8),
+                    8,
+                    Some(old_hi),
+                    attrs,
+                    mode,
+                );
+            }
+            let rd_idx = ins.rd.unwrap_or(Reg::ZERO).index();
+            self.state
+                .write_x(Reg::x(rd_idx as u8).unwrap_or(Reg::ZERO), old_lo);
+            self.state
+                .write_x(Reg::x((rd_idx + 1) as u8).unwrap_or(Reg::ZERO), old_hi);
+            return Exec::Next(next);
+        }
+        let old = match bus.read(pa, width) {
+            Ok(v) => v,
+            Err(_) => return Exec::Trap(Trap::new(TrapCause::StoreAccess, va, pc)),
+        };
+        let took = if is_d {
+            old == b
+        } else {
+            (old as u32) == (b as u32)
+        };
+        if took
+            && bus
+                .write(pa, width, if is_d { b } else { b & 0xffff_ffff })
+                .is_err()
+        {
+            return Exec::Trap(Trap::new(TrapCause::StoreAccess, va, pc));
+        }
+        if obs.is_active() {
+            let attrs = bus.memory_attrs(pa);
+            obs.access_as(pc, AccessKind::Load, va, width, Some(old), attrs, mode);
+            if took {
+                obs.access_as(
+                    pc,
+                    AccessKind::Store,
+                    va,
+                    width,
+                    Some(if is_d { b } else { b & 0xffff_ffff }),
+                    attrs,
+                    mode,
+                );
+            }
+        }
+        let rd_value = if is_d { old } else { sext32(old) };
+        self.state.write_x(ins.rd.unwrap_or(Reg::ZERO), rd_value);
+        Exec::Next(next)
     }
 
     /// Fence/address operand as `Option`: x0 means "all" (`None`), otherwise the register
@@ -818,8 +957,16 @@ impl Hart {
                 | Op::AmoMaxD
                 | Op::AmoMinuD
                 | Op::AmoMaxuD
+                | Op::AmoCasD
         );
-        let width = if is_d { 8 } else { 4 };
+        let is_q = ins.op == Op::AmoCasQ;
+        let width = if is_q {
+            16
+        } else if is_d {
+            8
+        } else {
+            4
+        };
         let va = a;
         let rd = ins.rd.unwrap_or(Reg::ZERO);
         let (mode, virt) = self.state.effective_data_priv();
@@ -859,6 +1006,9 @@ impl Hart {
             Ok(pa) => pa,
             Err(trap) => return Exec::Trap(trap),
         };
+        if matches!(ins.op, Op::AmoCasW | Op::AmoCasD | Op::AmoCasQ) {
+            return self.exec_amocas(ins, a, b, pa, pc, next, bus, obs, mode, is_q, is_d);
+        }
         if matches!(ins.op, Op::ScW | Op::ScD) {
             // SC succeeds only if the reservation matches, the bus has not invalidated it
             // (a write to an overlapping range from any hart clears it), and the value is
@@ -1622,6 +1772,29 @@ fn exec_b(op: Op, a: u64, b: u64, imm: Option<Imm>) -> u64 {
         Op::Binvi => a ^ (1u64 << (sh & 63)),
         Op::Bset => a | (1u64 << (b & 63)),
         Op::Bseti => a | (1u64 << (sh & 63)),
+        Op::Clmulr => {
+            let mut out = 0u64;
+            for i in 0..64u32 {
+                if (b >> i) & 1 != 0 {
+                    out ^= a >> (63 - i);
+                }
+            }
+            out
+        }
+        Op::CzeroEqz => {
+            if b == 0 {
+                0
+            } else {
+                a
+            }
+        }
+        Op::CzeroNez => {
+            if b != 0 {
+                0
+            } else {
+                a
+            }
+        }
         _ => unreachable!("exec_b called for non-bitmanip op"),
     }
 }
@@ -1669,5 +1842,20 @@ mod tests {
         assert_eq!(sext32(0xffff_ffff), u64::MAX);
         assert_eq!(sext32(0x7fff_ffff), 0x7fff_ffff);
         assert_eq!(sext32(0x8000_0000), 0xffff_ffff_8000_0000);
+    }
+
+    #[test]
+    fn unpriv_breadth_bitmanip_ops() {
+        // Zbc clmulr: bit i of b selects a >> (63 - i).
+        assert_eq!(exec_b(Op::Clmulr, 0, u64::MAX, None), 0);
+        assert_eq!(exec_b(Op::Clmulr, 1, 1, None), 0);
+        assert_eq!(exec_b(Op::Clmulr, 1, 1u64 << 63, None), 1);
+        assert_eq!(exec_b(Op::Clmulr, 1u64 << 63, 1, None), 1);
+        assert_eq!(exec_b(Op::Clmulr, 0x8000_0000_0000_0001, 3, None), 3);
+        // Zicond czero.eqz/czero.nez: result is rs1 iff the condition holds, else 0.
+        assert_eq!(exec_b(Op::CzeroEqz, 0x1234, 0, None), 0);
+        assert_eq!(exec_b(Op::CzeroEqz, 0x1234, 7, None), 0x1234);
+        assert_eq!(exec_b(Op::CzeroNez, 0x1234, 0, None), 0x1234);
+        assert_eq!(exec_b(Op::CzeroNez, 0x1234, 7, None), 0);
     }
 }

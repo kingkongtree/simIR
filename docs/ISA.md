@@ -8,74 +8,59 @@ the command surface is `simir --help`, and uncovered ISA work is in [ISSUES.md](
 
 ## 1. Architecture layers
 
-simIR separates four layers that are often conflated in a feature list.
+simIR separates four layers:
 
-- **Base ISA contract** — RV64I instruction execution, Zicsr, Zifencei, and the M/S/U
-  privileged execution model with traps and delegated interrupts.
-- **Standard extensions** — modular unprivileged and privileged additions. Each extension
-  declares its prerequisites and what state, CSRs, or instructions it adds. An extension is
-  not a profile.
-- **Runtime profiles** — named compositions of the base ISA and extensions. A profile is a
-  compatibility and validation identity. It selects which extensions a build exposes, and
-  it binds checkpoint and oracle behaviour.
-- **Implementation** — concrete decoder, execution, MMU, device, and tooling modules that
-  implement these contracts. Code ownership is listed in [dev/architecture.md §12](dev/architecture.md#12-feature-map).
+- **Base ISA contract** — RV64I, Zicsr, Zifencei, and the M/S/U execution model with
+  traps and delegated interrupts.
+- **Standard extensions** — modular unprivileged/privileged additions; each extension
+  declares prerequisites and state, CSRs, or instructions, and is not a profile.
+- **Runtime profiles** — named compositions binding checkpoint and oracle behaviour.
+- **Implementation** — decoder, execution, MMU, device, and tooling modules, owned per
+  [dev/architecture.md §12](dev/architecture.md#12-feature-map).
 
-The contract layer answers "what architecture is defined". The implementation layer answers
-"where and how simIR realises it". Changing a decoder module does not redefine an extension,
-and adding an extension does not change an existing profile.
+The contract defines what architecture is defined; implementation defines how simIR
+realises it. Changing a decoder does not redefine an extension, and adding an extension
+does not change an existing profile.
 
 ## 2. Base architecture
 
 ### 2.1 Integer and instruction encoding
 
-- **RV64I** — 64-bit base integer instructions with 32-bit instruction words and
-  little-endian memory.
-- **Instruction alignment** — with the C extension, instruction addresses are 2-byte
-  aligned and 16-bit parcels are supported. Without C, IALIGN is 32 bits. A 32-bit
-  instruction crossing a 4 KiB page boundary executes normally when the second parcel is
-  resident.
-- **Misaligned data access** — ordinary integer loads and stores may be misaligned, as
-  defined by the model's memory contract. AMO and LR/SC accesses require natural alignment
-  and trap otherwise.
-- **FENCE and FENCE.I** — FENCE carries typed `fm`, `pred`, and `succ` fields. The fields
-  are preserved through decode, encode, and formatting. LR, SC, and AMO instructions preserve
-  their `aq` and `rl` ordering bits and render the corresponding `.aq`, `.rl`, or `.aqrl`
-  suffix.
+- **RV64I** — 64-bit base integer instructions, 32-bit words, little-endian memory.
+- **Instruction alignment** — C allows 2-byte alignment and 16-bit parcels; without C,
+  IALIGN is 32 bits. A 32-bit instruction crossing a 4 KiB page boundary executes when the
+  second parcel is resident.
+- **Misaligned data access** — ordinary loads/stores may be misaligned; AMO and LR/SC
+  require natural alignment and trap otherwise.
+- **FENCE and FENCE.I** — FENCE keeps typed `fm`/`pred`/`succ`; LR/SC/AMO keep `aq`/`rl`
+  and render `.aq`, `.rl`, or `.aqrl`.
 
 ### 2.2 CSRs and privileged execution
 
-- **CSR instructions** — Zicsr read/modify/write semantics with architectural read-only and
-  WARL masks.
-- **Privilege modes** — Machine (M), Supervisor (S), and User (U). The implementation
-  provides synchronous trap delegation, asynchronous interrupt delegation, `sret`, `mret`,
-  `ecall`, `ebreak`, and `WFI` legality checks.
-- **MMU** — Sv39, Sv48, and Sv57 page-table translation with 4 KiB, 2 MiB, and 1 GiB
-  leaves, A/D updates, `SUM`, `MXR`, and `MPRV`. The translation cache is architecturally
-  invisible and is not checkpointed.
-- **PMP** — 16 PMP entries with 4-byte granularity, 54-bit physical addresses, TOR, NA4,
-  and NAPOT matching, first-match priority, and locked M-mode restrictions.
-- **Counter access** — `mcycle` and `minstret` are available in M-mode. Read access to
-  `cycle`, `time`, and `instret` for S/U modes follows the selected profile's Zicntr
-  contract.
+- **CSR instructions** — Zicsr read/modify/write semantics with read-only and WARL masks.
+- **Privilege modes** — M, S, U with synchronous/asynchronous trap delegation, `sret`,
+  `mret`, `ecall`, `ebreak`, and `WFI` legality checks.
+- **MMU** — Sv39/Sv48/Sv57 translation with 4 KiB/2 MiB/1 GiB leaves, A/D updates, `SUM`,
+  `MXR`, `MPRV`; the translation cache is architecturally invisible and not checkpointed.
+- **PMP** — 16 entries, 4-byte granularity, 54-bit addresses, TOR/NA4/NAPOT, first-match
+  priority, locked M-mode restrictions.
+- **Counter access** — `mcycle`/`minstret` in M-mode; S/U `cycle`/`time`/`instret` follow
+  the profile's Zicntr contract.
 
 ## 3. Unprivileged extensions
 
 ### M — Integer multiply and divide
 
-- Requires RV64I.
-- Adds `MUL`, `MULH`, `MULHSU`, `MULHU`, `DIV`, `DIVU`, `REM`, `REMU`, and the 32-bit
-  `*W` forms.
+- Requires RV64I; adds `MUL*`, `DIV*`, `REM*`, and the 32-bit `*W` forms.
 - Divide-by-zero and signed overflow return the architectural result values instead of
   trapping.
 
 ### A — Atomic instructions
 
-- Requires RV64I.
-- Adds LR/SC and AMO instructions for 32-bit and 64-bit widths.
-- Preserves `aq`/`rl` ordering bits and reports atomic ordering in effects and formatting.
-- LR reservations are per hart. Stores from another hart invalidate reservations. SC
-  success and failure follow the reservation state.
+- Requires RV64I; adds LR/SC and AMO for 32-bit and 64-bit widths, preserving `aq`/`rl`
+  ordering bits in effects and formatting.
+- LR reservations are per hart; stores from another hart invalidate them, and SC success
+  and failure follow the reservation state.
 
 ### F and D — Floating point
 
@@ -89,21 +74,15 @@ and adding an extension does not change an existing profile.
 
 ### C — Compressed instructions
 
-- Requires RV64I.
-- Expands 16-bit parcels into the same typed operations as their 32-bit counterparts.
-- Supports the compressed integer, branch, jump, stack-pointer, load/store, and
-  floating-point load/store forms used by the implementation.
+- Requires RV64I; expands 16-bit parcels into the same typed operations as their 32-bit
+  counterparts (integer, branch, jump, stack-pointer, load/store, and FP load/store forms).
 
 ### B bit-manipulation subset
 
-- Requires RV64I.
-- Implemented subextensions:
-  - **Zba** — address-generation operations such as `sh1add`, `sh2add`, `sh3add`, and
-    word-width variants.
-  - **Zbb** — basic bit manipulation, counting, min/max, sign extension, rotates, OR-combine,
-    and byte-reversal operations.
-  - **Zbs** — single-bit set, clear, invert, and extract operations.
-- Other B subextensions are not covered (see [ISA-03](ISSUES.md#isa-03)).
+- Requires RV64I; **Zba** adds address generation (`sh1add`/`sh2add`/`sh3add` and word
+  forms), **Zbb** adds basic bit manipulation, counting, min/max, sign extension, rotates,
+  OR-combine, and byte reversal, and **Zbs** adds single-bit set/clear/invert/extract.
+- Zbc, Zbkb, Zbkc, and Zbkx complete B 1.0.0 through the `unpriv` and `crypto` profiles.
 
 ### Scalar cryptography — Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh
 
@@ -111,20 +90,24 @@ and adding an extension does not change an existing profile.
   Volume I v1.0.1: Zbkb `pack*`/`brev8`, Zbkc `clmul`/`clmulh`, Zbkx `xperm4`/`xperm8`,
   Zknd/Zkne AES-64, Zknh SHA-2 transforms, Zksed SM4, Zksh SM3; functional semantics only.
 
+### Zbc, Zicond, hints, Zimop, and Zacas — `unpriv` profile
+
+- Requires RV64I (Zacas requires A); selected by `--profile unpriv` (ADR 0048).
+- Zbc adds `clmul`/`clmulh` (shared with Zbkc) and `clmulr`; Zicond adds
+  `czero.eqz`/`czero.nez`; Zihintpause `pause` (`fence w, 0` encoding) and Zihintntl
+  `ntl.p1/pall/s1/all` (`add x0, x0, rs`) are hints; Zimop `mop.r.n`/`mop.rr.n` writes
+  zero to rd; Zacas `amocas.w/d/q` preserves `aq`/`rl` (`.q` needs even register pairs).
+
 ### Zicntr — Base counters
 
-- Requires Zicsr.
-- Defines the architectural `cycle`, `time`, and `instret` counters and the S/U access
-  gates through `mcounteren` and `scounteren`.
-- Whether `cycle` and `instret` are readable from S/U modes is policy-selected by the
-  active profile. `time` is tied to the platform timer source.
+- Requires Zicsr; defines `cycle`/`time`/`instret` and the `mcounteren`/`scounteren` gates.
+- S/U readability of `cycle`/`instret` is profile policy; `time` follows the platform
+  timer source.
 
 ### Zihpm — Hardware performance counters
 
-- Requires Zicsr.
-- Defines the M-mode and S-mode HPM counter and event CSR windows.
-- In this implementation the counters are a storage model. They do not sample host events
-  or increment automatically.
+- Requires Zicsr; defines the M-mode and S-mode HPM counter and event CSR windows.
+- Counters are a storage model: they do not sample host events or increment automatically.
 
 ## 4. Privileged extensions
 
@@ -143,6 +126,15 @@ and adding an extension does not change an existing profile.
 - When `ADUE` is clear, missing A/D bits fault without write-back. H-stage two-stage
   translation has independent `henvcfg.ADUE` and `menvcfg.ADUE` gating.
 - Profiles: `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`.
+
+### Svpbmt, Svinval, Svade, and Svvptc — `sv` profile
+
+- Requires S-mode and paged translation; selected by `--profile sv` (ADR 0048).
+- Svpbmt adds PBMTE WARL and validates leaf PTE PBMT (non-leaf and value 3 fault; a
+  two-stage VS walk also needs `henvcfg.PBMTE`); Svinval adds `sinval.vma`,
+  `sfence.w.inval`, and `sfence.inval.ir` on the SFENCE.VMA legality path; Svade ties
+  `menvcfg.ADUE` to zero and faults missing A/D bits; Svvptc needs no fence after an
+  invalid-to-valid PTE.
 
 ### Smaia and Ssaia — Advanced Interrupt Architecture
 
@@ -208,6 +200,8 @@ and is bound into checkpoint identity. Profiles are not a sequence of developmen
 | `rvv` | `svadu` + Zve64x | RVV 1.0 integer vector subset (VLEN=128) |
 | `rvv-fp` | `rvv` + V | Full V vector floating point (VLEN=128, ELEN=64) |
 | `crypto` | `base` + Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh | RV64 scalar cryptography (ADR 0047) |
+| `unpriv` | `base` + Zbc/Zicond/Zihintpause/Zihintntl/Zimop/Zacas | Unprivileged breadth (ADR 0048) |
+| `sv` | `base` + Svpbmt/Svinval/Svade/Svvptc | Supervisor system breadth (ADR 0048) |
 
 The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, Zve64x, V, the
 scalar cryptography set, and all other extensions not listed in the table. Profiles append
@@ -223,17 +217,21 @@ evidenced.
   consumer ([ISA-01](ISSUES.md#isa-01)).
 - **Security and isolation** — Smmtt, CoVE/AP-TEE, and IOMMU/IOPMP are not implemented;
   they open on a concrete scenario ([ISA-02](ISSUES.md#isa-02)).
-- **Additional unprivileged breadth** — RV32/RV32E/RV64E, Zvfh/FP16, CFI, hints
-  (Zihintntl/Zihintpause), Zimop/Zicond, Zawrs/Zacas/Zabha/Zalasr, Ztso, Q/Zfh/BF16/Zfa,
-  Zfinx family, Zc*, B subextensions beyond Zba/Zbb/Zbs, vector crypto, and
-  Zilsd/Zclsd are not covered ([ISA-03](ISSUES.md#isa-03)).
+- **Additional unprivileged breadth** — RV32/RV32E/RV64E, Q 2.2, Zfh/Zfhmin, BF16, Zfa,
+  Zfinx family, Zvfh, Zc*, Zawrs, Zabha, Zalasr, Ztso, vector crypto, Zilsd/Zclsd,
+  Zicfilp/Zicfiss, and remaining ratified groups are not covered
+  ([ISA-06](ISSUES.md#isa-06)).
 - **Additional privileged/system breadth** — Smstateen/Ssstateen, Smcsrind/Sscsrind,
-  Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer
-  masking (Zpm), CFI privileged controls, Svpbmt/Svnapot/Svinval/Svvptc/Svade, and debug
-  triggers beyond the GDB path are not covered ([ISA-04](ISSUES.md#isa-04)).
-- **Accelerator ISA domains** — NPU `Zve/Zvt` execution is not implemented. The
-  `virt-accel`/`virt-simt` domains are separate deterministic contracts (ADR 0036, ADR
-  0037, ADR 0039); their Linux coverage is the R2 `simd`/`simt` initrd gate (ADR 0046).
+  Smepmp, Smcntrpmf, Smrnmi, Smcdeleg/Ssccfg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer
+  masking (Zpm), CFI privileged controls, Svnapot, and debug triggers beyond the GDB path
+  are not covered ([ISA-08](ISSUES.md#isa-08)).
+- **Profile additions** — RVA23.1/RVB23.1 optional extensions (Svrsw60t59b,
+  Smdbltrp/Ssdbltrp, Smcdeleg/Ssccfg, Ssctr/Sscsrind, Ssqosid) and Zibi (`beqi`/`bnei`)
+  are not covered ([ISA-09](ISSUES.md#isa-09)).
+- **Accelerator ISA domains** — NPU `Zve/Zvt` execution is not implemented
+  ([ISA-07](ISSUES.md#isa-07)). The `virt-accel`/`virt-simt` domains are separate
+  deterministic contracts (ADR 0036, ADR 0037, ADR 0039); their Linux coverage is the R2
+  `simd`/`simt` initrd gate (ADR 0046).
 - **Platform workload targets** — AOSP Android, OpenHarmony, QNX 8, Zephyr RTOS, and
   adjacent community/vendor board and distribution directions are not part of this
   release; the exploratory ambition assessment and triggers are in
@@ -264,45 +262,41 @@ evidenced.
   gate; external guest suites, upstream riscv-tests/Spike/Sail differentials, Linux 6.x
   assets, and cross glibc/gcc toolchain paths are not part of it.
 - TLB counters are covered by Rust tests; no standalone `tlb_stats` entry is maintained.
-- Offline calibration tooling ([calibration.py](../tools/calib/calibration.py),
-  [opgraph.py](../tools/calib/opgraph.py)) and the offline DSE loop
-  ([dse.py](../tools/dse/dse.py)) are stdlib-only, file-based, and never linked into
-  `simir` or run in the guest/timing path; they produce ranking/proposal inputs with static
-  provenance and `runtime_inference: false`, never timing evidence rows, gates, or releases.
-  Candidate admission requires exact deterministic replay rows; the pinned GEM5
-  `RiscvO3CPU` preset is a separate reference provenance identity, and named timing
-  profiles are static typed presets gated by accuracy `timing` (ADR 0045).
+- Offline calibration ([calibration.py](../tools/calib/calibration.py),
+  [opgraph.py](../tools/calib/opgraph.py)) and DSE ([dse.py](../tools/dse/dse.py)) tools
+  are stdlib-only, file-based, and never linked into `simir` or run in the guest/timing
+  path; they produce static-provenance ranking inputs (`runtime_inference: false`), never
+  timing evidence rows, gates, or releases. Admission requires exact deterministic replay
+  rows; the pinned GEM5 `RiscvO3CPU` preset has its own provenance identity, and named
+  timing profiles are static presets gated by accuracy `timing` (ADR 0045).
 - Timing is a read-only analytic local model: the 5-stage in-order pipeline plus the
   optional decoupled command/uop queue and ROB sub-model (`simir timing --queue`) are
-  deterministic trace consumers with no hardware-accuracy or out-of-order claim; the
-  decoupled model issues in order, retires one command per cycle, scoreboards X/F registers
-  only, and charges fixed redirect penalties (ADR 0001, ADR 0026). Optional extensions add
-  a posted store buffer with matching-address forwarding, a single shared memory-port
-  structural rule, a fully-associative LRU TLB with fixed page-walk latency, and an analytic
-  multi-hart shared-port contention rule (`simir timing --store-buffer/--tlb/--multihart`);
-  they are disabled by default, do not model coherence or cycle-level SMP interleaving,
-  and do not claim hardware accuracy. Cache-dimension parity extensions add typed
-  latency-split, next-line/stride prefetch, LRU/FIFO replacement, write-allocate/clean,
-  bounded MSHR target slots, and memory channel/bus organization (`simir timing
-  --l1-sequential/--l1-prefetch/--replacement/--no-write-allocate/--l1-mshrs/
-  --memory-channels`), also default-off; unmodeled GEM5 classic-cache dimensions (write-through,
-  exclusive clusivity, other replacement/prefetcher classes, write buffers/allocator,
-  compression, partitioning, diagnostics, custom ranges) fail the typed cache-hierarchy
-  dialect admission (ADR 0044), and no prefetch queue latency or coalescing is modeled.
-  GEM5 scalar, RVV vector, and bare-metal fuzzy/stress reference rows are deltas only, never
-  a cycle oracle or a guest-correctness claim (ADR 0046).
+  deterministic trace consumers with no hardware-accuracy or out-of-order claim
+  (ADR 0001, ADR 0026). Optional extensions (posted store buffer/forwarding, shared memory
+  port, fully-associative LRU TLB with fixed walk latency, analytic multi-hart contention;
+  `simir timing --store-buffer/--tlb/--multihart`) and cache-dimension parity extensions
+  (latency split, next-line/stride prefetch, LRU/FIFO, write-allocate/clean, MSHR bounds,
+  memory channels/bus; `simir timing --l1-sequential/--l1-prefetch/--replacement/
+  --no-write-allocate/--l1-mshrs/--memory-channels`) are default-off, do not model
+  coherence or cycle-level SMP interleaving, and do not claim hardware accuracy. Unmodeled
+  GEM5 classic-cache dimensions (write-through, exclusive clusivity, other
+  replacement/prefetcher classes, write buffers/allocator, compression, partitioning,
+  diagnostics, custom ranges) fail the cache-hierarchy dialect admission (ADR 0044); no
+  prefetch queue latency or coalescing is modeled. GEM5 scalar, RVV vector, and bare-metal
+  fuzzy/stress rows are deltas only, never a cycle oracle or guest-correctness claim
+  (ADR 0046).
 - JIT code generation remains out of scope (ADR 0029 / ADR 0042); no JIT test entry is
   maintained.
 - Full-rootfs claims, KVM deployment claims and formal ISA proofs are not made.
 
 ## 7. ISA completeness and specification stages
 
-Sources pinned on 2026-12-26: the official [Ratified Specifications page](https://riscv.org/specifications/ratified/)
-for stage definitions, and the [Ratified ISA Specifications library](https://docs.riscv.org/reference/isa/index.html)
-snapshot 20260120 (Volumes I and II). Full pins live in [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references).
+Sources pinned on 2026-12-26: the [Ratified Specifications page](https://riscv.org/specifications/ratified/)
+and the [Ratified ISA Specifications library](https://docs.riscv.org/reference/isa/index.html)
+snapshot 20260120 (Volumes I and II); full pins in
+[cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references).
 Only official-stage Ratified specifications may enter a contract, profile bit, checkpoint
-ABI, or oracle claim; official-list and stage-transition tracking is
-[PROC-01](ISSUES.md#proc-01).
+ABI, or oracle claim; stage tracking is [PROC-01](ISSUES.md#proc-01).
 
 ### 7.1 Official specification stages
 
@@ -328,25 +322,28 @@ entries are tracked by the named issue in [ISSUES.md](ISSUES.md).
 |---|---|
 | Unprivileged: RV64I 2.1, Zicsr 2.0, Zifencei 2.0 | Ratified |
 | Unprivileged: M 2.0, A 2.1, F 2.2, D 2.2, C 2.0 | Ratified |
-| Unprivileged: B 1.0.0 — Zba/Zbb/Zbs only | Ratified |
+| Unprivileged: B 1.0.0 — Zba/Zbb/Zbs; Zbc/Zbkb/Zbkc/Zbkx via `unpriv`/`crypto` | Ratified |
+| Unprivileged: Zicond 1.0, Zihintpause 2.0, Zihintntl 1.0, Zimop 1.0, Zacas 1.0 (`unpriv`) | Ratified |
 | Unprivileged: Zicntr/Zihpm 2.0 (`sstc` and later profiles) | Ratified |
 | Unprivileged: RVWMO 2.0 — functional ordering; formal proof not claimed | Ratified |
 | Unprivileged: V 1.0 — full V at VLEN=128/ELEN=64 (`rvv`, `rvv-fp`) | Ratified |
 | Unprivileged: Scalar Cryptography 1.0.1 — Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh (`crypto`) | Ratified |
 | Privileged: Machine-level 1.13; Supervisor-level 1.13 | Ratified |
-| Privileged: Sstc 1.0; Svadu | Ratified |
+| Privileged: Sstc 1.0; Svadu; Svpbmt/Svinval/Svade/Svvptc (`sv`) | Ratified |
 | Privileged: H 1.0 | Ratified |
 | Privileged: AIA Smaia/Ssaia | Ratified |
+| Profiles: RVA23/RVB23 mandatory groups; RVA23.1/RVB23.1 adds optional extensions only (§7.4) | Ratified |
 
 ### 7.4 Uncovered specs — tracked by issues
 
 | Official specification group | Issue |
 |---|---|
-| Unprivileged: RV32I 2.1, RV32E/RV64E 2.0, Zihintntl/Zihintpause, Zimop, Zicond, Zawrs, Zacas, Zabha, Zalasr, Ztso, Q 2.2, Zfh/Zfhmin, BF16, Zfa, Zfinx/Zdinx/Zhinx/Zhinxmin, Zc*, vector crypto, Zilsd/Zclsd, CFI (`Zicfilp`/`Zicfiss`) | [ISA-03](ISSUES.md#isa-03) |
-| Privileged: Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer masking, CFI privileged controls | [ISA-04](ISSUES.md#isa-04) |
-| Separate specs: Svpbmt, Svnapot, Svinval, Svvptc, Svade, debug triggers | [ISA-04](ISSUES.md#isa-04) |
+| Unprivileged: RV32I 2.1, RV32E/RV64E 2.0, Q 2.2, Zfh/Zfhmin, BF16, Zfa, Zfinx/Zdinx/Zhinx/Zhinxmin, Zc*, Zawrs, Zabha, Zalasr, Ztso, vector crypto, Zilsd/Zclsd, CFI (`Zicfilp`/`Zicfiss`) | [ISA-06](ISSUES.md#isa-06) |
+| Privileged: Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi, Smcdeleg/Ssccfg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer masking, CFI privileged controls | [ISA-08](ISSUES.md#isa-08) |
+| Separate specs: Svnapot, debug triggers | [ISA-08](ISSUES.md#isa-08) |
+| Profile additions: RVA23.1/RVB23.1 optional (Svrsw60t59b, Smdbltrp/Ssdbltrp, Smcdeleg/Ssccfg, Ssctr/Sscsrind, Ssqosid), Zibi (`beqi`/`bnei`) | [ISA-09](ISSUES.md#isa-09) |
 | Security/IOMMU: IOMMU, Smmtt, CoVE/AP-TEE, IOPMP | [ISA-02](ISSUES.md#isa-02) |
-| Accelerator: Zve/Zvt and Coral NPU matrix/tensor | [ISA-03](ISSUES.md#isa-03) |
+| Accelerator: Zve/Zvt and Coral NPU matrix/tensor | [ISA-07](ISSUES.md#isa-07) |
 
 See [§6](#known-behavioural-limitations-and-exclusions) for the behavioural limits of the
 implemented contracts.
@@ -431,8 +428,8 @@ Score = 0.45×impact + 0.35×priority + 0.20×(6−cost), each dimension 1..5.
 | Rank | ID | Gap | Impact | Priority | Cost | Score | Issue |
 |---:|---|---|---:|---:|---:|---:|---|
 | 1 | GAP-09 | CMO extensions (Zicbom/Zicboz/Zicbop) | 3 | 2 | 4 | 2.45 | [ISA-01](ISSUES.md#isa-01) |
-| 2 | GAP-10 | Remaining B subextensions | 2 | 2 | 3 | 2.2 | [ISA-03](ISSUES.md#isa-03) |
-| 3 | GAP-12 | Privileged/system breadth | 2 | 2 | 4 | 2.0 | [ISA-04](ISSUES.md#isa-04) |
+| 2 | GAP-10 | Remaining unprivileged extensions | 2 | 2 | 3 | 2.2 | [ISA-06](ISSUES.md#isa-06) |
+| 3 | GAP-12 | Privileged/system breadth | 2 | 2 | 4 | 2.0 | [ISA-08](ISSUES.md#isa-08) |
 | 4 | GAP-11 | Security/IOMMU extensions | 2 | 2 | 5 | 1.8 | [ISA-02](ISSUES.md#isa-02) |
 [//]: # (workload-coverage:end)
 

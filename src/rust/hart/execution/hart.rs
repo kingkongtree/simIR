@@ -1182,4 +1182,313 @@ mod tests {
             0
         );
     }
+
+    // ---- ADR 0048 unpriv/sv breadth execution and guest legality ----------------------
+
+    const RAM_BASE: u64 = 0x8000_0000;
+
+    struct RamBus {
+        mem: Vec<u8>,
+        writes: Vec<(u64, u32, u64)>,
+    }
+
+    impl RamBus {
+        fn new() -> Self {
+            Self {
+                mem: vec![0u8; 0x4000],
+                writes: Vec::new(),
+            }
+        }
+        fn set_word(&mut self, word: u32) {
+            self.mem[0..4].copy_from_slice(&word.to_le_bytes());
+        }
+        fn put(&mut self, addr: u64, width: u32, value: u64) {
+            let o = (addr - RAM_BASE) as usize;
+            self.mem[o..o + width as usize].copy_from_slice(&value.to_le_bytes()[..width as usize]);
+        }
+    }
+
+    impl Bus for RamBus {
+        fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
+            let Some(o) = pc.checked_sub(RAM_BASE).map(|v| v as usize) else {
+                return Err(BusError::Unmapped(pc));
+            };
+            if o + 2 > self.mem.len() {
+                return Err(BusError::Unmapped(pc));
+            }
+            Ok(u16::from_le_bytes([self.mem[o], self.mem[o + 1]]))
+        }
+        fn read(&mut self, addr: u64, width: u32) -> Result<u64, BusError> {
+            if !(1..=8).contains(&width) {
+                return Err(BusError::Unmapped(addr));
+            }
+            let Some(o) = addr.checked_sub(RAM_BASE).map(|v| v as usize) else {
+                return Err(BusError::Unmapped(addr));
+            };
+            if o + width as usize > self.mem.len() {
+                return Err(BusError::Unmapped(addr));
+            }
+            let mut b = [0u8; 8];
+            b[..width as usize].copy_from_slice(&self.mem[o..o + width as usize]);
+            Ok(u64::from_le_bytes(b))
+        }
+        fn write(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
+            if !(1..=8).contains(&width) {
+                return Err(BusError::Unmapped(addr));
+            }
+            let Some(o) = addr.checked_sub(RAM_BASE).map(|v| v as usize) else {
+                return Err(BusError::Unmapped(addr));
+            };
+            if o + width as usize > self.mem.len() {
+                return Err(BusError::Unmapped(addr));
+            }
+            let bytes = value.to_le_bytes();
+            self.mem[o..o + width as usize].copy_from_slice(&bytes[..width as usize]);
+            self.writes.push((addr, width, value));
+            Ok(())
+        }
+        fn memory_attrs(&self, _addr: u64) -> MemoryAttrs {
+            MemoryAttrs::ram()
+        }
+        fn irq_lines(&self, _hart: u32) -> crate::bus::IrqLines {
+            crate::bus::IrqLines::default()
+        }
+    }
+
+    fn unpriv_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas(
+        )
+    }
+
+    fn sv_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc()
+    }
+
+    fn step_word(h: &mut Hart, bus: &mut RamBus, word: u32) -> StepOutcome {
+        bus.set_word(word);
+        h.state.pc = RAM_BASE;
+        h.step(bus)
+    }
+
+    #[test]
+    fn unpriv_profile_executes_breadth_ops() {
+        let reg = |i: u8| isa::Reg::new(i).unwrap();
+        let mut bus = RamBus::new();
+        let mut h = Hart::new(RAM_BASE, unpriv_profile());
+
+        // Zbc clmulr a0, a1, a2.
+        h.state.write_x(reg(11), 1u64 << 63);
+        h.state.write_x(reg(12), 1);
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x0ac5_a533),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), 1);
+
+        // Zicond czero.eqz / czero.nez a0, a1, a2.
+        h.state.write_x(reg(11), 0x55);
+        h.state.write_x(reg(12), 0);
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x0ec5_d533),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), 0);
+        h.state.write_x(reg(12), 1);
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x0ec5_d533),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), 0x55);
+        h.state.write_x(reg(12), 1);
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x0ec5_f533),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), 0);
+        h.state.write_x(reg(12), 0);
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x0ec5_f533),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), 0x55);
+
+        // Zihintpause and Zihintntl hints retire without architectural side effects.
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x0100_000f),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.pc, RAM_BASE + 4);
+        for word in [0x0020_0033u32, 0x0030_0033, 0x0040_0033, 0x0050_0033] {
+            assert_eq!(step_word(&mut h, &mut bus, word), StepOutcome::Retired);
+            assert_eq!(h.state.read_x(isa::Reg::ZERO), 0);
+        }
+
+        // Zimop MOP.R.n / MOP.RR.n write zero to rd.
+        for word in [
+            0x81c5_c573u32,
+            0x85d5_c573,
+            0xcdf5_c573,
+            0x82c5_c573,
+            0xc6c5_c573,
+            0xcec5_c573,
+        ] {
+            h.state.write_x(reg(10), 0xdead_beef);
+            assert_eq!(
+                step_word(&mut h, &mut bus, word),
+                StepOutcome::Retired,
+                "{word:#x}"
+            );
+            assert_eq!(h.state.read_x(reg(10)), 0, "{word:#x}");
+        }
+    }
+
+    #[test]
+    fn unpriv_profile_executes_amocas_w_d_q() {
+        let reg = |i: u8| isa::Reg::new(i).unwrap();
+        let mut bus = RamBus::new();
+        let mut h = Hart::new(RAM_BASE, unpriv_profile());
+        let addr = RAM_BASE + 0x2000;
+        h.state.write_x(reg(12), addr);
+
+        // amocas.w mismatch: rd gets sign-extended old value, no store.
+        bus.put(addr, 4, 0x5566_7788);
+        h.state.write_x(reg(11), 0x1122_3344);
+        bus.writes.clear();
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x28b6_252f),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), 0x5566_7788);
+        assert!(bus.writes.is_empty(), "amocas.w mismatch must not write");
+
+        // amocas.w match: compares the low 32 bits, sign-extends the old value.
+        bus.put(addr, 4, 0x89ab_cdef);
+        h.state.write_x(reg(11), 0x89ab_cdef);
+        bus.writes.clear();
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x28b6_252f),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), 0xffff_ffff_89ab_cdef);
+        assert_eq!(bus.writes, vec![(addr, 4, 0x89ab_cdef)]);
+
+        // amocas.d mismatch and match.
+        let daddr = RAM_BASE + 0x2010;
+        bus.put(daddr, 8, 0x0123_4567_89ab_cdef);
+        h.state.write_x(reg(12), daddr);
+        h.state.write_x(reg(11), 0);
+        bus.writes.clear();
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x28b6_352f),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), 0x0123_4567_89ab_cdef);
+        assert!(bus.writes.is_empty());
+        h.state.write_x(reg(11), 0x0123_4567_89ab_cdef);
+        bus.writes.clear();
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x28b6_352f),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), 0x0123_4567_89ab_cdef);
+        assert_eq!(bus.writes, vec![(daddr, 8, 0x0123_4567_89ab_cdef)]);
+
+        // amocas.q a0, a2, (a4): even register pairs, two 8-byte accesses.
+        let qaddr = RAM_BASE + 0x2040;
+        let lo = 0x1111_2222_3333_4444u64;
+        let hi = 0x5555_6666_7777_8888u64;
+        bus.put(qaddr, 8, lo);
+        bus.put(qaddr + 8, 8, hi);
+        h.state.write_x(reg(14), qaddr);
+        h.state.write_x(reg(12), lo);
+        h.state.write_x(reg(13), hi ^ 1);
+        bus.writes.clear();
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x28c7_452f),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), lo);
+        assert_eq!(h.state.read_x(reg(11)), hi);
+        assert!(bus.writes.is_empty());
+        h.state.write_x(reg(12), lo);
+        h.state.write_x(reg(13), hi);
+        h.state.write_x(reg(10), 0);
+        h.state.write_x(reg(11), 0);
+        bus.writes.clear();
+        assert_eq!(
+            step_word(&mut h, &mut bus, 0x28c7_452f),
+            StepOutcome::Retired
+        );
+        assert_eq!(h.state.read_x(reg(10)), lo);
+        assert_eq!(h.state.read_x(reg(11)), hi);
+        assert_eq!(bus.writes, vec![(qaddr, 8, lo), (qaddr + 8, 8, hi)]);
+    }
+
+    #[test]
+    fn unpriv_and_sv_ops_are_profile_gated() {
+        for word in [
+            0x0ac5_a533u32, // clmulr
+            0x0ec5_d533,    // czero.eqz
+            0x85d5_c573,    // mop.r.5
+            0x28b6_252f,    // amocas.w
+            0x16b5_0073,    // sinval.vma
+            0x1800_0073,    // sfence.w.inval
+            0x1810_0073,    // sfence.inval.ir
+        ] {
+            let mut bus = Words(vec![word]);
+            let mut h = Hart::new(RAM_BASE, profile());
+            assert_eq!(h.step(&mut bus), StepOutcome::Trapped, "{word:#x}");
+            assert_eq!(
+                h.state().csr_read(isa::csr::MCAUSE).unwrap(),
+                2,
+                "{word:#x}"
+            );
+            assert_eq!(
+                h.state().csr_read(isa::csr::MTVAL).unwrap(),
+                u64::from(word),
+                "{word:#x}"
+            );
+        }
+        // NTL hint encodings are legal HINTs in the frozen base profile too.
+        let mut bus = Words(vec![0x0020_0033]);
+        let mut h = Hart::new(RAM_BASE, profile());
+        assert_eq!(h.step(&mut bus), StepOutcome::Retired);
+    }
+
+    #[test]
+    fn sv_svinval_legality_and_guest_trap_delegation() {
+        for word in [0x16b5_0073u32, 0x1800_0073, 0x1810_0073] {
+            // M mode always legal.
+            let mut bus = Words(vec![word]);
+            let mut h = Hart::new(RAM_BASE, sv_profile());
+            assert_eq!(h.step(&mut bus), StepOutcome::Retired, "{word:#x} M");
+            // S mode: legal with TVM=0, illegal with TVM=1.
+            for (tvm, expect) in [(false, StepOutcome::Retired), (true, StepOutcome::Trapped)] {
+                let mut bus = Words(vec![word]);
+                let mut h = Hart::new(RAM_BASE, sv_profile());
+                h.state.pmp.addr_write(0, (1u64 << 54) - 1);
+                h.state.pmp.cfg_write(0, 0x1f);
+                h.state.mode = isa::Privilege::Supervisor;
+                h.state.mstatus = if tvm { 1u64 << 20 } else { 0 };
+                assert_eq!(h.step(&mut bus), expect, "{word:#x} S tvm={tvm}");
+                if tvm {
+                    assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 2);
+                }
+            }
+            // U mode illegal; medeleg[2] delivers the guest trap to S.
+            let mut bus = Words(vec![word]);
+            let mut h = Hart::new(RAM_BASE, sv_profile());
+            h.state.pmp.addr_write(0, (1u64 << 54) - 1);
+            h.state.pmp.cfg_write(0, 0x1f);
+            h.state.csr_write(isa::csr::MEDELEG, 1 << 2).unwrap();
+            h.state.mode = isa::Privilege::User;
+            assert_eq!(h.step(&mut bus), StepOutcome::Trapped, "{word:#x} U");
+            assert_eq!(h.state().mode(), isa::Privilege::Supervisor);
+            assert_eq!(h.state().csr_read(isa::csr::SCAUSE).unwrap(), 2);
+            assert_eq!(
+                h.state().csr_read(isa::csr::STVAL).unwrap(),
+                u64::from(word)
+            );
+        }
+    }
 }

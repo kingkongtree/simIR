@@ -28,7 +28,9 @@ use ir::event::AccessKind;
 use isa::{Extension, Privilege};
 
 use crate::bus::Bus;
-use crate::csr::{HENVCFG_ADUE, MENVCFG_ADUE, MSTATUS_MPRV, MSTATUS_MXR, MSTATUS_SUM};
+use crate::csr::{
+    HENVCFG_ADUE, MENVCFG_ADUE, MENVCFG_PBMTE, MSTATUS_MPRV, MSTATUS_MXR, MSTATUS_SUM,
+};
 use crate::hooks::{TranslationContext, TranslationStage};
 use crate::pmp::{Pmp, PmpAccess};
 use crate::state::State;
@@ -44,8 +46,11 @@ const PTE_X: u64 = 1 << 3;
 const PTE_U: u64 = 1 << 4;
 const PTE_A: u64 = 1 << 6;
 const PTE_D: u64 = 1 << 7;
-/// Sv39/Sv48/Sv57 without Svpbmt/Svnapot/Svrs: bits 63..54 are reserved (and must be zero).
-const PTE_RESERVED: u64 = 0xffc0_0000_0000_0000;
+/// Sv39/Sv48/Sv57 without Svnapot/Svrs/Svrsw60t59b: bits 60..54 are reserved. PBMT
+/// (bits 62:61) and N (bit 63) are checked separately so Svpbmt leaves may set PBMT.
+const PTE_RESERVED: u64 = 0x1fc0_0000_0000_0000;
+const PTE_PBMT: u64 = 0x6000_0000_0000_0000;
+const PTE_N: u64 = 0x8000_0000_0000_0000;
 /// PPN is bits 53..10 (44 bits on RV64 Sv39/Sv48).
 const PTE_PPN_MASK: u64 = (1u64 << 44) - 1;
 
@@ -352,14 +357,19 @@ enum PteStep {
 /// Shared PTE decode/validation for host, G-stage and VS walks (QEMU
 /// `get_physical_address` loop body): reserved bits, V, non-leaf reserved D/A/U, and leaf
 /// PPN alignment.
-fn decode_pte(pte: u64, ptshift: u64) -> Result<PteStep, StageFail> {
-    if pte & PTE_RESERVED != 0 || pte & PTE_V == 0 {
+fn decode_pte(pte: u64, ptshift: u64, pbmt_allowed: bool) -> Result<PteStep, StageFail> {
+    if pte & (PTE_RESERVED | PTE_N) != 0 || pte & PTE_V == 0 {
+        return Err(StageFail::Translate);
+    }
+    let pbmt = pte & PTE_PBMT;
+    // PBMT is reserved without Svpbmt/PBMTE; value 3 is reserved for future standard use.
+    if (pbmt != 0 && !pbmt_allowed) || pbmt == PTE_PBMT {
         return Err(StageFail::Translate);
     }
     let rwx = pte & (PTE_R | PTE_W | PTE_X);
     if rwx == 0 {
-        // Non-leaf PTE: D/A/U are reserved here.
-        if pte & (PTE_D | PTE_A | PTE_U) != 0 {
+        // Non-leaf PTE: D/A/U/PBMT are reserved here.
+        if pte & (PTE_D | PTE_A | PTE_U | PTE_PBMT) != 0 {
             return Err(StageFail::Translate);
         }
         let ppn = (pte >> 10) & PTE_PPN_MASK;
@@ -372,15 +382,37 @@ fn decode_pte(pte: u64, ptshift: u64) -> Result<PteStep, StageFail> {
     Ok(PteStep::Leaf)
 }
 
-/// QEMU `adue = svadu ? menvcfg.ADUE : !svade`; simIR has no svade. A VS-stage walk while
-/// V=1 additionally requires `henvcfg.ADUE` (QEMU gates this on
-/// `first_stage && two_stage && virt_enabled`; background MPRV+MPV uses menvcfg only).
-fn adue_first_stage(state: &State, ctx: TranslationContext) -> bool {
-    let adue = if state.profile.contains(Extension::Svadu) {
-        state.menvcfg & MENVCFG_ADUE != 0
+/// QEMU `pbmte = menvcfg.PBMTE`; a two-stage first-stage walk while V=1 additionally
+/// requires `henvcfg.PBMTE`. Both require the Svpbmt extension in the active profile.
+fn pbmt_first_stage(state: &State, ctx: TranslationContext) -> bool {
+    if !state.profile.contains(Extension::Svpbmt) || state.menvcfg & MENVCFG_PBMTE == 0 {
+        return false;
+    }
+    if ctx.stage == TranslationStage::TwoStage && state.virtual_enabled {
+        state.henvcfg & MENVCFG_PBMTE != 0
     } else {
         true
-    };
+    }
+}
+
+/// G-stage PBMT is gated by menvcfg only (QEMU `first_stage=false` walk).
+fn pbmt_gstage(state: &State) -> bool {
+    state.profile.contains(Extension::Svpbmt) && state.menvcfg & MENVCFG_PBMTE != 0
+}
+
+/// QEMU `adue = svadu ? menvcfg.ADUE : !svade`. A VS-stage walk while V=1 additionally
+/// requires `henvcfg.ADUE` (QEMU gates this on `first_stage && two_stage && virt_enabled`;
+/// background MPRV+MPV uses menvcfg only).
+fn adue_menvcfg(state: &State) -> bool {
+    if state.profile.contains(Extension::Svadu) {
+        state.menvcfg & MENVCFG_ADUE != 0
+    } else {
+        !state.profile.contains(Extension::Svade)
+    }
+}
+
+fn adue_first_stage(state: &State, ctx: TranslationContext) -> bool {
+    let adue = adue_menvcfg(state);
     if ctx.stage == TranslationStage::TwoStage && state.virtual_enabled {
         adue && state.henvcfg & HENVCFG_ADUE != 0
     } else {
@@ -390,11 +422,7 @@ fn adue_first_stage(state: &State, ctx: TranslationContext) -> bool {
 
 /// G-stage ADUE is gated by menvcfg only (never henvcfg).
 fn adue_gstage(state: &State) -> bool {
-    if state.profile.contains(Extension::Svadu) {
-        state.menvcfg & MENVCFG_ADUE != 0
-    } else {
-        true
-    }
+    adue_menvcfg(state)
 }
 
 /// First-stage MXR (QEMU `get_physical_address`): mstatus.MXR always applies for a
@@ -447,6 +475,7 @@ struct LeafCheck {
 /// reserved RWX, R/W/X protection (MXR, U bit vs privilege/SUM), the required access, and
 /// the ADUE rule (missing A, or D on a store, faults with ADUE=0; otherwise `updated` sets
 /// them). The write-back itself is done by the caller after any stage-specific store checks.
+#[allow(clippy::too_many_arguments)]
 fn check_and_resolve(
     leaf: &Leaf,
     addr: u64,
@@ -455,8 +484,14 @@ fn check_and_resolve(
     sum: bool,
     mxr: bool,
     adue: bool,
+    pbmt_allowed: bool,
 ) -> Result<LeafCheck, StageFail> {
     let pte = leaf.pte;
+    let pbmt = pte & PTE_PBMT;
+    // Cached leaves re-check PBMT so a later PBMTE/henvcfg change fails closed.
+    if (pbmt != 0 && !pbmt_allowed) || pbmt == PTE_PBMT {
+        return Err(StageFail::Translate);
+    }
     let rwx = pte & (PTE_R | PTE_W | PTE_X);
     // Only W without R is reserved; R|W|X is legal while W|X without R is reserved (Linux maps
     // its early kernel image PAGE_KERNEL_EXEC = R|W|X; QEMU executes it).
@@ -527,6 +562,7 @@ fn walk_host_leaf(
     state: &State,
     va: u64,
     geom: Geometry,
+    pbmt_allowed: bool,
     bus: &mut impl Bus,
 ) -> Result<Walk, StageFail> {
     let mut base = satp_ppn(state.satp) << PGSHIFT;
@@ -548,7 +584,7 @@ fn walk_host_leaf(
             return Err(StageFail::Pmp);
         }
         let pte = bus.read(pte_addr, 8).map_err(|_| StageFail::Pma)?;
-        match decode_pte(pte, ptshift)? {
+        match decode_pte(pte, ptshift, pbmt_allowed)? {
             PteStep::Next(next_base) => base = next_base,
             PteStep::Leaf => {
                 return Ok(Walk {
@@ -573,6 +609,7 @@ fn walk_gstage_leaf(
     state: &State,
     gpa: u64,
     geom: Geometry,
+    pbmt_allowed: bool,
     bus: &mut impl Bus,
 ) -> Result<Walk, StageFail> {
     let mut base = hgatp_ppn(state.hgatp) << PGSHIFT;
@@ -594,7 +631,7 @@ fn walk_gstage_leaf(
             return Err(StageFail::Pmp);
         }
         let pte = bus.read(pte_addr, 8).map_err(|_| StageFail::Pma)?;
-        match decode_pte(pte, ptshift)? {
+        match decode_pte(pte, ptshift, pbmt_allowed)? {
             PteStep::Next(next_base) => base = next_base,
             PteStep::Leaf => {
                 return Ok(Walk {
@@ -618,6 +655,7 @@ fn walk_gstage_leaf(
 /// PTE, while the PTE's own read is a host S-mode physical access subject to PMP/PMA. Any
 /// G-stage failure on a level reports the VS PTE's GPA (`base + idx*8 >> 2` is the htval
 /// encoding) via `StageFail::GStage`.
+#[allow(clippy::too_many_arguments)]
 fn walk_vs_leaf(
     state: &State,
     tlb: &mut Option<&mut Tlb>,
@@ -625,6 +663,7 @@ fn walk_vs_leaf(
     root_ppn: u64,
     geom: Geometry,
     update_ad: bool,
+    pbmt_allowed: bool,
     bus: &mut impl Bus,
 ) -> Result<Walk, StageFail> {
     let mut base = root_ppn << PGSHIFT;
@@ -649,7 +688,7 @@ fn walk_vs_leaf(
             return Err(StageFail::Pmp);
         }
         let pte = bus.read(pte_addr, 8).map_err(|_| StageFail::Pma)?;
-        match decode_pte(pte, ptshift)? {
+        match decode_pte(pte, ptshift, pbmt_allowed)? {
             PteStep::Next(next_base) => base = next_base,
             PteStep::Leaf => {
                 return Ok(Walk {
@@ -693,13 +732,14 @@ fn gstage_translate(
     let epoch = bus.tlb_epoch();
     let mxr = gstage_mxr(state);
     let adue = adue_gstage(state);
+    let pbmt_allowed = pbmt_gstage(state);
     let (index, leaf) = match tlb
         .as_deref_mut()
         .and_then(|t| t.lookup_stage(TlbStage::GStage, hgatp, 0, vpn, geom.levels, epoch))
     {
         Some(hit) => (Some(hit.0), hit.1),
         None => {
-            let walk = walk_gstage_leaf(state, gpa, geom, bus)?;
+            let walk = walk_gstage_leaf(state, gpa, geom, pbmt_allowed, bus)?;
             for addr in walk.pte_addrs.iter().take(walk.len) {
                 bus.watch_pte_page(addr >> PGSHIFT);
             }
@@ -709,7 +749,16 @@ fn gstage_translate(
             (index, walk.leaf)
         }
     };
-    let check = check_and_resolve(&leaf, gpa, access, Privilege::User, false, mxr, adue)?;
+    let check = check_and_resolve(
+        &leaf,
+        gpa,
+        access,
+        Privilege::User,
+        false,
+        mxr,
+        adue,
+        pbmt_allowed,
+    )?;
     if update_ad && check.updated != leaf.pte {
         if !pmp_check(
             &state.pmp,
@@ -745,7 +794,17 @@ fn resolve_host_leaf(
     let mxr = mxr_first_stage(state, ctx);
     let sum = sum_enabled(state, ctx);
     let adue = adue_first_stage(state, ctx);
-    let check = check_and_resolve(leaf, va, access, ctx.privilege, sum, mxr, adue)?;
+    let pbmt_allowed = pbmt_first_stage(state, ctx);
+    let check = check_and_resolve(
+        leaf,
+        va,
+        access,
+        ctx.privilege,
+        sum,
+        mxr,
+        adue,
+        pbmt_allowed,
+    )?;
     if update_ad && check.updated != leaf.pte {
         if !pmp_check(
             &state.pmp,
@@ -796,7 +855,17 @@ fn resolve_vs_leaf(
     let mxr = mxr_first_stage(state, ctx);
     let sum = sum_enabled(state, ctx);
     let adue = adue_first_stage(state, ctx);
-    let check = check_and_resolve(leaf, va, access, ctx.privilege, sum, mxr, adue)?;
+    let pbmt_allowed = pbmt_first_stage(state, ctx);
+    let check = check_and_resolve(
+        leaf,
+        va,
+        access,
+        ctx.privilege,
+        sum,
+        mxr,
+        adue,
+        pbmt_allowed,
+    )?;
     if update_ad && check.updated != leaf.pte {
         let pte_gpa = leaf.pte_gpa;
         gstage_translate(state, tlb, pte_gpa, AccessKind::Store, update_ad, bus)
@@ -856,8 +925,17 @@ fn translate_two_stage(
         {
             Some(hit) => (Some(hit.0), hit.1),
             None => {
-                let walk = walk_vs_leaf(state, tlb, va, satp_ppn(root_satp), geom, update_ad, bus)
-                    .map_err(vs_fault)?;
+                let walk = walk_vs_leaf(
+                    state,
+                    tlb,
+                    va,
+                    satp_ppn(root_satp),
+                    geom,
+                    update_ad,
+                    pbmt_first_stage(state, ctx),
+                    bus,
+                )
+                .map_err(vs_fault)?;
                 // Every VS PTE on the path is watched at its host physical address, so a
                 // guest store that rewrites the table bumps the epoch even without a fence.
                 for addr in walk.pte_addrs.iter().take(walk.len) {
@@ -948,7 +1026,8 @@ fn translate_impl(
     {
         Some(hit) => (Some(hit.0), hit.1),
         None => {
-            let walk = walk_host_leaf(state, va, geom, bus).map_err(single_fault)?;
+            let pbmt_allowed = pbmt_first_stage(state, ctx);
+            let walk = walk_host_leaf(state, va, geom, pbmt_allowed, bus).map_err(single_fault)?;
             // Every PTE on the path is a fact the cached leaf depends on, not just the leaf
             // itself: rewriting a non-leaf changes the mapping too.
             for addr in walk.pte_addrs.iter().take(walk.len) {
@@ -990,7 +1069,10 @@ fn identity(
 mod tests {
     use super::*;
     use crate::bus::BusError;
-    use crate::csr::{HENVCFG_ADUE, MSTATUS_MPRV, MSTATUS_MPV, MSTATUS_MXR, MSTATUS_SUM};
+    use crate::csr::{
+        HENVCFG_ADUE, MENVCFG_ADUE, MENVCFG_PBMTE, MSTATUS_MPRV, MSTATUS_MPV, MSTATUS_MXR,
+        MSTATUS_SUM,
+    };
     use crate::pmp::Pmp;
     use ir::event::MemoryAttrs;
     use isa::Profile;
@@ -1426,6 +1508,149 @@ mod tests {
             Ok(DATA)
         );
         assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), PTE_A | PTE_D);
+    }
+
+    #[test]
+    fn svpbmt_leaf_pbmt_requires_profile_and_pbmte() {
+        for (pbmt, legal) in [
+            (1u64 << 61, true),
+            (1u64 << 62, true),
+            ((1u64 << 61) | (1u64 << 62), false),
+        ] {
+            let leaf = PTE_V | PTE_R | PTE_W | PTE_A | PTE_D | pbmt;
+            // Base profile: PBMT is reserved even if menvcfg.PBMTE is manually set.
+            let mut ram = Ram::new();
+            let mut s = map_leaf(&mut ram, leaf);
+            s.menvcfg = MENVCFG_PBMTE;
+            let c = ctx(&s, Privilege::Supervisor);
+            assert_eq!(
+                translate(&s, VA, 8, AccessKind::Load, c, &mut ram),
+                Err(MmuError::PageFault),
+                "base pbmt={pbmt:#x}"
+            );
+            // sv profile with PBMTE clear: PBMT is still reserved.
+            let mut ram = Ram::new();
+            let mut s = map_leaf(&mut ram, leaf);
+            s.profile = sv_profile();
+            let c = ctx(&s, Privilege::Supervisor);
+            assert_eq!(
+                translate(&s, VA, 8, AccessKind::Load, c, &mut ram),
+                Err(MmuError::PageFault),
+                "pbmte=0 pbmt={pbmt:#x}"
+            );
+            // sv profile with PBMTE set: PMA/NC (1/2) are legal, encoding 3 is reserved.
+            let mut ram = Ram::new();
+            let mut s = map_leaf(&mut ram, leaf);
+            s.profile = sv_profile();
+            s.menvcfg = MENVCFG_PBMTE;
+            let c = ctx(&s, Privilege::Supervisor);
+            let got = translate(&s, VA, 8, AccessKind::Load, c, &mut ram);
+            if legal {
+                assert_eq!(got, Ok(DATA), "pbmt={pbmt:#x}");
+            } else {
+                assert_eq!(got, Err(MmuError::PageFault), "pbmt={pbmt:#x}");
+            }
+        }
+        // Non-leaf PBMT is reserved (Svpbmt) even with PBMTE; N and bits 60..54 stay reserved.
+        let mut ram = Ram::new();
+        let mut s = map_leaf(&mut ram, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+        s.profile = sv_profile();
+        s.menvcfg = MENVCFG_PBMTE;
+        ram.pte(ROOT + 8, Ram::nonleaf(L1) | (1u64 << 61));
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate(&s, VA, 8, AccessKind::Load, c, &mut ram),
+            Err(MmuError::PageFault)
+        );
+        for reserved in [PTE_N, 1u64 << 60, 1u64 << 59, 1u64 << 54] {
+            let mut ram = Ram::new();
+            let mut s = map_leaf(&mut ram, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D | reserved);
+            s.profile = sv_profile();
+            s.menvcfg = MENVCFG_PBMTE;
+            let c = ctx(&s, Privilege::Supervisor);
+            assert_eq!(
+                translate(&s, VA, 8, AccessKind::Load, c, &mut ram),
+                Err(MmuError::PageFault),
+                "reserved={reserved:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn svade_disables_hardware_ad_update() {
+        let mut ram = Ram::new();
+        let mut s = map_leaf(&mut ram, PTE_V | PTE_R | PTE_W);
+        s.profile = sv_profile();
+        // Even a manually set ADUE bit cannot override Svade's software A/D contract.
+        s.menvcfg = MENVCFG_ADUE;
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate(&s, VA, 8, AccessKind::Load, c, &mut ram),
+            Err(MmuError::PageFault)
+        );
+        assert_eq!(ram.read(L0, 8).unwrap() & (PTE_A | PTE_D), 0);
+        let mut ram = Ram::new();
+        let mut s = map_leaf(&mut ram, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+        s.profile = sv_profile();
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate(&s, VA, 8, AccessKind::Load, c, &mut ram),
+            Ok(DATA)
+        );
+        assert_eq!(
+            translate(&s, VA, 8, AccessKind::Store, c, &mut ram),
+            Ok(DATA)
+        );
+    }
+
+    #[test]
+    fn svvptc_invalid_to_valid_pte_needs_no_fence() {
+        let mut ram = Ram::new();
+        let s = map_leaf(&mut ram, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D);
+        let mut tlb = Tlb::new();
+        let c = ctx(&s, Privilege::Supervisor);
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Load, c, &mut ram),
+            Ok(DATA)
+        );
+        // Guest store clears the PTE: the cached leaf is dropped through page watching.
+        ram.poke_pte(L0, 0);
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Load, c, &mut ram),
+            Err(MmuError::PageFault)
+        );
+        // Guest store makes it valid again: Svvptc requires no SFENCE.VMA and the new
+        // mapping is visible immediately.
+        ram.poke_pte(L0, Ram::leaf(DATA, PTE_V | PTE_R | PTE_W | PTE_A | PTE_D));
+        assert_eq!(
+            translate_cached(&s, &mut tlb, VA, 8, AccessKind::Load, c, &mut ram),
+            Ok(DATA)
+        );
+    }
+
+    fn sv_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc()
+    }
+
+    #[test]
+    fn svpbmt_two_stage_vs_walk_requires_henvcfg_pbmte() {
+        // H+Svpbmt profile built from bits (no dedicated named profile).
+        let hsv = Profile::from_bits(h_profile().bits() | sv_profile().bits()).unwrap();
+        let mut ram = Ram::new();
+        let mut s = vs_world(
+            &mut ram,
+            PTE_V | PTE_R | PTE_W | PTE_A | PTE_D | (1u64 << 61),
+            PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D,
+        );
+        s.profile = hsv;
+        s.menvcfg = MENVCFG_PBMTE;
+        s.henvcfg = 0;
+        assert_eq!(
+            tr_fault(&s, &mut ram, VA, AccessKind::Load),
+            Err(pf(true, 0))
+        );
+        s.henvcfg = MENVCFG_PBMTE;
+        assert_eq!(tr_fault(&s, &mut ram, VA, AccessKind::Load), Ok(H_DATA));
     }
 
     #[test]

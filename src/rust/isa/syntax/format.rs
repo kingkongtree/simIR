@@ -94,6 +94,9 @@ fn fence_set(bits: u8) -> String {
 fn format_fence(spec: FenceSpec) -> String {
     if spec.fm == 8 && spec.pred == 3 && spec.succ == 3 {
         "fence.tso".to_string()
+    } else if spec.fm == 0 && spec.pred == 1 && spec.succ == 0 {
+        // Zihintpause: PAUSE is the FENCE w, 0 HINT encoding.
+        "pause".to_string()
     } else if spec.fm == 0 && spec.pred == 0xf && spec.succ == 0xf {
         "fence".to_string()
     } else {
@@ -240,6 +243,9 @@ pub fn format_instruction(ins: &Instruction) -> String {
         | Op::Packw
         | Op::Clmul
         | Op::Clmulh
+        | Op::Clmulr
+        | Op::CzeroEqz
+        | Op::CzeroNez
         | Op::Xperm4
         | Op::Xperm8
         | Op::Aes64Es
@@ -261,6 +267,15 @@ pub fn format_instruction(ins: &Instruction) -> String {
         | Op::Sm3P0
         | Op::Sm3P1 => format!("{m} {}, {}", rd(ins), rs1(ins)),
         Op::Aes64Ks1i => format!("{m} {}, {}, {}", rd(ins), rs1(ins), imm_operand(ins.imm)),
+        Op::Ntl(n) => match n {
+            2 => "ntl.p1".to_string(),
+            3 => "ntl.pall".to_string(),
+            4 => "ntl.s1".to_string(),
+            5 => "ntl.all".to_string(),
+            other => format!("ntl.{other}"),
+        },
+        Op::MopR(n) => format!("mop.r.{n} {}, {}", rd(ins), rs1(ins)),
+        Op::MopRr(n) => format!("mop.rr.{n} {}, {}, {}", rd(ins), rs1(ins), rs2(ins)),
         Op::Sm4Ed | Op::Sm4Ks => {
             format!(
                 "{m} {}, {}, {}, {}",
@@ -289,7 +304,10 @@ pub fn format_instruction(ins: &Instruction) -> String {
         | Op::AmoMinD
         | Op::AmoMaxD
         | Op::AmoMinuD
-        | Op::AmoMaxuD => format!("{m} {}, {}, ({})", rd(ins), rs2(ins), rs1(ins)),
+        | Op::AmoMaxuD
+        | Op::AmoCasW
+        | Op::AmoCasD
+        | Op::AmoCasQ => format!("{m} {}, {}, ({})", rd(ins), rs2(ins), rs1(ins)),
         Op::FaddS
         | Op::FsubS
         | Op::FmulS
@@ -363,8 +381,15 @@ pub fn format_instruction(ins: &Instruction) -> String {
             Some(Imm::Fence(spec)) => format_fence(spec),
             _ => "fence".to_string(),
         },
-        Op::FenceI | Op::Ecall | Op::Ebreak | Op::Mret | Op::Sret | Op::Wfi => m.to_string(),
-        Op::SfenceVma | Op::HfenceVvma | Op::HfenceGvma => {
+        Op::FenceI
+        | Op::Ecall
+        | Op::Ebreak
+        | Op::Mret
+        | Op::Sret
+        | Op::Wfi
+        | Op::SfenceWInval
+        | Op::SfenceInvalIr => m.to_string(),
+        Op::SfenceVma | Op::SinvalVma | Op::HfenceVvma | Op::HfenceGvma => {
             format!("{m} {}, {}", rs1(ins), rs2(ins))
         }
         Op::Csrrw | Op::Csrrs | Op::Csrrc => {
@@ -427,6 +452,31 @@ mod tests {
         assert_eq!(text(0x1405_a52f), "lr.w.aq a0, (a1)");
         assert_eq!(text(0x1ab6_352f), "sc.d.rl a0, a1, (a2)");
         assert_eq!(text(0x06b6_252f), "amoadd.w.aqrl a0, a1, (a2)");
+    }
+
+    #[test]
+    fn formats_unprivileged_and_svinval_breadth() {
+        assert_eq!(text(0x0ac5_a533), "clmulr a0, a1, a2");
+        assert_eq!(text(0x0ec5_d533), "czero.eqz a0, a1, a2");
+        assert_eq!(text(0x0ec5_f533), "czero.nez a0, a1, a2");
+        assert_eq!(text(0x0100_000f), "pause");
+        assert_eq!(text(0x0020_0033), "ntl.p1");
+        assert_eq!(text(0x0030_0033), "ntl.pall");
+        assert_eq!(text(0x0040_0033), "ntl.s1");
+        assert_eq!(text(0x0050_0033), "ntl.all");
+        assert_eq!(text(0x81c5_c573), "mop.r.0 a0, a1");
+        assert_eq!(text(0x85d5_c573), "mop.r.5 a0, a1");
+        assert_eq!(text(0xcdf5_c573), "mop.r.31 a0, a1");
+        assert_eq!(text(0x82c5_c573), "mop.rr.0 a0, a1, a2");
+        assert_eq!(text(0xc6c5_c573), "mop.rr.5 a0, a1, a2");
+        assert_eq!(text(0x28b6_252f), "amocas.w a0, a1, (a2)");
+        assert_eq!(text(0x28b6_352f), "amocas.d a0, a1, (a2)");
+        assert_eq!(text(0x28c7_452f), "amocas.q a0, a2, (a4)");
+        assert_eq!(text(0x2cb6_252f), "amocas.w.aq a0, a1, (a2)");
+        assert_eq!(text(0x2ab6_352f), "amocas.d.rl a0, a1, (a2)");
+        assert_eq!(text(0x16b5_0073), "sinval.vma a0, a1");
+        assert_eq!(text(0x1800_0073), "sfence.w.inval");
+        assert_eq!(text(0x1810_0073), "sfence.inval.ir");
     }
 
     #[test]

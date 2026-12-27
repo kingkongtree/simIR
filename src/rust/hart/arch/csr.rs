@@ -146,6 +146,7 @@ const MENVCFG_MASK: u64 = 0xf1;
 /// this profile surface); `senvcfg` is shared by HS and VS (no banked `vsenvcfg`).
 pub(crate) const SENVCFG_MASK: u64 = 0xf1;
 pub(crate) const MENVCFG_ADUE: u64 = 1 << 61;
+pub(crate) const MENVCFG_PBMTE: u64 = 1 << 62;
 const MENVCFG_STCE: u64 = 1 << 63;
 const MIP_STIP: u64 = 1 << 5;
 const MIP_SEIP: u64 = 1 << 9;
@@ -168,7 +169,7 @@ const HSTATUS_VSXL_MASK: u64 = 0b11 << 32;
 const HSTATUS_HUPMM: u64 = 0b11 << 48;
 const HENVCFG_DTE: u64 = 1 << 59;
 pub(crate) const HENVCFG_ADUE: u64 = 1 << 61;
-const HENVCFG_PBMTE: u64 = 1 << 62;
+const HENVCFG_PBMTE: u64 = MENVCFG_PBMTE;
 const HENVCFG_STCE: u64 = 1 << 63;
 const HENVCFG_CONNECTED: u64 = HENVCFG_PBMTE | HENVCFG_STCE | HENVCFG_ADUE | HENVCFG_DTE;
 const HENVCFG_MASK: u64 = 0xf1;
@@ -674,8 +675,14 @@ impl State {
                 if self.profile.contains(Extension::Sstc) {
                     mask |= MENVCFG_STCE;
                 }
-                if self.profile.contains(Extension::Svadu) {
+                // Svade (ADR 0048) makes hardware A/D update disabled and ADUE read-only 0.
+                if self.profile.contains(Extension::Svadu)
+                    && !self.profile.contains(Extension::Svade)
+                {
                     mask |= MENVCFG_ADUE;
+                }
+                if self.profile.contains(Extension::Svpbmt) {
+                    mask |= MENVCFG_PBMTE;
                 }
                 let old_stce = self.menvcfg & MENVCFG_STCE != 0;
                 let new = value & mask;
@@ -1878,8 +1885,11 @@ impl State {
         if self.profile.contains(Extension::Sstc) {
             mask |= MENVCFG_STCE;
         }
-        if self.profile.contains(Extension::Svadu) {
+        if self.profile.contains(Extension::Svadu) && !self.profile.contains(Extension::Svade) {
             mask |= MENVCFG_ADUE;
+        }
+        if self.profile.contains(Extension::Svpbmt) {
+            mask |= MENVCFG_PBMTE;
         }
         if value & HENVCFG_DTE == 0 {
             self.mstatus &= !MSTATUS_SDT;
@@ -3468,6 +3478,47 @@ mod tests {
     }
 
     #[test]
+    fn sv_menvcfg_pbmte_warl_and_henvcfg_connection() {
+        let sv = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc();
+        let mut s = State::new(0x8000_0000, sv);
+        assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), 0);
+        s.csr_write(csr::MENVCFG, !0).unwrap();
+        // Svpbmt makes PBMTE writable; Svade keeps ADUE read-only zero; Sstc absent.
+        assert_eq!(
+            s.csr_read(csr::MENVCFG).unwrap(),
+            MENVCFG_MASK | MENVCFG_PBMTE
+        );
+        s.csr_write(csr::MENVCFG, 0).unwrap();
+        assert_eq!(s.csr_read(csr::MENVCFG).unwrap(), 0);
+        // The svadu profile has no PBMTE; PBMTE is tied to the Svpbmt extension bit.
+        let mut svadu = svadu_state();
+        svadu.csr_write(csr::MENVCFG, !0).unwrap();
+        assert_eq!(svadu.csr_read(csr::MENVCFG).unwrap() & MENVCFG_PBMTE, 0);
+        // With H, henvcfg.PBMTE follows menvcfg.PBMTE through the connected-field mask.
+        let hsv = Profile::from_bits(
+            h_profile().bits()
+                | Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc()
+                    .bits(),
+        )
+        .unwrap();
+        let mut h = State::new(0x8000_0000, hsv);
+        h.csr_write(csr::MENVCFG, !0).unwrap();
+        assert_eq!(
+            h.csr_read(csr::MENVCFG).unwrap() & MENVCFG_PBMTE,
+            MENVCFG_PBMTE
+        );
+        h.csr_write(csr::HENVCFG, !0).unwrap();
+        assert_eq!(
+            h.csr_read(csr::HENVCFG).unwrap() & MENVCFG_PBMTE,
+            MENVCFG_PBMTE
+        );
+        h.csr_write(csr::MENVCFG, 0).unwrap();
+        assert_eq!(h.csr_read(csr::MENVCFG).unwrap() & MENVCFG_PBMTE, 0);
+        h.csr_write(csr::HENVCFG, !0).unwrap();
+        assert_eq!(h.csr_read(csr::HENVCFG).unwrap() & MENVCFG_PBMTE, 0);
+    }
+
+    #[test]
     fn sstc_warl_masks_and_reset_values_match_qemu_probe() {
         let mut s = sstc_state();
         // Reset values (evidence/log/sstc/qemu-sstc-probe.log).
@@ -4797,6 +4848,55 @@ mod tests {
                 ),
             }
         }
+        // Svinval shares the SFENCE.VMA legality matrix: sinval.vma and both ordering
+        // fences are legal in M and S (TVM=0), illegal in U, and virtual traps under V=1.
+        for op in [Op::SinvalVma, Op::SfenceWInval, Op::SfenceInvalIr] {
+            for &(mode, virt, mstatus, hstatus, expect) in sfence_cases {
+                hart.state.mode = mode;
+                hart.state.virtual_enabled = virt;
+                hart.state.mstatus = mstatus;
+                hart.state.hstatus = hstatus;
+                let out = run(&mut hart, &mut bus, op);
+                match expect {
+                    None => assert!(matches!(out, Exec::Next(_)), "{op:?} {mode:?} V={virt}"),
+                    Some(c) => assert!(
+                        matches!(out, Exec::Trap(t) if t.cause == c),
+                        "{op:?} {mode:?} V={virt}: {expect:?}"
+                    ),
+                }
+            }
+        }
+        // sinval.vma drops TLB entries like sfence.vma; the two ordering fences do not.
+        let mut sv_hart = Hart::new(
+            0x8000_0000,
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc(),
+        );
+        let leaf2 = Leaf {
+            pte: 0xef,
+            pte_addr: 0x8000_3000,
+            pte_gpa: 0x8000_3000,
+            shift: 0,
+        };
+        let satp_v = (8u64 << 60) | (0x11u64 << 44) | 0x3000;
+        sv_hart
+            .tlb
+            .insert_stage(TlbStage::Host, satp_v, 0, 0x1234, 0, leaf2);
+        sv_hart.state.mode = Privilege::Supervisor;
+        sv_hart.state.mstatus = 0;
+        assert!(matches!(
+            run(&mut sv_hart, &mut bus, Op::SfenceWInval),
+            Exec::Next(_)
+        ));
+        assert!(matches!(
+            run(&mut sv_hart, &mut bus, Op::SfenceInvalIr),
+            Exec::Next(_)
+        ));
+        assert_eq!(sv_hart.tlb.entries(), 1);
+        assert!(matches!(
+            run(&mut sv_hart, &mut bus, Op::SinvalVma),
+            Exec::Next(_)
+        ));
+        assert_eq!(sv_hart.tlb.entries(), 0);
         // HFENCE.VVMA/GVMA: V=1 always virtual; HS gvma is TVM-gated, vvma is not.
         for op in [Op::HfenceVvma, Op::HfenceGvma] {
             let is_gvma = matches!(op, Op::HfenceGvma);

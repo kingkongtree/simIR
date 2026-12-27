@@ -270,7 +270,10 @@ pub fn effects(ins: &Instruction) -> Effects {
         | Op::AmoMinD
         | Op::AmoMaxD
         | Op::AmoMinuD
-        | Op::AmoMaxuD => {
+        | Op::AmoMaxuD
+        | Op::AmoCasW
+        | Op::AmoCasD
+        | Op::AmoCasQ => {
             out.mem_read = true;
             out.mem_write = true;
         }
@@ -323,6 +326,9 @@ fn writes_rd(op: Op) -> bool {
             | Op::Mret
             | Op::Sret
             | Op::SfenceVma
+            | Op::SinvalVma
+            | Op::SfenceWInval
+            | Op::SfenceInvalIr
             | Op::HfenceVvma
             | Op::HfenceGvma
             | Op::Wfi

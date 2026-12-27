@@ -96,8 +96,8 @@ pub enum CheckpointError {
     },
     BoardMismatch,
     ProfileMismatch {
-        expected: u32,
-        found: u32,
+        expected: u64,
+        found: u64,
     },
     HartCountMismatch {
         expected: u32,
@@ -167,7 +167,9 @@ impl fmt::Display for CheckpointError {
             Self::ProfileMismatch { expected, found } => {
                 write!(
                     f,
-                    "profile mismatch: expected 0x{expected:08x}, found 0x{found:08x}"
+                    "profile mismatch: expected {}, found {}",
+                    hex_profile_bits(*expected),
+                    hex_profile_bits(*found)
                 )
             }
             Self::HartCountMismatch { expected, found } => {
@@ -656,7 +658,13 @@ pub(crate) fn encode_board(board: &BoardSpec) -> Vec<u8> {
         out.extend_from_slice(&wire.base.to_le_bytes());
         out.extend_from_slice(&wire.source.to_le_bytes());
     }
-    out.extend_from_slice(&board.default_profile.bits().to_le_bytes());
+    let profile_bits = board.default_profile.bits();
+    out.extend_from_slice(&(profile_bits as u32).to_le_bytes());
+    // Profiles that use extension bits above bit 31 append the high word; legacy profiles
+    // keep their original 4-byte encoding and frozen board identity unchanged.
+    if profile_bits >> 32 != 0 {
+        out.extend_from_slice(&((profile_bits >> 32) as u32).to_le_bytes());
+    }
     // Boards with an accelerator append its typed geometry (tag 1); boards without one keep
     // the frozen board-identity bytes unchanged.
     if let Some(accel) = board.accel {
@@ -678,19 +686,41 @@ pub(crate) fn encode_board(board: &BoardSpec) -> Vec<u8> {
 }
 
 /// Canonical profile section: the ISA profile bits of the booted machine.
+///
+/// Profiles confined to bits 0..31 use the frozen 4-byte encoding; profiles that set
+/// higher extension bits append the high word (8 bytes total).
 pub(crate) fn encode_profile(profile: Profile) -> Vec<u8> {
-    profile.bits().to_le_bytes().to_vec()
+    let bits = profile.bits();
+    if bits >> 32 == 0 {
+        (bits as u32).to_le_bytes().to_vec()
+    } else {
+        let mut out = Vec::with_capacity(8);
+        out.extend_from_slice(&(bits as u32).to_le_bytes());
+        out.extend_from_slice(&((bits >> 32) as u32).to_le_bytes());
+        out
+    }
 }
 
-pub(crate) fn decode_profile(bytes: &[u8]) -> Result<u32, CheckpointError> {
-    if bytes.len() != 4 {
-        return Err(CheckpointError::Corrupt(
-            "profile section must be exactly 4 bytes",
-        ));
+pub(crate) fn decode_profile(bytes: &[u8]) -> Result<u64, CheckpointError> {
+    match bytes {
+        [lo0, lo1, lo2, lo3] => Ok(u64::from(u32::from_le_bytes([*lo0, *lo1, *lo2, *lo3]))),
+        [lo0, lo1, lo2, lo3, hi0, hi1, hi2, hi3] => {
+            let lo = u32::from_le_bytes([*lo0, *lo1, *lo2, *lo3]);
+            let hi = u32::from_le_bytes([*hi0, *hi1, *hi2, *hi3]);
+            Ok(u64::from(lo) | (u64::from(hi) << 32))
+        }
+        _ => Err(CheckpointError::Corrupt(
+            "profile section must be 4 or 8 bytes",
+        )),
     }
-    Ok(u32::from_le_bytes(
-        bytes.try_into().expect("profile section length checked"),
-    ))
+}
+
+fn hex_profile_bits(bits: u64) -> String {
+    if bits <= u64::from(u32::MAX) {
+        format!("0x{:08x}", bits as u32)
+    } else {
+        format!("0x{bits:016x}")
+    }
 }
 
 /// Meta section: length-prefixed build version string.
@@ -1324,5 +1354,61 @@ mod tests {
             boot_descriptor(&[9]),
             Err(CheckpointError::Corrupt(_))
         ));
+    }
+
+    #[test]
+    fn profile_and_board_sections_keep_legacy_encoding_and_append_high_word() {
+        let base = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        let legacy = encode_profile(base);
+        assert_eq!(legacy.len(), 4);
+        assert_eq!(decode_profile(&legacy).unwrap(), base.bits());
+        let unpriv =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas(
+            );
+        let sv = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc();
+        for profile in [unpriv, sv] {
+            let bytes = encode_profile(profile);
+            assert_eq!(bytes.len(), 8);
+            assert_eq!(&bytes[..4], &((profile.bits() as u32).to_le_bytes()));
+            assert_eq!(
+                &bytes[4..],
+                &(((profile.bits() >> 32) as u32).to_le_bytes())
+            );
+            assert_eq!(decode_profile(&bytes).unwrap(), profile.bits());
+        }
+        for bad in [&[0u8; 5][..], &[0u8; 3][..], &[0u8; 7][..]] {
+            assert!(matches!(
+                decode_profile(bad),
+                Err(CheckpointError::Corrupt(_))
+            ));
+        }
+        // Board identity: the frozen base board bytes are unchanged; a high-bit profile
+        // appends only the high word after the legacy 4-byte low word.
+        let mut board = BoardSpec::virt();
+        let legacy_board = encode_board(&board);
+        assert_eq!(
+            &legacy_board[legacy_board.len() - 4..],
+            &0x0effu32.to_le_bytes()
+        );
+        board.default_profile = unpriv;
+        let new_board = encode_board(&board);
+        assert_eq!(new_board.len(), legacy_board.len() + 4);
+        let profile_at = legacy_board.len() - 4;
+        assert_eq!(
+            &new_board[..profile_at],
+            &legacy_board[..profile_at],
+            "board bytes before the profile field stay unchanged"
+        );
+        assert_eq!(
+            &new_board[profile_at..profile_at + 4],
+            &((unpriv.bits() as u32).to_le_bytes())
+        );
+        assert_eq!(
+            &new_board[profile_at + 4..],
+            &(((unpriv.bits() >> 32) as u32).to_le_bytes())
+        );
+        let mut sstc = BoardSpec::virt();
+        sstc.default_profile = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm();
+        assert_eq!(encode_board(&sstc).len(), legacy_board.len());
     }
 }

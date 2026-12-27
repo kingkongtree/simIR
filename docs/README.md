@@ -34,6 +34,7 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
   gates, and the Linux workload coverage backlog.
 - [audits/2026-12-28-cov09-scalar-crypto-closure.md](audits/2026-12-28-cov09-scalar-crypto-closure.md)
   — scalar cryptography, `crypto` profile, and `crypto-zk` gate closure of COV-09.
+- [audits/2026-12-28-isa03-04-05-closure.md](audits/2026-12-28-isa03-04-05-closure.md) — `unpriv`/`sv` breadth profiles, u64 extension bits, and RVA23.1/RVB23.1 + Zibi intake closure.
 - [performance/README.md](performance/README.md) — performance verification guide and
   mandatory coverage-sync workflow.
 - [performance/baseline.md](performance/baseline.md) — latest same-host Linux workload

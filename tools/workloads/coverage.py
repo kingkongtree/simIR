@@ -343,8 +343,8 @@ FEATURES = [
 # Each gap maps to its tracking issue in docs/ISSUES.md.
 GAPS = [
     ("GAP-09", "CMO extensions (Zicbom/Zicboz/Zicbop)", 3, 2, 4, "ISA-01"),
-    ("GAP-10", "Remaining B subextensions", 2, 2, 3, "ISA-03"),
-    ("GAP-12", "Privileged/system breadth", 2, 2, 4, "ISA-04"),
+    ("GAP-10", "Remaining unprivileged extensions", 2, 2, 3, "ISA-06"),
+    ("GAP-12", "Privileged/system breadth", 2, 2, 4, "ISA-08"),
     ("GAP-11", "Security/IOMMU extensions", 2, 2, 5, "ISA-02"),
 ]
 
@@ -579,7 +579,8 @@ def render_issues_block(payload: dict) -> str:
         f"Latest workload coverage: `{real}` real / `{formal}` formal / `{none}` none cells.",
         "Full per-feature matrix, evidence metadata, and gap ranking live in",
         "[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). R2 closed the Linux workload",
-        "coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01) through [ISA-04](#isa-04).",
+        "coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01),",
+        "[ISA-02](#isa-02), [ISA-06](#isa-06), [ISA-08](#isa-08), and [ISA-09](#isa-09).",
         "",
         "| Workload | Profile | Real cells | Formal cells | None cells |",
         "|---|---|---:|---:|---:|",

@@ -17,6 +17,38 @@ const MATTR_32: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h";
 const MATTR_RVC: &str = "+m,+a,+f,+d,+c,+zba,+zbb,+zbs,+zicsr,+zifencei,+h";
 const MATTR_VEC: &str = "+m,+a,+f,+d,+c,+zba,+zbb,+zbs,+zicsr,+zifencei,+zve64x";
 const MATTR_CRYPTO: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h,+zbkb,+zbkc,+zbkx,+zknd,+zkne,+zknh,+zksed,+zksh";
+const MATTR_UNPRIV: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h,+zbc,+zicond,+zihintpause,+zihintntl,+zimop,+zacas";
+const MATTR_SV: &str =
+    "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h,+svpbmt,+svinval,+svade,+svvptc";
+
+const CORPUS_UNPRIV: &[&str] = &[
+    "clmulr a0, a1, a2",
+    "czero.eqz a0, a1, a2",
+    "czero.nez a0, a1, a2",
+    "pause",
+    "ntl.p1",
+    "ntl.pall",
+    "ntl.s1",
+    "ntl.all",
+    "mop.r.0 a0, a1",
+    "mop.r.5 a0, a1",
+    "mop.r.31 a0, a1",
+    "mop.rr.0 a0, a1, a2",
+    "mop.rr.5 a0, a1, a2",
+    "mop.rr.7 a0, a1, a2",
+    "amocas.w a0, a1, (a2)",
+    "amocas.d a0, a1, (a2)",
+    "amocas.q a0, a2, (a4)",
+    "amocas.w.aq a0, a1, (a2)",
+    "amocas.d.rl a0, a1, (a2)",
+];
+
+const CORPUS_SV: &[&str] = &[
+    "sinval.vma a0, a1",
+    "sinval.vma zero, zero",
+    "sfence.w.inval",
+    "sfence.inval.ir",
+];
 
 const CORPUS_CRYPTO: &[&str] = &[
     "pack a0, a1, a2",
@@ -511,8 +543,13 @@ fn check_32bit_case(case: &str, index: usize, original: &Encoded) -> String {
         .split_whitespace()
         .next()
         .expect("formatted instruction has mnemonic");
-    assert_eq!(
-        sim_mnemonic, original.mnemonic,
+    // Zihintpause is the FENCE w,0 encoding and Zihintntl hints are add x0,x0,xN encodings;
+    // llvm's -M no-aliases prints the base mnemonics while simIR renders the hint names.
+    let mnemonic_matches = sim_mnemonic == original.mnemonic
+        || (sim_mnemonic == "pause" && original.mnemonic == "fence")
+        || (sim_mnemonic.starts_with("ntl.") && original.mnemonic == "add");
+    assert!(
+        mnemonic_matches,
         "mnemonic mismatch for {case:?} (llvm canonical: {:?})",
         original.text
     );
@@ -617,6 +654,38 @@ fn llvm_mc_assembles_simir_decodes_and_reassembles_identically() {
         &reassembledcrypto,
         &sim_textscrypto,
     );
+
+    let linesunpriv: Vec<String> = CORPUS_UNPRIV.iter().map(|line| line.to_string()).collect();
+    let encodedunpriv = assemble(&mc, MATTR_UNPRIV, &linesunpriv, &out.join("corpusunpriv.s"));
+    let sim_textsunpriv: Vec<String> = CORPUS_UNPRIV
+        .iter()
+        .zip(encodedunpriv.iter())
+        .enumerate()
+        .map(|(index, (case, original))| check_32bit_case(case, index, original))
+        .collect();
+    let reassembledunpriv = assemble(
+        &mc,
+        MATTR_UNPRIV,
+        &sim_textsunpriv,
+        &out.join("simunpriv.s"),
+    );
+    assert_roundtrip(
+        CORPUS_UNPRIV,
+        &encodedunpriv,
+        &reassembledunpriv,
+        &sim_textsunpriv,
+    );
+
+    let linessv: Vec<String> = CORPUS_SV.iter().map(|line| line.to_string()).collect();
+    let encodedsv = assemble(&mc, MATTR_SV, &linessv, &out.join("corpussv.s"));
+    let sim_textssv: Vec<String> = CORPUS_SV
+        .iter()
+        .zip(encodedsv.iter())
+        .enumerate()
+        .map(|(index, (case, original))| check_32bit_case(case, index, original))
+        .collect();
+    let reassembledsv = assemble(&mc, MATTR_SV, &sim_textssv, &out.join("simsv.s"));
+    assert_roundtrip(CORPUS_SV, &encodedsv, &reassembledsv, &sim_textssv);
 }
 
 #[test]

@@ -1196,7 +1196,7 @@
     },
     {
       "id": "q-isa-completeness-mapping",
-      "question": "Where are Base, Profile-gated, Partial, and Excluded release contracts mapped to official ratified manual chapters with gap owners ISA-01 ISA-02 ISA-03 ISA-04?",
+      "question": "Where are Base, Profile-gated, Partial, and Excluded release contracts mapped to official ratified manual chapters with gap owners ISA-01 ISA-02 ISA-06 ISA-08 ISA-09?",
       "expect_paths": [
         "docs/ISA.md",
         "TODO.md"

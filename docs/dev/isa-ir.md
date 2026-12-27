@@ -59,7 +59,8 @@ Design notes:
   numeric addresses are truth. CSRs not present in the model -> illegal instruction, never
   a host error.
 - **Extension/profile:** Extension set (I,M,A,F,D,C,Zicsr,Zifencei,Zicntr,B=Zba+Zbb+Zbs,
-  Sstc,Zihpm,Svadu,Smaia,Ssaia,H,Zve64x,V,Zbkb,Zbkc,Zbkx,Zknd,Zkne,Zknh,Zksed,Zksh, ...);
+  Sstc,Zihpm,Svadu,Smaia,Ssaia,H,Zve64x,V,Zbkb,Zbkc,Zbkx,Zknd,Zkne,Zknh,Zksed,Zksh,
+  Zbc,Zicond,Zihintpause,Zihintntl,Zimop,Zacas,Svpbmt,Svinval,Svade,Svvptc, ...);
   Profile = named set; misa derived from profile (not hand-written); DTB ISA validation uses
   the same table.
   - Profiles are strictly append-only bit sets; the frozen `base` bits `0x0eff` never change.
@@ -74,9 +75,15 @@ Design notes:
     - `rvv-fp` = rvv + V (`0xc7fff`, ADR 0035; appended bit 19)
     - `crypto` = base + Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh (`0xff00_eff`, ADR 0047;
       appended bits 20..27; `aes64ks1i`/`aes64ks2` allowed under `Zknd || Zkne`)
-- **B scope:** target B = Zba+Zbb+Zbs; each Op carries exactly one required subextension
-  (no B umbrella decode branch, no RVA20 leak); the misa B bit is derived only when all
-  three are present.
+    - `unpriv` = base + Zbc/Zicond/Zihintpause/Zihintntl/Zimop/Zacas (`0x3_f000_0eff`, ADR 0048;
+      appended bits 28..33; `clmul`/`clmulh` allowed under `Zbkc || Zbc`)
+    - `sv` = base + Svpbmt/Svinval/Svade/Svvptc (`0x3c_0000_0eff`, ADR 0048; appended
+      bits 34..37)
+    - `Profile::bits()` is `u64`; checkpoint profile fields encode the legacy 4-byte low
+      word when bits above 31 are clear and append one high word otherwise (ADR 0048).
+- **B scope:** B 1.0.0 = Zba+Zbb+Zbs (`base`) + Zbc (`unpriv`) + Zbkb/Zbkc/Zbkx
+  (`crypto`); each Op carries exactly one required subextension (no B umbrella decode
+  branch, no RVA20 leak); the misa B bit is derived only when Zba/Zbb/Zbs are present.
 
 ## 3. Decoder structure and implementation strategy
 Modules: [syntax/fields.rs](../../src/rust/isa/syntax/fields.rs),
@@ -111,11 +118,11 @@ dispatches by opcode to one small function per family:
 | 0x1b | OP-IMM-32 | decode_op_imm_32 | slliw/srliw/sraiw; shamt 5 bits |
 | 0x3b | OP-32 | decode_op_32 | addw/...; M-32; Zbb rolw/rorw/roriw, zext.h |
 | 0x0f | MISC-MEM | decode_misc_mem | fence retains fm/pred/succ in Imm::Fence and requires rd=rs1=0; fence.i requires rd=rs1=imm=0 |
-| 0x2f | AMO | decode_atomic | LR/SC/AMO funct5; aq/rl bits preserved in raw bits and exposed via atomic_ordering() |
+| 0x2f | AMO | decode_atomic | LR/SC/AMO funct5 (incl. Zacas amocas.w/d/q); aq/rl bits preserved in raw bits and exposed via atomic_ordering() |
 | 0x07/0x27 | LOAD-FP/STORE-FP | decode_fload/decode_fstore | W/D only; FLW writes NaN-boxed f32 |
 | 0x43/0x47/0x4b/0x4f | FMA | decode_fma | rs3 from bits 31:27 |
 | 0x53 | OP-FP | decode_op_fp | arithmetic, sqrt, sgnj, min/max, compare, fclass, moves, conversions |
-| 0x73 | SYSTEM | decode_system | ecall/ebreak/sret/mret/wfi; sfence.vma/hfence.vvma/hfence.gvma (funct3=0, funct7=0x09/0x11/0x31); CSR six funct3s |
+| 0x73 | SYSTEM | decode_system | ecall/ebreak/sret/mret/wfi; sfence.vma/hfence.* and Svinval fences; CSR six funct3s |
 
 [fields.rs](../../src/rust/isa/syntax/fields.rs) owns bit layouts and sign extension in one
 place (imm_i/s/b/u/j, reg_field;
@@ -156,6 +163,11 @@ Modules: [isa/metadata/profile.rs](../../src/rust/isa/metadata/profile.rs),
   - `menvcfg.ADUE` (bit 61, mask `0xa000_0000_0000_00f1`, reset ADUE for Svadu profiles);
   - A/D gating in `resolve_leaf`: ADUE=0 + missing A, or store missing D -> `PageFault`
     without write-back.
+- `sv` (ADR 0048): `menvcfg`/`henvcfg` PBMTE is writable only with Svpbmt; with Svade
+  (and without Svadu) `menvcfg.ADUE` is read-only zero and hardware A/D is off;
+  `henvcfg.PBMTE` follows the connected `menvcfg` mask. MMU PBMT/N PTE validation,
+  two-stage PBMTE gating, Svinval fence legality, and Svvptc follow
+  [ISA.md §4](../ISA.md#4-privileged-extensions).
 - `aia` (ADR 0019): indirect and priority CSRs, Smaia/Ssaia only.
   - `miselect/mireg/mtopei/mtopi` and `siselect/sireg/stopei/stopi`.
   - QEMU's raw `(new_val, wr_mask)` RMW contract (`HartState::aia_rmw`).
@@ -194,6 +206,9 @@ Full semantics: [core-system-runtime.md](core-system-runtime.md) and ADR 0019/00
 - Scalar cryptography (ADR 0047): `crypto` profile only; `Profile::allows` special-cases
   `aes64ks1i`/`aes64ks2` under `Zknd || Zkne`; execution lives in
   [execution/crypto.rs](../../src/rust/hart/execution/crypto.rs) (no Zkt timing claim).
+- Unprivileged baseline hints (ADR 0048): `pause` and the NTL `add x0, x0, rs` HINT
+  encodings decode and retire without state change in every profile; the other
+  `unpriv` ops (`clmulr`, `czero.*`, `mop.r/rr`, `amocas.w/d/q`) are profile-gated.
 
 ## 5. Typed IR (ir)
 Modules: [graph/effects.rs](../../src/rust/ir/graph/effects.rs),

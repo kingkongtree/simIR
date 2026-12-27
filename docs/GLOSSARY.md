@@ -5,7 +5,7 @@ internal codenames.
 
 | Term | Meaning in this project |
 |---|---|
-| ISA extension | Modular architectural contract named by RISC-V (M, A, F, D, C, Zba/Zbb/Zbs, Zicsr, Zifencei, Zicntr, Zihpm, Sstc, Svadu, Smaia/Ssaia, H, Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh). Only official-stage Ratified specs can become release contracts; contracts are defined in [ISA.md](ISA.md) and uncovered specs in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages). |
+| ISA extension | Modular architectural contract named by RISC-V (M, A, F, D, C, Zba/Zbb/Zbs, Zicsr, Zifencei, Zicntr, Zihpm, Sstc, Svadu, Smaia/Ssaia, H, Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh, Zbc/Zicond/Zihintpause/Zihintntl/Zimop/Zacas, Svpbmt/Svinval/Svade/Svvptc). Only official-stage Ratified specs can become release contracts; contracts are defined in [ISA.md](ISA.md) and uncovered specs in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages). |
 | Official specification stage | RISC-V International specification lifecycle label: Draft and Development, Stable, Frozen, or Ratified; source pinned in [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references). Only Ratified is eligible for a simIR contract. |
 | Draft and Development | Official stage where structure and content remain subject to change; monitored via [ISSUES.md](ISSUES.md) `PROC-01`, never claimed by a release contract. |
 | Stable | Official stage where core structure is settled and changes are limited in scope; monitored only. |
@@ -13,7 +13,7 @@ internal codenames.
 | Ratified | Official stage where no changes are allowed without a follow-on extension; the only stage eligible for an ISA contract, profile bit, checkpoint ABI, or oracle claim. |
 | ISA completeness matrix | Official-manual-to-release status map (covered / uncovered) in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages); uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
 | ISA contract status | Covered (已覆盖) or uncovered (未覆盖) in [ISA.md §7.2](ISA.md#72-covered-and-uncovered-contracts); uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
-| Runtime profile | Named ISA composition (`base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`, `crypto`) selected by `--profile`. Membership is defined in [ISA.md §5](ISA.md#5-runtime-profiles). |
+| Runtime profile | Named ISA composition (`base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`, `crypto`, `unpriv`, `sv`) selected by `--profile`. Membership is defined in [ISA.md §5](ISA.md#5-runtime-profiles). |
 | Feature ID | Hierarchical implementation identifier written as `domain.feature` or `domain.feature.subfeature` in [dev/architecture.md §12](dev/architecture.md#12-feature-map). |
 | ISA | Instruction Set Architecture: the architectural contract (instructions, registers, privileged behaviour). |
 | Extension | A named add-on to the base ISA (M multiply, A atomics, F/D floating point, C compressed, B bitmanip, ...). |

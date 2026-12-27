@@ -479,6 +479,25 @@ fn muldiv_op(funct3: u32, word32: bool) -> Option<Op> {
 }
 
 fn decode_op(f: &Fields) -> Result<Instruction, DecodeError> {
+    // Zihintntl hints (ADR 0048): add x0, x0, xN with N=2..5; the encoding is an ordinary
+    // ADD writing x0 (a HINT) in base profiles too.
+    if f.funct7 == 0
+        && f.funct3 == 0
+        && f.rd_bits == 0
+        && f.rs1_bits == 0
+        && (2..=5).contains(&f.rs2_bits)
+    {
+        return Ok(Instruction {
+            raw: f.raw(),
+            op: Op::Ntl(f.rs2_bits as u8),
+            rd: Some(f.rd),
+            rs1: Some(f.rs1),
+            rs2: None,
+            rs3: None,
+            imm: None,
+            csr: None,
+        });
+    }
     if f.funct7 == 0x01 {
         let op = muldiv_op(f.funct3, false).ok_or(DecodeError::new(f.word, "reserved M funct3"))?;
         return Ok(f.r(op));
@@ -527,9 +546,13 @@ fn decode_op(f: &Fields) -> Result<Instruction, DecodeError> {
         // Zbkb: pack/packh.
         (0x04, 4) => Op::Pack,
         (0x04, 7) => Op::Packh,
-        // Zbkc: clmul/clmulh.
+        // Zbkc/Zbc: clmul/clmulh; Zbc adds clmulr.
         (0x05, 1) => Op::Clmul,
+        (0x05, 2) => Op::Clmulr,
         (0x05, 3) => Op::Clmulh,
+        // Zicond: czero.eqz/czero.nez.
+        (0x07, 5) => Op::CzeroEqz,
+        (0x07, 7) => Op::CzeroNez,
         // Zbkx: xperm4/xperm8.
         (0x14, 2) => Op::Xperm4,
         (0x14, 4) => Op::Xperm8,
@@ -643,6 +666,7 @@ fn decode_system(f: &Fields) -> Result<Instruction, DecodeError> {
         // privileged instruction; legality (TVM/privilege) is checked in execute.
         let fence_op = match f.word >> 25 {
             0x09 => Some(Op::SfenceVma),
+            0x0b => Some(Op::SinvalVma),
             0x11 => Some(Op::HfenceVvma),
             0x31 => Some(Op::HfenceGvma),
             _ => None,
@@ -662,6 +686,16 @@ fn decode_system(f: &Fields) -> Result<Instruction, DecodeError> {
                 csr: None,
             });
         }
+        // Svinval ordering fences: sfence.w.inval (rs2=0) and sfence.inval.ir (rs2=1)
+        // share funct7=0x0c with fixed rd=0, rs1=0.
+        if f.word >> 25 == 0x0c && f.rd_bits == 0 && f.rs1_bits == 0 {
+            let op = match f.rs2_bits {
+                0 => Op::SfenceWInval,
+                1 => Op::SfenceInvalIr,
+                _ => return Err(DecodeError::new(f.word, "reserved Svinval fence operand")),
+            };
+            return Ok(f.system(op));
+        }
         if f.rd_bits != 0 || f.rs1_bits != 0 {
             return Err(DecodeError::new(
                 f.word,
@@ -677,6 +711,9 @@ fn decode_system(f: &Fields) -> Result<Instruction, DecodeError> {
             _ => return Err(DecodeError::new(f.word, "reserved system instruction")),
         };
         return Ok(f.system(op));
+    }
+    if f.funct3 == 4 {
+        return decode_mop(f);
     }
     let (op, imm_form) = match f.funct3 {
         1 => (Op::Csrrw, false),
@@ -694,10 +731,65 @@ fn decode_system(f: &Fields) -> Result<Instruction, DecodeError> {
     }
 }
 
+/// Zimop may-be-operations: MOP.R.n (n=0..31) and MOP.RR.n (n=0..7) in SYSTEM funct3=4.
+/// The `n` bits are spread across funct7 to leave room for future operand redefinition:
+/// bit31=1, bits29:28=0; MOP.R has bit25=0 with bits24:22=111 and n={bit30,bit27,bit26,
+/// bits21:20}; MOP.RR has bit25=1 with n={bit30,bit27,bit26} and rs2 in bits24:20.
+fn decode_mop(f: &Fields) -> Result<Instruction, DecodeError> {
+    if (f.word >> 31) & 1 == 0 || (f.word >> 28) & 0x3 != 0 {
+        return Err(DecodeError::new(f.word, "reserved Zimop encoding"));
+    }
+    if (f.word >> 25) & 1 == 0 {
+        if (f.word >> 22) & 0x7 != 0x7 {
+            return Err(DecodeError::new(f.word, "reserved MOP.R encoding"));
+        }
+        let n = (((f.word >> 30) & 1) << 4)
+            | (((f.word >> 27) & 1) << 3)
+            | (((f.word >> 26) & 1) << 2)
+            | ((f.word >> 20) & 0x3);
+        return Ok(Instruction {
+            raw: f.raw(),
+            op: Op::MopR(n as u8),
+            rd: Some(f.rd),
+            rs1: Some(f.rs1),
+            rs2: None,
+            rs3: None,
+            imm: None,
+            csr: None,
+        });
+    }
+    let n = (((f.word >> 30) & 1) << 2) | (((f.word >> 27) & 1) << 1) | ((f.word >> 26) & 1);
+    Ok(Instruction {
+        raw: f.raw(),
+        op: Op::MopRr(n as u8),
+        rd: Some(f.rd),
+        rs1: Some(f.rs1),
+        rs2: Some(f.rs2),
+        rs3: None,
+        imm: None,
+        csr: None,
+    })
+}
+
 // ---- A (atomics): opcode 0x2f ---------------------------------------------------------
 
 fn decode_atomic(f: &Fields) -> Result<Instruction, DecodeError> {
     let funct5 = (f.word >> 27) & 0x1f;
+    // Zacas compare-and-swap carries a 16-byte width (funct3=4; qword) in addition to 2/3.
+    if funct5 == 0x05 {
+        let op = match f.funct3 {
+            2 => Op::AmoCasW,
+            3 => Op::AmoCasD,
+            4 => {
+                if f.rd_bits & 1 != 0 || f.rs2_bits & 1 != 0 {
+                    return Err(DecodeError::new(f.word, "amocas.q requires even rd/rs2"));
+                }
+                Op::AmoCasQ
+            }
+            _ => return Err(DecodeError::new(f.word, "reserved Zacas width funct3")),
+        };
+        return Ok(atom(f, op, true));
+    }
     let is_d = match f.funct3 {
         2 => false,
         3 => true,
@@ -1185,8 +1277,8 @@ mod tests {
         assert!(decode(0x10a5_9513).is_err());
         // aes32esi is RV32-only.
         assert!(decode(0x22c5_8533).is_err());
-        // clmulr belongs to Zbc, not Zbkc.
-        assert!(decode(0x0ac5_a533).is_err());
+        // clmulr belongs to Zbc, not Zbkc; decode accepts it as the Zbc op.
+        assert_eq!(ins(0x0ac5_a533).op, Op::Clmulr);
     }
 
     #[test]

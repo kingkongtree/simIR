@@ -161,7 +161,11 @@ Modules: [memory/mmu.rs](../../src/rust/hart/memory/mmu.rs),
     (or a store missing D) -> PageFault (12/13/15, tval=VA) without write-back; the check
     runs before `update_ad` and before the debug read-only walk exemption;
   - `hypervisor` (ADR 0020): `henvcfg.ADUE` + `menvcfg.ADUE` gate VS-stage A/D; `menvcfg.ADUE` alone
-    gates G-stage.
+    gates G-stage;
+  - `sv` (ADR 0048): `menvcfg.ADUE` is read-only zero and hardware A/D is off with Svade;
+    Svpbmt PBMTE gates leaf PTE PBMT (two-stage VS additionally needs `henvcfg.PBMTE`);
+    Svvptc needs no fence after an invalid-to-valid PTE; `sinval.vma` shares SFENCE.VMA
+    invalidation while the two Svinval ordering fences do not drop TLB entries.
 - Two-stage translation (`hypervisor` profile, ADR 0020):
   - VS-stage Sv39/48/57 rooted at `vsatp` under V=1 (else `satp`), then G-stage
     Sv39x4/48x4/57x4 rooted at `hgatp` (VMID, 11-bit root index);
@@ -325,7 +329,8 @@ SHA-256 keeps core crates zero-dependency.
   profile/hartid); devices (per-model typed codec, product state only); memory (clock
   policy, kernel stats, per-hart bus reservation table); ram (allocated 4 KiB pages only);
   scheduler (kind, steps, traps, next_hart; kind must match, cursor < harts); board;
-  profile (4 bytes; mismatch = `ProfileMismatch`). Derived state is never serialized: PLIC
+  profile (legacy 4-byte low word, or 8 bytes when an appended profile sets bits above 31;
+  mismatch = `ProfileMismatch`, ADR 0048). Derived state is never serialized: PLIC
   cached outputs/routes recomputed on restore without emitting input writes, registration
   tables rebuilt, RAM holes read 0; the TLB is derived and restores cold. Host-backed
   devices, shared RAM backings and IR frontends refuse (`Unsupported`). H adds a V byte +

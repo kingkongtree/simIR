@@ -364,6 +364,16 @@ pub fn dtb_for_layout(
         (Extension::Zknh, "zknh"),
         (Extension::Zksed, "zksed"),
         (Extension::Zksh, "zksh"),
+        (Extension::Zbc, "zbc"),
+        (Extension::Zicond, "zicond"),
+        (Extension::Zihintpause, "zihintpause"),
+        (Extension::Zihintntl, "zihintntl"),
+        (Extension::Zimop, "zimop"),
+        (Extension::Zacas, "zacas"),
+        (Extension::Svpbmt, "svpbmt"),
+        (Extension::Svinval, "svinval"),
+        (Extension::Svade, "svade"),
+        (Extension::Svvptc, "svvptc"),
     ] {
         if board.default_profile.contains(ext.0) {
             cfg.isa_extensions.push(ext.1.to_string());
@@ -1288,6 +1298,80 @@ mod tests {
         }
         assert!(crypto_dtb.windows(6).all(|w| w != b"sstc\0"));
         assert!(crypto_dtb.len() > frozen_dtb.len());
+    }
+
+    #[test]
+    fn dtb_advertises_unpriv_and_sv_extensions_only_for_their_profiles() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let frozen = BoardSpec::virt();
+        let (_, frozen_dtb) = prepare_boot(&frozen, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let unpriv_exts = [
+            b"zbc\0".as_slice(),
+            b"zicond\0".as_slice(),
+            b"zihintpause\0".as_slice(),
+            b"zihintntl\0".as_slice(),
+            b"zimop\0".as_slice(),
+            b"zacas\0".as_slice(),
+        ];
+        let sv_exts = [
+            b"svpbmt\0".as_slice(),
+            b"svinval\0".as_slice(),
+            b"svade\0".as_slice(),
+            b"svvptc\0".as_slice(),
+        ];
+        for ext in unpriv_exts.iter().chain(sv_exts.iter()) {
+            assert!(
+                frozen_dtb.windows(ext.len()).all(|w| w != *ext),
+                "frozen dtb must not advertise {ext:?}"
+            );
+        }
+        let mut unpriv_board = BoardSpec::virt();
+        unpriv_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas(
+            );
+        let (_, unpriv_dtb) =
+            prepare_boot(&unpriv_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let unpriv_isa =
+            b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas\0";
+        assert!(
+            unpriv_dtb
+                .windows(unpriv_isa.len())
+                .any(|w| w == unpriv_isa)
+        );
+        for ext in unpriv_exts {
+            assert!(
+                unpriv_dtb.windows(ext.len()).any(|w| w == ext),
+                "unpriv dtb missing {ext:?}"
+            );
+        }
+        for ext in sv_exts {
+            assert!(
+                unpriv_dtb.windows(ext.len()).all(|w| w != ext),
+                "unpriv dtb must not advertise {ext:?}"
+            );
+        }
+        let mut sv_board = BoardSpec::virt();
+        sv_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc();
+        let (_, sv_dtb) = prepare_boot(&sv_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let sv_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc\0";
+        assert!(sv_dtb.windows(sv_isa.len()).any(|w| w == sv_isa));
+        for ext in sv_exts {
+            assert!(
+                sv_dtb.windows(ext.len()).any(|w| w == ext),
+                "sv dtb missing {ext:?}"
+            );
+        }
+        for ext in unpriv_exts {
+            assert!(
+                sv_dtb.windows(ext.len()).all(|w| w != ext),
+                "sv dtb must not advertise {ext:?}"
+            );
+        }
+        assert!(unpriv_dtb.len() > frozen_dtb.len());
+        assert!(sv_dtb.len() > frozen_dtb.len());
     }
 
     #[test]

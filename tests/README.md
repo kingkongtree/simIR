@@ -19,5 +19,6 @@ the workload gate and pinned assets are documented in
 - Rust `#[test]` functions cover module invariants, the ISA/IR/board/device/timing model,
   accelerators and SIMT, checkpoints, GDB, trace rendering, and the dump log filters.
 - `src/rust/simctl/tests/{checkpoint_cli,config_doctor,gdb,mc_xcheck,perf,platform_cli,trace_golden}.rs`
-  are hermetic CLI/integration tests; `mc_xcheck` uses LLVM MC when present.
+  are hermetic CLI/integration tests; `mc_xcheck` uses LLVM MC when present, including the
+  `unpriv`/`sv` corpus.
 - No legacy harness, report directory, checksum file, or golden log is kept in git.

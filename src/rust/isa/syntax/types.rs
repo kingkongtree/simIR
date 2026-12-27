@@ -992,6 +992,22 @@ pub enum Op {
     Sm4Ks,
     Sm3P0,
     Sm3P1,
+    // Unprivileged breadth (ADR 0048): Zbc clmulr, Zicond czero.*, Zihintntl hints,
+    // Zimop MOP.R.n/MOP.RR.n, Zacas amocas.*.
+    Clmulr,
+    CzeroEqz,
+    CzeroNez,
+    /// Zihintntl hint encoded as `add x0, x0, xN` (N = 2..=5 selects p1/pall/s1/all).
+    Ntl(u8),
+    MopR(u8),
+    MopRr(u8),
+    AmoCasW,
+    AmoCasD,
+    AmoCasQ,
+    // Supervisor paging breadth (ADR 0048): Svinval invalidation instructions.
+    SinvalVma,
+    SfenceWInval,
+    SfenceInvalIr,
     // F
     Flw,
     Fsw,
@@ -1231,6 +1247,18 @@ impl Op {
             Op::Sm4Ks => "sm4ks",
             Op::Sm3P0 => "sm3p0",
             Op::Sm3P1 => "sm3p1",
+            Op::Clmulr => "clmulr",
+            Op::CzeroEqz => "czero.eqz",
+            Op::CzeroNez => "czero.nez",
+            Op::Ntl(_) => "ntl",
+            Op::MopR(_) => "mop.r",
+            Op::MopRr(_) => "mop.rr",
+            Op::AmoCasW => "amocas.w",
+            Op::AmoCasD => "amocas.d",
+            Op::AmoCasQ => "amocas.q",
+            Op::SinvalVma => "sinval.vma",
+            Op::SfenceWInval => "sfence.w.inval",
+            Op::SfenceInvalIr => "sfence.inval.ir",
             Op::Flw => "flw",
             Op::Fsw => "fsw",
             Op::FaddS => "fadd.s",
@@ -1350,6 +1378,9 @@ impl Instruction {
                 | Op::AmoMaxD
                 | Op::AmoMinuD
                 | Op::AmoMaxuD
+                | Op::AmoCasW
+                | Op::AmoCasD
+                | Op::AmoCasQ
         )
     }
 

@@ -57,10 +57,13 @@ consequences; one page each; add only when a decision is actually made.
 
 - [0047 — Scalar cryptography extensions, `crypto` profile, and `crypto-zk` Linux gate](0047-scalar-crypto-zk-profile-and-workload.md) (accepted 2026-12-28: closes the COV-09 Zk crypto A/B with appended `Extension` bits 20..27 and `--profile crypto`, 27 RV64 Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh ops, DTB advertisement, LLVM-MC corpus, and the `crypto-zk` initrd gate matched to QEMU 11.1.3; frozen profiles, rootfs and workload pins unchanged)
 
+- [0048 — Unprivileged and supervisor-system ISA breadth, u64 extension bits, and RVA23.1/RVB23.1 + Zibi intake](0048-unpriv-sv-breadth-and-u64-extension-bits.md) (accepted 2026-12-28: closes ISA-03/ISA-04/ISA-05 with appended bits 28..33 (`unpriv`: Zbc/Zicond/Zihintpause/Zihintntl/Zimop/Zacas) and 34..37 (`sv`: Svpbmt/Svinval/Svade/Svvptc), u64 extension bits with legacy 4-byte low-word checkpoint encoding, and RVA23.1/RVB23.1 + Zibi intake dispositions; residual breadth split into Deferred ISA-06..ISA-09; frozen profiles and oracle strings unchanged)
+
 Developer guides live in [docs/dev/](../dev/README.md). Host acceleration is tracked as
 tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029), the O3b two-stage
 TLB/permission cache is formally closed (ADR 0041), and native DBT/intra-machine threading
 is formally closed without adoption (ADR 0042). Timing local models, offline calibration,
 cache-dimension parity, DSE admission boundaries, and R2 scope are
 ADR 0026/0043/0044/0045/0046; scalar cryptography and the `crypto` profile are
-ADR 0047.
+ADR 0047; unprivileged/supervisor-system breadth, u64 extension bits, and RVA23.1/RVB23.1
++ Zibi intake are ADR 0048.

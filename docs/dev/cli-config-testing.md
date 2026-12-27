@@ -47,11 +47,11 @@ lives in [performance/baseline.md](../performance/baseline.md).
 ### Profiles and boards
 
 `--profile` accepts `base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`,
-`rvv-fp`, and `crypto` (default `base`); extension composition is defined in [ISA.md §5](../ISA.md#5-runtime-profiles).
-`--profile aia` without `--board` selects `virt-aia` or `virt-aia-1g`;
-`hypervisor-aia` selects `virt-hypervisor-aia` or `virt-hypervisor-aia-1g`; `hypervisor`,
-`rvv`, `rvv-fp`, and `crypto` keep `virt`. The profile is part of checkpoint identity and a
-cross-profile restore fails closed.
+`rvv-fp`, `crypto`, `unpriv`, and `sv` (default `base`); extension composition is defined
+in [ISA.md §5](../ISA.md#5-runtime-profiles). `--profile aia` without `--board` selects
+`virt-aia` or `virt-aia-1g`; `hypervisor-aia` selects `virt-hypervisor-aia` or
+`virt-hypervisor-aia-1g`; `hypervisor`, `rvv`, `rvv-fp`, `crypto`, `unpriv`, and `sv` keep
+`virt`. The profile is part of checkpoint identity and a cross-profile restore fails closed.
 
 | Board | Platform summary |
 |---|---|
@@ -330,18 +330,18 @@ External code is never copied into the repository; borrowing and dependency-tier
 
 | Area | Unit | Integration | Ignored |
 |---|---:|---:|---:|
-| `isa` | 78 | — | — |
-| `hart` | 146 | — | — |
+| `isa` | 80 | — | — |
+| `hart` | 156 | — | — |
 | `ir` | 19 | — | — |
 | `devices` | 110 | — | — |
 | `fabric` | 14 | — | — |
 | `timing` | 58 | — | — |
-| `machine` | 96 | 25 (`accel`, `accel_leaves`, `checkpoint`, `device_ir_equiv`, `device_trace`, `simt`) | 1 |
+| `machine` | 98 | 25 (`accel`, `accel_leaves`, `checkpoint`, `device_ir_equiv`, `device_trace`, `simt`) | 1 |
 | `platform-ir` / `devir` / `dialect` | 8 / 3 / 1 | — | — |
 | `accel` / `simt` / `hostsimd` | 20 / 9 / 4 | — | — |
 | `vhost` / `cosim-proto` / `ffi` | 11 / 13 / 0 | 1 / 1 / 2 | — |
-| `simctl` | 61 | 35 (`checkpoint_cli`, `config_doctor`, `gdb`, `mc_xcheck`, `perf`, `platform_cli`, `r2_gates`, `trace_golden`) | 16 (`perf` 14 + `workloads_linux` 2) |
-| **Total** | **651** | **64** | **17** |
+| `simctl` | 61 | 36 (`checkpoint_cli`, `config_doctor`, `gdb`, `mc_xcheck`, `perf`, `platform_cli`, `r2_gates`, `trace_golden`) | 16 (`perf` 14 + `workloads_linux` 2) |
+| **Total** | **665** | **65** | **17** |
 
 Counts come from `cargo test --workspace --release` (excluding doc-tests; plus one `machine`
 doc-test). `simctl` unit tests cover dump filters and CLI rejection; `trace_golden` covers
@@ -350,8 +350,9 @@ the filterable `--dump` log on `run`, `timing`, and single-hart `boot`.
 Coverage evidence by area:
 
 - **ISA contracts** — Rust decode/execute/effects tests cover encodings, register effects,
-  CSR access, atomics, FP, compressed and bitmanip forms, traps, privilege, MMU, PMP,
-  vector execution, IMSIC/APLIC, H/VS CSRs, and two-stage translation; the workload gate
+  CSR access, atomics, FP, compressed and bitmanip forms, `unpriv`/`sv` ops (Zacas,
+  Svinval, PBMT/Svade), traps, privilege, MMU, PMP, vector execution, IMSIC/APLIC, H/VS
+  CSRs, and two-stage translation; the workload gate
   exercises these paths end to end on real Linux. Exact cells and gap ranking live in
   [ISA.md §8](../ISA.md#8-workload-coverage-and-uncovered-items).
 - **Implementation features** — `machine` UTs and integration tests cover boot, DTB,

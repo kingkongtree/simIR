@@ -26,7 +26,8 @@ Phase tags: `R1` performance/baseline, `R2` CPU vector/matrix/SIMD/NPU domains (
 Latest workload coverage: `122` real / `85` formal / `105` none cells.
 Full per-feature matrix, evidence metadata, and gap ranking live in
 [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). R2 closed the Linux workload
-coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01) through [ISA-04](#isa-04).
+coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01),
+[ISA-02](#isa-02), [ISA-06](#isa-06), [ISA-08](#isa-08), and [ISA-09](#isa-09).
 
 | Workload | Profile | Real cells | Formal cells | None cells |
 |---|---|---:|---:|---:|
@@ -52,9 +53,10 @@ coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01) t
 | [COV-13](#cov-13) | Real-data workload realism (synthetic-input boundary) | R5 | COVERAGE | Deferred | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-01](#isa-01) | CMO extensions Zicbom/Zicboz/Zicbop | R5 | ISA | Deferred | P2 | 2 | 3 | 4 | 2.30 |
 | [ISA-02](#isa-02) | Security, isolation, and IOMMU extensions | R5 | ISA | Deferred | P3 | 2 | 5 | 5 | 1.45 |
-| [ISA-03](#isa-03) | Additional unprivileged ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
-| [ISA-04](#isa-04) | Additional privileged and system ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
-| [ISA-05](#isa-05) | RVA23.1/RVB23.1 profile refresh and Zibi intake | R5 | ISA | Open | P2 | 3 | 3 | 3 | 3.00 |
+| [ISA-06](#isa-06) | Remaining unprivileged ISA breadth | R5 | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
+| [ISA-07](#isa-07) | Accelerator ISA domains (Zve/Zvt, NPU matrix/tensor) | R5 | ISA | Deferred | P3 | 2 | 4 | 4 | 2.00 |
+| [ISA-08](#isa-08) | Remaining privileged and system ISA breadth | R5 | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
+| [ISA-09](#isa-09) | RVA23.1/RVB23.1 optional extensions and Zibi follow-up | R5 | ISA | Deferred | P2 | 3 | 3 | 3 | 3.00 |
 | [COSIM-01](#cosim-01) | External co-sim bridge runtime | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [COSIM-02](#cosim-02) | TLM, Fast Models, and LISA adapters | R4 | COSIM | Deferred | P3 | 2 | 4 | 4 | 2.00 |
 | [RTL-01](#rtl-01) | RVFI trace and Verilator lockstep | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
@@ -128,41 +130,55 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Acceptance: ADR selects a first implementable subset; guest/negative tests prove the
   isolation property.
 
-### ISA-03
+### ISA-06
 
-**Additional unprivileged ISA breadth**
+**Remaining unprivileged ISA breadth**
 
-- Stage/Category: R5 / ISA | Status: Open | Priority: P2
-- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
-- TODO: Gap GAP-10 — RV32/RV64E, hints, Zimop/Zicond, Zawrs/Zacas/Zabha/Zalasr, Ztso,
-  Q/Zfh/BF16/Zfa, Zvfh, Zfinx family, Zc*, remaining B, vector crypto, Zilsd/Zclsd.
+- Stage/Category: R5 / ISA | Status: Deferred (concrete consumer required) | Priority: P2
+- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md)
+- Trigger: a concrete guest or workload needs a remaining ratified unprivileged group.
+- TODO: Gap GAP-10 — RV32I/RV32E/RV64E, Q 2.2, Zfh/Zfhmin, BF16, Zfa, Zfinx family,
+  Zvfh, Zc*, Zawrs, Zabha, Zalasr, Ztso, vector crypto, Zilsd/Zclsd, Zicfilp/Zicfiss.
 - Acceptance: each accepted ratified group closes its completeness-matrix row with decode
   and execution evidence and unchanged frozen profiles.
 
-### ISA-04
+### ISA-07
 
-**Additional privileged and system ISA breadth**
+**Accelerator ISA domains (Zve/Zvt and Coral NPU matrix/tensor)**
 
-- Stage/Category: R5 / ISA | Status: Open | Priority: P2
+- Stage/Category: R5 / ISA | Status: Deferred (accelerator consumer required) | Priority: P3
 - Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
+- Trigger: a CPU-executed Zve/Zvt or Coral NPU ISA contract with a pinned manual revision.
+- TODO: evaluate NPU Zve/Zvt execution and Coral NPU matrix/tensor instructions against
+  the separate deterministic `virt-accel`/`virt-simt` domains (ADR 0036/0037/0039).
+- Acceptance: ADR states the boundary; any accepted subset closes its matrix row with
+  decode, execution, and guest evidence.
+
+### ISA-08
+
+**Remaining privileged and system ISA breadth**
+
+- Stage/Category: R5 / ISA | Status: Deferred (concrete consumer required) | Priority: P2
+- Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md)
+- Trigger: a concrete guest, OS, or threat model needs a remaining ratified privileged group.
 - TODO: Gap GAP-12 — Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi,
-  Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer masking, CFI controls, Svpbmt,
-  Svnapot, Svinval, Svvptc, Svade, debug triggers beyond the GDB frontend.
+  Smcdeleg/Ssccfg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, Zpm pointer masking, CFI privileged
+  controls, Svnapot, debug triggers beyond the GDB frontend.
 - Acceptance: each accepted ratified group closes its matrix row with CSR legality and
   guest evidence; GDB RSP stays a debug frontend, not the Debug spec.
 
-### ISA-05
+### ISA-09
 
-**RVA23.1/RVB23.1 profile refresh and Zibi intake**
+**RVA23.1/RVB23.1 optional extensions and Zibi follow-up**
 
-- Stage/Category: R5 / ISA | Status: Open | Priority: P2
-- Source: [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
-- TODO: intake the RVA23.1/RVB23.1 ratified profile revisions and the newly ratified
-  Zibi (branch-with-immediate) unprivileged extension; record any mandatory-group delta
-  against the current RVA23U64 target.
-- Dependency: PROC-01 (PROC-01 intake) before profile delta; overlaps ISA-03.
-- Acceptance: each delta is dispositioned as matrix update, ADR proposal, or documented
-  no-action; frozen profiles and oracle strings unchanged; evidence row updated.
+- Stage/Category: R5 / ISA | Status: Deferred (toolchain and oracle required) | Priority: P2
+- Source: [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md)
+- Trigger: a consumer needs an RVA23.1/RVB23.1 optional extension or Zibi, and the pinned
+  LLVM MC/QEMU oracle accepts its encodings.
+- TODO: Svrsw60t59b, Smdbltrp/Ssdbltrp, Smcdeleg/Ssccfg, Ssctr/Sscsrind, Ssqosid, and Zibi
+  (`beqi`/`bnei`); add assembler and oracle support and disposition each delta.
+- Acceptance: each accepted delta gets an ADR/profile update with decode and execution
+  evidence; frozen profiles and oracle strings stay unchanged.
 
 ### COSIM-01
 
@@ -358,7 +374,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
   with an env-located AOSP image.
 - Goal: headless marker-class RVA23 AOSP boot study; framework, graphics, and conformance
   workloads stay outside this release.
-- Dependency: ISA-01, ISA-05 → PLAT-05; PLAT-01, COV-12.
+- Dependency: ISA-01, ISA-09 → PLAT-05; PLAT-01, COV-12.
 - Phases: P1 profile/device gap matrix → P2 boot-chain inventory → P3 marker or shell gate
   or recorded exclusion.
 - Acceptance: gap matrix published; no display, graphics, or conformance claim without
@@ -391,7 +407,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Goal: maintain one watchlist for RVA23 distribution targets, Server Platform and
   UEFI/ACPI, FreeBSD/Xen/OP-TEE, the RTOS family, and vendor boards and verticals; spin off
   a dedicated issue only on trigger.
-- Dependency: PLAT-02 (Server Platform), ISA-05 (profile refresh), PROC-01 (scan).
+- Dependency: PLAT-02 (Server Platform), ISA-09 (profile refresh follow-up), PROC-01 (scan).
 - Phases: W1 watchlist entries and signals → W2 trigger review per direction → W3 spin-off
   issue or recorded exclusion.
 - Acceptance: watchlist rows in the assessment stay current at each R2 review; every
@@ -455,6 +471,7 @@ and removed from tracking. This section is a summary index only.
 | Two-axis acceleration model and leaf tuning | [docs/adr/0040-two-axis-accuracy-speed-acceleration-model.md](adr/0040-two-axis-accuracy-speed-acceleration-model.md), [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#1-frontend-and-configuration-architecture) |
 | Unified Linux workload harness (eight ext4 workloads plus R2 initrd `simd`/`smp`/`simt`/`crypto-zk`, KVM UP/SMP host) | [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
 | Scalar crypto Zk A/B (COV-09 closure): Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh, `crypto` profile, `crypto-zk` Linux initrd gate | [ADR 0047](adr/0047-scalar-crypto-zk-profile-and-workload.md), [docs/audits/2026-12-28-cov09-scalar-crypto-closure.md](audits/2026-12-28-cov09-scalar-crypto-closure.md), [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items) |
+| Unprivileged breadth (`unpriv`: Zbc/Zicond/Zihintpause/Zihintntl/Zimop/Zacas), supervisor breadth (`sv`: Svpbmt/Svinval/Svade/Svvptc), and RVA23.1/RVB23.1 + Zibi intake (ISA-03/ISA-04/ISA-05 closure) | [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md), [docs/audits/2026-12-28-isa03-04-05-closure.md](audits/2026-12-28-isa03-04-05-closure.md), [docs/ISA.md](ISA.md) |
 | R2 real Linux initrd gates and Linux workload coverage closure (COV-01/COV-02/COV-03/COV-04/COV-06/COV-10/COV-11) | [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
 | Dedicated Zicntr/Zihpm counter gate and parallel-batch CLI gate (COV-05/COV-07), PMP/MMU negative-path suites (COV-08) | [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md), [docs/dev/cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence) |
 | Pinned GEM5 RVV vector timing reference and vector trace acceptance (R2 closure of TIM-05) | [docs/performance/vector-timing.md](performance/vector-timing.md), [ADR 0046](adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |

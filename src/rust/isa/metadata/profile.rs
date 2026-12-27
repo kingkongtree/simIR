@@ -45,10 +45,24 @@ pub enum Extension {
     Zknh,
     Zksed,
     Zksh,
+    /// Appended by the `unpriv` profile (ADR 0048): Zbc/Zicond/Zihintpause/Zihintntl/
+    /// Zimop/Zacas unprivileged breadth.
+    Zbc,
+    Zicond,
+    Zihintpause,
+    Zihintntl,
+    Zimop,
+    Zacas,
+    /// Appended by the `sv` profile (ADR 0048): Svpbmt/Svinval/Svade/Svvptc supervisor
+    /// paging breadth.
+    Svpbmt,
+    Svinval,
+    Svade,
+    Svvptc,
 }
 
 impl Extension {
-    pub const ALL: [Extension; 28] = [
+    pub const ALL: [Extension; 38] = [
         Extension::I,
         Extension::M,
         Extension::A,
@@ -90,6 +104,20 @@ impl Extension {
         Extension::Zknh,
         Extension::Zksed,
         Extension::Zksh,
+        // Appended by the `unpriv` profile (ADR 0048); every earlier profile bitmask stays
+        // unchanged.
+        Extension::Zbc,
+        Extension::Zicond,
+        Extension::Zihintpause,
+        Extension::Zihintntl,
+        Extension::Zimop,
+        Extension::Zacas,
+        // Appended by the `sv` profile (ADR 0048); every earlier profile bitmask stays
+        // unchanged.
+        Extension::Svpbmt,
+        Extension::Svinval,
+        Extension::Svade,
+        Extension::Svvptc,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -122,18 +150,28 @@ impl Extension {
             Extension::Zknh => "zknh",
             Extension::Zksed => "zksed",
             Extension::Zksh => "zksh",
+            Extension::Zbc => "zbc",
+            Extension::Zicond => "zicond",
+            Extension::Zihintpause => "zihintpause",
+            Extension::Zihintntl => "zihintntl",
+            Extension::Zimop => "zimop",
+            Extension::Zacas => "zacas",
+            Extension::Svpbmt => "svpbmt",
+            Extension::Svinval => "svinval",
+            Extension::Svade => "svade",
+            Extension::Svvptc => "svvptc",
         }
     }
 
-    const fn bit(self) -> u32 {
-        1u32 << (self as u32)
+    const fn bit(self) -> u64 {
+        1u64 << (self as u32)
     }
 }
 
 /// A set of enabled extensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ExtensionSet {
-    bits: u32,
+    bits: u64,
 }
 
 impl ExtensionSet {
@@ -158,14 +196,18 @@ impl ExtensionSet {
     }
 
     /// Stable bitmask of the implemented extensions (checkpoint/feature identity).
-    pub const fn bits(self) -> u32 {
+    ///
+    /// Bits 0..32 are the frozen original mask; bits 32+ extend it append-only. Checkpoint
+    /// serialization keeps the 4-byte form while the high word is zero so existing
+    /// profiles and checkpoint identities are byte-for-byte unchanged (ADR 0048).
+    pub const fn bits(self) -> u64 {
         self.bits
     }
 
     /// Rebuild a set from its stable bitmask; unknown bits fail closed.
-    pub fn from_bits(bits: u32) -> Option<Self> {
+    pub fn from_bits(bits: u64) -> Option<Self> {
         // Extension bits are contiguous from 0 (Extension::ALL order).
-        let known = (1u32 << Extension::ALL.len()) - 1;
+        let known = (1u64 << Extension::ALL.len()) - 1;
         (bits & !known == 0).then_some(Self { bits })
     }
 
@@ -419,17 +461,46 @@ impl Profile {
         }
     }
 
+    /// `unpriv` oracle profile: the base breadth plus the appended Zbc/Zicond/Zihintpause/
+    /// Zihintntl/Zimop/Zacas unprivileged breadth extensions (ADR 0048).
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas()
+    -> Self {
+        Self {
+            extensions: Self::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
+                .extensions
+                .with(Extension::Zbc)
+                .with(Extension::Zicond)
+                .with(Extension::Zihintpause)
+                .with(Extension::Zihintntl)
+                .with(Extension::Zimop)
+                .with(Extension::Zacas),
+        }
+    }
+
+    /// `sv` oracle profile: the base breadth plus the appended Svpbmt/Svinval/Svade/Svvptc
+    /// supervisor paging breadth extensions (ADR 0048).
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc() -> Self {
+        Self {
+            extensions: Self::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
+                .extensions
+                .with(Extension::Svpbmt)
+                .with(Extension::Svinval)
+                .with(Extension::Svade)
+                .with(Extension::Svvptc),
+        }
+    }
+
     pub const fn extensions(self) -> ExtensionSet {
         self.extensions
     }
 
     /// Stable extension bitmask (see [`ExtensionSet::bits`]).
-    pub const fn bits(self) -> u32 {
+    pub const fn bits(self) -> u64 {
         self.extensions.bits()
     }
 
     /// Rebuild a profile from an extension bitmask; unknown bits fail closed.
-    pub fn from_bits(bits: u32) -> Option<Self> {
+    pub fn from_bits(bits: u64) -> Option<Self> {
         ExtensionSet::from_bits(bits).map(|extensions| Self { extensions })
     }
 
@@ -620,6 +691,14 @@ impl Profile {
             | Op::Sha512Sum1 => Extension::Zknh,
             Op::Sm4Ed | Op::Sm4Ks => Extension::Zksed,
             Op::Sm3P0 | Op::Sm3P1 => Extension::Zksh,
+            // Unprivileged breadth (ADR 0048): Zbc/Zicond/Zihintntl/Zimop/Zacas.
+            Op::Clmulr => Extension::Zbc,
+            Op::CzeroEqz | Op::CzeroNez => Extension::Zicond,
+            Op::Ntl(_) => Extension::Zihintntl,
+            Op::MopR(_) | Op::MopRr(_) => Extension::Zimop,
+            Op::AmoCasW | Op::AmoCasD | Op::AmoCasQ => Extension::Zacas,
+            // Supervisor paging breadth (ADR 0048): Svinval instructions.
+            Op::SinvalVma | Op::SfenceWInval | Op::SfenceInvalIr => Extension::Svinval,
             _ => Extension::I,
         }
     }
@@ -630,6 +709,13 @@ impl Profile {
             Op::Aes64Ks1i | Op::Aes64Ks2 => {
                 self.contains(Extension::Zknd) || self.contains(Extension::Zkne)
             }
+            // Zbc shares clmul/clmulh with Zbkc; either extension allows them.
+            Op::Clmul | Op::Clmulh => {
+                self.contains(Extension::Zbkc) || self.contains(Extension::Zbc)
+            }
+            // NTL hints are encoded as add x0,x0,xN, a legal HINT/ADD in every profile;
+            // Zihintntl only advertises the labelled hint encodings.
+            Op::Ntl(_) => true,
             _ => self.extensions.contains(Self::required_extension(ins.op)),
         }
     }
@@ -691,17 +777,21 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh(
             ),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas(
+            ),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc(),
         ] {
             assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
         }
-        let all = (1u32 << Extension::ALL.len()) - 1;
+        let all = (1u64 << Extension::ALL.len()) - 1;
         assert!(Profile::from_bits(all).is_some());
-        assert!(Profile::from_bits(all | (1 << 31)).is_none());
-        assert!(ExtensionSet::from_bits(1 << 28).is_none());
-        // New extension bits are adjacent to the old range; bit 28 is the first unknown.
-        assert_eq!(all, 0x0fff_ffff);
-        assert!(!Profile::from_bits(1 << 28).is_some());
-        for bit in 20..28 {
+        assert!(Profile::from_bits(all | (1 << 38)).is_none());
+        assert!(ExtensionSet::from_bits(1 << 38).is_none());
+        // 38 contiguous extension bits: the unpriv and sv groups extend the frozen 0..28
+        // range append-only; bit 38 is the first unknown bit.
+        assert_eq!(all, 0x3f_ffff_ffff);
+        assert!(Profile::from_bits(1 << 38).is_none());
+        for bit in 0..38 {
             assert!(Profile::from_bits(1 << bit).is_some());
         }
     }
@@ -758,6 +848,20 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh()
                 .bits(),
             0x0ff0_0eff
+        );
+        assert_eq!(Extension::Zbc as u32, 28);
+        assert_eq!(Extension::Zacas as u32, 33);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas(
+            )
+            .bits(),
+            0x3_f000_0eff
+        );
+        assert_eq!(Extension::Svpbmt as u32, 34);
+        assert_eq!(Extension::Svvptc as u32, 37);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc().bits(),
+            0x3c_0000_0eff
         );
     }
 
@@ -941,5 +1045,91 @@ mod tests {
         assert_eq!(Profile::required_extension(Op::Sh1Add), Extension::Zba);
         assert_eq!(Profile::required_extension(Op::Clz), Extension::Zbb);
         assert_eq!(Profile::required_extension(Op::Bclr), Extension::Zbs);
+        assert_eq!(Profile::required_extension(Op::Clmulr), Extension::Zbc);
+        assert_eq!(Profile::required_extension(Op::CzeroEqz), Extension::Zicond);
+        assert_eq!(Profile::required_extension(Op::CzeroNez), Extension::Zicond);
+        assert_eq!(
+            Profile::required_extension(Op::Ntl(2)),
+            Extension::Zihintntl
+        );
+        assert_eq!(Profile::required_extension(Op::MopR(0)), Extension::Zimop);
+        assert_eq!(Profile::required_extension(Op::MopRr(0)), Extension::Zimop);
+        assert_eq!(Profile::required_extension(Op::AmoCasW), Extension::Zacas);
+        assert_eq!(Profile::required_extension(Op::AmoCasQ), Extension::Zacas);
+        assert_eq!(
+            Profile::required_extension(Op::SinvalVma),
+            Extension::Svinval
+        );
+    }
+
+    #[test]
+    fn unpriv_and_sv_profiles_are_explicit() {
+        let unpriv =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas(
+            );
+        for ext in [
+            Extension::Zbc,
+            Extension::Zicond,
+            Extension::Zihintpause,
+            Extension::Zihintntl,
+            Extension::Zimop,
+            Extension::Zacas,
+        ] {
+            assert!(unpriv.contains(ext), "missing {ext:?}");
+        }
+        assert!(!unpriv.contains(Extension::Svinval));
+        assert!(!unpriv.contains(Extension::Svpbmt));
+
+        let sv = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc();
+        for ext in [
+            Extension::Svpbmt,
+            Extension::Svinval,
+            Extension::Svade,
+            Extension::Svvptc,
+        ] {
+            assert!(sv.contains(ext), "missing {ext:?}");
+        }
+        assert!(!sv.contains(Extension::Zacas));
+        assert!(!sv.contains(Extension::Zimop));
+
+        let base = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        let crypto =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh(
+            );
+        let instruction = |op: Op| Instruction {
+            raw: crate::types::RawInsn::word(0),
+            op,
+            rd: Some(crate::types::Reg::ZERO),
+            rs1: Some(crate::types::Reg::ZERO),
+            rs2: Some(crate::types::Reg::ZERO),
+            rs3: None,
+            imm: None,
+            csr: None,
+        };
+        for op in [
+            Op::Clmulr,
+            Op::CzeroEqz,
+            Op::CzeroNez,
+            Op::MopR(0),
+            Op::MopRr(3),
+            Op::AmoCasW,
+            Op::AmoCasD,
+            Op::AmoCasQ,
+        ] {
+            assert!(unpriv.allows(&instruction(op)), "unpriv allows {op:?}");
+            assert!(!base.allows(&instruction(op)), "base rejects {op:?}");
+        }
+        // Zbc and Zbkc share clmul/clmulh.
+        assert!(unpriv.allows(&instruction(Op::Clmul)));
+        assert!(crypto.allows(&instruction(Op::Clmul)));
+        assert!(!base.allows(&instruction(Op::Clmul)));
+        // NTL hint encodings are legal HINTs in every profile.
+        assert!(base.allows(&instruction(Op::Ntl(2))));
+        assert!(base.allows(&instruction(Op::Ntl(5))));
+        for op in [Op::SinvalVma, Op::SfenceWInval, Op::SfenceInvalIr] {
+            assert!(sv.allows(&instruction(op)), "sv allows {op:?}");
+            assert!(!base.allows(&instruction(op)), "base rejects {op:?}");
+            assert!(!unpriv.allows(&instruction(op)), "unpriv rejects {op:?}");
+        }
     }
 }

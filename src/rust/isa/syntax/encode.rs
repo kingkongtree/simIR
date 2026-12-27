@@ -213,11 +213,13 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
             }
         }
         Op::FenceI => Ok(0x0000_100f),
+        Op::SfenceWInval => Ok(0x1800_0073),
+        Op::SfenceInvalIr => Ok(0x1810_0073),
         Op::Ecall => Ok(0x0000_0073),
         Op::Ebreak => Ok(0x0010_0073),
         Op::Mret => Ok(0x3020_0073),
         Op::Sret => Ok(0x1020_0073),
-        Op::SfenceVma | Op::HfenceVvma | Op::HfenceGvma => {
+        Op::SfenceVma | Op::SinvalVma | Op::HfenceVvma | Op::HfenceGvma => {
             if ins.rd.is_some() || ins.imm.is_some() || ins.csr.is_some() {
                 return Err(EncodeError::BadOperand("fence operands"));
             }
@@ -225,6 +227,7 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
             let r2 = ins.rs2.map(|r| r.bits()).unwrap_or(0);
             let funct7: u32 = match ins.op {
                 Op::SfenceVma => 0x09,
+                Op::SinvalVma => 0x0b,
                 Op::HfenceVvma => 0x11,
                 _ => 0x31,
             };
@@ -269,6 +272,15 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
         Op::AmoMaxD => atomic(ins, 0x14, 3, true),
         Op::AmoMinuD => atomic(ins, 0x18, 3, true),
         Op::AmoMaxuD => atomic(ins, 0x1c, 3, true),
+        // Zacas compare-and-swap.
+        Op::AmoCasW => atomic(ins, 0x05, 2, true),
+        Op::AmoCasD => atomic(ins, 0x05, 3, true),
+        Op::AmoCasQ => {
+            if rd(ins)? & 1 != 0 || rs2(ins)? & 1 != 0 {
+                return Err(EncodeError::BadOperand("amocas.q even rd/rs2"));
+            }
+            atomic(ins, 0x05, 4, true)
+        }
         // B: Zba
         Op::Sh1Add => op_r(ins, 0x10, 2, 0x33),
         Op::Sh2Add => op_r(ins, 0x10, 4, 0x33),
@@ -317,9 +329,22 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
         Op::Packh => op_r(ins, 0x04, 7, 0x33),
         Op::Packw => op_r(ins, 0x04, 4, 0x3b),
         Op::Brev8 => r_unary(ins, 0x34, 7, 5, 0x13),
-        // Zbkc: clmul/clmulh.
+        // Zbkc/Zbc: clmul/clmulh; Zbc adds clmulr.
         Op::Clmul => op_r(ins, 0x05, 1, 0x33),
         Op::Clmulh => op_r(ins, 0x05, 3, 0x33),
+        Op::Clmulr => op_r(ins, 0x05, 2, 0x33),
+        // Zicond: czero.eqz/czero.nez.
+        Op::CzeroEqz => op_r(ins, 0x07, 5, 0x33),
+        Op::CzeroNez => op_r(ins, 0x07, 7, 0x33),
+        // Zihintntl: add x0, x0, xN HINT encodings (N=2..5).
+        Op::Ntl(n) => {
+            if !(2..=5).contains(&n) {
+                return Err(EncodeError::BadOperand("ntl selector"));
+            }
+            Ok((u32::from(n) << 20) | 0x33)
+        }
+        Op::MopR(n) => encode_mop(ins, n, false),
+        Op::MopRr(n) => encode_mop(ins, n, true),
         // Zbkx: xperm4/xperm8.
         Op::Xperm4 => op_r(ins, 0x14, 2, 0x33),
         Op::Xperm8 => op_r(ins, 0x14, 4, 0x33),
@@ -438,6 +463,32 @@ fn atomic(ins: &Instruction, funct5: u32, funct3: u32, has_rs2: bool) -> Result<
         | (funct3 << 12)
         | (rd(ins)? << 7)
         | 0x2f)
+}
+
+/// Zimop MOP.R.n (n=0..31) and MOP.RR.n (n=0..7) encodings; see decode_mop for the layout.
+fn encode_mop(ins: &Instruction, n: u8, rr: bool) -> Result<u32, EncodeError> {
+    let n = u32::from(n);
+    let rs1 = rs1(ins)?;
+    let rd = rd(ins)?;
+    if rr {
+        if n > 7 {
+            return Err(EncodeError::BadOperand("MOP.RR.n selector"));
+        }
+        let fixed =
+            (1 << 31) | ((n >> 2) << 30) | (((n >> 1) & 1) << 27) | ((n & 1) << 26) | (1 << 25);
+        Ok(fixed | (rs2(ins)? << 20) | (rs1 << 15) | (4 << 12) | (rd << 7) | 0x73)
+    } else {
+        if n > 31 {
+            return Err(EncodeError::BadOperand("MOP.R.n selector"));
+        }
+        let fixed = (1 << 31)
+            | ((n >> 4) << 30)
+            | (((n >> 3) & 1) << 27)
+            | (((n >> 2) & 1) << 26)
+            | (0x7 << 22)
+            | ((n & 3) << 20);
+        Ok(fixed | (rs1 << 15) | (4 << 12) | (rd << 7) | 0x73)
+    }
 }
 
 fn shift_imm_op(ins: &Instruction, top: u32, funct3: u32, opcode: u32) -> Result<u32, EncodeError> {
@@ -595,6 +646,30 @@ mod tests {
             0x30c5_8533, // sm4ed a0, a1, a2, 0
             0x70c5_8533, // sm4ed a0, a1, a2, 1
             0xf4c5_8533, // sm4ks a0, a1, a2, 3
+            // Zbc / Zicond / Zihintntl / Zimop / Zacas / Svinval (ADR 0048)
+            0x0ac5_a533, // clmulr a0, a1, a2
+            0x0ec5_d533, // czero.eqz a0, a1, a2
+            0x0ec5_f533, // czero.nez a0, a1, a2
+            0x0100_000f, // pause (fence w, 0 hint)
+            0x0020_0033, // ntl.p1
+            0x0030_0033, // ntl.pall
+            0x0040_0033, // ntl.s1
+            0x0050_0033, // ntl.all
+            0x81c5_c573, // mop.r.0 a0, a1
+            0x85d5_c573, // mop.r.5 a0, a1
+            0xcdf5_c573, // mop.r.31 a0, a1
+            0x82c5_c573, // mop.rr.0 a0, a1, a2
+            0xc6c5_c573, // mop.rr.5 a0, a1, a2
+            0xcec5_c573, // mop.rr.7 a0, a1, a2
+            0x28b6_252f, // amocas.w a0, a1, (a2)
+            0x28b6_352f, // amocas.d a0, a1, (a2)
+            0x28c7_452f, // amocas.q a0, a2, (a4)
+            0x2cb6_252f, // amocas.w.aq a0, a1, (a2)
+            0x2ab6_352f, // amocas.d.rl a0, a1, (a2)
+            0x16b5_0073, // sinval.vma a0, a1
+            0x1600_0073, // sinval.vma zero, zero
+            0x1800_0073, // sfence.w.inval
+            0x1810_0073, // sfence.inval.ir
         ] {
             roundtrip(word);
         }

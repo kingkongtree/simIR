@@ -423,3 +423,34 @@ fn doctor_fails_closed_on_unusable_tool_paths() {
     assert_eq!(help.code, 0);
     assert!(help.stdout.contains("simir doctor"), "{}", help.stdout);
 }
+
+#[test]
+fn profiles_unpriv_and_sv_are_accepted_by_cli_and_config() {
+    for name in ["unpriv", "sv"] {
+        let out = run(&["--print-config", "run", "guest.elf", "--profile", name]);
+        assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+        assert!(
+            out.stdout.contains(&format!("profile={name}\n")),
+            "stdout: {}",
+            out.stdout
+        );
+    }
+    let out = out_dir("unpriv_sv");
+    for name in ["unpriv", "sv"] {
+        let text = format!("profile = {name}\n");
+        let cfg = write_config(&out, &format!("{name}.conf"), &text);
+        let printed = run(&[
+            "--config",
+            cfg.to_str().unwrap(),
+            "--print-config",
+            "run",
+            "guest.elf",
+        ]);
+        assert_eq!(printed.code, 0, "stderr: {}", printed.stderr);
+        assert!(
+            printed.stdout.contains(&format!("profile={name}\n")),
+            "stdout: {}",
+            printed.stdout
+        );
+    }
+}

@@ -264,18 +264,15 @@ fn corrupt_sections_fail_closed_without_mutating_machine() {
         restore_err(&mut target, &bad_board),
         CheckpointError::BoardMismatch
     );
-    let other_bits = Profile::rv64im_zicsr_zifencei().bits();
+    let other = Profile::rv64im_zicsr_zifencei();
+    let other_bits = other.bits();
     let bad_profile = tampered(&fix, 6, |section| {
-        *section = other_bits.to_le_bytes().to_vec();
+        *section = checkpoint::encode_profile(other);
     });
     assert_eq!(
         restore_err(&mut target, &bad_profile),
         CheckpointError::ProfileMismatch {
-            expected: fix.sections[6]
-                .as_slice()
-                .try_into()
-                .map(u32::from_le_bytes)
-                .unwrap(),
+            expected: checkpoint::decode_profile(fix.sections[6].as_slice()).unwrap(),
             found: other_bits,
         }
     );
