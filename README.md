@@ -70,6 +70,8 @@ target/release/simir --help
   data, boot baselines, option matrices, and selection guide.
 - [docs/ISSUES.md](docs/ISSUES.md) — single issue register for uncovered work and coverage
   summary.
+- [docs/BASELINES.md](docs/BASELINES.md) — baseline commits, timestamps, and synchronization
+  checklist.
 - [docs/dev/README.md](docs/dev/README.md) — third-party developer guide: architecture,
   control/data flow, feature map, data structures, interfaces, IR, dialects, and seams.
 - [docs/dev/cli-config-testing.md](docs/dev/cli-config-testing.md) — CLI/config rules, test

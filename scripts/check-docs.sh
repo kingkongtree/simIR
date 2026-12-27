@@ -14,8 +14,8 @@ err() { echo "[check-docs] FAIL: $*"; fail=1; }
 # docs/dev/cli-config-testing.md is hash-exempt (it pins upstream project versions); TODO.md and
 # docs/ISSUES.md are exempt from the current-state style rule (they own the issue status
 # vocabulary).
-CHECKED=(README.md TODO.md docs/DOCS.md docs/README.md docs/ISSUES.md docs/ISA.md docs/GLOSSARY.md)
-HASH_EXEMPT=(docs/dev/cli-config-testing.md)
+CHECKED=(README.md TODO.md docs/DOCS.md docs/README.md docs/ISSUES.md docs/BASELINES.md docs/ISA.md docs/GLOSSARY.md)
+HASH_EXEMPT=(docs/dev/cli-config-testing.md docs/BASELINES.md)
 while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/dev/*.md 2>/dev/null)
 while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/performance/*.md 2>/dev/null)
 while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/audits/*.md 2>/dev/null)
@@ -45,6 +45,7 @@ budget TODO.md 900
 budget docs/README.md 100
 budget docs/DOCS.md 180
 budget docs/ISSUES.md 700
+budget docs/BASELINES.md 120
 budget docs/GLOSSARY.md 130
 budget docs/ISA.md 440
 for f in docs/dev/*.md; do budget "$f" 560; done
@@ -56,7 +57,7 @@ for f in docs/audits/*.md; do budget "$f" 300; done
 STYLE_RE='\bdelivered\b|\bdeferred\b|\bplanned\b|previous milestone|earlier additions|formerly|landed with|probe phase|stage table|tracker|pending owner|open issue'
 CLASS3=()
 for f in "${CHECKED[@]}"; do
-  case "$f" in TODO.md|docs/ISSUES.md|docs/audits/*) ;; *) CLASS3+=("$f");; esac
+  case "$f" in TODO.md|docs/ISSUES.md|docs/BASELINES.md|docs/audits/*) ;; *) CLASS3+=("$f");; esac
 done
 for f in "${CLASS3[@]}"; do
   [ -f "$f" ] || continue

@@ -3,7 +3,7 @@
 Stdlib-only Python (3.11+). No network, no embedding dependency, no daemon.
 - Index: SQLite FTS5 (BM25 + heading/title weights), metadata filters, snippets, citations.
 - Corpus: release references, developer guides, standards, and planning under `docs/`
-  and root `TODO.md` (DOCS.md, ISA.md, ISSUES.md, performance/, dev/, GLOSSARY.md, adr/),
+  and root `TODO.md` (DOCS.md, ISA.md, ISSUES.md, BASELINES.md, performance/, dev/, GLOSSARY.md, adr/),
   plus `README.md`, `docs/README.md`,
   `src/rust/README.md`, `tests/README.md`, and this file, **plus code** under `src/rust/`,
   `tests/linux/`, and `scripts/` (including `docs/performance/generate-baseline.sh`).

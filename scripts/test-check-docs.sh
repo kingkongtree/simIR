@@ -19,6 +19,7 @@ make_fixture() {
   printf '# Documentation standards\n\nWriting rules live here.\n' > "$d/docs/DOCS.md"
   printf '# Issues\n\nTracked issue list.\n' > "$d/docs/ISSUES.md"
   printf '# Audit record\n\nChecker and confirmation record.\n' > "$d/docs/audits/record.md"
+  printf '# Baselines\n\nSee [ISA](ISA.md).\n' > "$d/docs/BASELINES.md"
   printf '# ISA\n\n## 1. Scope\n' > "$d/docs/ISA.md"
   printf '# Glossary\n' > "$d/docs/GLOSSARY.md"
   printf '# Pins\n\nSource: [x](../../src/x.rs).\n```text\nflow\n```\nSee [x.rs](../../src/x.rs).\n' > "$d/docs/dev/cli-config-testing.md"

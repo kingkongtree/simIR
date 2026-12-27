@@ -17,6 +17,7 @@ Each fact has one home:
 | [README.md](README.md) | Documentation map |
 | [ISA.md](ISA.md) | Architectural contract, extension dependencies, runtime profile compositions, official specification stages, ratified-manual completeness matrix, workload coverage report, and behavioural limitations/exclusions |
 | [ISSUES.md](ISSUES.md) | Single issue register with domain-meaningful identifiers (`COV-`, `ISA-`, `TIM-`, `COSIM-`, `RTL-`, `DV-`, `HOST-`, `PLAT-`, `PROC-`, `TOOL-`, `PERF-`) |
+| [BASELINES.md](BASELINES.md) | Baseline definitions: recorded commit hashes, timestamps, iteration lifecycle, and synchronization checklist |
 | [audits/](audits/2026-12-27-r3-r5-reconciliation.md) | Append-only reconciliation records, GAP verification records, and operation logs |
 | [performance/](performance/README.md) | Performance tool usage guide, latest baseline data and analysis, and baseline generation script |
 | [dev/](dev/README.md) | Third-party developer guide: architecture, feature map, configuration/CLI rules, evidence rules and test inventory, design rationale, invariants, code walkthroughs, data structures, interfaces, IR and dialects |
@@ -54,8 +55,9 @@ statement links to an issue in [ISSUES.md](ISSUES.md).
    in [ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations). Never
    imply support without evidence in this repository.
 5. Keep the body timeless. Do not put dates, commit hashes, or history narration in body
-   text. History lives in git and ADRs. Documents start with a `#` heading; do not add
-   metadata headers or front matter.
+   text. History lives in git and ADRs. [BASELINES.md](BASELINES.md) is the only exception:
+   it records baseline commits and timestamps by definition. Documents start with a `#`
+   heading; do not add metadata headers or front matter.
 6. Link every referenced file, module, and document. Use relative Markdown links. Code
    links point at repository paths from the document's location. Section references use
    `Document.md §N` or anchors. No bare repository paths in prose.
@@ -85,6 +87,7 @@ statement links to an issue in [ISSUES.md](ISSUES.md).
 | `docs/GLOSSARY.md` | 130 |
 | `docs/ISA.md` | 440 |
 | `docs/ISSUES.md` | 700 |
+| `docs/BASELINES.md` | 120 |
 | `docs/audits/*.md` | 300 each |
 | `docs/dev/*.md` | 560 each |
 | `docs/performance/*.md` | 240 each |

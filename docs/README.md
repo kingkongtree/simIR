@@ -11,6 +11,12 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
   specification stages, completeness matrix, workload coverage report, and limitations.
 - [ISSUES.md](ISSUES.md) — single issue register across coverage, ISA, timing, co-sim/RTL/DV,
   runtime, platform, performance, and tooling, plus the coverage summary.
+- [BASELINES.md](BASELINES.md) — baseline commits, timestamps, lifecycle states, and
+  synchronization checklist.
+- [audits/2026-12-27-r2-readiness.md](audits/2026-12-27-r2-readiness.md) — R2 release
+  readiness verification report.
+- [audits/2026-12-27-version-adjustment-report.md](audits/2026-12-27-version-adjustment-report.md)
+  — version baseline adjustment confirmation report.
 - [audits/2026-12-27-r3-r5-reconciliation.md](audits/2026-12-27-r3-r5-reconciliation.md)
   — append-only reconciliation record; GAP verification record and operation log are kept
   alongside it in `audits/`.
