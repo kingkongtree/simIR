@@ -1310,6 +1310,9 @@ fn cache_from_kib(
             "--line-bytes: must be a power of two and >= 4 (got {line_bytes})"
         ));
     }
+    if ways == 0 {
+        return Err(format!("--{name}-ways: must be > 0"));
+    }
     let bytes = kib
         .checked_mul(1024)
         .ok_or_else(|| format!("--{name}-kib: too large"))?;
@@ -1325,6 +1328,159 @@ fn cache_from_kib(
         return Err(format!("--{name}-latency: must be > 0"));
     }
     Ok(CacheConfig::new(sets, ways, line_bytes, latency_cycles))
+}
+
+macro_rules! push_level_diff {
+    ($name:literal, $cfg:expr, $def:expr, $entries:expr) => {{
+        let cfg: &CacheConfig = $cfg;
+        let def: &CacheConfig = $def;
+        let entries: &mut Vec<(&'static str, String)> = $entries;
+        if cfg.sets != def.sets {
+            entries.push((concat!($name, "_sets"), cfg.sets.to_string()));
+        }
+        if cfg.ways != def.ways {
+            entries.push((concat!($name, "_ways"), cfg.ways.to_string()));
+        }
+        if cfg.line_bytes != def.line_bytes {
+            entries.push((concat!($name, "_line_bytes"), cfg.line_bytes.to_string()));
+        }
+        if cfg.tag_latency != def.tag_latency {
+            entries.push((concat!($name, "_tag_latency"), cfg.tag_latency.to_string()));
+        }
+        if cfg.data_latency != def.data_latency {
+            entries.push((
+                concat!($name, "_data_latency"),
+                cfg.data_latency.to_string(),
+            ));
+        }
+        if cfg.response_latency != def.response_latency {
+            entries.push((
+                concat!($name, "_response_latency"),
+                cfg.response_latency.to_string(),
+            ));
+        }
+        if cfg.sequential_access != def.sequential_access {
+            entries.push((
+                concat!($name, "_sequential"),
+                cfg.sequential_access.to_string(),
+            ));
+        }
+        if cfg.mshrs != def.mshrs {
+            entries.push((concat!($name, "_mshrs"), cfg.mshrs.to_string()));
+        }
+        if cfg.mshrs > 0 && cfg.tgts_per_mshr != def.tgts_per_mshr {
+            entries.push((
+                concat!($name, "_mshr_targets"),
+                cfg.tgts_per_mshr.to_string(),
+            ));
+        }
+        if cfg.replacement != def.replacement {
+            entries.push((
+                concat!($name, "_replacement"),
+                cfg.replacement.name().to_string(),
+            ));
+        }
+        if cfg.prefetch.kind != def.prefetch.kind {
+            entries.push((
+                concat!($name, "_prefetch"),
+                cfg.prefetch.kind.name().to_string(),
+            ));
+        }
+        if cfg.prefetch.degree != def.prefetch.degree {
+            entries.push((
+                concat!($name, "_prefetch_degree"),
+                cfg.prefetch.degree.to_string(),
+            ));
+        }
+        if cfg.prefetch.distance != def.prefetch.distance {
+            entries.push((
+                concat!($name, "_prefetch_distance"),
+                cfg.prefetch.distance.to_string(),
+            ));
+        }
+        if cfg.prefetch.page_bytes != def.prefetch.page_bytes {
+            entries.push((
+                concat!($name, "_prefetch_page_bytes"),
+                cfg.prefetch.page_bytes.to_string(),
+            ));
+        }
+        if cfg.prefetch.on_miss != def.prefetch.on_miss {
+            entries.push((
+                concat!($name, "_prefetch_on_miss"),
+                cfg.prefetch.on_miss.to_string(),
+            ));
+        }
+        if cfg.prefetch.on_inst != def.prefetch.on_inst {
+            entries.push((
+                concat!($name, "_prefetch_on_inst"),
+                cfg.prefetch.on_inst.to_string(),
+            ));
+        }
+        if cfg.prefetch.on_read != def.prefetch.on_read {
+            entries.push((
+                concat!($name, "_prefetch_on_read"),
+                cfg.prefetch.on_read.to_string(),
+            ));
+        }
+        if cfg.prefetch.on_write != def.prefetch.on_write {
+            entries.push((
+                concat!($name, "_prefetch_on_write"),
+                cfg.prefetch.on_write.to_string(),
+            ));
+        }
+        if cfg.prefetch.on_data != def.prefetch.on_data {
+            entries.push((
+                concat!($name, "_prefetch_on_data"),
+                cfg.prefetch.on_data.to_string(),
+            ));
+        }
+    }};
+}
+
+/// Resolved cache-extension entries for a named timing profile: every level field that
+/// differs from the default hierarchy is reported with its resolved value.
+fn resolved_profile_cache_entries(memory: &MemoryHierarchyConfig) -> Vec<(&'static str, String)> {
+    let defaults = MemoryHierarchyConfig::default();
+    let mut entries: Vec<(&'static str, String)> = Vec::new();
+    if !memory.l1d.write_allocate {
+        entries.push(("write_allocate", "false".to_string()));
+    }
+    let writeback_clean = memory.l1i.writeback_clean
+        || memory.l1d.writeback_clean
+        || memory
+            .l2
+            .as_ref()
+            .is_some_and(|level| level.writeback_clean)
+        || memory
+            .l3
+            .as_ref()
+            .is_some_and(|level| level.writeback_clean);
+    if writeback_clean {
+        entries.push(("writeback_clean", "true".to_string()));
+    }
+    if memory.memory_channels != defaults.memory_channels {
+        entries.push(("memory_channels", memory.memory_channels.to_string()));
+    }
+    if memory.memory_bus_bytes != defaults.memory_bus_bytes {
+        entries.push(("memory_bus_bytes", memory.memory_bus_bytes.to_string()));
+    }
+    if memory.l1i != memory.l1d {
+        push_level_diff!("l1i", &memory.l1i, &defaults.l1i, &mut entries);
+        push_level_diff!("l1d", &memory.l1d, &defaults.l1d, &mut entries);
+    } else {
+        push_level_diff!("l1", &memory.l1d, &defaults.l1d, &mut entries);
+    }
+    match (&memory.l2, &defaults.l2) {
+        (Some(cfg), Some(def)) => push_level_diff!("l2", cfg, def, &mut entries),
+        (None, _) => entries.push(("l2_kib", "0".to_string())),
+        _ => {}
+    }
+    match (&memory.l3, &defaults.l3) {
+        (Some(cfg), Some(def)) => push_level_diff!("l3", cfg, def, &mut entries),
+        (None, _) => entries.push(("l3_kib", "0".to_string())),
+        _ => {}
+    }
+    entries
 }
 
 fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<Command, String> {
@@ -1783,6 +1939,15 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     }
 
     let elf = elf.ok_or_else(|| "timing: missing <elf>".to_string())?;
+    for (name, ways) in [
+        ("--l1-ways", l1_ways),
+        ("--l2-ways", l2_ways),
+        ("--l3-ways", l3_ways),
+    ] {
+        if ways == Some(0) {
+            return Err(format!("{name}: must be > 0"));
+        }
+    }
     // Ways are fixed defaults: L1/L2 8-way, L3 16-way. The library API exposes every knob;
     // the CLI keeps the experiment surface small and derives set counts from KiB sizes.
     let l1i = cache_from_kib(l1i_kib, l1_ways.unwrap_or(8), line_bytes, l1_latency, "l1i")?;
@@ -1905,15 +2070,6 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
     {
         return Err("--l2-* options require an enabled L2 (--l2-kib > 0)".into());
     }
-    for (name, ways) in [
-        ("--l1-ways", l1_ways),
-        ("--l2-ways", l2_ways),
-        ("--l3-ways", l3_ways),
-    ] {
-        if ways == Some(0) {
-            return Err(format!("{name}: must be > 0"));
-        }
-    }
     if (l1_targets.is_some() && l1_mshrs == Some(0)) || (l1_targets.is_some() && l1_mshrs.is_none())
     {
         return Err("--l1-mshr-targets requires --l1-mshrs > 0".into());
@@ -1973,7 +2129,6 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
         if let Some(policy) = replacement {
             cache.replacement = policy;
         }
-        cache.write_allocate = write_allocate;
         cache.writeback_clean = writeback_clean;
         if let Some(count) = mshrs {
             cache.mshrs = count;
@@ -2008,6 +2163,9 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
         l1_mshrs,
         l1_targets,
     );
+    // Write-no-allocate is modeled on the L1 data cache only (admission rejects it on
+    // other levels), so the flag never marks read-only or unified levels.
+    l1d.write_allocate = write_allocate;
     if let Some(level) = l2.as_mut() {
         apply(
             level,
@@ -2241,6 +2399,15 @@ fn parse_timing(args: &[String], config: &Config, print_config: bool) -> Result<
                 }
                 entries.push(("prefetch_on_miss", prefetch_on_miss.to_string()));
                 entries.push(("prefetch_on_inst", prefetch_on_inst.to_string()));
+            }
+        }
+        if let Some(name) = &timing_profile
+            && name != timing::DEFAULT_PROFILE
+        {
+            let resolved = resolved_profile_cache_entries(&timing_config.memory);
+            if !resolved.is_empty() {
+                entries.push(("cache_extensions", "on".to_string()));
+                entries.extend(resolved);
             }
         }
         entries.extend(accel_config_entries(&accel, Surface::Timing));
@@ -3465,7 +3632,9 @@ mod tests {
         assert!(!l2.prefetch.on_inst);
         assert_eq!(l1i.replacement, timing::ReplacementPolicy::Fifo);
         assert_eq!(l2.replacement, timing::ReplacementPolicy::Fifo);
-        assert!(!l1i.write_allocate);
+        assert!(l1i.write_allocate, "read-only L1I keeps allocation");
+        assert!(!timing.config.memory.l1d.write_allocate);
+        assert!(l2.write_allocate, "L2 allocation is not a CLI surface");
         assert!(l2.writeback_clean);
         assert_eq!(l1i.mshrs, 2);
         assert_eq!(l1i.tgts_per_mshr, 4);
@@ -3570,6 +3739,41 @@ mod tests {
         assert_eq!(get("mshr_targets"), "4");
         assert_eq!(get("memory_channels"), "2");
         assert_eq!(get("memory_bus_bytes"), "16");
+    }
+
+    #[test]
+    fn rejects_zero_ways_for_every_level_without_panicking() {
+        for (argv, expected) in [
+            (
+                vec!["timing", "guest.elf", "--l1-ways", "0"],
+                "--l1-ways: must be > 0",
+            ),
+            (
+                vec!["timing", "guest.elf", "--l2-kib", "256", "--l2-ways", "0"],
+                "--l2-ways: must be > 0",
+            ),
+            (
+                vec!["timing", "guest.elf", "--l3-kib", "1024", "--l3-ways", "0"],
+                "--l3-ways: must be > 0",
+            ),
+            (
+                vec![
+                    "timing",
+                    "guest.elf",
+                    "--timing-profile",
+                    "prefetch-nextline",
+                    "--l1-ways",
+                    "0",
+                ],
+                "--l1-ways: must be > 0",
+            ),
+        ] {
+            let error = match parse(&args(&argv)) {
+                Ok(_) => panic!("expected --*-ways 0 to fail for {argv:?}"),
+                Err(error) => error,
+            };
+            assert_eq!(error, expected);
+        }
     }
 
     #[test]
@@ -3699,6 +3903,82 @@ mod tests {
         };
         assert_eq!(get("timing_profile"), "prefetch-nextline");
         assert_eq!(get("queue"), "off");
+        assert_eq!(get("cache_extensions"), "on");
+        assert_eq!(get("l1_prefetch"), "next-line");
+        assert_eq!(get("l1_prefetch_degree"), "2");
+        assert_eq!(get("l1_prefetch_on_miss"), "true");
+        assert_eq!(get("l2_prefetch"), "next-line");
+    }
+
+    #[test]
+    fn print_config_reports_resolved_named_profile_cache_parameters() {
+        let entries_for = |profile: &str| {
+            let Command::PrintConfig(entries) = parse_with_config(
+                &args(&["timing", "guest.elf", "--timing-profile", profile]),
+                &Config::default(),
+                true,
+            )
+            .unwrap() else {
+                panic!("expected print-config");
+            };
+            entries
+        };
+        let get = |entries: &[(&'static str, String)], key: &str| {
+            entries
+                .iter()
+                .find_map(|(k, v)| (*k == key).then(|| v.clone()))
+        };
+
+        let default_entries = entries_for("default");
+        assert_eq!(
+            get(&default_entries, "cache_extensions"),
+            None,
+            "default profile keeps the default print-config rows"
+        );
+
+        let pinned = entries_for("pinned-gem5-classic");
+        assert_eq!(get(&pinned, "cache_extensions").as_deref(), Some("on"));
+        assert_eq!(get(&pinned, "l1_mshrs").as_deref(), Some("16"));
+        assert_eq!(get(&pinned, "l1_mshr_targets").as_deref(), Some("20"));
+        assert_eq!(get(&pinned, "l1_response_latency").as_deref(), Some("1"));
+        assert_eq!(get(&pinned, "l1_prefetch").as_deref(), Some("stride"));
+        assert_eq!(get(&pinned, "l1_prefetch_degree").as_deref(), Some("4"));
+        assert_eq!(
+            get(&pinned, "l1_prefetch_on_inst").as_deref(),
+            Some("false")
+        );
+        assert_eq!(get(&pinned, "l2_ways").as_deref(), Some("4"));
+        assert_eq!(get(&pinned, "l2_tag_latency").as_deref(), Some("10"));
+        assert_eq!(get(&pinned, "l2_data_latency").as_deref(), Some("10"));
+        assert_eq!(get(&pinned, "l2_response_latency").as_deref(), Some("1"));
+        assert_eq!(get(&pinned, "l2_mshrs").as_deref(), Some("20"));
+        assert_eq!(get(&pinned, "l2_mshr_targets").as_deref(), Some("12"));
+        assert_eq!(get(&pinned, "l2_prefetch").as_deref(), Some("stride"));
+        assert_eq!(get(&pinned, "l3_kib").as_deref(), Some("0"));
+        assert_eq!(
+            get(&pinned, "l1_ways"),
+            None,
+            "unchanged geometry stays hidden"
+        );
+
+        // The diff helper also reports L1I/L1D asymmetry and global policy switches.
+        let mut memory = MemoryHierarchyConfig::default();
+        memory.l1d.write_allocate = false;
+        memory.l1i.ways = 4;
+        memory.l1d.prefetch.on_read = false;
+        memory.l2 = None;
+        memory.l3.as_mut().expect("default L3").writeback_clean = true;
+        memory.memory_channels = 2;
+        let resolved = resolved_profile_cache_entries(&memory);
+        assert_eq!(get(&resolved, "write_allocate").as_deref(), Some("false"));
+        assert_eq!(get(&resolved, "writeback_clean").as_deref(), Some("true"));
+        assert_eq!(get(&resolved, "memory_channels").as_deref(), Some("2"));
+        assert_eq!(get(&resolved, "l1i_ways").as_deref(), Some("4"));
+        assert_eq!(
+            get(&resolved, "l1d_prefetch_on_read").as_deref(),
+            Some("false")
+        );
+        assert_eq!(get(&resolved, "l2_kib").as_deref(), Some("0"));
     }
 
     #[test]

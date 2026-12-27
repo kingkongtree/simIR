@@ -34,6 +34,32 @@ while [ $# -gt 0 ]; do
         *) echo "[collect-dump] unknown option: $1" >&2; exit 2 ;;
     esac
 done
+IFS=',' read -r -a WL <<< "$WORKLOADS"
+MANIFEST="$ROOT/tests/linux/workloads.manifest"
+[ -f "$MANIFEST" ] || { echo "[collect-dump] missing manifest $MANIFEST" >&2; exit 2; }
+[ "${#WL[@]}" -gt 0 ] || { echo "[collect-dump] --workloads is empty" >&2; exit 2; }
+declare -A KNOWN=()
+while IFS= read -r name; do
+    KNOWN["$name"]=1
+done < <(sed -n 's/^\[\([^]]*\)\]$/\1/p' "$MANIFEST")
+declare -A SEEN=()
+for w in "${WL[@]}"; do
+    case "$w" in
+        ''|*/*|*..*|*[!A-Za-z0-9._-]*)
+            echo "[collect-dump] invalid workload name: '$w'" >&2
+            exit 2
+            ;;
+    esac
+    if [ -z "${KNOWN[$w]:-}" ]; then
+        echo "[collect-dump] unknown workload (not in manifest): $w" >&2
+        exit 2
+    fi
+    if [ -n "${SEEN[$w]:-}" ]; then
+        echo "[collect-dump] duplicate workload name: '$w'" >&2
+        exit 2
+    fi
+    SEEN["$w"]=1
+done
 if [ -f "$ROOT/.stage/workload-env.sh" ]; then
     set -a
     # shellcheck disable=SC1091
@@ -53,10 +79,12 @@ mkdir -p "$INITRD_DIR"
 for n in simd smp simt; do
     python3 "$ROOT/tools/workloads/initrd.py" build --name "$n" --out-dir "$INITRD_DIR" --root "$ROOT" >/dev/null
 done
-IFS=',' read -r -a WL <<< "$WORKLOADS"
+pids=()
 running=0
 for w in "${WL[@]}"; do
     (
+        # Never reuse artifacts from an earlier run for this workload.
+        rm -f "$OUT_DIR/$w.out" "$OUT_DIR/$w.err" "$OUT_DIR/$w.log" "$OUT_DIR/$w.early-csr.log"
         extra=()
         [ -n "$STOP_MARKER" ] && extra+=(--stop-marker "$STOP_MARKER")
         case "$w" in
@@ -89,6 +117,7 @@ for w in "${WL[@]}"; do
                     # Supplementary early-boot CSR range dump (first 2M steps): captures
                     # menvcfg/svadu, stimecmp/sstc, AIA, H and Zicntr/Zihpm CSR accesses that
                     # sparse whole-boot sampling can miss; append to the same evidence log.
+                    rc_extra=0
                     "$SIMIR" boot linux \
                         --bios "$SIM_LINUX_FW" --kernel "$SIM_LINUX_KERNEL" \
                         --workload "$w" --manifest "$ROOT/tests/linux/workloads.manifest" \
@@ -96,21 +125,40 @@ for w in "${WL[@]}"; do
                         --accuracy events --speed reference \
                         --dump "$OUT_DIR/$w.early-csr.log" --dump-layer ir \
                         --dump-category csr --dump-from 0 --dump-to 2000000 \
-                        --dump-sample 1 > /dev/null 2>&1 || true
-                    cat "$OUT_DIR/$w.early-csr.log" >> "$OUT_DIR/$w.log"
+                        --dump-sample 1 > /dev/null 2>&1 || rc_extra=$?
+                    if [ "$rc_extra" -ne 0 ]; then
+                        if [ "$rc" -eq 0 ]; then
+                            rc=$rc_extra
+                        fi
+                    elif [ ! -f "$OUT_DIR/$w.early-csr.log" ]; then
+                        rc=1
+                    else
+                        cat "$OUT_DIR/$w.early-csr.log" >> "$OUT_DIR/$w.log"
+                    fi
                 fi
                 ;;
         esac
         echo "$w rc=$rc" >> "$OUT_DIR/summary.txt"
     ) &
+    pids+=("$!")
     running=$((running + 1))
     if [ "$running" -ge "$JOBS" ]; then
-        wait -n
+        wait "${pids[0]}" || true
+        pids=("${pids[@]:1}")
         running=$((running - 1))
     fi
 done
-wait
+for pid in "${pids[@]}"; do
+    wait "$pid" || true
+done
 echo "DONE" >> "$OUT_DIR/summary.txt"
+expected="$(printf '%s\n' "${WL[@]}" | sort)"
+actual="$(sed -n 's/^\([^ ]*\) rc=.*$/\1/p' "$OUT_DIR/summary.txt" | sort)"
+if [ "$expected" != "$actual" ]; then
+    echo "[collect-dump] summary workload set does not match the requested list" >&2
+    cat "$OUT_DIR/summary.txt" >&2
+    exit 1
+fi
 if grep ' rc=' "$OUT_DIR/summary.txt" | grep -qv ' rc=0$'; then
     cat "$OUT_DIR/summary.txt" >&2
     exit 1

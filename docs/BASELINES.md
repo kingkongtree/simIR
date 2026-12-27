@@ -1,8 +1,19 @@
 # Version baselines
 
-Baselines are recorded as commits on the single `main` branch; this repository keeps no
-release tags and no separate archived branches. Each entry records the commit hash,
-timestamp, scope, and lifecycle state for an iteration.
+Baselines are recorded as commits on the single `main` branch; release tags (`vX.Y.Z`) mark
+the published release commits and the GitHub release workflow packages each tag. No
+separate archived branches are kept. Each entry records the commit reference, timestamp,
+scope, and lifecycle state for an iteration.
+
+## Final R1 release (v0.3.0)
+
+| Field | Value |
+|---|---|
+| Baseline | Final R1 release — timing/pipeline closures plus the R2 lane and release hardening |
+| Release | tag `v0.3.0`, workspace version `0.3.0`; GitHub release attaches the musl binary, source archive, CycloneDX SBOM, and `SHA256SUMS` |
+| Timestamp | 2026-12-27T23:36+08:00 |
+| Scope | TIM-01..TIM-07 closures, RVV vector timing reference (TIM-05), bare-metal fuzzy/stress timing (TIM-08), real Linux `simd`/`smp`/`simt` initrd gates and coverage closure (`COV-01`..`COV-08`, `COV-10`, `COV-11`), and release review fixes (zero-ways rejection, L1D-only write-no-allocate admission, fail-closed dump evidence, resolved named-profile `--print-config`, tag/version guard) |
+| Lifecycle | Released tag baseline; the tagged commit is immutable |
 
 ## New iteration R1 baseline
 

@@ -328,7 +328,9 @@ Companion data: [option-matrix.md](../performance/option-matrix.md),
   default-off so prior rows stay byte-identical): hit latency is `tag + data` with
   `sequential_access` else `max(tag, data)`; a miss adds `response_latency`;
   `replacement = fifo` evicts the oldest inserted line; `write_allocate = false` skips the
-  L1D fill on a store miss; `writeback_clean` also counts clean evictions; `next-line`
+  L1D fill on a store miss (write-no-allocate on instruction or unified levels is rejected
+  at admission, and `--no-write-allocate` sets L1D only); `writeback_clean` also counts
+  clean evictions; `next-line`
   prefetch fills `degree` consecutive lines and `stride` prefetch confirms a repeated line
   index delta and fills `degree` targets starting `distance` skipped strides ahead, both
   stopping at `page_bytes` and gated by `on_miss`/`on_read`/`on_write`/`on_data`/`on_inst`;

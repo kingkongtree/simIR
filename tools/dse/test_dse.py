@@ -216,6 +216,18 @@ class DseTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("write_buffers", result.stderr)
 
+        # Write-no-allocate is modeled for the private data L1 only: L1D validates, other
+        # levels fail closed in candidate validation.
+        l1d_no_alloc = dse.default_candidate("l1d-no-alloc")
+        l1d_no_alloc["cache"]["levels"][1]["write_allocate"] = False
+        dse.validate_candidate(l1d_no_alloc)
+        for index in (0, 2):
+            bad_no_alloc = dse.default_candidate(f"bad-no-alloc-{index}")
+            bad_no_alloc["cache"]["levels"][index]["write_allocate"] = False
+            with self.assertRaises(dse.DseError) as caught:
+                dse.validate_candidate(bad_no_alloc)
+            self.assertIn("write_allocate=false", str(caught.exception))
+
     def test_staged_parallel_search_is_reproducible_and_admit_requires_measurement(self):
         simir = write_executable(self.dir / "simir", SIMIR_STUB)
         archive_a = self.dir / "out-a"

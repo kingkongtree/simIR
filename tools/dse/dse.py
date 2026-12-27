@@ -299,6 +299,13 @@ def validate_cache(cache) -> None:
             level.get("writeback_clean"), bool
         ):
             raise DseError(f"{path}: write_allocate/writeback_clean must be bools")
+        if (
+            not level["write_allocate"]
+            and (level.get("role"), level.get("scope")) != ("data", "private")
+        ):
+            raise DseError(
+                f"{path}: write_allocate=false is modeled for the private data L1 only"
+            )
         prefetch = level.get("prefetch")
         if not isinstance(prefetch, dict):
             raise DseError(f"{path}.prefetch: expected an object")
@@ -460,7 +467,7 @@ def _candidate_to_flags(candidate: dict) -> list[str]:
         for field in ("tag_latency", "data_latency", "response_latency", "sequential_access"):
             if l1i[field] != l1d[field]:
                 raise DseError(f"cache replay: L1I/L1D {field} must match CLI surface")
-        for field in ("mshrs", "tgts_per_mshr", "replacement", "write_allocate", "writeback_clean"):
+        for field in ("mshrs", "tgts_per_mshr", "replacement", "writeback_clean"):
             if l1i[field] != l1d[field]:
                 raise DseError(f"cache replay: L1I/L1D {field} must match CLI surface")
         l2 = unified[0] if unified else None
@@ -486,14 +493,21 @@ def _candidate_to_flags(candidate: dict) -> list[str]:
                 flags += [f"--{name}-response-latency", str(level["response_latency"])]
             if level["sequential_access"]:
                 flags += [f"--{name}-sequential"]
-        for field in ("replacement", "write_allocate", "writeback_clean"):
+        for field in ("replacement", "writeback_clean"):
             values = {lv[field] for lv in levels}
             if len(values) != 1:
                 raise DseError(f"cache replay: mixed {field} across levels")
+        # Write-no-allocate is modeled on the L1 data cache only; the CLI flag never marks
+        # read-only or unified levels, and candidates with it elsewhere fail admission.
+        for name, level in (("l1i", l1i), ("l2", l2), ("l3", l3)):
+            if level is not None and not level["write_allocate"]:
+                raise DseError(
+                    f"cache replay: write_allocate=false is modeled for L1D only (got {name})"
+                )
         first = levels[0]
         if first["replacement"] != "lru":
             flags += ["--replacement", first["replacement"]]
-        if not first["write_allocate"]:
+        if not l1d["write_allocate"]:
             flags += ["--no-write-allocate"]
         if first["writeback_clean"]:
             flags += ["--writeback-clean"]

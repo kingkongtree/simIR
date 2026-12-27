@@ -387,8 +387,15 @@ impl CacheHierarchyIr {
         }
         let l2 = unified.first().copied();
         let l3 = unified.get(1).copied();
-        for level in [Some(l1i), Some(l1d), l2, l3].into_iter().flatten() {
-            admit_level(level)?;
+        for (level, is_l1d) in [
+            (Some(l1i), false),
+            (Some(l1d), true),
+            (l2, false),
+            (l3, false),
+        ] {
+            if let Some(level) = level {
+                admit_level(level, is_l1d)?;
+            }
         }
         Ok(MemoryHierarchyConfig {
             l1i: convert_level(l1i)?,
@@ -402,7 +409,16 @@ impl CacheHierarchyIr {
     }
 }
 
-fn admit_level(level: &CacheLevelIr) -> Result<(), AdmissionRejection> {
+fn admit_level(level: &CacheLevelIr, is_l1d: bool) -> Result<(), AdmissionRejection> {
+    if !level.write_allocate && !is_l1d {
+        return Err(AdmissionRejection::new(
+            "write_allocate",
+            format!(
+                "{}: write-no-allocate is modeled for the L1 data cache only",
+                level.name
+            ),
+        ));
+    }
     if level.demand_mshr_reserve != 0 {
         return Err(AdmissionRejection::new(
             "demand_mshr_reserve",
@@ -902,7 +918,7 @@ pub const GEM5_CLASSIC_DIMENSIONS: &[DimensionMapping] = &[
         simir: "write_allocate",
         gem5: "write_allocator = null (allocate) vs no-allocate",
         unit: "bool",
-        semantic: "false skips the L1D fill on a store miss; write-allocating allocators with limits are rejected",
+        semantic: "false skips the L1D fill on a store miss; write-no-allocate on other levels and write-allocating allocators with limits are rejected at admission",
         status: DimensionStatus::Modeled,
     },
     DimensionMapping {
@@ -1214,6 +1230,25 @@ mod tests {
         ));
         let rejection = too_many_unified.admit().expect_err("L4 is rejected");
         assert_eq!(rejection.dimension, "topology");
+    }
+
+    #[test]
+    fn write_no_allocate_is_l1d_only_and_rejected_elsewhere() {
+        let mut l1d_only = sample();
+        l1d_only.levels[1].write_allocate = false;
+        let admitted = l1d_only.admit().expect("L1D write-no-allocate is modeled");
+        assert!(!admitted.l1d.write_allocate);
+        assert!(admitted.l1i.write_allocate);
+        assert!(admitted.l2.expect("l2").write_allocate);
+
+        for index in [0, 2] {
+            let mut hierarchy = sample();
+            hierarchy.levels[index].write_allocate = false;
+            let rejection = hierarchy
+                .admit()
+                .expect_err("write-no-allocate outside L1D is rejected");
+            assert_eq!(rejection.dimension, "write_allocate");
+        }
     }
 
     #[test]
