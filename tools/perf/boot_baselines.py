@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Derive the four standardized real-Linux boot baselines from an option-matrix capture.
 
 Dimensions:

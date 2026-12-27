@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Modern virtio-mmio (version 2) transport frontend (`virtio,mmio`).
 //!
 //! Semantics pinned against QEMU 11.1.3 probes (`evidence/log/c6-platform/qemu-qtest.json`):

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Canonical virtio-blk data plane: an owned, deterministic sector image.
 //!
 //! The image is a `Vec<u8>` supplied at cold construction (the CLI reads and validates the

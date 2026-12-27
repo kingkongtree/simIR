@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! F-CKPT CLI evidence (ADR 0011): `run --checkpoint-in/out/at`, `ckpt read|verify`,
 //! `boot --checkpoint-in/out/at` with boot identity binding, `--version` artifact/source,
 //! byte-identical continuation for single-hart and SMP runs, and fail-closed exit codes.

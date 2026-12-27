@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Deterministic NPU accelerator execution domain (ACC-01, ADR 0036; ACC-02 matrix tile
 //! submodule, ADR 0037).
 //!

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Build identity used by checkpoint headers (ADR 0011).
 //!
 //! `SOURCE_DIGEST_HEX` is injected by `build.rs` (canonical SHA-256 of workspace sources).

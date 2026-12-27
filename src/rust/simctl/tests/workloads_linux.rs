@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! WORK-01 W1–W2 Linux workload gate: unified base (OpenSBI v1.9 + clang/LLD Linux 7.3
 //! Image + ext4 base rootfs via virtio-blk root=/dev/vda) booted through
 //! `simir boot --workload NAME`, compared against the QEMU oracle for markers and

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! simir - thin CLI for the board slice (run/timing a guest ELF on a board, version, help).
 //!
 //! Argument parsing and usage text live in frontend/cli.rs; this file only dispatches

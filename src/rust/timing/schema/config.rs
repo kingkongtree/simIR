@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed configuration for the in-order pipeline and cache hierarchy.
 //!
 //! Defaults are small, documented model parameters: they are not measurements of any

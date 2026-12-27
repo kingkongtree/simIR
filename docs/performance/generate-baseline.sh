@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # One-click Linux workload baseline generation with mandatory coverage sync.
 #
 # Every perf run must also refresh workload coverage: this script captures the boot

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Architectural state of one hart (serializable values only; no host state).
 //!
 //! CSR access rules and Warl behaviour live in csr.rs; trace/timing never reads host clocks

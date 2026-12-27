@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! ACC-01/ACC-02 accelerator-domain integration: board/CLI geometry, shared-RAM DMA
 //! through the two-phase pump, deterministic event trace/replay, CPU trace invariance,
 //! TCM faults, matrix register surface and versioned checkpoint split/restore with

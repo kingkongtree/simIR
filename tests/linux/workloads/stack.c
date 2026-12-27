@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* WORK-01 stack workload: full-tech-stack end-to-end path (deterministic, no input).
  * Covers, freestanding with raw syscalls only:
  *   kernel features : fork via clone(SIGCHLD), pipe IPC, wait4, file ops

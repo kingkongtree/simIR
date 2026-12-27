@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed RISC-V ISA model: types, decoder/encoder, CSR metadata, profiles, text rendering.
 //!
 //! This crate is pure data and encoding logic: no state, memory, execution, I/O or

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Byte-pinned qtest-style trace for the canonical device fabric.
 //!
 //! This intentionally drives `Memory` directly rather than booting a guest. Keep the trace

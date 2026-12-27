@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 use fabric::{Device, DeviceEffect, DmaRequest, FabricError};
 
 use crate::codec::{DeviceStateError, StateDecoder, put_u8, put_u32};

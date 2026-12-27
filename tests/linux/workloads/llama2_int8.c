@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* WORK-01 llama2.c-style int8 inference workload (deterministic, no input).
  * Runs a tiny quantized transformer block: int8 embedding lookup, RMS-ish norm,
  * int8 matvec (int32 accumulate), SwiGLU-style gate/up, and a residual add.

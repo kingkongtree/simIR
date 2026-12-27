@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Physical Memory Protection (PMP): 16 entries, 4-byte granularity, 54-bit pmpaddr.
 //!
 //! Matches the frozen QEMU/OpenSBI oracle geometry (16 entries, 2-bit granularity,

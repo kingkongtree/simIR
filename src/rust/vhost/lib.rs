@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! vhost-user leaf crate (ADR 0008): a self-written, probe-pinned vhost-user master subset
 //! for partial-passthrough mechanism verification. Zero external crate dependencies; the
 //! only dependency is the fabric contract crate.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Checkpoint round-trip, fail-closed restore and continuation equivalence (ADR 0011).
 //!
 //! These tests drive the public machine API only: an ELF-loaded guest runs, a checkpoint

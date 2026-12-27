@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Device state codecs for checkpoints (ADR 0011).
 //!
 //! Every native device encodes its own product state in a canonical little-endian layout.

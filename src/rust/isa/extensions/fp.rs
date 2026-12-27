@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Pure-Rust IEEE-754 binary32/binary64 software floating point for simIR.
 //!
 //! This module implements the RISC-V F and D floating-point operations with

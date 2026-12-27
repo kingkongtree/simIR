@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! GDB Remote Serial Protocol wire codec (ADR 0012).
 //!
 //! Zero-dependency, fail-closed encoder/decoder for one packet frame (`$payload#checksum`):

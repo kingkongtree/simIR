@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
       - name: Run repository quality gate
@@ -35,12 +35,13 @@ jobs:
           STAGE="$DIST/simir-$VERSION"
           mkdir -p "$STAGE"
           cp "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/simir" "$STAGE/simir"
-          cp README.md LICENSE NOTICE "$STAGE/"
+          cp README.md LICENSE NOTICE TRADEMARK.md "$STAGE/"
           (cd "$DIST" && tar -czf "simir-$VERSION-x86_64-unknown-linux-musl.tar.gz" "simir-$VERSION")
           rm -rf "$STAGE"
           git archive --format=tar.gz --prefix="simir-$VERSION-source/" \
             -o "$DIST/simir-$VERSION-source.tar.gz" "$GITHUB_SHA"
-          (cd "$DIST" && sha256sum ./*.tar.gz > SHA256SUMS)
+          python3 scripts/gen-sbom.py "$DIST/sbom-simir-$VERSION.cdx.json" --version "$VERSION"
+          (cd "$DIST" && sha256sum ./*.tar.gz ./sbom-simir-"$VERSION".cdx.json > SHA256SUMS)
           ls -lh "$DIST"
       - name: Publish GitHub release
         env:
@@ -49,8 +50,8 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" \
-            dist/*.tar.gz dist/SHA256SUMS \
+            dist/*.tar.gz dist/sbom-simir-"$VERSION".cdx.json dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --title "simIR $VERSION" \
-            --notes "simIR $VERSION: statically linked x86_64 Linux executable (musl) and complete source package including Cargo.lock; the workspace has zero third-party crates and builds offline. Licensed under Apache-2.0 (see LICENSE, NOTICE and TRADEMARK.md). Verify downloads with SHA256SUMS." \
+            --notes "simIR $VERSION: statically linked x86_64 Linux executable (musl) and complete source package including Cargo.lock; the workspace has zero third-party crates and builds offline. Licensed under Apache-2.0 (see LICENSE, NOTICE and TRADEMARK.md). CycloneDX SBOM attached as sbom-simir-$VERSION.cdx.json. Verify downloads with SHA256SUMS." \
             --verify-tag

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Goldfish RTC at QEMU `virt` `0x0010_1000` (PLIC source 11).
 //!
 //! The oracle DTB describes `rtc@101000` (`google,goldfish-rtc`, 4 KiB window,

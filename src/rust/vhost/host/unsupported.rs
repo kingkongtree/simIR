@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed stub for hosts other than x86_64 Linux (ADR 0008): `connect` fails closed with
 //! `UnsupportedHost`; no fallback semantics are invented. The transport type exists only
 //! so the public signature stays uniform across platforms.

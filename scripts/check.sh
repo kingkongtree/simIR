@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Quality gate: fmt, clippy -D warnings, docs gate, Rust UTs, KB ingest/tests/eval.
 
 set -euo pipefail

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Device-local tightly coupled memory (TCM) regions backed by the fabric RAM store.
 //!
 //! TCMs are device-local address spaces, not ordinary system-RAM windows: a CPU hart never

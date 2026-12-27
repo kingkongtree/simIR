@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! QEMU sifive_test compatible test-exit encoding for the guest test contract.
 //!
 //! Word written at the board's TestExit base: low 16 bits status, high 16 bits code. QEMU 11.1.3 uses

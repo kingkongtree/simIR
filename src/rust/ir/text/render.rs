@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Deterministic LLVM-IR-style textual rendering of the typed CFG (presentation only).
 //!
 //! Text is never parsed back; the typed IR/CFG is the source of truth. Output is stable for a

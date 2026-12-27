@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Simulator-neutral platform and exploratory device dialects.
 //!
 //! `DeviceIr` contains offsets and abstract ports, never physical addresses, interrupt-controller

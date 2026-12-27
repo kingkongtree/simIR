@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Safe transport seam. The master state machine speaks only [`Transport`]; the real
 //! Unix-socket/SCM_RIGHTS implementation lives in the cfg-gated `linux` module, and unit
 //! tests drive the same state machine through a scripted in-memory transport.

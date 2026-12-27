@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed cold-bound backend and partial-passthrough plans.
 
 use std::fmt;

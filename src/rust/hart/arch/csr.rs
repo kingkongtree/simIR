@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! CSR access and trap-entry/return state transitions.
 //!
 //! Metadata (existence, minimum privilege, read-only) comes from isa::csr. Architectural

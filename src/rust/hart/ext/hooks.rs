@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed hooks for RISC-V H (two-stage translation and virtual interrupts).
 //!
 //! `TranslationContext`/`TranslationStage` are the MMU's translation input: first-stage

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Trace golden gates (T-TRACE-GOLDEN): checkpoint split partition of events/RVFI
 //! (modulo per-run seq/order counters), profile isolation (base vs sstc), and run/timing
 //! event equivalence on a hermetic tiny guest. Uses inline ELF, no toolchain/QEMU.

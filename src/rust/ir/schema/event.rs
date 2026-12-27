@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed observation events: commit, memory access, and trap.
 //!
 //! A hart emits these events to an optional observer (trace, timing, coverage/GDB).

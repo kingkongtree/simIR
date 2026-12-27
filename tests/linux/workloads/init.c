@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* WORK-01 base rootfs /init (freestanding static, no libc/sysroot).
  * Reads `simir.workload=NAME` from /proc/cmdline and dispatches to the matching
  * workload, or prints SIMIR_BOOT_OK for the bare base boot. Stays alive after the

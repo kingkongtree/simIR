@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Versioned checkpoint container (ADR 0011): header, canonical sections, fail-closed parse.
 //!
 //! Layout (all little-endian):

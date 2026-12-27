@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! In-process loopback slave for equivalence tests (ADR 0008): a second mapping of the
 //! machine's shared memfd, walking the same split vring the canonical frontend builds.
 //! It speaks the `fabric::VirtioBackend` seam only — no socket, no daemon — so machine

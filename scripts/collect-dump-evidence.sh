@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Collect sampled IR/dialect/event dump evidence for the Linux workload set.
 #
 # Usage: scripts/collect-dump-evidence.sh [--out-dir DIR] [--sample N] [--jobs N]

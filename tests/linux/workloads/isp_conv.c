@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* WORK-01 ISP 3x3 convolution workload (deterministic, no input).
  * Applies an 8-channel 3x3 convolution over a 32x32x3 uint8 image with border
  * replication, saturating to uint8, repeated for a fixed frame count. Prints

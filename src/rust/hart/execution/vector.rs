@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Zve64x integer vector execution (ADR 0025: RVV 1.0 integer subset).
 //!
 //! Semantics mirror the frozen QEMU 11.1.3 oracle with VLEN=128, ELEN=64 and

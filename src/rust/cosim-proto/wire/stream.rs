@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! AXI-Stream beat split/reassembly over [`PortalMsg`] (TDATA/TKEEP/TLAST/TID).
 //! Pure functions: adapters use them to project a simulator byte stream onto typed
 //! portal beats and back. The QEMU chardev probe adapter splits the guest UART payload

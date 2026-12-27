@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed RV64IM+Zicsr+Zifencei decoder (32-bit instruction words).
 //!
 //! Structure: extract the fixed fields once, then dispatch by major opcode to a small

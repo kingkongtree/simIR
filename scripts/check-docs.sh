@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Documentation gate (release documentation rules): R1 no STATUS.md; R2 no repo commit
 # hashes outside docs/adr/, evidence/ and pinned-asset docs; R3 no metadata header; R4 budgets;
 # R5 current-state style (STYLE_RE); R6 links and `file.md §N` pointers resolve;

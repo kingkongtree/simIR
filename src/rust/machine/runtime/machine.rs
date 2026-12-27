@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Machine: hart(s) + board memory + guest exit + run loop.
 //!
 //! Machine owns platform policy: board validation, ELF/boot-image loading against board RAM,

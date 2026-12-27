@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Zve64x integer vector instruction decode, encode and format (RVV 1.0 subset).
 //!
 //! Decode is table-driven and fails closed on reserved encodings (reserved `funct3`,

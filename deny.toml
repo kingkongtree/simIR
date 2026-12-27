@@ -1,0 +1,16 @@
+# cargo-deny configuration: license, duplicate-version, and source gates.
+# The workspace has no third-party crates; these rules keep the dependency graph
+# permissive-only and reproducible from crates.io if a dependency is ever added.
+
+[licenses]
+allow = ["Apache-2.0", "MIT"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "deny"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

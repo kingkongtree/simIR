@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Simulator cost KPIs: Real Time Factor (vs simulated time), MIPS and step factor (vs retired
 //! instruction count), plus SMP scaling of instruction count / wall time / step count against
 //! hart count. This is the first cut of the E7 wall-time cost profile (design question Q5).

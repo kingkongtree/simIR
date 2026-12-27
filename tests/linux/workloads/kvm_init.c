@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* Minimal Linux userspace KVM host for the simIR KVM host boot gate.
  * Built from source by simctl/tests/kvm_host_boot.rs (never checked in as a
  * binary) and packed into a tiny newc initramfs next to the flat guest payload

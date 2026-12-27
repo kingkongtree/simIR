@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for tools/perf/perf.py and scripts/check-perf.sh. Run: python3 tools/perf/test_perf.py"""
 import importlib.util
 import json

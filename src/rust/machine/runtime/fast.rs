@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! L3 speed-over-determinism leaf: WFI/idle fast-forward.
 //!
 //! The leaf only runs for a hart whose derived detector observed the tight idle loop

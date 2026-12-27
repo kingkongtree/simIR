@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! C ABI implementation (PERF-05 A3). Every entry point validates pointers, catches panics
 //! and exposes only opaque handles plus the fixed versioned result/status structs.
 

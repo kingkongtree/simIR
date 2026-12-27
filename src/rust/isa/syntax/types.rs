@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Core typed ISA value types. Presentation (mnemonics/assembly text) is a method here,
 //! never the execution representation.
 

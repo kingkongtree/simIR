@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Protocol-level integration test (ADR 0008): the real `VhostUserMaster` + `UnixTransport`
 //! talk to an independently written minimal slave over a Unix socketpair, with real
 //! memfd/eventfd fds passed via SCM_RIGHTS. The slave parses payloads by hand (no proto

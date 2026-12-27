@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! L2 semantic-equivalent IR/dialect fusion leaf.
 //!
 //! Observation events carry a typed `Effects` summary for each retired instruction. The

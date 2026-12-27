@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Exploratory IR frontends. Native models remain the production default.
 
 use platform_ir::{AccessKind, ActionIr, BinaryOp, DeviceIr, ExprIr, MatchOffset, RuleIr};

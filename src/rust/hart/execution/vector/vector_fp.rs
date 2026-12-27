@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Full-V floating-point execution (ADR 0035). Instruction legality mirrors the
 //! frozen QEMU 11.1.3 oracle; element semantics live in `isa::vector_fp` and
 //! execute in ascending lane order with deterministic flag accrual.

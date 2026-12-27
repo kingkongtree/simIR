@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # WORK-01 base kernel builder: LLVM=1 (clang 21 + lld) Linux 7.3 LTS Image, lean base config.
 #
 # Usage: scripts/build-base-kernel.sh <kernel-src> <build-dir>

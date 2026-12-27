@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 use dialect::{DialectId, Render, Verify, VerifyError, Version, verify_envelope};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

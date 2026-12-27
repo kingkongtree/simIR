@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Hart: architectural state, CSRs, traps, and one-hart fetch/decode/execute.
 //!
 //! The hart knows only the Bus trait (fetch/read/write). Memory, test-exit, ELF loading and

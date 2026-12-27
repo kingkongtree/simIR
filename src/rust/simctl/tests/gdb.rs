@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! F-GDB minimal RSP leaf evidence (ADR 0012): loopback TCP tests against the real
 //! `simctl debug gdb` binary plus an auto-detected real GNU gdb client probe.
 //!

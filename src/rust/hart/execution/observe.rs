@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Optional event observation for one hart step.
 //!
 //! An `Observation` is attached only when a caller asks for events (`Hart::step_observed`).

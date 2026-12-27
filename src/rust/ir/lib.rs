@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed instruction-level IR/CFG, effects, and the observation event schema.
 //!
 //! This crate is types and pure analysis: it lifts decoded ISA instructions into a typed

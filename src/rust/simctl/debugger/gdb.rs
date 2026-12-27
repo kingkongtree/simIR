@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! GDB Remote Serial Protocol server leaf (ADR 0012).
 //!
 //! Binds loopback TCP (127.0.0.1), accepts one client, and serves a debugger view over the

@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* Minimal VS-mode guest payload for the simIR KVM host boot gate.
  * Built from source by scripts/build-workload-rootfs.sh as a flat binary loaded at
  * guest physical 0x80000000 (KVM memslot 0). It runs in VS-mode with bare

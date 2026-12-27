@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! RVC (16-bit compressed instruction) decoder and expander.
 //!
 //! Compressed instructions are expanded at decode time into the same canonical `Instruction`

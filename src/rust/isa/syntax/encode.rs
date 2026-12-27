@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed Instruction -> 32-bit word encoder.
 //!
 //! Used for round-trip tests, fixture generation and future binary IR/caches. It accepts

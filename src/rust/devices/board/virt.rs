@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! QEMU `virt` (riscv-virtio) device map for the QEMU-virt board presets.
 //!
 //! Values match the frozen QEMU 11.1.3 oracle DTB at

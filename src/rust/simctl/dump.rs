@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Optional IR/dialect/event dump log (filterable by layer, category and step range).
 //!
 //! The dump is an observation-only [`EventSink`]: it is attached only when `--dump FILE`

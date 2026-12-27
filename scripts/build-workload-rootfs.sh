@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # WORK-01 base rootfs builder: clang 21 + lld, freestanding static workloads (no libc/sysroot).
 #
 # Usage: scripts/build-workload-rootfs.sh <out-dir>

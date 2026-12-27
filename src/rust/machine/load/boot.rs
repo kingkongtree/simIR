@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Linux boot layout, OpenSBI fw_dynamic ABI and boot run loop.
 //!
 //! The boot layout follows QEMU virt's placement (hw/riscv/boot.c): firmware at RAM base,

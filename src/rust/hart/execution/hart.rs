@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! One-hart fetch/decode/execute/trap machine.
 //!
 //! Step flow: fetch through the MMU/PMP (alignment, page and access faults), decode to a

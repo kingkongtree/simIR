@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! IR/native equivalence for the exploratory test-exit frontend (D2).
 //!
 //! Drives `Memory` directly with identical access sequences against the native production

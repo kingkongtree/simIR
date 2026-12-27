@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! CSR addresses and metadata for the implemented ISA/privilege slice.
 //!
 //! Numeric addresses are truth. Metadata drives privilege/read-only legality in the core;

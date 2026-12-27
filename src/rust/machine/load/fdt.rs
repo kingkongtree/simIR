@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Fail-closed flattened devicetree input and board discovery.
 //!
 //! The writer in [`crate::dtb`] remains the canonical boot-tree encoder. This module is the

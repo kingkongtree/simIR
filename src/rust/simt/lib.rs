@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Deterministic GPU SIMT execution domain (ACC-04, ADR 0039).
 //!
 //! This leaf crate owns a bounded SIMT vertical slice used by the opt-in `virt-simt` board:

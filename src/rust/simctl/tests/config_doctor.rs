@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Config (`--config FILE` flat `key=value`, `--print-config`) and `simir doctor`
 //! integration. Config parse failures are fail-closed exit 2; doctor skips missing
 //! optional tools but fails closed on configured-but-unusable paths.

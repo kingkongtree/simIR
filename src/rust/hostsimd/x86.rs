@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! x86_64 SSE2/AVX2 integer kernels. Every `unsafe` block in the crate lives here.
 //!
 //! Invariants: callers in `lib.rs` validate equal, 4-byte-multiple slice lengths and

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Background + CPU-affinity supplementary verification (stdlib only).
 
 Runs the tiny `spin` guest under three host scenarios:

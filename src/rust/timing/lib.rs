@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Trace-driven 5-stage in-order pipeline and cache timing model.
 //!
 //! Timing is a pure observer: it consumes the typed event trace emitted by a hart (fetch/data

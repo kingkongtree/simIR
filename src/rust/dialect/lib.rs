@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Shared dialect identity, verification errors and deterministic rendering contracts.
 //!
 //! This is a small data-schema convention, not a compiler/pass framework. Dialects own their

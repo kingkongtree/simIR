@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Deterministic binary codec and stream framing. All integers are little-endian, field
 //! order is fixed, byte arrays carry a u32 length prefix; there is no map/unordered
 //! encoding, so the same message always produces the same bytes. Decode is fail-closed:

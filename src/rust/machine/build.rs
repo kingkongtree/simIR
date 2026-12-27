@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Build-time source identity for checkpoint compatibility (ADR 0011).
 //!
 //! Hashes the workspace manifest, lockfile and every member's `Cargo.toml`/`build.rs`/

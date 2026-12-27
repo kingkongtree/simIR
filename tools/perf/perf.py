@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Performance baseline capture, report, and drift comparison (stdlib only).
 
 The tool reads the existing `PERF_ROW`, `PERF_SCALE`, `TIMING_ROW`, `PERF_BOOT`, and

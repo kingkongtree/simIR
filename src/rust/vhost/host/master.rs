@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! vhost-user master state machine (safe). Cold negotiation happens once in [`new`];
 //! runtime edges are batch-only: one eventfd write per kick, at most one non-blocking
 //! eventfd read per poll while a request is in flight (ADR 0008). The machine kernel

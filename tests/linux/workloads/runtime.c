@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* Freestanding runtime for the Linux workloads: raw ecall syscalls plus memcpy/memset
  * and marker output helpers. Compiled with -nostdlib -ffreestanding -fno-builtin. */
 #include "runtime.h"

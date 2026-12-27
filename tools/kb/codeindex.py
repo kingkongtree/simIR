@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Code chunking for the simIR knowledge base (stdlib only).
 
 Code is learning material: source files under src/rust, tests/linux and scripts are indexed

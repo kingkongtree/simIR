@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # One-click performance re-baseline: capture the default suites (or adopt --from FILE),
 # enforce the host noise bound, and atomically replace evidence/log/perf/baseline-capture.json.
 set -euo pipefail

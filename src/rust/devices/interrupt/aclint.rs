@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! RISC-V ACLINT (MSWI + MTIMER) at QEMU `virt` `0x0200_0000` for 1..=8 harts.
 //!
 //! The oracle DTB describes `clint@2000000` (`sifive,clint0`, `riscv,clint0`, 64 KiB,

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Evidence-only baseline for the existing RAM/MMIO dispatch paths.
 //! This is not a performance gate and makes no host-acceleration claim.
 

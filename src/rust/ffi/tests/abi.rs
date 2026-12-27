@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! ABI conformance tests for the versioned C embedding surface (PERF-05 A3).
 
 use std::ptr;

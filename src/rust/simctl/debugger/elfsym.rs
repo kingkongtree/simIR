@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Zero-dependency ELF64 symbol and minimal DWARF `.debug_line` reader (ADR 0016).
 //!
 //! Pure byte parsing with fail-closed bounds checks: every offset/length is validated

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! In-process loopback slave: the self-compatibility half of the dialect.
 //!
 //! Pure message handling over one declared RAM window — no I/O, no threads, no clocks.

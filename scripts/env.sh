@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Toolchain discovery only. No runtime options, no simulation flags, no host-specific paths.
 # Every tool can be overridden with its SIM_* variable; otherwise standard PATH names are
 # used (LLVM 21 tools also accept the -21 suffix), with a project-local LLVM/LLD fallback.

@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 #ifndef SIMIR_FFI_H
 #define SIMIR_FFI_H
 

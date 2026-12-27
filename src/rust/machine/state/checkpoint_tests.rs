@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Internal checkpoint fail-closed tests: section tampering, I-061 reservations,
 //! non-checkpointable memory and debug RAM access (ADR 0011).
 //!

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Native device frontends and the devicetree-compatible registry.
 //!
 //! Device behaviour remains deterministic and host-I/O-free. `NativeDevice` is a closed,

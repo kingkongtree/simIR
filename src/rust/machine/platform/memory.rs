@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Sparse physical RAM plus fabric devices for the machine.
 //!
 //! RAM regions and device specs come from a validated BoardSpec; the hart/ISA layers never

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! RISC-V IMSIC (Incoming Message Signaled Interrupt Controller) at QEMU `virt` AIA
 //! addresses. An M-level IMSIC has one 4 KiB MMIO page per hart (`0x2400_0000`); an
 //! S-level IMSIC (`0x2800_0000`) has `1 + guests` pages per hart (page 0 for the host,

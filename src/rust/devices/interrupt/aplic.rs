@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! RISC-V APLIC (Advanced Platform Level Interrupt Controller) for the QEMU `virt` AIA
 //! topology: an M-level domain at `0x0c00_0000` with a child S-level domain at `0x0d00_0000`,
 //! both in MSI delivery mode (`aia=aplic-imsic`), 96 sources and 3 priority bits.

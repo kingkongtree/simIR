@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Extension sets and profiles.
 //!
 //! Decoding answers "what instruction is this?"; the profile answers "is it enabled in the

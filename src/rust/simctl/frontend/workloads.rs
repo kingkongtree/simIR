@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Workload manifest parser for `simir boot --workload NAME` (WORK-01 W1).
 //!
 //! Flat INI-style file: `[name]` sections with `key = value` lines, full-line `#`

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Trace export renderers: an RVFI-style retired-instruction trace and a readable
 //! event-text dump.
 //!

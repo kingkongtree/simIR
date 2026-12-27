@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! LRU set-associative cache levels and a configurable L1/L2/L3 hierarchy.
 //!
 //! Policy (v1, simplified and documented):

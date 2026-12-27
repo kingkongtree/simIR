@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Workload ISA/feature coverage evidence analyzer (stdlib only).
 
 Reads sampled `simir boot --dump` evidence logs, static workload ELF disassembly

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Optional bit-exact host-SIMD integer kernels (ACC-03, ADR 0038).
 //!
 //! This leaf crate has no project dependency and exposes only safe functions. The

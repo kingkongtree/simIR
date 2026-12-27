@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! cosim-proto: the simulator-neutral transaction dialect (ADR 0009).
 //!
 //! Typed transactions projected directly from upstream protocols — a TLM-2.0 generic-payload

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Zve64x OP-V integer function table.
 //!
 //! One row per `(funct6, funct3)` encoding with the `vm` bit rule. The table is shared by

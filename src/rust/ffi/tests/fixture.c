@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* External C caller fixture for the stable versioned embedding surface (PERF-05 A3). */
 #include <stdio.h>
 #include <stdlib.h>

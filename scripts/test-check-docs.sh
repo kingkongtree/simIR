@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Negative self-tests for scripts/check-docs.sh: build a tiny valid release docs tree,
 # assert it passes, then mutate one rule at a time (R1..R10) and require the matching failure.
 set -euo pipefail

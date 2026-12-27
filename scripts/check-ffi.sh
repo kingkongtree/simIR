@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # PERF-05 A3 external C caller fixture: build the staticlib, compile the C fixture against
 # the versioned header, link and run it. External compiler checks skip when clang is absent.
 set -euo pipefail

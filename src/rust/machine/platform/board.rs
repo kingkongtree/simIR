@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Board descriptors: typed platform memory map and device injection for the machine.
 //!
 //! A board is data, not code in the hart: RAM regions, device specs, hart count and the

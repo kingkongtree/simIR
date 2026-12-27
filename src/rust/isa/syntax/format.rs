@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Human-readable rendering of a typed Instruction (canonical assembly-like text).
 //!
 //! This is presentation for debug output, docs and future IR/visualisation export; it is

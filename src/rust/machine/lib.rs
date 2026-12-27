@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Machine: board-driven platform around one or more harts.
 //!
 //! Owns sparse RAM mapped by a typed `BoardSpec`, board devices, ELF/boot loading and the

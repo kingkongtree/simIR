@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! The only unsafe module in the workspace's host path (ADR 0008): direct `extern "C"`
 //! libc declarations for memfd/mmap/eventfd and SCM_RIGHTS socket I/O. No libc crate.
 //! Everything here is x86_64 Linux only; the crate root gates the module and every other

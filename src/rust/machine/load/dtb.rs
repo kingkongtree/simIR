@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Deterministic, dependency-free FDT/DTB builder for the QEMU-virt-compatible board.
 //!
 //! The Linux boot path runs real OpenSBI v1.9 + Linux. Both consume a flattened device tree

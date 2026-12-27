@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! vhost-user wire shapes (safe codec). Message numbers and payload layouts are pinned
 //! against QEMU `hw/virtio/vhost-user.c` / `subprojects/libvhost-user` and the rust-vmm
 //! vhost definitions as references, not dependencies (ADR 0008). All integers are

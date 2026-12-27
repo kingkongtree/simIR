@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # Optional performance drift gate: compare a candidate capture against the frozen baseline
 # capture in evidence/log/perf/. Absent candidate or baseline assets SKIP cleanly.
 set -euo pipefail

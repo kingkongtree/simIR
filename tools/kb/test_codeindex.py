@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Tests for code chunking used by the knowledge base. Run: python3 tools/kb/test_codeindex.py"""
 import tempfile
 import unittest

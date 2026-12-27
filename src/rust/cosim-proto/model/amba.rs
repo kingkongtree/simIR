@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed AMBA projections: APB4 and AXI4-Lite (fixed 32-bit data, 4-byte aligned) map
 //! onto the TLM subset in [`crate::tlm`]; AXI-Stream lives in [`crate::stream`].
 //! Adapters translate simulator signals ↔ these typed contracts ↔ TLM messages; the

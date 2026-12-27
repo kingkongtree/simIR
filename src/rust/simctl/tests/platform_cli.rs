@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! CLI evidence for `inspect dtb` verify/discovery and `run` with an external DTB, cold
 //! canonical-blk bindings and serial input. Hermetic: tiny inline ELF guests and generated
 //! DTBs, no toolchain or QEMU required.

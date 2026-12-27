@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! L3 host multi-threading leaf: independent-machine batch execution.
 //!
 //! Single-machine `SmpMachine` remains a cooperative deterministic scheduler: its harts

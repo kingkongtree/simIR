@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Cold-injected host data-plane backends (ADR 0008).
 //!
 //! `HostPlan` pairs a route selector with an owned `VirtioBackend` supplied by the caller

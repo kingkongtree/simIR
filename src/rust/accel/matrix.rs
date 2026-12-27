@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Matrix tile accelerator reference model (ACC-02, ADR 0037).
 //!
 //! Pure deterministic tile/accumulator types plus a software reference for INT8, BF16

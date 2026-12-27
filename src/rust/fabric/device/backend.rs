@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Cold-bound device backend contracts.
 //!
 //! Backends are owned by device frontends after board construction. They do not appear in the

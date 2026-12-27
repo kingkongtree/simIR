@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Shared bit-field helpers for the decoder and encoder.
 //!
 //! Keeping field extraction/sign extension here makes the format rules explicit and keeps

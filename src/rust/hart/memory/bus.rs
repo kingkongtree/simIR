@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Memory/bus boundary for a hart.
 //!
 //! The hart only sees fetch/read/write; implementation lives in machine (RAM, MMIO and

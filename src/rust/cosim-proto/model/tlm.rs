@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! TLM-2.0 generic-payload subset projection (LT/AT base fields).
 //!
 //! Mapping to `tlm::tlm_generic_payload`: `command` ↔ TLM_READ/WRITE_COMMAND,

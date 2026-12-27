@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Device-IR evidence-only probe: construction-time lowering vs access-time dispatch,
 //! and IR vs native test-exit through the same `Memory` kernel. Not a gate or perf claim.
 

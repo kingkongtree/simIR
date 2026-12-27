@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Linux workload x two-axis acceleration matrix runner (stdlib only).
 
 Runs `simir boot ... --workload NAME` for every workload x (accuracy, speed) combo,

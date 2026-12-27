@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Instruction-level effects derived from typed ISA instructions.
 //!
 //! Effects are a pure, typed summary used by the IR renderer and timing models: which integer

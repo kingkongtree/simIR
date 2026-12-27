@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Simulator-neutral message envelope: session handshake/capabilities, memory-mapped
 //! transactions, portal/stream beats, IRQ edges, clock/reset and sync messages.
 //!

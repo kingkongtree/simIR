@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! T-MC-XCHECK: LLVM MC assemble/decode cross-check (Tier-1 binary, env-gated).
 //! For every curated instruction: llvm-mc assemble -> simIR decode -> simIR encode == bytes
 //! (32-bit) and simIR format -> llvm-mc reassemble == original bytes. Compressed cases

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed CLI parser. All argument handling is centralized here and unit-tested; main.rs only
 //! dispatches. Later cycles add boot/inspect/debug groups without changing this shape.
 

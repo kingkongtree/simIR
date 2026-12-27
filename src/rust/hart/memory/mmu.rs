@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Sv39/Sv48/Sv57 page-table walk with A/D updates and PMP checks.
 //!
 //! First-stage paging covers Sv39/Sv48/Sv57 (3/4/5 levels). The frozen base QEMU oracle has

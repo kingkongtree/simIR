@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Canonical assembly-like formatting for Zve64x vector instructions.
 
 use crate::format::reg_name;

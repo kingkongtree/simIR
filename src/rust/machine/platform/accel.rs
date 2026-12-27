@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Optional L2 semantic-equivalent acceleration leaf.
 //!
 //! The leaf is a derived host-side page cache for RAM integer accesses. It changes no

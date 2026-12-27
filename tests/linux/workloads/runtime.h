@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* Minimal freestanding runtime shared by the Linux workloads (no libc, no sysroot).
  * Only raw Linux syscalls and the small memory/output helpers the workloads need. */
 #ifndef SIMIR_WORKLOAD_RUNTIME_H

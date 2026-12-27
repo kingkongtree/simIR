@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Trace-driven 5-stage in-order pipeline simulation.
 //!
 //! Model v1 (single issue, in-order IF/ID/EX/MEM/WB):

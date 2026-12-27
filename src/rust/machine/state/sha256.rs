@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Minimal FIPS 180-4 SHA-256 (zero dependencies, deterministic).
 //!
 //! Shared by the build script (checkpoint source identity) and runtime (artifact/payload

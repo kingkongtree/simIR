@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Typed instruction execution (RV64IMAFDC, bitmanip, M/S/U/HS/VS system operations).
 //!
 //! execute() never touches memory directly: loads/stores go through Bus and bus errors become

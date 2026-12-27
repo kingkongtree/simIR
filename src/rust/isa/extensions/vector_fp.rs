@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Pure scalar reference model for the full-V floating-point instructions
 //! (ADR 0035). Every helper operates on one element (or one reduction step)
 //! with no host floating point, no environment dependence and explicit

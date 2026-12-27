@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* WORK-01 llm-ops workload: real LLM core operator path (deterministic, no input).
  * Executes the three mandatory LLM operator classes on one fixed pipeline:
  *   1. int8 GEMM (matrix-matrix, K-accumulate, saturation) for QKV projection;

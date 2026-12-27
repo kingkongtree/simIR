@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Architecturally invisible translation cache (a real TLB) for the Sv39/Sv48/Sv57 walker.
 //!
 //! The TLB caches *walk results only*: the leaf PTE value, that PTE's physical address, and

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Minimal ELF64 RISC-V loader for bare-metal guest tests.
 //!
 //! Parses little-endian ELF64 EM_RISCV executables, extracts PT_LOAD segments and loads

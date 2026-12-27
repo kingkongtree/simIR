@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Deterministic RAM stores. `Shared` is contiguous and page-aligned; `Sparse` allocates pages.
 
 use std::collections::BTreeMap;

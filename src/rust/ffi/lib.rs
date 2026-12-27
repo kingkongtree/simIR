@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Stable versioned C ABI leaf for embedding machine/checkpoint operations.
 //!
 //! Internal Rust layouts never cross the boundary: callers hold an opaque

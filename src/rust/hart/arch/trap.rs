@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Synchronous trap causes and the Trap record carried to trap entry.
 //!
 //! Numeric codes follow the RISC-V privileged spec; using an enum keeps magic numbers out of

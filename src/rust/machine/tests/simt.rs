@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! ACC-04 GPU SIMT domain integration: board/CLI geometry, shared-RAM DMA through the
 //! two-phase pump, deterministic event trace/replay, CPU trace invariance, shared-memory
 //! faults, register surface and versioned checkpoint split/restore with cross-board and

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 simIR contributors
+# SPDX-License-Identifier: Apache-2.0
+
 """Local knowledge base (RAG baseline) for simIR.
 
 Stdlib only. Mixed corpus (Markdown docs + Rust/C/asm/scripts) -> chunks -> SQLite FTS5

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! SiFive PLIC at QEMU `virt` `0x0c00_0000`, 95 sources, 1..=8 harts, two contexts each.
 //!
 //! Layout matches QEMU `hw/intc/sifive_plic.c` and the oracle DTB

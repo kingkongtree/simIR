@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Simulation-kernel contracts: typed MMIO errors, device windows, ports and RAM storage.
 //!
 //! Concrete device models live in `devices`; host and external transports live in leaf crates.

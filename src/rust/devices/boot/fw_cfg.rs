@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! QEMU fw_cfg MMIO frontend (`qemu,fw-cfg-mmio`, root `/fw-cfg@10100000`).
 //!
 //! Semantics pinned against QEMU 11.1.3 probes (`evidence/log/c6-platform/qemu-qtest.json`):

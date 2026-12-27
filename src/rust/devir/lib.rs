@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Construction-time lowering for the exploratory `DeviceIr` dialect.
 //!
 //! Verification, names and schema traversal end in [`lower_device`]. Execution sees only numeric

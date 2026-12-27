@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Direct-memory adapter (PERF-05 A1 + L2 extension): explicit host-visible direct memory
 //! paths behind the PERF-03 tier contract, with deterministic fallback to the canonical bus
 //! path for sparse RAM, device windows and invalid accesses. Safe Rust only; no cached raw

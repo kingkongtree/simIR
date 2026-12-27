@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 simIR contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! NS16550A-compatible UART at QEMU `virt` `0x1000_0000` (PLIC source 10).
 //!
 //! The oracle DTB describes `serial@10000000` (`ns16550a`, 256-byte window, no

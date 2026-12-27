@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 simIR contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
 /* WORK-01 software crypto workload (deterministic, no input).
  * SHA-256 over a fixed message followed by an X25519 scalar multiplication
  * (RFC 7748 Montgomery ladder, 5x51-bit limbs with 128-bit intermediate
