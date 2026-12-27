@@ -17,7 +17,7 @@ SAMPLE=25000
 MAX_STEPS=400000000
 STOP_MARKER=""
 JOBS=5
-WORKLOADS="base,llama2-int8,isp-conv,crypto,kvm-guest,llm-ops,stack,kvm-smp,simd,smp,simt"
+WORKLOADS="base,llama2-int8,isp-conv,crypto,kvm-guest,llm-ops,stack,kvm-smp,simd,smp,simt,crypto-zk"
 LAYERS="ir,dialect"
 CATEGORIES="decode,csr,control,memory,device,trap"
 while [ $# -gt 0 ]; do
@@ -76,7 +76,7 @@ mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR/summary.txt"
 INITRD_DIR="$ROOT/evidence/log/workloads/initrd"
 mkdir -p "$INITRD_DIR"
-for n in simd smp simt; do
+for n in simd smp simt crypto-zk; do
     python3 "$ROOT/tools/workloads/initrd.py" build --name "$n" --out-dir "$INITRD_DIR" --root "$ROOT" >/dev/null
 done
 pids=()
@@ -88,7 +88,7 @@ for w in "${WL[@]}"; do
         extra=()
         [ -n "$STOP_MARKER" ] && extra+=(--stop-marker "$STOP_MARKER")
         case "$w" in
-            simd|smp|simt) extra+=(--initrd "$INITRD_DIR/$w.cpio") ;;
+            simd|smp|simt|crypto-zk) extra+=(--initrd "$INITRD_DIR/$w.cpio") ;;
             *) extra+=(--rootfs "$SIM_WORKLOAD_ROOTFS") ;;
         esac
         rc=0

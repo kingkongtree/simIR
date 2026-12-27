@@ -47,10 +47,10 @@ lives in [performance/baseline.md](../performance/baseline.md).
 ### Profiles and boards
 
 `--profile` accepts `base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`,
-and `rvv-fp` (default `base`); extension composition is defined in [ISA.md §5](../ISA.md#5-runtime-profiles).
+`rvv-fp`, and `crypto` (default `base`); extension composition is defined in [ISA.md §5](../ISA.md#5-runtime-profiles).
 `--profile aia` without `--board` selects `virt-aia` or `virt-aia-1g`;
 `hypervisor-aia` selects `virt-hypervisor-aia` or `virt-hypervisor-aia-1g`; `hypervisor`,
-`rvv`, and `rvv-fp` keep `virt`. The profile is part of checkpoint identity and a
+`rvv`, `rvv-fp`, and `crypto` keep `virt`. The profile is part of checkpoint identity and a
 cross-profile restore fails closed.
 
 | Board | Platform summary |
@@ -197,9 +197,10 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
   rootfs. The KVM host and flat VS guest are freestanding bare-metal ELFs in the same tree.
 - The manifest is the single entry list: `base`, `llama2-int8`, `isp-conv`, `crypto`,
   `kvm-guest`, `llm-ops`, `stack`, and `kvm-smp` with board/profile/append/markers/rootfs
-  settings, plus R2 initrd entries `simd` (rvv-fp), `smp` (2 harts) and `simt`
-  (virt-simt-1g) with `rootfs = none`, `initrd = required`. `simir boot --workload NAME`
-  resolves a section and explicit CLI flags override manifest fields.
+  settings, plus R2 initrd entries `simd` (rvv-fp), `smp` (2 harts), `simt`
+  (virt-simt-1g), and `crypto-zk` (crypto profile) with `rootfs = none`, `initrd =
+  required`. `simir boot --workload NAME` resolves a section and explicit CLI flags override
+  manifest fields.
 - The ignored gate boots each manifest workload on OpenSBI v1.9 + Linux 7.3 + the ext4
   rootfs, pins steps/traps/checksums, and compares the stop marker and checksum with the
   frozen QEMU 11.1.3 oracle. Results are cached under the content digest of the assets.
@@ -210,7 +211,10 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
   shared-memory workload with per-CPU affinity; `simt` drives the SIMT mailbox through
   `/dev/mem` with pagemap-translated physical buffers, prints the golden `LINUX_SIMT_OK`
   checksum, and prints an RVV `LINUX_SIMD_OK` line that the QEMU SIMD-only oracle (with
-  `simir.qemu_oracle=1`, no SIMT device) matches. `simd` and `smp` match QEMU markers and
+  `simir.qemu_oracle=1`, no SIMT device) matches; `crypto-zk` executes all 27 RV64
+  Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh instructions plus AES-128/SM4/SHA-2/SM3/bitmanip
+  known-answer and reference checks, printing `LINUX_CRYPTO_OK`, and matches the QEMU
+  11.1.3 oracle with explicit zk CPU flags (ADR 0047). `simd` and `smp` match QEMU markers and
   checksums directly; the SIMT mailbox golden checksum is pinned on the simIR side.
 - The gate command is: [scripts/setup-toolchain.sh](../../scripts/setup-toolchain.sh), then
   source [scripts/env.sh](../../scripts/env.sh) and `.stage/workload-env.sh`, then
@@ -240,6 +244,7 @@ Pinned results (reference/semantic cadence; bit-exact leaves):
 | `simd` | 129978434 | 5463 | 58e40c46c2b1a7ad |
 | `smp` | 373035597 | 175991 | efc2e98f9a8e71e9 |
 | `simt` | 152425031 | 5489 | 8b074d42bb9d49d9 |
+| `crypto-zk` | 175514413 | 93715 | 23f359187d8849af |
 
 `llm-ops` runs the mandatory LLM operator classes (int8 GEMM, multi-channel convolution,
 transformer core with RMSNorm/RoPE/fixed-point attention/SwiGLU); `stack` runs the
@@ -297,9 +302,9 @@ and `.stage/workload-env.sh` (see §2).
 | Linux kernel | 7.3 LTS, clang/LLD `LLVM=1` lean Image (defconfig minus drivers/debug/tracing; KVM, AIA, virtio-blk, ext4, PLIC built in; HZ=100; `RISCV_ISA_V` enabled for KVM), sha256 `9b5444d59a96803dde00f2e98da5ef639931af74ac2099e8ce6e4f7237dcc57e` | Unified workload gate |
 | Base rootfs | freestanding clang/LLD ext4 image (raw syscalls, local `memcpy`/`memset`, no libc), sha256 `baa83a4761c304a1c5591fae4c561cf9b7dab1f030827c09f9fcf46aa626f8ff`; rebuild via [build-workload-rootfs.sh](../../scripts/build-workload-rootfs.sh) | Unified workload gate |
 | QEMU | frozen oracle 11.1.3, used with `-snapshot` so the shared rootfs image stays clean and its digest stable; R2 SIMT uses the SIMD-only oracle path | Marker/checksum oracle in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
-| Initramfs workloads | deterministic newc cpio built from [tests/linux/workloads/](../../tests/linux/workloads/) by [initrd.py](../../tools/workloads/initrd.py); no frozen binary asset | R2 initrd gate (`simd`, `smp`, `simt`) |
+| Initramfs workloads | deterministic newc cpio built from [tests/linux/workloads/](../../tests/linux/workloads/) by [initrd.py](../../tools/workloads/initrd.py); no frozen binary asset | R2 initrd gate (`simd`, `smp`, `simt`, `crypto-zk`) |
 | LLVM/clang | LLVM 21 environment pin in [scripts/env.sh](../../scripts/env.sh) | Rootfs build, `llvm-mc` cross-check |
-| RISC-V specifications | Ratified manual snapshot 20260120 (Volumes I and II), official Ratified index | [ISA.md §7](../ISA.md#7-isa-completeness-and-specification-stages) |
+| RISC-V specifications | Ratified manual snapshot 20260120 (Volumes I and II, Cryptography Extensions Volume I v1.0.1), official Ratified index | [ISA.md §7](../ISA.md#7-isa-completeness-and-specification-stages) |
 | QEMU device/board behaviour | Register maps, reset values, and side effects verified by differential guests; PCIe, pflash, virtio-net, and virtio-fs are not included | Native device models and DTB discovery |
 
 Asset pins are environment-level inputs, not repository content; missing optional tools skip
@@ -325,18 +330,18 @@ External code is never copied into the repository; borrowing and dependency-tier
 
 | Area | Unit | Integration | Ignored |
 |---|---:|---:|---:|
-| `isa` | 73 | — | — |
-| `hart` | 139 | — | — |
+| `isa` | 78 | — | — |
+| `hart` | 146 | — | — |
 | `ir` | 19 | — | — |
 | `devices` | 110 | — | — |
 | `fabric` | 14 | — | — |
 | `timing` | 58 | — | — |
-| `machine` | 95 | 25 (`accel`, `accel_leaves`, `checkpoint`, `device_ir_equiv`, `device_trace`, `simt`) | 1 |
+| `machine` | 96 | 25 (`accel`, `accel_leaves`, `checkpoint`, `device_ir_equiv`, `device_trace`, `simt`) | 1 |
 | `platform-ir` / `devir` / `dialect` | 8 / 3 / 1 | — | — |
 | `accel` / `simt` / `hostsimd` | 20 / 9 / 4 | — | — |
 | `vhost` / `cosim-proto` / `ffi` | 11 / 13 / 0 | 1 / 1 / 2 | — |
 | `simctl` | 61 | 35 (`checkpoint_cli`, `config_doctor`, `gdb`, `mc_xcheck`, `perf`, `platform_cli`, `r2_gates`, `trace_golden`) | 16 (`perf` 14 + `workloads_linux` 2) |
-| **Total** | **638** | **64** | **17** |
+| **Total** | **651** | **64** | **17** |
 
 Counts come from `cargo test --workspace --release` (excluding doc-tests; plus one `machine`
 doc-test). `simctl` unit tests cover dump filters and CLI rejection; `trace_golden` covers

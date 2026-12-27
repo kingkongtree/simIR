@@ -83,6 +83,12 @@ ZBS_SET = {
     "bsetw", "bclrw", "binvw", "bextw",
 }
 ZICSR_SET = {"csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci"}
+CRYPTO_SET = {
+    "pack", "packh", "packw", "brev8", "clmul", "clmulh", "xperm4", "xperm8",
+    "aes64es", "aes64esm", "aes64ds", "aes64dsm", "aes64im", "aes64ks1i", "aes64ks2",
+    "sha256sum0", "sha256sum1", "sha256sig0", "sha256sig1", "sha512sum0", "sha512sum1",
+    "sha512sig0", "sha512sig1", "sm3p0", "sm3p1", "sm4ed", "sm4ks",
+}
 PRIV_SET = {"ecall", "ebreak", "mret", "sret", "uret", "wfi", "sfence.vma", "hfence.vvma", "hfence.gvma"}
 VECTOR_PREFIXES = ("vset", "vadd", "vsub", "vand", "vor", "vxor", "vsll", "vsrl", "vsra",
                    "vmin", "vmax", "vmul", "vmv", "vle", "vse", "vlse", "vsse", "vmerge",
@@ -129,6 +135,8 @@ def classify_mnemonic(mnemonic: str) -> set[str]:
         out.add("zbs")
     if m in ZICSR_SET:
         out.add("zicsr")
+    if m in CRYPTO_SET:
+        out.add("crypto")
     if m == "fence.i":
         out.add("zifencei")
     if m in PRIV_SET:
@@ -322,6 +330,7 @@ FEATURES = [
     ("h", "H hypervisor"),
     ("zve64x", "Zve64x integer vector"),
     ("v", "V vector FP"),
+    ("crypto", "Scalar crypto (Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh)"),
     ("priv", "M/S/U privilege modes"),
     ("mmu", "Sv39/Sv48/Sv57 MMU"),
     ("pmp", "PMP"),
@@ -398,6 +407,8 @@ def analyze(args: argparse.Namespace) -> dict:
             profile_feats.add("zve64x")
         if profile == "rvv-fp":
             profile_feats.add("v")
+        if profile == "crypto":
+            profile_feats.add("crypto")
         runtime_feats: set[str] = set()
         if runtime["stop"] and runtime["steps"]:
             runtime_feats.add("rv64i")
@@ -418,6 +429,8 @@ def analyze(args: argparse.Namespace) -> dict:
                 runtime_feats.add("v")
         if any(m.startswith("LINUX_SIMT_OK") for m in runtime["markers"]):
             runtime_feats.add("accel")
+        if any(m.startswith("LINUX_CRYPTO_OK") for m in runtime["markers"]):
+            runtime_feats.add("crypto")
         if dump["device_accesses"] > 0:
             runtime_feats.add("devices")
         if dump["trap_causes"]:

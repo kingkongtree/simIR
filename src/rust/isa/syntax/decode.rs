@@ -409,6 +409,36 @@ fn decode_op_imm(f: &Fields) -> Result<Instruction, DecodeError> {
                 };
                 Ok(f.i(op, Imm::I(0)))
             }
+            // Zknh SHA-2/SM3 unary (funct7=0001000): sub-op selector in bits 24:20.
+            0x04 => {
+                let op = match shamt {
+                    0 => Op::Sha256Sum0,
+                    1 => Op::Sha256Sum1,
+                    2 => Op::Sha256Sig0,
+                    3 => Op::Sha256Sig1,
+                    4 => Op::Sha512Sum0,
+                    5 => Op::Sha512Sum1,
+                    6 => Op::Sha512Sig0,
+                    7 => Op::Sha512Sig1,
+                    8 => Op::Sm3P0,
+                    9 => Op::Sm3P1,
+                    _ => return Err(DecodeError::new(f.word, "reserved Zknh unary sub-op")),
+                };
+                Ok(f.i(op, Imm::I(0)))
+            }
+            // Zknd/Zkne aes64im (rs2 field 0) and aes64ks1i (bit 24 = 1, rnum 0..=10).
+            0x0c => {
+                if shamt >= 0x20 {
+                    return Err(DecodeError::new(f.word, "reserved aes64 op-imm bits"));
+                }
+                match shamt {
+                    0 => Ok(f.i(Op::Aes64Im, Imm::I(0))),
+                    s if s & 0x10 != 0 && (s & 0x0f) <= 10 => {
+                        Ok(f.i(Op::Aes64Ks1i, Imm::Zimm((s & 0x0f) as u8)))
+                    }
+                    _ => Err(DecodeError::new(f.word, "reserved aes64 op-imm encoding")),
+                }
+            }
             // Zbs immediate forms (funct6 = funct7 without the shamt high bit).
             0x12 => Ok(f.i(Op::Bclri, Imm::Shamt(shamt))),
             0x0a => Ok(f.i(Op::Bseti, Imm::Shamt(shamt))),
@@ -422,6 +452,7 @@ fn decode_op_imm(f: &Fields) -> Result<Instruction, DecodeError> {
             0x12 => Ok(f.i(Op::Bexti, Imm::Shamt(shamt))),
             0x0a if shamt == 7 => Ok(f.i(Op::OrcB, Imm::I(0))),
             0x1a if shamt == 0x38 => Ok(f.i(Op::Rev8, Imm::I(0))),
+            0x1a if shamt == 7 => Ok(f.i(Op::Brev8, Imm::I(0))),
             _ => Err(DecodeError::new(f.word, "srli/srai/rori/Zbb reserved bits")),
         },
         _ => Err(DecodeError::new(f.word, "reserved op-imm funct3")),
@@ -451,6 +482,17 @@ fn decode_op(f: &Fields) -> Result<Instruction, DecodeError> {
     if f.funct7 == 0x01 {
         let op = muldiv_op(f.funct3, false).ok_or(DecodeError::new(f.word, "reserved M funct3"))?;
         return Ok(f.r(op));
+    }
+    // Zksed sm4ed/sm4ks: opcode 0x33, funct3=0, funct7 = (bs << 5) | 0x18 / 0x1a.
+    if f.funct3 == 0 && matches!(f.funct7 & 0x1f, 0x18 | 0x1a) {
+        let op = if f.funct7 & 0x1f == 0x18 {
+            Op::Sm4Ed
+        } else {
+            Op::Sm4Ks
+        };
+        let mut ins = f.r(op);
+        ins.imm = Some(Imm::Zimm(((f.funct7 >> 5) & 0x3) as u8));
+        return Ok(ins);
     }
     let op = match (f.funct7, f.funct3) {
         (0x00, 0) => Op::Add,
@@ -482,6 +524,21 @@ fn decode_op(f: &Fields) -> Result<Instruction, DecodeError> {
         (0x24, 5) => Op::Bext,
         (0x34, 1) => Op::Binv,
         (0x14, 1) => Op::Bset,
+        // Zbkb: pack/packh.
+        (0x04, 4) => Op::Pack,
+        (0x04, 7) => Op::Packh,
+        // Zbkc: clmul/clmulh.
+        (0x05, 1) => Op::Clmul,
+        (0x05, 3) => Op::Clmulh,
+        // Zbkx: xperm4/xperm8.
+        (0x14, 2) => Op::Xperm4,
+        (0x14, 4) => Op::Xperm8,
+        // Zkne/Zknd: aes64 round instructions and the shared key-schedule XOR.
+        (0x19, 0) => Op::Aes64Es,
+        (0x1b, 0) => Op::Aes64Esm,
+        (0x1d, 0) => Op::Aes64Ds,
+        (0x1f, 0) => Op::Aes64Dsm,
+        (0x3f, 0) => Op::Aes64Ks2,
         _ => return Err(DecodeError::new(f.word, "reserved op funct7/funct3")),
     };
     Ok(f.r(op))
@@ -540,6 +597,8 @@ fn decode_op_32(f: &Fields) -> Result<Instruction, DecodeError> {
         (0x20, 5) => Op::Sraw,
         // Zba word forms.
         (0x04, 0) => Op::AddUw,
+        // Zbkb packw (rs2 = 0 is the Zbb zext.h alias handled above).
+        (0x04, 4) => Op::Packw,
         (0x10, 2) => Op::Sh1AddUw,
         (0x10, 4) => Op::Sh2AddUw,
         (0x10, 6) => Op::Sh3AddUw,
@@ -1064,6 +1123,70 @@ mod tests {
             amo.atomic_ordering(),
             Some(crate::types::AtomicOrdering { aq: true, rl: true })
         );
+    }
+
+    #[test]
+    fn decodes_scalar_crypto_extensions() {
+        // Zbkb / Zbkc / Zbkx (rd=a0, rs1=a1, rs2=a2).
+        for (word, op) in [
+            (0x08c5_c533, Op::Pack),
+            (0x08c5_f533, Op::Packh),
+            (0x08c5_c53b, Op::Packw),
+            (0x0ac5_9533, Op::Clmul),
+            (0x0ac5_b533, Op::Clmulh),
+            (0x28c5_a533, Op::Xperm4),
+            (0x28c5_c533, Op::Xperm8),
+            // Zknd / Zkne
+            (0x32c5_8533, Op::Aes64Es),
+            (0x36c5_8533, Op::Aes64Esm),
+            (0x3ac5_8533, Op::Aes64Ds),
+            (0x3ec5_8533, Op::Aes64Dsm),
+            (0x3005_9513, Op::Aes64Im),
+            (0x7ec5_8533, Op::Aes64Ks2),
+            // Zknh
+            (0x1005_9513, Op::Sha256Sum0),
+            (0x1015_9513, Op::Sha256Sum1),
+            (0x1025_9513, Op::Sha256Sig0),
+            (0x1035_9513, Op::Sha256Sig1),
+            (0x1045_9513, Op::Sha512Sum0),
+            (0x1055_9513, Op::Sha512Sum1),
+            (0x1065_9513, Op::Sha512Sig0),
+            (0x1075_9513, Op::Sha512Sig1),
+            // Zksh
+            (0x1085_9513, Op::Sm3P0),
+            (0x1095_9513, Op::Sm3P1),
+        ] {
+            let i = ins(word);
+            assert_eq!(i.op, op, "word 0x{word:08x}");
+        }
+        let i = ins(0x6875_d513);
+        assert_eq!((i.op, i.rd, i.rs1), (Op::Brev8, Reg::new(10), Reg::new(11)));
+        let i = ins(0x3175_1513);
+        assert_eq!((i.op, i.imm), (Op::Aes64Ks1i, Some(Imm::Zimm(7))));
+        // Zksed carries the byte select in bits 31:30.
+        let i = ins(0x30c5_8533);
+        assert_eq!(
+            (i.op, i.rs2, i.imm),
+            (Op::Sm4Ed, Reg::new(12), Some(Imm::Zimm(0)))
+        );
+        let i = ins(0x70c5_8533);
+        assert_eq!((i.op, i.imm), (Op::Sm4Ed, Some(Imm::Zimm(1))));
+        let i = ins(0x34c5_8533);
+        assert_eq!((i.op, i.imm), (Op::Sm4Ks, Some(Imm::Zimm(0))));
+        let i = ins(0xf4c5_8533);
+        assert_eq!((i.op, i.imm), (Op::Sm4Ks, Some(Imm::Zimm(3))));
+    }
+
+    #[test]
+    fn rejects_reserved_crypto_encodings() {
+        // aes64ks1i rnum=11 is reserved.
+        assert!(decode(0x31b5_1513).is_err());
+        // Zknh selector 10 is reserved.
+        assert!(decode(0x10a5_9513).is_err());
+        // aes32esi is RV32-only.
+        assert!(decode(0x22c5_8533).is_err());
+        // clmulr belongs to Zbc, not Zbkc.
+        assert!(decode(0x0ac5_a533).is_err());
     }
 
     #[test]

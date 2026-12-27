@@ -72,13 +72,13 @@ delivery lane on its met trigger and closed there
 Active phase: the ADR 0046 lane (TIM-05 vector timing reference, TIM-08 bare-metal
 fuzzy/stress timing tests, real Linux SMP/SIMT/SIMD initrd gates, and the Linux workload
 coverage backlog) is delivered and recorded in the
-[R2 closure record](docs/audits/2026-12-27-r2-closure.md); open rows are `COV-09` (KVM
-guest SMP/Zk remainder), ISA breadth (`ISA-03`..`ISA-05`), and the Continuous tooling rows.
+[R2 closure record](docs/audits/2026-12-27-r2-closure.md); open rows are ISA breadth
+(`ISA-03`..`ISA-05`) and the Continuous tooling rows (`COV-09` KVM guest SMP and Zk
+crypto A/B closed by [ADR 0047](docs/adr/0047-scalar-crypto-zk-profile-and-workload.md)).
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---|---:|---:|---:|---:|---|---|
 | [PLAT-03](docs/ISSUES.md#plat-03) | PLATFORM | Zephyr RTOS boot and SMP workload gate | PLAT-01 (device presets) | yes | 3 | 2 | 2 | 3.55 | Deferred | [PLAT-03](docs/ISSUES.md#plat-03) |
-| [COV-09](docs/ISSUES.md#cov-09) | COVERAGE | KVM-guest SMP gate and Zk crypto A/B | none (shared 7.3 asset) | yes | 4 | 3 | 3 | 3.45 | Open | [COV-09](docs/ISSUES.md#cov-09) |
 | [HOST-02](docs/ISSUES.md#host-02) | RUNTIME | Linux 7.5 KVM RISC-V host delta adoption | HOST-01 → HOST-02 | no | 3 | 3 | 3 | 3.00 | Deferred | [HOST-02](docs/ISSUES.md#host-02) |
 | [ISA-05](docs/ISSUES.md#isa-05) | ISA | RVA23.1/RVB23.1 profile refresh and Zibi intake | PROC-01 → ISA-03 → ISA-05 | yes | 3 | 3 | 3 | 3.00 | Open | [ISA-05](docs/ISSUES.md#isa-05) |
 | [ISA-03](docs/ISSUES.md#isa-03) | ISA | Unprivileged ISA breadth groups | PROC-01 → ISA-03 | yes | 3 | 3 | 4 | 2.75 | Open | [ISA-03](docs/ISSUES.md#isa-03) |
@@ -128,8 +128,9 @@ Phase ladder: `R0 > R1 > R2 > R3` (Continuous across all). R0 and R1 are complet
 closed TIM-01/TIM-02, then the ADR 0043 re-plan closed TIM-03/TIM-04, TIM-06, and TIM-07
 with pinned evidence rows. R2 is active: the ADR 0046 lane closed TIM-05, TIM-08, and the
 Linux workload coverage backlog (`COV-01`..`COV-08`, `COV-10`, `COV-11`) with real Linux
-SMP/SIMT/SIMD initrd gates; `COV-09` (KVM guest SMP/Zk remainder), ISA breadth
-(`ISA-03`..`ISA-05`), and runtime/platform rows follow on their triggers. R3 is lowest:
+SMP/SIMT/SIMD initrd gates; `COV-09` (KVM guest SMP and Zk crypto A/B) closed by
+[ADR 0047](docs/adr/0047-scalar-crypto-zk-profile-and-workload.md); ISA breadth
+(`ISA-03`..`ISA-05`) and runtime/platform rows follow on their triggers. R3 is lowest:
 `DV-01` → `DV-02`, then co-sim/RTL adapters. `PROC-01`, `TOOL-02`, `PROC-02` run across all
 phases.
 

@@ -312,6 +312,39 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
         Op::Bexti => shift_imm_op(ins, 0x12, 5, 0x13),
         Op::Binvi => shift_imm_op(ins, 0x1a, 1, 0x13),
         Op::Bseti => shift_imm_op(ins, 0x0a, 1, 0x13),
+        // Zbkb: pack/packh/packw/brev8.
+        Op::Pack => op_r(ins, 0x04, 4, 0x33),
+        Op::Packh => op_r(ins, 0x04, 7, 0x33),
+        Op::Packw => op_r(ins, 0x04, 4, 0x3b),
+        Op::Brev8 => r_unary(ins, 0x34, 7, 5, 0x13),
+        // Zbkc: clmul/clmulh.
+        Op::Clmul => op_r(ins, 0x05, 1, 0x33),
+        Op::Clmulh => op_r(ins, 0x05, 3, 0x33),
+        // Zbkx: xperm4/xperm8.
+        Op::Xperm4 => op_r(ins, 0x14, 2, 0x33),
+        Op::Xperm8 => op_r(ins, 0x14, 4, 0x33),
+        // Zknd/Zkne: RV64 AES rounds and the shared key schedule.
+        Op::Aes64Es => op_r(ins, 0x19, 0, 0x33),
+        Op::Aes64Esm => op_r(ins, 0x1b, 0, 0x33),
+        Op::Aes64Ds => op_r(ins, 0x1d, 0, 0x33),
+        Op::Aes64Dsm => op_r(ins, 0x1f, 0, 0x33),
+        Op::Aes64Ks2 => op_r(ins, 0x3f, 0, 0x33),
+        Op::Aes64Im => r_unary(ins, 0x18, 0, 1, 0x13),
+        Op::Aes64Ks1i => aes64ks1i(ins),
+        // Zknh: SHA-2 and SM3 transforms.
+        Op::Sha256Sum0 => r_unary(ins, 0x08, 0, 1, 0x13),
+        Op::Sha256Sum1 => r_unary(ins, 0x08, 1, 1, 0x13),
+        Op::Sha256Sig0 => r_unary(ins, 0x08, 2, 1, 0x13),
+        Op::Sha256Sig1 => r_unary(ins, 0x08, 3, 1, 0x13),
+        Op::Sha512Sum0 => r_unary(ins, 0x08, 4, 1, 0x13),
+        Op::Sha512Sum1 => r_unary(ins, 0x08, 5, 1, 0x13),
+        Op::Sha512Sig0 => r_unary(ins, 0x08, 6, 1, 0x13),
+        Op::Sha512Sig1 => r_unary(ins, 0x08, 7, 1, 0x13),
+        Op::Sm3P0 => r_unary(ins, 0x08, 8, 1, 0x13),
+        Op::Sm3P1 => r_unary(ins, 0x08, 9, 1, 0x13),
+        // Zksed: SM4 round and key schedule.
+        Op::Sm4Ed => sm4(ins, 0x18),
+        Op::Sm4Ks => sm4(ins, 0x1a),
         // F loads/stores and arithmetic
         Op::Flw => op_i(ins, 2, 0x07),
         Op::Fld => op_i(ins, 3, 0x07),
@@ -427,6 +460,24 @@ fn roriw(ins: &Instruction) -> Result<u32, EncodeError> {
     Ok(enc_r(0x30, sh, rs1(ins)?, 5, rd(ins)?, 0x1b))
 }
 
+/// aes64ks1i encodes the round number in bits 24:20 with the fixed high bit set.
+fn aes64ks1i(ins: &Instruction) -> Result<u32, EncodeError> {
+    let rnum = match ins.imm {
+        Some(Imm::Zimm(v)) if v <= 10 => u32::from(v),
+        _ => return Err(EncodeError::BadOperand("aes64ks1i rnum")),
+    };
+    Ok(enc_r(0x18, 0x10 | rnum, rs1(ins)?, 1, rd(ins)?, 0x13))
+}
+
+/// sm4ed/sm4ks carry the byte selector `bs` in funct7 bits 6:5.
+fn sm4(ins: &Instruction, funct5: u32) -> Result<u32, EncodeError> {
+    let bs = match ins.imm {
+        Some(Imm::Zimm(v)) if v <= 3 => u32::from(v),
+        _ => return Err(EncodeError::BadOperand("sm4 bs")),
+    };
+    op_r(ins, (bs << 5) | funct5, 0, 0x33)
+}
+
 fn fp_rm(ins: &Instruction, funct7: u32, rs2_sel: Option<u32>) -> Result<u32, EncodeError> {
     let rs2_bits = match rs2_sel {
         Some(v) => v,
@@ -512,9 +563,53 @@ mod tests {
             0x0330_000f, // fence rw, rw
             0x8330_000f, // fence.tso
             0x0000_100f, // fence.i
+            // Zbkb / Zbkc / Zbkx
+            0x08c5_c533, // pack a0, a1, a2
+            0x08c5_f533, // packh a0, a1, a2
+            0x08c5_c53b, // packw a0, a1, a2
+            0x6875_d513, // brev8 a0, a1
+            0x0ac5_9533, // clmul a0, a1, a2
+            0x0ac5_b533, // clmulh a0, a1, a2
+            0x28c5_a533, // xperm4 a0, a1, a2
+            0x28c5_c533, // xperm8 a0, a1, a2
+            // Zknd / Zkne
+            0x32c5_8533, // aes64es a0, a1, a2
+            0x36c5_8533, // aes64esm a0, a1, a2
+            0x3ac5_8533, // aes64ds a0, a1, a2
+            0x3ec5_8533, // aes64dsm a0, a1, a2
+            0x3005_9513, // aes64im a0, a1
+            0x3175_1513, // aes64ks1i a0, a0, 7
+            0x7ec5_8533, // aes64ks2 a0, a1, a2
+            // Zknh
+            0x1005_9513, // sha256sum0 a0, a1
+            0x1015_9513, // sha256sum1 a0, a1
+            0x1025_9513, // sha256sig0 a0, a1
+            0x1035_9513, // sha256sig1 a0, a1
+            0x1045_9513, // sha512sum0 a0, a1
+            0x1055_9513, // sha512sum1 a0, a1
+            0x1065_9513, // sha512sig0 a0, a1
+            0x1075_9513, // sha512sig1 a0, a1
+            // Zksh / Zksed
+            0x1085_9513, // sm3p0 a0, a1
+            0x1095_9513, // sm3p1 a0, a1
+            0x30c5_8533, // sm4ed a0, a1, a2, 0
+            0x70c5_8533, // sm4ed a0, a1, a2, 1
+            0xf4c5_8533, // sm4ks a0, a1, a2, 3
         ] {
             roundtrip(word);
         }
+    }
+
+    #[test]
+    fn rejects_reserved_crypto_operands() {
+        let mut ks1i = decode(0x3175_1513).unwrap(); // aes64ks1i rnum 7
+        ks1i.imm = Some(Imm::Zimm(11));
+        assert!(matches!(encode(&ks1i), Err(EncodeError::BadOperand(_))));
+        ks1i.imm = None;
+        assert!(encode(&ks1i).is_err());
+        let mut sm4 = decode(0x30c5_8533).unwrap(); // sm4ed bs 0
+        sm4.imm = Some(Imm::Zimm(4));
+        assert!(matches!(encode(&sm4), Err(EncodeError::BadOperand(_))));
     }
 
     #[test]

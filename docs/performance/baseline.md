@@ -150,11 +150,9 @@ the same host/build (wall time is not a cross-host absolute claim).
 ## R2 workload and option additions (host walk time)
 
 New R2 initrd workloads were captured with the same three configs and 3-rep protocol
-(`tools/perf/option_matrix.py boot --workloads simd,smp,simt --configs
-reference+timing,semantic+timing,relaxed+state --reps 3 --jobs 9`); raw JSON stays under
-gitignored `evidence/log/perf/r2-baseline.json`. All 27 runs were consistent and matched
-the frozen QEMU 11.1.3 marker/checksum oracles (SIMT: SIMD-only oracle plus pinned golden
-`LINUX_SIMT_OK`).
+(raw JSON in gitignored `evidence/log/perf/r2-baseline.json` and `r2-crypto-zk-baseline.json`);
+all 36 runs were consistent and matched the frozen QEMU 11.1.3 marker/checksum oracles
+(SIMT: SIMD-only oracle plus pinned golden `LINUX_SIMT_OK`).
 
 | Workload | Board/profile | Config | Reps | Wall mean (s) | Stdev (s) | Steps | Traps | Checksum |
 |---|---|---|---|---:|---:|---:|---:|---|
@@ -167,11 +165,12 @@ the frozen QEMU 11.1.3 marker/checksum oracles (SIMT: SIMD-only oracle plus pinn
 | simt | virt-simt-1g / rvv | reference+timing | 3 | 110.1527 | 0.4951 | 152425031 | 5489 | 0x8b074d42bb9d49d9 |
 | simt | virt-simt-1g / rvv | semantic+timing | 3 | 100.8333 | 0.0418 | 152425031 | 5489 | 0x8b074d42bb9d49d9 |
 | simt | virt-simt-1g / rvv | relaxed+state | 3 | 101.8547 | 0.3129 | 152425031 | 5489 | 0x8b074d42bb9d49d9 |
+| crypto-zk | virt / crypto | reference+timing | 3 | 113.6307 | 0.1147 | 175514413 | 93715 | 0x23f359187d8849af |
+| crypto-zk | virt / crypto | semantic+timing | 3 | 106.2313 | 0.2689 | 175514413 | 93715 | 0x23f359187d8849af |
+| crypto-zk | virt / crypto | relaxed+state | 3 | 107.2617 | 0.2913 | 175514413 | 93715 | 0x23f359187d8849af |
 
-New timing option host walk times (3 reps, 200k dispatches; `tools/perf/option_matrix.py
-timing --programs mem_loop,working_set,tlb_scan --configs
-default,hazard-store-forward,queue-mshr-1,tlb-8x4k-walk20 --reps 3 --jobs 6`; 36/36 runs
-consistent; full table in gitignored `evidence/log/perf/r2-option-timing.md`):
+New timing option host walk times (3 reps, 200k dispatches; 36/36 runs consistent; full
+table in gitignored `evidence/log/perf/r2-option-timing.md`):
 
 | Program | default wall (s) | hazard-store-forward | queue-mshr-1 | tlb-8x4k-walk20 |
 |---|---:|---:|---:|---:|
@@ -179,8 +178,7 @@ consistent; full table in gitignored `evidence/log/perf/r2-option-timing.md`):
 | tlb_scan | 0.3861 | 0.3862 | 0.5276 | 0.4379 |
 | working_set | 0.3116 | 0.3146 | 0.4434 | 0.3110 |
 
-RVV vector benchmark and bare-metal fuzzy/stress option host walk times live in
-[vector-timing.md](vector-timing.md) and [fuzz-stress.md](fuzz-stress.md).
+RVV vector benchmark and bare-metal fuzzy/stress option host walk times live in [vector-timing.md](vector-timing.md) and [fuzz-stress.md](fuzz-stress.md).
 
 ## Simulator cost profile
 

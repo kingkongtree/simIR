@@ -32,6 +32,8 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
 - [audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) — R2 closure record
   for the RVV vector timing reference, bare-metal fuzzy/stress suite, real Linux initrd
   gates, and the Linux workload coverage backlog.
+- [audits/2026-12-28-cov09-scalar-crypto-closure.md](audits/2026-12-28-cov09-scalar-crypto-closure.md)
+  — scalar cryptography, `crypto` profile, and `crypto-zk` gate closure of COV-09.
 - [performance/README.md](performance/README.md) — performance verification guide and
   mandatory coverage-sync workflow.
 - [performance/baseline.md](performance/baseline.md) — latest same-host Linux workload

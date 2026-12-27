@@ -277,6 +277,38 @@ impl Hart {
                 self.state.write_x(rd, exec_b(ins.op, a, b, ins.imm));
                 Exec::Next(next)
             }
+            // Scalar cryptography (ADR 0047): Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh.
+            Op::Pack
+            | Op::Packh
+            | Op::Packw
+            | Op::Brev8
+            | Op::Clmul
+            | Op::Clmulh
+            | Op::Xperm4
+            | Op::Xperm8
+            | Op::Aes64Es
+            | Op::Aes64Esm
+            | Op::Aes64Ds
+            | Op::Aes64Dsm
+            | Op::Aes64Im
+            | Op::Aes64Ks1i
+            | Op::Aes64Ks2
+            | Op::Sha256Sig0
+            | Op::Sha256Sig1
+            | Op::Sha256Sum0
+            | Op::Sha256Sum1
+            | Op::Sha512Sig0
+            | Op::Sha512Sig1
+            | Op::Sha512Sum0
+            | Op::Sha512Sum1
+            | Op::Sm4Ed
+            | Op::Sm4Ks
+            | Op::Sm3P0
+            | Op::Sm3P1 => {
+                self.state
+                    .write_x(rd, super::crypto::exec_crypto(ins.op, a, b, ins.imm));
+                Exec::Next(next)
+            }
             // F/D: loads/stores, arithmetic, compare, classify, moves and conversions.
             Op::Flw
             | Op::Fld

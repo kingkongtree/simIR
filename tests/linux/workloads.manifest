@@ -86,3 +86,12 @@ profile = rvv
 append = console=ttyS0 rdinit=/init simir.workload=simt
 stop_marker = SIMIR_BOOT_OK
 markers = SIMIR_WORKLOAD_BEGIN simt,LINUX_SIMD_OK,SIMIR_WORKLOAD_DONE simt,SIMIR_BOOT_OK
+
+[crypto-zk]
+board = virt
+rootfs = none
+initrd = required
+profile = crypto
+append = console=ttyS0 rdinit=/init simir.workload=crypto-zk
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN crypto-zk,LINUX_CRYPTO_OK,SIMIR_WORKLOAD_DONE crypto-zk,SIMIR_BOOT_OK

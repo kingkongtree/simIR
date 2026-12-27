@@ -5,7 +5,7 @@ internal codenames.
 
 | Term | Meaning in this project |
 |---|---|
-| ISA extension | Modular architectural contract named by RISC-V (M, A, F, D, C, Zba/Zbb/Zbs, Zicsr, Zifencei, Zicntr, Zihpm, Sstc, Svadu, Smaia/Ssaia, H). Only official-stage Ratified specs can become release contracts; contracts are defined in [ISA.md](ISA.md) and uncovered specs in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages). |
+| ISA extension | Modular architectural contract named by RISC-V (M, A, F, D, C, Zba/Zbb/Zbs, Zicsr, Zifencei, Zicntr, Zihpm, Sstc, Svadu, Smaia/Ssaia, H, Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh). Only official-stage Ratified specs can become release contracts; contracts are defined in [ISA.md](ISA.md) and uncovered specs in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages). |
 | Official specification stage | RISC-V International specification lifecycle label: Draft and Development, Stable, Frozen, or Ratified; source pinned in [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references). Only Ratified is eligible for a simIR contract. |
 | Draft and Development | Official stage where structure and content remain subject to change; monitored via [ISSUES.md](ISSUES.md) `PROC-01`, never claimed by a release contract. |
 | Stable | Official stage where core structure is settled and changes are limited in scope; monitored only. |
@@ -13,7 +13,7 @@ internal codenames.
 | Ratified | Official stage where no changes are allowed without a follow-on extension; the only stage eligible for an ISA contract, profile bit, checkpoint ABI, or oracle claim. |
 | ISA completeness matrix | Official-manual-to-release status map (covered / uncovered) in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages); uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
 | ISA contract status | Covered (已覆盖) or uncovered (未覆盖) in [ISA.md §7.2](ISA.md#72-covered-and-uncovered-contracts); uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
-| Runtime profile | Named ISA composition (`base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`) selected by `--profile`. Membership is defined in [ISA.md §5](ISA.md#5-runtime-profiles). |
+| Runtime profile | Named ISA composition (`base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`, `crypto`) selected by `--profile`. Membership is defined in [ISA.md §5](ISA.md#5-runtime-profiles). |
 | Feature ID | Hierarchical implementation identifier written as `domain.feature` or `domain.feature.subfeature` in [dev/architecture.md §12](dev/architecture.md#12-feature-map). |
 | ISA | Instruction Set Architecture: the architectural contract (instructions, registers, privileged behaviour). |
 | Extension | A named add-on to the base ISA (M multiply, A atomics, F/D floating point, C compressed, B bitmanip, ...). |
@@ -95,6 +95,7 @@ internal codenames.
 | `hypervisor-aia` profile | Opt-in `--profile hypervisor-aia` = AIA + H (bits `0x3ffff`, ADR 0021): H+AIA CSRs (`hvien`/`hvictl`/`hviprio1/2`/`vsiselect`/`vsireg`/`vstopei`/`vstopi`), `hstatus.VGEIN`, `hgeie`/`hgeip`, derived VSEIP/VSTIP, `virt-hypervisor-aia` boards and S-level IMSIC guest interrupt files. |
 | `rvv` profile | Opt-in `--profile rvv` = Svadu + Zve64x (bit 18, bits `0x47fff`, ADR 0025): RVV 1.0 integer vector subset at VLEN=128/ELEN=64 with vector CSRs, `mstatus.VS` gating and vector checkpoints. |
 | `rvv-fp` profile | Opt-in `--profile rvv-fp` = `rvv` + full V (bit 19, bits `0xc7fff`, ADR 0035): full V vector floating point at VLEN=128/ELEN=64 for SEW=32/64 using the deterministic integer-only softfloat reference; no `Zvfh`/FP16. |
+| `crypto` profile | Opt-in `--profile crypto` = `base` + scalar cryptography Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh (bits 20..27, bits `0xff00_eff`, ADR 0047): RV64 subset of Cryptography Extensions Volume I v1.0.1 with AES-64, SHA-2, SM3, SM4 and bitmanip forms; functional semantics only. |
 | VGEIN / guest interrupt file | Virtual guest external interrupt number (6-bit `hstatus.VGEIN`, `hgeie`/`hgeip` GEILEN-bounded) selecting an S-level IMSIC guest interrupt file (pages 1..=guests per hart, stride `0x1000 << guest-index-bits`, up to 7 guests) for VS-level external interrupts (`hypervisor-aia`, ADR 0021). |
 | KVM host boot gate | Ignored/cached Linux 7.3 LTS `CONFIG_KVM=y` gate (ADR 0022): a raw-syscall PID 1 init drives `/dev/kvm` (`KVM_CREATE_VM`/`KVM_CREATE_VCPU`/`KVM_SET_USER_MEMORY_REGION`/`KVM_SET_ONE_REG`/`KVM_RUN`) and enters a flat VS guest whose UART byte stores return as `KVM_EXIT_MMIO`; marker level only (no guest OS/SBI/interrupts). |
 | ARMv9 / EL2 / CCA / RME | ARM architecture references: hypervisor, Confidential Computing Architecture/Realm Management Extension, TEE; used for concepts only. |

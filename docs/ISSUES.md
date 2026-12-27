@@ -23,31 +23,31 @@ Phase tags: `R1` performance/baseline, `R2` CPU vector/matrix/SIMD/NPU domains (
 ## Coverage summary
 
 [//]: # (coverage-summary:start)
-Latest workload coverage: `112` real / `79` formal / `84` none cells.
+Latest workload coverage: `122` real / `85` formal / `105` none cells.
 Full per-feature matrix, evidence metadata, and gap ranking live in
 [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). R2 closed the Linux workload
 coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01) through [ISA-04](#isa-04).
 
 | Workload | Profile | Real cells | Formal cells | None cells |
 |---|---|---:|---:|---:|
-| base | base | 9 | 6 | 10 |
-| llama2-int8 | base | 9 | 6 | 10 |
-| isp-conv | base | 10 | 5 | 10 |
-| crypto | base | 10 | 5 | 10 |
-| kvm-guest | hypervisor-aia | 17 | 5 | 3 |
-| llm-ops | base | 12 | 3 | 10 |
-| stack | base | 10 | 5 | 10 |
-| kvm-smp | hypervisor-aia | 6 | 16 | 3 |
-| simd | rvv-fp | 14 | 7 | 4 |
-| smp | base | 3 | 12 | 10 |
-| simt | rvv | 12 | 9 | 4 |
+| base | base | 9 | 6 | 11 |
+| llama2-int8 | base | 9 | 6 | 11 |
+| isp-conv | base | 10 | 5 | 11 |
+| crypto | base | 10 | 5 | 11 |
+| kvm-guest | hypervisor-aia | 17 | 5 | 4 |
+| llm-ops | base | 12 | 3 | 11 |
+| stack | base | 10 | 5 | 11 |
+| kvm-smp | hypervisor-aia | 6 | 16 | 4 |
+| simd | rvv-fp | 14 | 7 | 5 |
+| smp | base | 3 | 12 | 11 |
+| simt | rvv | 12 | 9 | 5 |
+| crypto-zk | crypto | 10 | 6 | 10 |
 [//]: # (coverage-summary:end)
 
 ## Issue index
 
 | ID | Title | Stage | Category | Status | Priority | P | R | E | Score |
 |---|---|---|---|---|---|---:|---:|---:|---:|
-| [COV-09](#cov-09) | KVM guest SMP and Zk crypto A/B | R5 | COVERAGE | Open | P1 | 4 | 3 | 3 | 3.45 |
 | [COV-12](#cov-12) | Full-kernel, driver, and distro-rootfs coverage | R5 | COVERAGE | Deferred | P2 | 3 | 4 | 5 | 2.20 |
 | [COV-13](#cov-13) | Real-data workload realism (synthetic-input boundary) | R5 | COVERAGE | Deferred | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-01](#isa-01) | CMO extensions Zicbom/Zicboz/Zicbop | R5 | ISA | Deferred | P2 | 2 | 3 | 4 | 2.30 |
@@ -82,20 +82,6 @@ Covered capabilities (已覆盖) are closed and described by the release documen
 largest completed groups are summarized in the [covered section](#covered-capabilities).
 
 ## Issue details
-
-### COV-09
-
-**KVM guest SMP and Zk crypto A/B**
-
-- Stage/Category: R5 / COVERAGE | Status: Open | Priority: P1
-- Source: [dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture)
-- TODO: WORK-01 W3 remainder — Linux-as-KVM-host SMP environment (`kvm-smp`: 2-hart SMP
-  host + single-vCPU KVM guest) and a Zk crypto A/B on the shared 7.3 tree. A second
-  guest vCPU (`KVM_CREATE_VCPU` id 1) is investigated but blocked on Linux kvm-riscv
-  preemption under simIR's H extension; re-evaluate with Linux 7.5 (see HOST-02).
-- Acceptance: marker/differential gates for the SMP KVM host workload and Zk workloads;
-  asset pins recorded in
-  [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references).
 
 ### COV-12
 
@@ -149,7 +135,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Stage/Category: R5 / ISA | Status: Open | Priority: P2
 - Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
 - TODO: Gap GAP-10 — RV32/RV64E, hints, Zimop/Zicond, Zawrs/Zacas/Zabha/Zalasr, Ztso,
-  Q/Zfh/BF16/Zfa, Zvfh, Zfinx family, Zc*, remaining B, scalar/vector crypto, Zilsd/Zclsd.
+  Q/Zfh/BF16/Zfa, Zvfh, Zfinx family, Zc*, remaining B, vector crypto, Zilsd/Zclsd.
 - Acceptance: each accepted ratified group closes its completeness-matrix row with decode
   and execution evidence and unchanged frozen profiles.
 
@@ -467,7 +453,8 @@ and removed from tracking. This section is a summary index only.
 | CPU vector integer (`rvv`) and full V FP (`rvv-fp`) | [docs/ISA.md](ISA.md), [docs/dev/architecture.md](dev/architecture.md) |
 | NPU accelerator, matrix tile, host-SIMD, SIMT domains | [docs/dev/architecture.md](dev/architecture.md), [docs/ISA.md](ISA.md) |
 | Two-axis acceleration model and leaf tuning | [docs/adr/0040-two-axis-accuracy-speed-acceleration-model.md](adr/0040-two-axis-accuracy-speed-acceleration-model.md), [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#1-frontend-and-configuration-architecture) |
-| Unified Linux workload harness (eight ext4 workloads plus R2 initrd `simd`/`smp`/`simt`, KVM UP/SMP host) | [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
+| Unified Linux workload harness (eight ext4 workloads plus R2 initrd `simd`/`smp`/`simt`/`crypto-zk`, KVM UP/SMP host) | [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
+| Scalar crypto Zk A/B (COV-09 closure): Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh, `crypto` profile, `crypto-zk` Linux initrd gate | [ADR 0047](adr/0047-scalar-crypto-zk-profile-and-workload.md), [docs/audits/2026-12-28-cov09-scalar-crypto-closure.md](audits/2026-12-28-cov09-scalar-crypto-closure.md), [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items) |
 | R2 real Linux initrd gates and Linux workload coverage closure (COV-01/COV-02/COV-03/COV-04/COV-06/COV-10/COV-11) | [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items), [docs/dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
 | Dedicated Zicntr/Zihpm counter gate and parallel-batch CLI gate (COV-05/COV-07), PMP/MMU negative-path suites (COV-08) | [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md), [docs/dev/cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence) |
 | Pinned GEM5 RVV vector timing reference and vector trace acceptance (R2 closure of TIM-05) | [docs/performance/vector-timing.md](performance/vector-timing.md), [ADR 0046](adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |

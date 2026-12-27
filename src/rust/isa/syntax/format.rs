@@ -234,6 +234,42 @@ pub fn format_instruction(ins: &Instruction) -> String {
         | Op::Clzw
         | Op::Ctzw
         | Op::Cpopw => format!("{m} {}, {}", rd(ins), rs1(ins)),
+        // Scalar cryptography: three-operand register forms.
+        Op::Pack
+        | Op::Packh
+        | Op::Packw
+        | Op::Clmul
+        | Op::Clmulh
+        | Op::Xperm4
+        | Op::Xperm8
+        | Op::Aes64Es
+        | Op::Aes64Esm
+        | Op::Aes64Ds
+        | Op::Aes64Dsm
+        | Op::Aes64Ks2 => three_op(ins, &m),
+        // Scalar cryptography: unary transform forms.
+        Op::Brev8
+        | Op::Aes64Im
+        | Op::Sha256Sum0
+        | Op::Sha256Sum1
+        | Op::Sha256Sig0
+        | Op::Sha256Sig1
+        | Op::Sha512Sum0
+        | Op::Sha512Sum1
+        | Op::Sha512Sig0
+        | Op::Sha512Sig1
+        | Op::Sm3P0
+        | Op::Sm3P1 => format!("{m} {}, {}", rd(ins), rs1(ins)),
+        Op::Aes64Ks1i => format!("{m} {}, {}, {}", rd(ins), rs1(ins), imm_operand(ins.imm)),
+        Op::Sm4Ed | Op::Sm4Ks => {
+            format!(
+                "{m} {}, {}, {}, {}",
+                rd(ins),
+                rs1(ins),
+                rs2(ins),
+                imm_operand(ins.imm)
+            )
+        }
         Op::LrW | Op::LrD => format!("{m} {}, ({})", rd(ins), rs1(ins)),
         Op::ScW | Op::ScD => format!("{m} {}, {}, ({})", rd(ins), rs2(ins), rs1(ins)),
         Op::AmoSwapW
@@ -391,5 +427,22 @@ mod tests {
         assert_eq!(text(0x1405_a52f), "lr.w.aq a0, (a1)");
         assert_eq!(text(0x1ab6_352f), "sc.d.rl a0, a1, (a2)");
         assert_eq!(text(0x06b6_252f), "amoadd.w.aqrl a0, a1, (a2)");
+    }
+
+    #[test]
+    fn formats_scalar_crypto() {
+        assert_eq!(text(0x08c5_c533), "pack a0, a1, a2");
+        assert_eq!(text(0x08c5_c53b), "packw a0, a1, a2");
+        assert_eq!(text(0x6875_d513), "brev8 a0, a1");
+        assert_eq!(text(0x0ac5_9533), "clmul a0, a1, a2");
+        assert_eq!(text(0x28c5_c533), "xperm8 a0, a1, a2");
+        assert_eq!(text(0x32c5_8533), "aes64es a0, a1, a2");
+        assert_eq!(text(0x3005_9513), "aes64im a0, a1");
+        assert_eq!(text(0x3175_1513), "aes64ks1i a0, a0, 7");
+        assert_eq!(text(0x7ec5_8533), "aes64ks2 a0, a1, a2");
+        assert_eq!(text(0x1065_9513), "sha512sig0 a0, a1");
+        assert_eq!(text(0x1095_9513), "sm3p1 a0, a1");
+        assert_eq!(text(0x70c5_8533), "sm4ed a0, a1, a2, 1");
+        assert_eq!(text(0xf4c5_8533), "sm4ks a0, a1, a2, 3");
     }
 }

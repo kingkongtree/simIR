@@ -356,6 +356,14 @@ pub fn dtb_for_layout(
         (Extension::Smaia, "smaia"),
         (Extension::Ssaia, "ssaia"),
         (Extension::H, "h"),
+        (Extension::Zbkb, "zbkb"),
+        (Extension::Zbkc, "zbkc"),
+        (Extension::Zbkx, "zbkx"),
+        (Extension::Zknd, "zknd"),
+        (Extension::Zkne, "zkne"),
+        (Extension::Zknh, "zknh"),
+        (Extension::Zksed, "zksed"),
+        (Extension::Zksh, "zksh"),
     ] {
         if board.default_profile.contains(ext.0) {
             cfg.isa_extensions.push(ext.1.to_string());
@@ -1234,6 +1242,52 @@ mod tests {
             );
         }
         assert!(svadu_dtb.len() > sstc_dtb.len());
+    }
+
+    #[test]
+    fn dtb_advertises_scalar_crypto_only_for_crypto_profile() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let frozen = BoardSpec::virt();
+        let (_, frozen_dtb) = prepare_boot(&frozen, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let crypto_exts = [
+            b"zbkb\0".as_slice(),
+            b"zbkc\0".as_slice(),
+            b"zbkx\0".as_slice(),
+            b"zknd\0".as_slice(),
+            b"zkne\0".as_slice(),
+            b"zknh\0".as_slice(),
+            b"zksed\0".as_slice(),
+            b"zksh\0".as_slice(),
+        ];
+        for ext in crypto_exts {
+            assert!(
+                frozen_dtb.windows(ext.len()).all(|w| w != ext),
+                "frozen dtb must not advertise {ext:?}"
+            );
+        }
+        let mut crypto_board = BoardSpec::virt();
+        crypto_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh(
+            );
+        let (_, crypto_dtb) =
+            prepare_boot(&crypto_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let crypto_isa =
+            b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh\0";
+        assert!(
+            crypto_dtb
+                .windows(crypto_isa.len())
+                .any(|w| w == crypto_isa)
+        );
+        for ext in crypto_exts {
+            assert!(
+                crypto_dtb.windows(ext.len()).any(|w| w == ext),
+                "crypto dtb missing {ext:?}"
+            );
+        }
+        assert!(crypto_dtb.windows(6).all(|w| w != b"sstc\0"));
+        assert!(crypto_dtb.len() > frozen_dtb.len());
     }
 
     #[test]

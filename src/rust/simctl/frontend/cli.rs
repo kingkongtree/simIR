@@ -23,11 +23,13 @@ use timing::{
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const PROFILE_NAME: &str = "rv64imafdc_zicsr_zifencei_zba_zbb_zbs";
 
-/// Typed `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp`: base is the frozen
+/// Typed `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto`: base is the frozen
 /// profile, sstc adds Sstc/Zicntr/Zihpm (ADR 0015), svadu adds Svadu/ADUE (ADR 0017), aia
 /// adds Smaia/Ssaia on top of svadu (ADR 0019), hypervisor adds the hypervisor extension H
 /// on top of svadu (ADR 0020, non-AIA virt), hypervisor-aia adds H on top of aia
-/// (ADR 0021, virt-hypervisor-aia), and rvv adds Zve64x on top of svadu (ADR 0025).
+/// (ADR 0021, virt-hypervisor-aia), rvv adds Zve64x on top of svadu (ADR 0025), and crypto
+/// adds the scalar cryptography extensions Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh on top
+/// of base (ADR 0047).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProfileArg {
     Base,
@@ -38,6 +40,7 @@ pub(crate) enum ProfileArg {
     HypervisorAia,
     Rvv,
     RvvFp,
+    Crypto,
 }
 
 fn parse_profile_value(value: &str) -> Result<ProfileArg, String> {
@@ -50,8 +53,9 @@ fn parse_profile_value(value: &str) -> Result<ProfileArg, String> {
         "hypervisor-aia" => Ok(ProfileArg::HypervisorAia),
         "rvv" => Ok(ProfileArg::Rvv),
         "rvv-fp" => Ok(ProfileArg::RvvFp),
+        "crypto" => Ok(ProfileArg::Crypto),
         other => Err(format!(
-            "expected base, sstc, svadu, aia, hypervisor, hypervisor-aia, rvv or rvv-fp, got '{other}'"
+            "expected base, sstc, svadu, aia, hypervisor, hypervisor-aia, rvv, rvv-fp or crypto, got '{other}'"
         )),
     }
 }
@@ -71,6 +75,7 @@ impl ProfileArg {
             ProfileArg::HypervisorAia => "hypervisor-aia",
             ProfileArg::Rvv => "rvv",
             ProfileArg::RvvFp => "rvv-fp",
+            ProfileArg::Crypto => "crypto",
         }
     }
 
@@ -94,6 +99,9 @@ impl ProfileArg {
             ProfileArg::RvvFp => {
                 isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v(
                 )
+            }
+            ProfileArg::Crypto => {
+                isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh()
             }
         }
     }
@@ -2743,13 +2751,13 @@ Global options (before the command):
   --accel-list                       print the acceleration leaf registry and exit 0
 
 Config keys (flat key=value, full-line # comments, no inline comments, no duplicates):
-  board NAME, profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp, harts N, max_steps N,
+  board NAME, profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto, harts N, max_steps N,
   stop_marker S, append S   (CLI flags override config; config overrides defaults)
 
 Usage:
   simir run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
                    [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
-                   [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp]
+                   [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto]
                    [--accuracy timing|events|state] [--speed reference|semantic|relaxed|native]
                    [--accel LEAF]... [--no-accel LEAF]...
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
@@ -2759,7 +2767,7 @@ Usage:
   simir timing <elf> [options] [--events-out FILE] [--dump FILE]  timing model over the same board
   simir boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
   simir boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
-  simir boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp]
+  simir boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto]
                   [--workload NAME] [--manifest FILE] [--rootfs FILE]
                   [--backend SEL=SPEC]... [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
                   [--checkpoint-in FILE] [--checkpoint-out FILE]
@@ -2769,7 +2777,7 @@ Usage:
   simir ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
   simir doctor                                     host/toolchain/config diagnostics
   simir debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
-                 [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp]
+                 [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto]
                  [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
                  [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
@@ -2787,14 +2795,16 @@ must fit the board's RAM; --harts N (1..=8) selects the hart count (1 = Machine,
 2..=8 = deterministic round-robin SmpMachine).
 
 Profile options (ADR 0015/0017/0019/0020/0021/0025; base is the frozen default, no runtime env switches):
-  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp (base)  base = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
+  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto (base)  base = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
                                     sstc = base + Sstc/Zicntr/Zihpm; svadu = sstc + Svadu
                                     (hardware A/D gated by menvcfg.ADUE); aia = svadu + Smaia/Ssaia
                                     and defaults to virt-aia (boot: virt-aia-1g);
                                     hypervisor = svadu + H (hypervisor extension, non-AIA virt);
                                     hypervisor-aia = aia + H (VGEIN/hvien/guest interrupt files,
                                     defaults to virt-hypervisor-aia, boot: virt-hypervisor-aia-1g);
-                                    rvv = svadu + Zve64x (RVV 1.0 integer subset, VLEN=128).
+                                    rvv = svadu + Zve64x (RVV 1.0 integer subset, VLEN=128);
+                                    crypto = base + Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh
+                                    (scalar cryptography, ADR 0047).
                                     Applies to run, timing, boot and debug gdb; the
                                     checkpoint's board and profile sections bind the
                                     chosen profile.
@@ -2845,7 +2855,7 @@ Debug options (ADR 0012; minimal RSP leaf, zero external crates):
   --board NAME (virt)          board preset (same as run)
   --harts N (1)                     hart count 1..=8 (1 = Machine, 2..=8 = SmpMachine)
   --port N (1234)                   TCP port on 127.0.0.1; 0 asks the OS for a free port
-  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp (base)  ISA profile (same as run)
+  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto (base)  ISA profile (same as run)
   --symbols FILE                    extra ELF symbols layered over the target ELF (repeatable;
                                     ADR 0016); target ELF symtab is loaded automatically
   --checkpoint-in FILE              restore FILE before serving (after ELF + board load)

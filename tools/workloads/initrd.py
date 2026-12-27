@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 simIR contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build deterministic initramfs payloads for R2 Linux workloads (SMP/SIMT/SIMD).
+"""Build deterministic initramfs payloads for R2 Linux workloads (SMP/SIMT/SIMD/crypto-zk).
 
 Compiles `tests/linux/workloads/<name>.c` + `runtime.c` with clang/LLD into a static
 freestanding ELF and packs a reproducible newc cpio archive containing `/init` and the
@@ -10,7 +10,7 @@ standard empty directories (`dev`, `proc`, `sys`, `tmp`). The frozen ext4 rootfs
 not touched, so existing workload pins stay unchanged. Tool discovery uses SIM_CC/SIM_LLD
 (scripts/env.sh) with clang-21/ld.lld fallbacks; missing tools fail closed.
 
-Usage: tools/workloads/initrd.py build --name simd|smp|simt --out-dir DIR [--root DIR]
+Usage: tools/workloads/initrd.py build --name simd|smp|simt|crypto-zk --out-dir DIR [--root DIR]
 Writes DIR/<name>.init (ELF) and DIR/<name>.cpio and prints their hashes.
 """
 from __future__ import annotations
@@ -25,7 +25,8 @@ from pathlib import Path
 
 BASE_MARCH = "rv64imafdc_zicsr_zifencei_zba_zbb_zbs"
 V_MARCH = "rv64imafdcv_zicsr_zifencei_zba_zbb_zbs"
-EXTRA_MARCH = {"simd": V_MARCH, "simt": V_MARCH, "smp": BASE_MARCH}
+CRYPTO_MARCH = BASE_MARCH + "_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh"
+EXTRA_MARCH = {"simd": V_MARCH, "simt": V_MARCH, "smp": BASE_MARCH, "crypto-zk": CRYPTO_MARCH}
 
 
 def locate_env(env_name: str, names: tuple[str, ...]) -> str | None:

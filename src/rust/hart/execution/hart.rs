@@ -378,14 +378,14 @@ impl Hart {
                 );
             }
         };
-        let required = Profile::required_extension(ins.op);
-        if !self.profile.contains(required) {
+        if !self.profile.allows(&ins) {
             return self.take_trap(
                 Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
                 Some(raw),
                 &mut obs,
             );
         }
+        let required = Profile::required_extension(ins.op);
         // FP instructions require mstatus.FS != Off (QEMU REQUIRE_FPU); FP CSR accesses are
         // checked inside State::csr_read/csr_write. Full-V vector FP instructions require
         // both FP and vector state enabled.

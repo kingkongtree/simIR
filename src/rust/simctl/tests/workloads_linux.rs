@@ -392,6 +392,7 @@ struct InitrdWorkload {
     markers: &'static [&'static str],
     vector: bool,
     simt: bool,
+    crypto: bool,
     smp: u32,
     steps: u64,
     traps: u64,
@@ -411,6 +412,7 @@ const INITRD_WORKLOADS: &[InitrdWorkload] = &[
         ],
         vector: true,
         simt: false,
+        crypto: false,
         smp: 1,
         steps: 129978434,
         traps: 5463,
@@ -428,6 +430,7 @@ const INITRD_WORKLOADS: &[InitrdWorkload] = &[
         ],
         vector: false,
         simt: false,
+        crypto: false,
         smp: 2,
         steps: 373035597,
         traps: 175991,
@@ -445,10 +448,29 @@ const INITRD_WORKLOADS: &[InitrdWorkload] = &[
         ],
         vector: true,
         simt: true,
+        crypto: false,
         smp: 1,
         steps: 152425031,
         traps: 5489,
         checksum: "8b074d42bb9d49d9",
+    },
+    InitrdWorkload {
+        name: "crypto-zk",
+        append: "console=ttyS0 rdinit=/init simir.workload=crypto-zk",
+        stop_marker: "SIMIR_BOOT_OK",
+        markers: &[
+            "SIMIR_WORKLOAD_BEGIN crypto-zk",
+            "LINUX_CRYPTO_OK",
+            "SIMIR_WORKLOAD_DONE crypto-zk",
+            "SIMIR_BOOT_OK",
+        ],
+        vector: false,
+        simt: false,
+        crypto: true,
+        smp: 1,
+        steps: 175514413,
+        traps: 93715,
+        checksum: "23f359187d8849af",
     },
 ];
 
@@ -465,6 +487,11 @@ svvptc=false,sdtrig=false,zba=true,zbb=true,zbs=true,zicsr=true,zifencei=true,a=
     let mut cpu = base_cpu.to_string();
     if w.vector {
         cpu.push_str(",v=true,vlen=128,elen=64");
+    }
+    if w.crypto {
+        cpu.push_str(
+            ",zbkb=true,zbkc=true,zbkx=true,zknd=true,zkne=true,zknh=true,zksed=true,zksh=true",
+        );
     }
     let append = if w.simt {
         format!("{} simir.qemu_oracle=1", w.append)

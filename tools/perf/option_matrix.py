@@ -913,9 +913,12 @@ def main(argv: list[str] | None = None) -> int:
         "errors": errors,
     }
     if args.mode == "boot":
+        assets = {"bios": args.bios, "kernel": args.kernel}
+        if args.rootfs:
+            assets["rootfs"] = args.rootfs
         payload["assets"] = {
             name: {"path": str(path), "sha256": sha256_file(path)}
-            for name, path in (("bios", args.bios), ("kernel", args.kernel), ("rootfs", args.rootfs))
+            for name, path in assets.items()
         }
         payload["manifest"] = args.manifest
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)

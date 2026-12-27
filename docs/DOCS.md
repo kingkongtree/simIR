@@ -69,7 +69,8 @@ statement links to an issue in [ISSUES.md](ISSUES.md).
    new ADR and mark the old decision superseded when needed.
 9. Maintained documents must not contain legacy phase codes, flat phase-style feature
    IDs, issue numbers, or development track references. Runtime profile names such as
-   `base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, and `rvv-fp` are API identifiers and are allowed.
+   `base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`, and
+   `crypto` are API identifiers and are allowed.
 10. Write for end users and third-party developers. Include what they can run, extend,
     and verify. Do not include maintainer-only or internal-management content such as
     audience labels, owners, internal milestone labels, or development-cycle markers.

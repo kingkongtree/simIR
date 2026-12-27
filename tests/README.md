@@ -6,12 +6,13 @@ the workload gate and pinned assets are documented in
 [cli-config-testing.md §3](../docs/dev/cli-config-testing.md#3-workload-gate-architecture).
 
 - `tests/linux/workloads/` — freestanding static Linux workloads (`init.c`, `runtime.c`,
-  `llama2_int8.c`, `isp_conv.c`, `crypto.c`, `llm_ops.c`, `stack.c`) plus the KVM host init
-  and flat VS guest. They use raw syscalls and clang/LLD only: no libc, glibc sysroot, or
-  libgcc.
+  `llama2_int8.c`, `isp_conv.c`, `crypto.c`, `llm_ops.c`, `stack.c`), the KVM host init
+  and flat VS guest, and the R2 initrd workloads (`simd.c`, `smp.c`, `simt.c`,
+  `crypto-zk.c`) built into `/init` initramfs by `tools/workloads/initrd.py`. They use raw
+  syscalls and clang/LLD only: no libc, glibc sysroot, or libgcc.
 - `tests/linux/workloads.manifest` — unified gate entries (`base`, `llama2-int8`,
-  `isp-conv`, `crypto`, `kvm-guest`, `llm-ops`, `stack`, `kvm-smp`) with
-  board/profile/append/markers/rootfs settings.
+  `isp-conv`, `crypto`, `kvm-guest`, `llm-ops`, `stack`, `kvm-smp`) plus the R2 initrd
+  entries (`simd`, `smp`, `simt`, `crypto-zk`) with board/profile/append/markers settings.
 - `src/rust/simctl/tests/workloads_linux.rs` — ignored final gate: boots each manifest
   workload on OpenSBI v1.9 + Linux 7.3 + the freestanding ext4 rootfs, pins steps/traps
   and workload checksums, and compares the stop marker with QEMU 11.1.3.

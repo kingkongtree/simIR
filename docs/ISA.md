@@ -105,6 +105,12 @@ and adding an extension does not change an existing profile.
   - **Zbs** — single-bit set, clear, invert, and extract operations.
 - Other B subextensions are not covered (see [ISA-03](ISSUES.md#isa-03)).
 
+### Scalar cryptography — Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh
+
+- Requires RV64I; `crypto` profile only (ADR 0047). RV64 subset of Cryptography Extensions
+  Volume I v1.0.1: Zbkb `pack*`/`brev8`, Zbkc `clmul`/`clmulh`, Zbkx `xperm4`/`xperm8`,
+  Zknd/Zkne AES-64, Zknh SHA-2 transforms, Zksed SM4, Zksh SM3; functional semantics only.
+
 ### Zicntr — Base counters
 
 - Requires Zicsr.
@@ -201,10 +207,11 @@ and is bound into checkpoint identity. Profiles are not a sequence of developmen
 | `hypervisor-aia` | `hypervisor` + Smaia + Ssaia | Hypervisor with AIA virtual interrupts |
 | `rvv` | `svadu` + Zve64x | RVV 1.0 integer vector subset (VLEN=128) |
 | `rvv-fp` | `rvv` + V | Full V vector floating point (VLEN=128, ELEN=64) |
+| `crypto` | `base` + Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh | RV64 scalar cryptography (ADR 0047) |
 
-The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, Zve64x, V, and all
-other extensions not listed in the table. Profiles append extensions to the frozen base. A
-profile that is not listed is not available in this release.
+The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, Zve64x, V, the
+scalar cryptography set, and all other extensions not listed in the table. Profiles append
+extensions to the frozen base. A profile that is not listed is not available in this release.
 
 ## 6. Not included in this release and known limitations
 
@@ -218,7 +225,7 @@ evidenced.
   they open on a concrete scenario ([ISA-02](ISSUES.md#isa-02)).
 - **Additional unprivileged breadth** — RV32/RV32E/RV64E, Zvfh/FP16, CFI, hints
   (Zihintntl/Zihintpause), Zimop/Zicond, Zawrs/Zacas/Zabha/Zalasr, Ztso, Q/Zfh/BF16/Zfa,
-  Zfinx family, Zc*, B subextensions beyond Zba/Zbb/Zbs, scalar/vector crypto, and
+  Zfinx family, Zc*, B subextensions beyond Zba/Zbb/Zbs, vector crypto, and
   Zilsd/Zclsd are not covered ([ISA-03](ISSUES.md#isa-03)).
 - **Additional privileged/system breadth** — Smstateen/Ssstateen, Smcsrind/Sscsrind,
   Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer
@@ -325,6 +332,7 @@ entries are tracked by the named issue in [ISSUES.md](ISSUES.md).
 | Unprivileged: Zicntr/Zihpm 2.0 (`sstc` and later profiles) | Ratified |
 | Unprivileged: RVWMO 2.0 — functional ordering; formal proof not claimed | Ratified |
 | Unprivileged: V 1.0 — full V at VLEN=128/ELEN=64 (`rvv`, `rvv-fp`) | Ratified |
+| Unprivileged: Scalar Cryptography 1.0.1 — Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh (`crypto`) | Ratified |
 | Privileged: Machine-level 1.13; Supervisor-level 1.13 | Ratified |
 | Privileged: Sstc 1.0; Svadu | Ratified |
 | Privileged: H 1.0 | Ratified |
@@ -334,9 +342,7 @@ entries are tracked by the named issue in [ISSUES.md](ISSUES.md).
 
 | Official specification group | Issue |
 |---|---|
-| Unprivileged: RV32I 2.1, RV32E/RV64E 2.0, Zihintntl/Zihintpause, Zimop, Zicond, Zawrs, Zacas, Zabha, Zalasr, Ztso | [ISA-03](ISSUES.md#isa-03) |
-| Unprivileged: CMO 1.0.0 (`Zicbom`, `Zicboz`, `Zicbop`) | [ISA-01](ISSUES.md#isa-01) |
-| Unprivileged: Q 2.2, Zfh/Zfhmin, BF16, Zfa, Zfinx/Zdinx/Zhinx/Zhinxmin, Zc*, scalar crypto, vector crypto, Zilsd/Zclsd, CFI (`Zicfilp`/`Zicfiss`) | [ISA-03](ISSUES.md#isa-03) |
+| Unprivileged: RV32I 2.1, RV32E/RV64E 2.0, Zihintntl/Zihintpause, Zimop, Zicond, Zawrs, Zacas, Zabha, Zalasr, Ztso, Q 2.2, Zfh/Zfhmin, BF16, Zfa, Zfinx/Zdinx/Zhinx/Zhinxmin, Zc*, vector crypto, Zilsd/Zclsd, CFI (`Zicfilp`/`Zicfiss`) | [ISA-03](ISSUES.md#isa-03) |
 | Privileged: Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi, Smcdeleg, Smdbltrp/Ssdbltrp, Smctr, Sscofpmf, pointer masking, CFI privileged controls | [ISA-04](ISSUES.md#isa-04) |
 | Separate specs: Svpbmt, Svnapot, Svinval, Svvptc, Svade, debug triggers | [ISA-04](ISSUES.md#isa-04) |
 | Security/IOMMU: IOMMU, Smmtt, CoVE/AP-TEE, IOPMP | [ISA-02](ISSUES.md#isa-02) |
@@ -385,36 +391,38 @@ captured sequence range and decoded sample counts below.
 | simd | rvv-fp | 15103 | 5199 | 0..129975000 | 5 | 0 | m,s,u | 396 | Marker("SIMIR_BOOT_OK") steps=129978434 traps=5463 |
 | smp | base | 0 | 0 | - | - | 0 | - | 562 | Marker("SIMIR_BOOT_OK") steps=373035597 traps=175991 |
 | simt | rvv | 17998 | 6098 | 0..152425000 | - | 0 | m,s,u | 618 | Marker("SIMIR_BOOT_OK") steps=152425031 traps=5489 |
+| crypto-zk | crypto | 21033 | 7018 | 0..175500000 | 2 | 6 | m,s,u | 2051 | Marker("SIMIR_BOOT_OK") steps=175514413 traps=93715 |
 
 ### Coverage matrix
 
-| Feature | base | llama2-int8 | isp-conv | crypto | kvm-guest | llm-ops | stack | kvm-smp | simd | smp | simt |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| RV64I base integer (`rv64i`) | R | R | R | R | R | R | R | R | R | R | R |
-| M multiply/divide (`m`) | R | R | R | R | R | R | R | F | R | F | R |
-| A atomics (`a`) | R | R | R | R | R | R | R | F | R | F | R |
-| F single FP (`f`) | F | F | F | F | F | F | F | F | R | F | F |
-| D double FP (`d`) | F | F | F | F | F | R | F | F | R | F | F |
-| C compressed (`c`) | R | R | R | R | R | R | R | F | R | F | R |
-| Zba address generation (`zba`) | F | F | R | R | F | R | R | F | F | F | F |
-| Zbb bit manipulation (`zbb`) | R | R | R | R | R | R | R | F | R | F | R |
-| Zbs single-bit (`zbs`) | F | F | F | F | F | F | F | F | F | F | F |
-| Zicsr CSR instructions (`zicsr`) | R | R | R | R | R | R | R | F | R | F | R |
-| Zifencei fence.i (`zifencei`) | F | F | F | F | F | R | F | F | F | F | F |
-| Zicntr counters (`zicntr`) | - | - | - | - | R | - | - | F | R | - | R |
-| Zihpm HPM counters (`zihpm`) | - | - | - | - | R | - | - | F | F | - | F |
-| Sstc supervisor timer (`sstc`) | - | - | - | - | R | - | - | F | F | - | F |
-| Svadu hardware A/D (`svadu`) | - | - | - | - | R | - | - | F | F | - | F |
-| Smaia/Ssaia AIA (`aia`) | - | - | - | - | R | - | - | R | - | - | - |
-| H hypervisor (`h`) | - | - | - | - | R | - | - | R | - | - | - |
-| Zve64x integer vector (`zve64x`) | - | - | - | - | - | - | - | - | R | - | R |
-| V vector FP (`v`) | - | - | - | - | - | - | - | - | R | - | - |
-| M/S/U privilege modes (`priv`) | R | R | R | R | R | R | R | F | R | F | R |
-| Sv39/Sv48/Sv57 MMU (`mmu`) | R | R | R | R | R | R | R | R | R | R | R |
-| PMP (`pmp`) | F | F | F | F | R | F | F | F | F | F | F |
-| Platform devices (UART/CLINT/PLIC/virtio/fw_cfg) (`devices`) | R | R | R | R | R | R | R | R | R | R | R |
-| KVM host/VS guest (`kvm`) | - | - | - | - | R | - | - | R | - | - | - |
-| Accelerator domains (NPU/matrix/SIMT/hostsimd) (`accel`) | - | - | - | - | - | - | - | - | - | - | R |
+| Feature | base | llama2-int8 | isp-conv | crypto | kvm-guest | llm-ops | stack | kvm-smp | simd | smp | simt | crypto-zk |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| RV64I base integer (`rv64i`) | R | R | R | R | R | R | R | R | R | R | R | R |
+| M multiply/divide (`m`) | R | R | R | R | R | R | R | F | R | F | R | R |
+| A atomics (`a`) | R | R | R | R | R | R | R | F | R | F | R | R |
+| F single FP (`f`) | F | F | F | F | F | F | F | F | R | F | F | F |
+| D double FP (`d`) | F | F | F | F | F | R | F | F | R | F | F | F |
+| C compressed (`c`) | R | R | R | R | R | R | R | F | R | F | R | R |
+| Zba address generation (`zba`) | F | F | R | R | F | R | R | F | F | F | F | F |
+| Zbb bit manipulation (`zbb`) | R | R | R | R | R | R | R | F | R | F | R | R |
+| Zbs single-bit (`zbs`) | F | F | F | F | F | F | F | F | F | F | F | F |
+| Zicsr CSR instructions (`zicsr`) | R | R | R | R | R | R | R | F | R | F | R | R |
+| Zifencei fence.i (`zifencei`) | F | F | F | F | F | R | F | F | F | F | F | F |
+| Zicntr counters (`zicntr`) | - | - | - | - | R | - | - | F | R | - | R | - |
+| Zihpm HPM counters (`zihpm`) | - | - | - | - | R | - | - | F | F | - | F | - |
+| Sstc supervisor timer (`sstc`) | - | - | - | - | R | - | - | F | F | - | F | - |
+| Svadu hardware A/D (`svadu`) | - | - | - | - | R | - | - | F | F | - | F | - |
+| Smaia/Ssaia AIA (`aia`) | - | - | - | - | R | - | - | R | - | - | - | - |
+| H hypervisor (`h`) | - | - | - | - | R | - | - | R | - | - | - | - |
+| Zve64x integer vector (`zve64x`) | - | - | - | - | - | - | - | - | R | - | R | - |
+| V vector FP (`v`) | - | - | - | - | - | - | - | - | R | - | - | - |
+| Scalar crypto (Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh) (`crypto`) | - | - | - | - | - | - | - | - | - | - | - | R |
+| M/S/U privilege modes (`priv`) | R | R | R | R | R | R | R | F | R | F | R | R |
+| Sv39/Sv48/Sv57 MMU (`mmu`) | R | R | R | R | R | R | R | R | R | R | R | R |
+| PMP (`pmp`) | F | F | F | F | R | F | F | F | F | F | F | F |
+| Platform devices (UART/CLINT/PLIC/virtio/fw_cfg) (`devices`) | R | R | R | R | R | R | R | R | R | R | R | R |
+| KVM host/VS guest (`kvm`) | - | - | - | - | R | - | - | R | - | - | - | - |
+| Accelerator domains (NPU/matrix/SIMT/hostsimd) (`accel`) | - | - | - | - | - | - | - | - | - | - | R | - |
 
 ### Gap priority ranking
 

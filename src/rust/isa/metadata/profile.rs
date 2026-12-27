@@ -35,10 +35,20 @@ pub enum Extension {
     /// Appended by the `rvv-fp` profile (ADR 0035): full V (VLEN=128, ELEN=64)
     /// floating point and vector ISA.
     V,
+    /// Appended by the `crypto` profile (ADR 0047): scalar cryptography instruction
+    /// extensions Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh.
+    Zbkb,
+    Zbkc,
+    Zbkx,
+    Zknd,
+    Zkne,
+    Zknh,
+    Zksed,
+    Zksh,
 }
 
 impl Extension {
-    pub const ALL: [Extension; 20] = [
+    pub const ALL: [Extension; 28] = [
         Extension::I,
         Extension::M,
         Extension::A,
@@ -70,6 +80,16 @@ impl Extension {
         // Appended by the `rvv-fp` profile (ADR 0035); every earlier profile bitmask stays
         // unchanged.
         Extension::V,
+        // Appended by the `crypto` profile (ADR 0047); every earlier profile bitmask stays
+        // unchanged.
+        Extension::Zbkb,
+        Extension::Zbkc,
+        Extension::Zbkx,
+        Extension::Zknd,
+        Extension::Zkne,
+        Extension::Zknh,
+        Extension::Zksed,
+        Extension::Zksh,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -94,6 +114,14 @@ impl Extension {
             Extension::H => "h",
             Extension::Zve64x => "zve64x",
             Extension::V => "v",
+            Extension::Zbkb => "zbkb",
+            Extension::Zbkc => "zbkc",
+            Extension::Zbkx => "zbkx",
+            Extension::Zknd => "zknd",
+            Extension::Zkne => "zkne",
+            Extension::Zknh => "zknh",
+            Extension::Zksed => "zksed",
+            Extension::Zksh => "zksh",
         }
     }
 
@@ -369,6 +397,28 @@ impl Profile {
         }
     }
 
+    /// `crypto` oracle profile: the base breadth plus the scalar cryptography instruction
+    /// extensions Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh (ADR 0047).
+    ///
+    /// Appending the eight extension bits keeps every earlier profile bitmask, DTB output
+    /// for existing boards and checkpoint identities unchanged. The shared AES key-schedule
+    /// instructions (aes64ks1i/aes64ks2) need either Zknd or Zkne; the profile enables both.
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh()
+    -> Self {
+        Self {
+            extensions: Self::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
+                .extensions
+                .with(Extension::Zbkb)
+                .with(Extension::Zbkc)
+                .with(Extension::Zbkx)
+                .with(Extension::Zknd)
+                .with(Extension::Zkne)
+                .with(Extension::Zknh)
+                .with(Extension::Zksed)
+                .with(Extension::Zksh),
+        }
+    }
+
     pub const fn extensions(self) -> ExtensionSet {
         self.extensions
     }
@@ -549,12 +599,39 @@ impl Profile {
             | Op::Binvi
             | Op::Bset
             | Op::Bseti => Extension::Zbs,
+            // Scalar cryptography (ADR 0047): Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh.
+            // Zbkb shares andn/orn/xnor/rol/ror/rori/rev8 with Zbb; those stay owned by Zbb.
+            Op::Pack | Op::Packh | Op::Packw | Op::Brev8 => Extension::Zbkb,
+            Op::Clmul | Op::Clmulh => Extension::Zbkc,
+            Op::Xperm4 | Op::Xperm8 => Extension::Zbkx,
+            // aes64ks1i/aes64ks2 belong to both Zknd and Zkne; Zknd is the canonical owner
+            // here and `Profile::allows` accepts either extension.
+            Op::Aes64Ds | Op::Aes64Dsm | Op::Aes64Im | Op::Aes64Ks1i | Op::Aes64Ks2 => {
+                Extension::Zknd
+            }
+            Op::Aes64Es | Op::Aes64Esm => Extension::Zkne,
+            Op::Sha256Sig0
+            | Op::Sha256Sig1
+            | Op::Sha256Sum0
+            | Op::Sha256Sum1
+            | Op::Sha512Sig0
+            | Op::Sha512Sig1
+            | Op::Sha512Sum0
+            | Op::Sha512Sum1 => Extension::Zknh,
+            Op::Sm4Ed | Op::Sm4Ks => Extension::Zksed,
+            Op::Sm3P0 | Op::Sm3P1 => Extension::Zksh,
             _ => Extension::I,
         }
     }
 
     pub const fn allows(self, ins: &Instruction) -> bool {
-        self.extensions.contains(Self::required_extension(ins.op))
+        match ins.op {
+            // The AES key-schedule helpers are defined for both Zknd and Zkne.
+            Op::Aes64Ks1i | Op::Aes64Ks2 => {
+                self.contains(Extension::Zknd) || self.contains(Extension::Zkne)
+            }
+            _ => self.extensions.contains(Self::required_extension(ins.op)),
+        }
     }
 }
 
@@ -612,19 +689,21 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh(
+            ),
         ] {
             assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
         }
         let all = (1u32 << Extension::ALL.len()) - 1;
         assert!(Profile::from_bits(all).is_some());
         assert!(Profile::from_bits(all | (1 << 31)).is_none());
-        assert!(ExtensionSet::from_bits(1 << 20).is_none());
-        // New extension bits are adjacent to the old range; bit 20 is the first unknown.
-        assert_eq!(all, 0xfffff);
-        assert!(!Profile::from_bits(1 << 20).is_some());
-        assert!(Profile::from_bits(1 << 19).is_some());
-        assert!(Profile::from_bits(1 << 18).is_some());
-        assert!(Profile::from_bits(1 << 17).is_some());
+        assert!(ExtensionSet::from_bits(1 << 28).is_none());
+        // New extension bits are adjacent to the old range; bit 28 is the first unknown.
+        assert_eq!(all, 0x0fff_ffff);
+        assert!(!Profile::from_bits(1 << 28).is_some());
+        for bit in 20..28 {
+            assert!(Profile::from_bits(1 << bit).is_some());
+        }
     }
 
     #[test]
@@ -672,6 +751,66 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v()
                 .bits(),
             0xc7fff
+        );
+        assert_eq!(Extension::Zbkb as u32, 20);
+        assert_eq!(Extension::Zksh as u32, 27);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh()
+                .bits(),
+            0x0ff0_0eff
+        );
+    }
+
+    #[test]
+    fn crypto_profile_is_explicit() {
+        let p =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh(
+            );
+        for ext in [
+            Extension::Zbkb,
+            Extension::Zbkc,
+            Extension::Zbkx,
+            Extension::Zknd,
+            Extension::Zkne,
+            Extension::Zknh,
+            Extension::Zksed,
+            Extension::Zksh,
+        ] {
+            assert!(p.contains(ext), "missing {ext:?}");
+        }
+        let base = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        assert!(!base.contains(Extension::Zbkb));
+        assert!(!base.contains(Extension::Zknh));
+        assert_eq!(Profile::required_extension(Op::Pack), Extension::Zbkb);
+        assert_eq!(Profile::required_extension(Op::Clmul), Extension::Zbkc);
+        assert_eq!(Profile::required_extension(Op::Xperm8), Extension::Zbkx);
+        assert_eq!(Profile::required_extension(Op::Aes64Es), Extension::Zkne);
+        assert_eq!(Profile::required_extension(Op::Aes64Ds), Extension::Zknd);
+        assert_eq!(Profile::required_extension(Op::Sha256Sig0), Extension::Zknh);
+        assert_eq!(Profile::required_extension(Op::Sm4Ed), Extension::Zksed);
+        assert_eq!(Profile::required_extension(Op::Sm3P1), Extension::Zksh);
+        let ks = Op::Aes64Ks1i;
+        let instruction = |op: Op| Instruction {
+            raw: crate::types::RawInsn::word(0),
+            op,
+            rd: Some(crate::types::Reg::ZERO),
+            rs1: Some(crate::types::Reg::ZERO),
+            rs2: Some(crate::types::Reg::ZERO),
+            rs3: None,
+            imm: None,
+            csr: None,
+        };
+        assert!(p.allows(&instruction(ks)));
+        assert!(!base.allows(&instruction(ks)));
+        assert!(
+            Profile::from_bits(1 << 23)
+                .unwrap()
+                .allows(&instruction(Op::Aes64Ks2))
+        );
+        assert!(
+            Profile::from_bits(1 << 24)
+                .unwrap()
+                .allows(&instruction(Op::Aes64Ks2))
         );
     }
 

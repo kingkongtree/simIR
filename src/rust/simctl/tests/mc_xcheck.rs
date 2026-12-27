@@ -16,6 +16,44 @@ use isa::{Imm, Instruction, Op, RawInsn};
 const MATTR_32: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h";
 const MATTR_RVC: &str = "+m,+a,+f,+d,+c,+zba,+zbb,+zbs,+zicsr,+zifencei,+h";
 const MATTR_VEC: &str = "+m,+a,+f,+d,+c,+zba,+zbb,+zbs,+zicsr,+zifencei,+zve64x";
+const MATTR_CRYPTO: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h,+zbkb,+zbkc,+zbkx,+zknd,+zkne,+zknh,+zksed,+zksh";
+
+const CORPUS_CRYPTO: &[&str] = &[
+    "pack a0, a1, a2",
+    "packh a0, a1, a2",
+    "packw a0, a1, a2",
+    "brev8 a0, a1",
+    "clmul a0, a1, a2",
+    "clmulh a0, a1, a2",
+    "xperm4 a0, a1, a2",
+    "xperm8 a0, a1, a2",
+    "aes64es a0, a1, a2",
+    "aes64esm a0, a1, a2",
+    "aes64ds a0, a1, a2",
+    "aes64dsm a0, a1, a2",
+    "aes64im a0, a1",
+    "aes64ks1i a0, a1, 7",
+    "aes64ks1i a0, a1, 10",
+    "aes64ks2 a0, a1, a2",
+    "sha256sum0 a0, a1",
+    "sha256sum1 a0, a1",
+    "sha256sig0 a0, a1",
+    "sha256sig1 a0, a1",
+    "sha512sum0 a0, a1",
+    "sha512sum1 a0, a1",
+    "sha512sig0 a0, a1",
+    "sha512sig1 a0, a1",
+    "sm3p0 a0, a1",
+    "sm3p1 a0, a1",
+    "sm4ed a0, a1, a2, 0",
+    "sm4ed a0, a1, a2, 1",
+    "sm4ed a0, a1, a2, 2",
+    "sm4ed a0, a1, a2, 3",
+    "sm4ks a0, a1, a2, 0",
+    "sm4ks a0, a1, a2, 1",
+    "sm4ks a0, a1, a2, 2",
+    "sm4ks a0, a1, a2, 3",
+];
 
 const CORPUS_VEC: &[&str] = &[
     "vsetvli a0, a1, e32, m1, ta, ma",
@@ -558,6 +596,27 @@ fn llvm_mc_assembles_simir_decodes_and_reassembles_identically() {
         .collect();
     let reassembledvec = assemble(&mc, MATTR_VEC, &sim_textsvec, &out.join("simvec.s"));
     assert_roundtrip(CORPUS_VEC, &encodedvec, &reassembledvec, &sim_textsvec);
+
+    let linescrypto: Vec<String> = CORPUS_CRYPTO.iter().map(|line| line.to_string()).collect();
+    let encodedcrypto = assemble(&mc, MATTR_CRYPTO, &linescrypto, &out.join("corpuscrypto.s"));
+    let sim_textscrypto: Vec<String> = CORPUS_CRYPTO
+        .iter()
+        .zip(encodedcrypto.iter())
+        .enumerate()
+        .map(|(index, (case, original))| check_32bit_case(case, index, original))
+        .collect();
+    let reassembledcrypto = assemble(
+        &mc,
+        MATTR_CRYPTO,
+        &sim_textscrypto,
+        &out.join("simcrypto.s"),
+    );
+    assert_roundtrip(
+        CORPUS_CRYPTO,
+        &encodedcrypto,
+        &reassembledcrypto,
+        &sim_textscrypto,
+    );
 }
 
 #[test]

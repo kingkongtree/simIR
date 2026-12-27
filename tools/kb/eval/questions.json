@@ -1713,6 +1713,21 @@
         "planning",
         "r2"
       ]
+    },
+    {
+      "id": "added-228",
+      "question": "Which RV64 scalar crypto extensions does the crypto profile enable, and which crypto-zk Linux gate checks them?",
+      "expect_paths": [
+        "docs/adr/0047-scalar-crypto-zk-profile-and-workload.md",
+        "docs/ISA.md",
+        "tests/linux/workloads/crypto-zk.c"
+      ],
+      "top_k": 5,
+      "tags": [
+        "isa",
+        "crypto",
+        "coverage"
+      ]
     }
   ]
 }

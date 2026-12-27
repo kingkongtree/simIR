@@ -59,8 +59,9 @@ Design notes:
   numeric addresses are truth. CSRs not present in the model -> illegal instruction, never
   a host error.
 - **Extension/profile:** Extension set (I,M,A,F,D,C,Zicsr,Zifencei,Zicntr,B=Zba+Zbb+Zbs,
-  Sstc,Zihpm,Svadu,Smaia,Ssaia,H,Zve64x,V, ...); Profile = named set; misa derived from profile
-  (not hand-written); DTB ISA validation uses the same table.
+  Sstc,Zihpm,Svadu,Smaia,Ssaia,H,Zve64x,V,Zbkb,Zbkc,Zbkx,Zknd,Zkne,Zknh,Zksed,Zksh, ...);
+  Profile = named set; misa derived from profile (not hand-written); DTB ISA validation uses
+  the same table.
   - Profiles are strictly append-only bit sets; the frozen `base` bits `0x0eff` never change.
     Each profile has a named `Profile::rv64imafdc_...()` constructor selected by
     `simir --profile`; `from_bits` rejects bits above the top allocated extension.
@@ -71,6 +72,8 @@ Design notes:
     - `hypervisor-aia` = aia + H (`0x3ffff`, ADR 0021; all bits 0..17)
     - `rvv` = svadu + Zve64x (`0x47fff`, ADR 0025; appended bit 18)
     - `rvv-fp` = rvv + V (`0xc7fff`, ADR 0035; appended bit 19)
+    - `crypto` = base + Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh (`0xff00_eff`, ADR 0047;
+      appended bits 20..27; `aes64ks1i`/`aes64ks2` allowed under `Zknd || Zkne`)
 - **B scope:** target B = Zba+Zbb+Zbs; each Op carries exactly one required subextension
   (no B umbrella decode branch, no RVA20 leak); the misa B bit is derived only when all
   three are present.
@@ -188,6 +191,9 @@ Full semantics: [core-system-runtime.md](core-system-runtime.md) and ADR 0019/00
   f32->f64 ops/FMA/reductions and conversions, and integer<->FP conversions. Vector FP
   requires `Extension::V`, `mstatus.FS != Off` and `mstatus.VS != Off`; dynamic `frm < 5`
   is validated on every vector FP instruction; SEW16 FP is illegal (no `Zvfh`).
+- Scalar cryptography (ADR 0047): `crypto` profile only; `Profile::allows` special-cases
+  `aes64ks1i`/`aes64ks2` under `Zknd || Zkne`; execution lives in
+  [execution/crypto.rs](../../src/rust/hart/execution/crypto.rs) (no Zkt timing claim).
 
 ## 5. Typed IR (ir)
 Modules: [graph/effects.rs](../../src/rust/ir/graph/effects.rs),
