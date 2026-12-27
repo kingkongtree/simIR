@@ -20,6 +20,9 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
 - [audits/2026-12-27-r3-r5-reconciliation.md](audits/2026-12-27-r3-r5-reconciliation.md)
   — append-only reconciliation record; GAP verification record and operation log are kept
   alongside it in `audits/`.
+- [audits/2026-12-27-platform-workload-ambition-assessment.md](audits/2026-12-27-platform-workload-ambition-assessment.md)
+  — exploratory platform workload ambition assessment for AOSP Android, OpenHarmony, QNX 8,
+  Zephyr RTOS, and community/vendor directions.
 - [performance/README.md](performance/README.md) — performance verification guide and
   mandatory coverage-sync workflow.
 - [performance/baseline.md](performance/baseline.md) — latest same-host Linux workload

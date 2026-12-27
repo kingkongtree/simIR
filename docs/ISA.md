@@ -227,6 +227,11 @@ evidenced.
 - **Accelerator ISA domains** — NPU `Zve/Zvt` execution is not implemented. The
   `virt-accel`/`virt-simt` domains are separate deterministic contracts (ADR 0036, ADR
   0037, ADR 0039); their Linux workload coverage is [COV-06](ISSUES.md#cov-06).
+- **Platform workload targets** — AOSP Android, OpenHarmony, QNX 8, Zephyr RTOS, and
+  adjacent community/vendor board and distribution directions are not part of this
+  release; the exploratory ambition assessment and triggers are in
+  [PLAT-03](ISSUES.md#plat-03) through [PLAT-07](ISSUES.md#plat-07) and the
+  [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
 
 ### Known behavioural limitations and exclusions
 

@@ -64,6 +64,7 @@ Planned phase (after R1).
 | [COV-01](docs/ISSUES.md#cov-01) | COVERAGE | Linux RVV workload with real `Zve64x`/`V` execution | none | yes | 5 | 3 | 3 | 3.90 | Open | [COV-01](docs/ISSUES.md#cov-01) |
 | [COV-07](docs/ISSUES.md#cov-07) | COVERAGE | `parallel-batch` CLI/API equivalence coverage | none | yes | 3 | 2 | 2 | 3.55 | Open | [COV-07](docs/ISSUES.md#cov-07) |
 | [COV-08](docs/ISSUES.md#cov-08) | COVERAGE | PMP/MMU negative-path fault coverage | none | yes | 3 | 2 | 2 | 3.55 | Open | [COV-08](docs/ISSUES.md#cov-08) |
+| [PLAT-03](docs/ISSUES.md#plat-03) | PLATFORM | Zephyr RTOS boot and SMP workload gate | PLAT-01 (device presets) | yes | 3 | 2 | 2 | 3.55 | Deferred | [PLAT-03](docs/ISSUES.md#plat-03) |
 | [COV-04](docs/ISSUES.md#cov-04) | COVERAGE | SMP Linux boot workload gate | none | yes | 4 | 3 | 3 | 3.45 | Open | [COV-04](docs/ISSUES.md#cov-04) |
 | [COV-09](docs/ISSUES.md#cov-09) | COVERAGE | KVM-guest SMP gate and Zk crypto A/B | none (shared 7.3 asset) | yes | 4 | 3 | 3 | 3.45 | Open | [COV-09](docs/ISSUES.md#cov-09) |
 | [COV-10](docs/ISSUES.md#cov-10) | COVERAGE | LLM core-operator workload gate (GEMM/conv/transformer) | none (rootfs rebuild) | yes | 4 | 3 | 3 | 3.45 | Open | [COV-10](docs/ISSUES.md#cov-10) |
@@ -75,11 +76,15 @@ Planned phase (after R1).
 | [HOST-01](docs/ISSUES.md#host-01) | RUNTIME | KVM host completeness beyond marker gate | none (hypervisor-aia covered) | yes | 3 | 3 | 4 | 2.75 | Deferred | [HOST-01](docs/ISSUES.md#host-01) |
 | [COV-13](docs/ISSUES.md#cov-13) | COVERAGE | Real-data workload realism (synthetic-input boundary) | none (dataset trigger) | yes | 3 | 3 | 4 | 2.75 | Deferred | [COV-13](docs/ISSUES.md#cov-13) |
 | [COV-06](docs/ISSUES.md#cov-06) | COVERAGE | Accelerator/SIMT Linux workload coverage | COV-02 | yes | 3 | 3 | 4 | 2.75 | Open | [COV-06](docs/ISSUES.md#cov-06) |
+| [PLAT-07](docs/ISSUES.md#plat-07) | PLATFORM | Community and vendor platform direction watchlist | PROC-01 scan; PLAT-02, ISA-05 | yes | 2 | 3 | 2 | 2.80 | Deferred | [PLAT-07](docs/ISSUES.md#plat-07) |
 | [PLAT-01](docs/ISSUES.md#plat-01) | PLATFORM | Demand-driven devices and board presets | none (trigger) | yes | 2 | 3 | 3 | 2.55 | Deferred | [PLAT-01](docs/ISSUES.md#plat-01) |
 | [HOST-03](docs/ISSUES.md#host-03) | RUNTIME | KVM guest second-vCPU preemption gap | HOST-02 → HOST-03 | no | 3 | 4 | 4 | 2.45 | Deferred | [HOST-03](docs/ISSUES.md#host-03) |
+| [PLAT-04](docs/ISSUES.md#plat-04) | PLATFORM | OpenHarmony RISC-V platform entry | PLAT-01 → PLAT-04; COV-12 (standard system) | yes | 3 | 4 | 4 | 2.45 | Deferred | [PLAT-04](docs/ISSUES.md#plat-04) |
 | [PLAT-02](docs/ISSUES.md#plat-02) | PLATFORM | RISC-V Server Platform v1.0 baseline profile | PLAT-01 → PLAT-02 | no | 2 | 3 | 4 | 2.30 | Deferred | [PLAT-02](docs/ISSUES.md#plat-02) |
 | [ISA-01](docs/ISSUES.md#isa-01) | ISA | CMO extension support after consumer trigger | none (trigger) | yes | 2 | 3 | 4 | 2.30 | Deferred | [ISA-01](docs/ISSUES.md#isa-01) |
 | [COV-12](docs/ISSUES.md#cov-12) | COVERAGE | Full-kernel, driver, and distro-rootfs coverage | none (consumer trigger) | yes | 3 | 4 | 5 | 2.20 | Deferred | [COV-12](docs/ISSUES.md#cov-12) |
+| [PLAT-05](docs/ISSUES.md#plat-05) | PLATFORM | AOSP Android RVA23 target study | ISA-05 → PLAT-05; PLAT-01, COV-12 | yes | 3 | 5 | 5 | 1.90 | Deferred | [PLAT-05](docs/ISSUES.md#plat-05) |
+| [PLAT-06](docs/ISSUES.md#plat-06) | PLATFORM | QNX 8 RISC-V evaluation watch | vendor BSP trigger | yes | 2 | 5 | 4 | 1.70 | Deferred | [PLAT-06](docs/ISSUES.md#plat-06) |
 | [ISA-02](docs/ISSUES.md#isa-02) | ISA | Security, isolation, and IOMMU subset after ADR | ISA-04 → ISA-02 | no | 2 | 5 | 5 | 1.45 | Deferred | [ISA-02](docs/ISSUES.md#isa-02) |
 
 ## R3 — Co-simulation, RTL, and DV
@@ -114,7 +119,8 @@ Phase ladder: `R0 > R1 > R2 > R3` (Continuous across all). R0 is complete, so ac
 starts in R1: `TIM-01` → `TIM-02` (serial); `TIM-03`/`TIM-04`/`TIM-05` enter on their
 triggers. R2 follows with the coverage backlog (`COV-01`, `COV-02`, `COV-03`,
 `COV-05`, `COV-07`, `COV-08`, `COV-04`, `COV-09`, `COV-10`, `COV-11`), ISA breadth
-(`ISA-03`, `ISA-04`, `ISA-05`), and runtime/platform (`HOST-01`, `HOST-02`). R3 is lowest:
+(`ISA-03`, `ISA-04`, `ISA-05`), and runtime/platform (`HOST-01`, `HOST-02`, and the
+exploratory workload targets `PLAT-03` through `PLAT-07` on their triggers). R3 is lowest:
 `DV-01` → `DV-02`, then co-sim/RTL adapters. `PROC-01`, `TOOL-02`, `PROC-02` run across
 all phases.
 

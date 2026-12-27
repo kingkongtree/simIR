@@ -80,6 +80,11 @@ by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [IS
 | [HOST-03](#host-03) | KVM guest second-vCPU preemption gap | R5 | RUNTIME | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [PLAT-01](#plat-01) | Additional platform devices and board presets | R5 | PLATFORM | Deferred | P3 | 2 | 3 | 3 | 2.55 |
 | [PLAT-02](#plat-02) | RISC-V Server Platform v1.0 baseline profile | R5 | PLATFORM | Deferred | P3 | 2 | 3 | 4 | 2.30 |
+| [PLAT-03](#plat-03) | Zephyr RTOS boot and SMP workload gate | R5 | PLATFORM | Deferred | P2 | 3 | 2 | 2 | 3.55 |
+| [PLAT-04](#plat-04) | OpenHarmony RISC-V platform entry | R5 | PLATFORM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [PLAT-05](#plat-05) | AOSP Android RVA23 target study | R5 | PLATFORM | Deferred | P2 | 3 | 5 | 5 | 1.90 |
+| [PLAT-06](#plat-06) | QNX 8 RISC-V evaluation watch | R5 | PLATFORM | Deferred | P3 | 2 | 5 | 4 | 1.70 |
+| [PLAT-07](#plat-07) | Community and vendor platform direction watchlist | R5 | PLATFORM | Deferred | P3 | 2 | 3 | 2 | 2.80 |
 | [PROC-01](#proc-01) | Official list and dependency change tracking | Continuous | TOOLING | Open | P1 | 4 | 2 | 3 | 3.75 |
 | [PROC-02](#proc-02) | Documentation drift and developer-experience gate | Continuous | TOOLING | Open | P2 | 3 | 2 | 3 | 3.30 |
 | [TOOL-01](#tool-01) | Hybrid knowledge-base retrieval | Continuous | TOOLING | Deferred | P3 | 2 | 3 | 3 | 2.55 |
@@ -499,6 +504,84 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Dependency: PLAT-01 (sequential).
 - Phases: gap analysis → selected deltas → board profile evidence or recorded exclusion.
 - Acceptance: published gap matrix; no board preset without golden evidence.
+
+### PLAT-03
+
+**Zephyr RTOS boot and SMP workload gate**
+
+- Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P2 | Risk: 2 | Effort: 2
+- Trigger: an RTOS or embedded consumer, or R2 workload headroom.
+- Goal: boot an upstream Zephyr RISC-V image on the `virt` board to a shell or sample marker
+  and cover deterministic SMP plus one driver path.
+- Dependency: PLAT-01 (device presets); can run in parallel with the Linux workload rows.
+- Phases: P1 env-located asset pin and build note → P2 marker gate → P3 SMP and
+  shell/sample gate → P4 evidence row or recorded limitation.
+- Acceptance: pinned image digest; marker/console gate passes; evidence row or recorded
+  limitation.
+- Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
+
+### PLAT-04
+
+**OpenHarmony RISC-V platform entry**
+
+- Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
+- Trigger: a concrete device or consumer target with a pinned image or build recipe.
+- Goal: assess the lightweight MCU-class entry separately from the Linux-based standard
+  system and publish the device and rootfs gap set.
+- Dependency: PLAT-01 → PLAT-04; standard system also depends on COV-12 rootfs evidence.
+- Phases: P1 asset and build assessment → P2 lightweight marker gate or recorded exclusion
+  → P3 standard-system boot gate → P4 evidence and limitations.
+- Acceptance: gap matrix published; a gate or recorded exclusion; no bundled image.
+- Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
+
+### PLAT-05
+
+**AOSP Android RVA23 target study**
+
+- Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P2 | Risk: 5 | Effort: 5
+- Trigger: an RVA23 profile and device route, an A3 rich-OS gate, and a concrete consumer
+  with an env-located AOSP image.
+- Goal: headless marker-class RVA23 AOSP boot study; framework, graphics, and conformance
+  workloads stay outside this release.
+- Dependency: ISA-01, ISA-05 → PLAT-05; PLAT-01, COV-12.
+- Phases: P1 profile/device gap matrix → P2 boot-chain inventory → P3 marker or shell gate
+  or recorded exclusion.
+- Acceptance: gap matrix published; no display, graphics, or conformance claim without
+  evidence; images stay env-located and unbundled.
+- Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
+
+### PLAT-06
+
+**QNX 8 RISC-V evaluation watch**
+
+- Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P3 | Risk: 5 | Effort: 4
+- Trigger: an official QNX SDP RISC-V BSP plus a properly licensed evaluation image
+  supplied by the owner.
+- Goal: evaluate feasibility and licensing boundaries only; no download, bundling, or CI
+  fetch of proprietary images.
+- Dependency: none internal; waits on the vendor BSP.
+- Phases: P1 vendor BSP and license check → P2 licensed evaluation scope → P3 marker gate
+  or recorded exclusion.
+- Acceptance: recorded exclusion (SDP 8.0.x targets x86_64 and AArch64 only) or a licensed
+  marker gate with an owner-provided image.
+- Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
+
+### PLAT-07
+
+**Community and vendor platform direction watchlist**
+
+- Stage/Category: R5 / PLATFORM | Status: Deferred | Priority: P3 | Risk: 3 | Effort: 2
+- Trigger: a concrete consumer, a legal asset path, and a golden or recorded-limitation
+  evidence route.
+- Goal: maintain one watchlist for RVA23 distribution targets, Server Platform and
+  UEFI/ACPI, FreeBSD/Xen/OP-TEE, the RTOS family, and vendor boards and verticals; spin off
+  a dedicated issue only on trigger.
+- Dependency: PLAT-02 (Server Platform), ISA-05 (profile refresh), PROC-01 (scan).
+- Phases: W1 watchlist entries and signals → W2 trigger review per direction → W3 spin-off
+  issue or recorded exclusion.
+- Acceptance: watchlist rows in the assessment stay current at each R2 review; every
+  trigger decision is recorded.
+- Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
 
 ### PROC-01
 
