@@ -16,8 +16,8 @@ no prior labels are carried in this file.
 | Priority | Phase | Theme | State |
 |---:|---|---|---|
 | 0 | R0 | Baseline and pre-R1 closure | Completed |
-| 1 | R1 | Timing and pipeline simulation | Completed |
-| 2 | R2 | ISA, extension, profile, runtime, board, and device expansion | Planned (next) |
+| 1 | R1 | Timing and pipeline simulation | Active (replanned after ADR 0043) |
+| 2 | R2 | ISA, extension, profile, runtime, board, and device expansion | Planned |
 | 3 | R3 | Co-simulation, RTL, and DV | Backlog |
 | — | Continuous | Process, tracking, and tooling | Runs across all phases |
 
@@ -47,15 +47,21 @@ rows) and TIM-02 (pinned GEM5 pipeline reference harness with trace adapter, ref
 rows, provenance and clean skip) are closed and removed from [ISSUES.md](docs/ISSUES.md);
 evidence is in [docs/performance/option-matrix.md](docs/performance/option-matrix.md),
 [docs/performance/gem5-reference.md](docs/performance/gem5-reference.md), and
-[docs/dev/isa-ir.md §7](docs/dev/isa-ir.md#7-timing-model-timing). TIM-03/TIM-04/TIM-05
-stay Deferred on their triggers; their TIM-01/TIM-02 prerequisites are met and they enter
-on selection.
+[docs/dev/isa-ir.md §7](docs/dev/isa-ir.md#7-timing-model-timing).
+Re-planned on 2026-12-27 after [ADR 0043](docs/adr/0043-offline-o3-dse-surrogate-feedback-plugin.md):
+TIM-03 and TIM-04 are promoted to Open because their TIM-01/TIM-02 prerequisites are met;
+TIM-06 (cache-dimension parity and typed cache-hierarchy dialect) and TIM-07 (offline
+O3/DSE surrogate feedback and external AI plugin) are added; TIM-05 stays Deferred until
+a vector microbenchmark matrix is defined. Order: TIM-03/TIM-04 (in parallel) → TIM-06 →
+TIM-07; TIM-04 T4-1/T4-2 and TIM-03 X2 memory microbenchmarks feed TIM-06/TIM-07 evidence.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---|---:|---:|---:|---:|---|---|
-| [TIM-03](docs/ISSUES.md#tim-03) | TIMING | Memory-system, multi-hart, hazard timing | TIM-01 → TIM-02 → TIM-03 | no | 3 | 4 | 4 | 2.45 | Deferred | [TIM-03](docs/ISSUES.md#tim-03) |
-| [TIM-04](docs/ISSUES.md#tim-04) | TIMING | Offline calibration and op-graph dialect | TIM-01 → TIM-02 → TIM-04 | no | 3 | 4 | 4 | 2.45 | Deferred | [TIM-04](docs/ISSUES.md#tim-04) |
+| [TIM-06](docs/ISSUES.md#tim-06) | TIMING | Cache-dimension parity and typed cache-hierarchy dialect | TIM-02 → TIM-06; TIM-03 X2 + TIM-04 T4-3 before evidence | partial | 4 | 3 | 4 | 3.20 | Open | [TIM-06](docs/ISSUES.md#tim-06) |
+| [TIM-03](docs/ISSUES.md#tim-03) | TIMING | Memory-system, multi-hart, hazard timing | TIM-01 → TIM-02 → TIM-03 | yes | 3 | 4 | 4 | 2.45 | Open | [TIM-03](docs/ISSUES.md#tim-03) |
+| [TIM-04](docs/ISSUES.md#tim-04) | TIMING | Offline calibration and op-graph dialect | TIM-01 → TIM-02 → TIM-04 | yes | 3 | 4 | 4 | 2.45 | Open | [TIM-04](docs/ISSUES.md#tim-04) |
 | [TIM-05](docs/ISSUES.md#tim-05) | TIMING | GEM5 RVV vector timing reference rows | TIM-02 → TIM-05 | yes | 3 | 4 | 4 | 2.45 | Deferred | [TIM-05](docs/ISSUES.md#tim-05) |
+| [TIM-07](docs/ISSUES.md#tim-07) | TIMING | Offline O3/DSE surrogate feedback and external AI plugin | TIM-02 → TIM-04 → TIM-06 → TIM-07; TIM-05 parallel after TIM-02 | no | 3 | 4 | 4 | 2.45 | Open | [TIM-07](docs/ISSUES.md#tim-07) |
 
 ## R2 — ISA, extension, profile, runtime, board, and device expansion
 
@@ -120,14 +126,17 @@ Cross-cutting; runs across all phases.
 
 ## Execution order
 
-Phase ladder: `R0 > R1 > R2 > R3` (Continuous across all). R0 and R1 are complete:
-`TIM-01` → `TIM-02` (serial) closed with evidence rows, and `TIM-03`/`TIM-04`/`TIM-05`
-stay on their triggers. Active work starts in R2 with the coverage backlog (`COV-01`,
-`COV-02`, `COV-03`, `COV-05`, `COV-07`, `COV-08`, `COV-04`, `COV-09`, `COV-10`, `COV-11`),
-ISA breadth (`ISA-03`, `ISA-04`, `ISA-05`), and runtime/platform (`HOST-01`, `HOST-02`,
-and the exploratory workload targets `PLAT-03` through `PLAT-07` on their triggers). R3 is
-lowest: `DV-01` → `DV-02`, then co-sim/RTL adapters. `PROC-01`, `TOOL-02`, `PROC-02` run
-across all phases.
+Phase ladder: `R0 > R1 > R2 > R3` (Continuous across all). R0 is complete; R1 is active
+again after the ADR 0043 re-plan: `TIM-01` → `TIM-02` (serial) are closed with evidence
+rows, `TIM-03` and `TIM-04` are promoted to Open on their met triggers, `TIM-06`
+(cache-dimension parity and typed cache-hierarchy dialect) and `TIM-07` (offline O3/DSE
+surrogate feedback and external AI plugin) are added, and `TIM-05` stays on its vector
+microbenchmark trigger. R1 order: `TIM-03`/`TIM-04` in parallel → `TIM-06` → `TIM-07`.
+R2 follows with the coverage backlog (`COV-01`, `COV-02`, `COV-03`, `COV-05`, `COV-07`,
+`COV-08`, `COV-04`, `COV-09`, `COV-10`, `COV-11`), ISA breadth (`ISA-03`, `ISA-04`,
+`ISA-05`), and runtime/platform (`HOST-01`, `HOST-02`, and the exploratory workload
+targets `PLAT-03` through `PLAT-07` on their triggers). R3 is lowest: `DV-01` → `DV-02`,
+then co-sim/RTL adapters. `PROC-01`, `TOOL-02`, `PROC-02` run across all phases.
 
 ## Covered capabilities
 

@@ -62,9 +62,11 @@ by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [IS
 | [ISA-03](#isa-03) | Additional unprivileged ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-04](#isa-04) | Additional privileged and system ISA breadth | R5 | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-05](#isa-05) | RVA23.1/RVB23.1 profile refresh and Zibi intake | R5 | ISA | Open | P2 | 3 | 3 | 3 | 3.00 |
-| [TIM-03](#tim-03) | Memory-system, multi-hart, and hazard timing | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
-| [TIM-04](#tim-04) | Offline calibration and op-graph timing dialect | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [TIM-03](#tim-03) | Memory-system, multi-hart, and hazard timing | R3 | TIMING | Open | P2 | 3 | 4 | 4 | 2.45 |
+| [TIM-04](#tim-04) | Offline calibration and op-graph timing dialect | R3 | TIMING | Open | P2 | 3 | 4 | 4 | 2.45 |
 | [TIM-05](#tim-05) | GEM5 RVV vector timing reference extension | R3 | TIMING | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [TIM-06](#tim-06) | Cache-dimension parity and typed cache-hierarchy dialect | R3 | TIMING | Open | P1 | 4 | 3 | 4 | 3.20 |
+| [TIM-07](#tim-07) | Offline O3/DSE surrogate feedback and external AI plugin | R3 | TIMING | Open | P2 | 3 | 4 | 4 | 2.45 |
 | [COSIM-01](#cosim-01) | External co-sim bridge runtime | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [COSIM-02](#cosim-02) | TLM, Fast Models, and LISA adapters | R4 | COSIM | Deferred | P3 | 2 | 4 | 4 | 2.00 |
 | [RTL-01](#rtl-01) | RVFI trace and Verilator lockstep | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
@@ -296,10 +298,10 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **Memory-system, multi-hart, and hazard timing**
 
-- Stage/Category: R3 / TIMING | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
-- Trigger: TIM-01 and TIM-02 evidence rows accepted.
+- Stage/Category: R3 / TIMING | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
 - Goal: TLB-miss/page-walk, store-load forwarding, structural hazards, multi-hart contention.
-- Dependency: TIM-01, TIM-02 (sequential); X2/X3 require TIM-02 comparison rows.
+- Dependency: TIM-01, TIM-02 (sequential); X2/X3 require TIM-02 comparison rows; X2 memory
+  microbenchmarks feed TIM-06/TIM-07 cache sweeps.
 - Phases: X1 single-hart hazards → X2 translation/memory system → X3 multi-hart timing.
 - Acceptance: directed microbenchmarks with pinned deltas; default single-hart rows unchanged.
 
@@ -307,10 +309,10 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **Offline calibration and op-graph timing dialect**
 
-- Stage/Category: R3 / TIMING | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
-- Trigger: TIM-01 and TIM-02 calibration inputs accepted.
+- Stage/Category: R3 / TIMING | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
 - Goal: offline scoring with pinned provenance plus a separate timing/op-graph dialect.
-- Dependency: TIM-01, TIM-02 (sequential).
+- Dependency: TIM-01, TIM-02 (sequential); T4-1/T4-2 dataset and provenance plus T4-3
+  dialect are prerequisite surfaces for TIM-07.
 - Phases: T4-1 dataset/scoring → T4-2 static provenance → T4-3 dialect → T4-4 optional IREE adapter.
 - Acceptance: accepted calibration replays to the same score; no runtime inference.
 
@@ -326,6 +328,44 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Phases: vector benchmark definition → GEM5 RVV model pin → occupancy comparison rows.
 - Acceptance: pinned RVV benchmark rows with documented GEM5 configuration and tolerances;
   absent GEM5 stays a clean skip.
+
+### TIM-06
+
+**Cache-dimension parity and typed cache-hierarchy dialect**
+
+- Stage/Category: R3 / TIMING | Status: Open | Priority: P1 | Risk: 3 | Effort: 4
+- Goal: bring the simIR timing cache dimension set to parity with the pinned GEM5
+  classic-cache parameter set (level topology, sets/ways/line bytes, hit/tag/data/response
+  latencies, MSHR/miss-buffer count and memory-level parallelism, prefetching,
+  replacement/allocation/writeback policy, memory latency or organization) with names,
+  hierarchy, and composition designed in simIR IR/dialect vocabulary and a pinned 1:1
+  GEM5 mapping ([ADR 0043](adr/0043-offline-o3-dse-surrogate-feedback-plugin.md)).
+- Dependency: TIM-02 (reference rows); TIM-03 X2 (memory microbenchmarks) and TIM-04 T4-3
+  (dialect) before evidence; parallel with TIM-04 elsewhere.
+- Phases: K1 dimension matrix and dialect schema → K2 timing cache model extension →
+  K3 measured rows, unit tests, and ISA §6 limit update.
+- Acceptance: every GEM5 classic-cache dimension is modeled with typed validation and
+  unit tests or rejected at candidate admission; pinned 1:1 mapping record; measured rows
+  on memory microbenchmarks; default timing rows byte-identical; no new Cargo dependency.
+
+### TIM-07
+
+**Offline O3/DSE surrogate feedback and external AI plugin**
+
+- Stage/Category: R3 / TIMING | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
+- Goal: offline design-space-exploration feedback loop over pipeline, queue, and cache
+  hierarchy candidates with a deterministic scorer, pinned GEM5 `RiscvO3CPU` reference
+  rows, parallel candidate evaluation, and an env-located external AI plugin contract
+  ([ADR 0043](adr/0043-offline-o3-dse-surrogate-feedback-plugin.md)).
+- Dependency: TIM-02 (harness), TIM-04 (dataset/scoring, static provenance, op-graph
+  dialect, IREE adapter), TIM-06 (cache dimensions); TIM-05 parallel after TIM-02.
+- Phases: D1 pinned O3 preset, dataset schema and provenance → D2 deterministic scorer and
+  typed candidate/profile schema → D3 staged search, active feedback, and parallel batch
+  evaluation → D4 admission evidence and optional external plugin/IREE feature adapter
+  with clean SKIP.
+- Acceptance: replayed calibration yields the same score; candidate-to-measured-row
+  mapping reproducible; absent plugin/GEM5 skips cleanly; default timing rows
+  byte-identical; no runtime inference, new Cargo dependency, or dynamic plugin ABI.
 
 ### COSIM-01
 
