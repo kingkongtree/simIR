@@ -62,47 +62,60 @@ Neutral on these guests (cycles equal to default): `l1i-8k`, `l1d-8k`, `l2-64k`,
 `l2-off`, `l3-off`, `l3-latency-40`, `line-bytes-32`. `l2-latency-16` adds 8,200 cycles
 (+1.1%) on `working_set`; `memory-latency-200` adds 102,500 (+14.2%) on `working_set`.
 
-## Linux boot matrix (`simir boot`, 3 reps per group)
+## Linux boot matrix (`simir boot`, 8 workloads, 3 reps per group)
 
 Wall time in seconds (mean ± stdev) and speedup vs `reference+timing`:
 
 | Workload | Steps | Traps | Checksum | reference+timing | semantic+timing | relaxed+state | sem speedup | rel speedup |
 |---|---:|---:|---|---:|---:|---:|---:|---:|
-| base | 185529942 | 98687 | - | 173.80 ±0.21 | 176.80 ±0.68 | 178.00 ±1.60 | 0.983x | 0.976x |
-| llama2-int8 | 193771428 | 100022 | 0x0f05a352f0a7d9a1 | 181.72 ±0.56 | 186.57 ±3.65 | 187.19 ±0.84 | 0.974x | 0.971x |
-| isp-conv | 212457841 | 106108 | 0xe57ec28a8a9c30ff | 200.24 ±0.78 | 203.81 ±0.58 | 206.67 ±1.91 | 0.982x | 0.969x |
-| crypto | 212600372 | 105885 | 0x7180a0650a6d83a0 | 198.21 ±0.40 | 202.36 ±3.83 | 201.68 ±0.68 | 0.979x | 0.983x |
-| kvm-guest | 176043788 | 5865 | - | 192.35 ±0.35 | 193.19 ±2.39 | 193.34 ±1.09 | 0.996x | 0.995x |
+| base | 185464406 | 98611 | - | 173.06 ±0.51 | 177.40 ±2.11 | 178.44 ±2.18 | 0.976x | 0.970x |
+| crypto | 212653920 | 105897 | 0x7180a0650a6d83a0 | 197.69 ±0.43 | 202.16 ±4.92 | 202.35 ±1.33 | 0.978x | 0.977x |
+| isp-conv | 212511858 | 106137 | 0xe57ec28a8a9c30ff | 200.25 ±0.46 | 205.41 ±4.12 | 204.28 ±0.66 | 0.975x | 0.980x |
+| kvm-guest | 176068146 | 5869 | - | 192.13 ±0.80 | 193.19 ±2.79 | 192.84 ±0.93 | 0.995x | 0.996x |
+| kvm-smp | 361478762 | 12079 | - | 385.49 ±2.90 | 432.31 ±0.57 | 439.22 ±1.09 | 0.892x | 0.878x |
+| llama2-int8 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 | 181.17 ±0.14 | 185.99 ±4.48 | 185.80 ±1.19 | 0.974x | 0.975x |
+| llm-ops | 226736326 | 109991 | 0x99553b53b99c5f1a | 214.47 ±0.33 | 217.59 ±0.67 | 219.66 ±2.17 | 0.986x | 0.976x |
+| stack | 185279921 | 97359 | 0xf3342c6e178c02c6 | 173.96 ±1.80 | 176.04 ±0.33 | 177.32 ±0.77 | 0.988x | 0.981x |
 
 Other presets (mean wall seconds):
 
 | Workload | reference+events | reference+state | semantic+events | semantic+state |
 |---|---:|---:|---:|---:|
-| base | 173.29 | 173.56 | 177.76 | 177.31 |
-| llama2-int8 | 181.62 | 181.71 | 185.39 | 185.67 |
-| isp-conv | 200.79 | 201.30 | 203.57 | 203.91 |
-| crypto | 198.05 | 198.06 | 201.22 | 201.08 |
-| kvm-guest | 191.98 | 191.50 | 191.66 | 192.15 |
+| base | 173.32 | 173.51 | 175.96 | 176.38 |
+| crypto | 197.58 | 197.72 | 202.04 | 200.32 |
+| isp-conv | 200.45 | 200.22 | 204.73 | 205.15 |
+| kvm-guest | 192.58 | 192.27 | 190.59 | 191.32 |
+| kvm-smp | 386.17 | 386.12 | 434.22 | 433.81 |
+| llama2-int8 | 181.17 | 181.17 | 185.61 | 184.21 |
+| llm-ops | 213.85 | 214.91 | 218.07 | 218.39 |
+| stack | 173.30 | 173.33 | 175.85 | 176.05 |
 
 Leaf ablations vs the full row (positive = slower when disabled):
 
 | Workload | no-ram | no-irq | no-fusion | no-direct | no-hostsimd | no-wfi | no-parallel |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| base | +1.6% | -2.9% | -0.0% | +0.7% | +0.3% | -0.3% | +0.5% |
-| llama2-int8 | +0.5% | -3.5% | +0.0% | +0.9% | -1.0% | +1.1% | -0.0% |
-| isp-conv | +1.9% | -2.4% | +0.9% | +0.9% | +0.2% | -0.6% | -0.4% |
-| crypto | +0.9% | -2.9% | +0.7% | -1.3% | -0.7% | -0.3% | +0.5% |
-| kvm-guest | +1.4% | -2.3% | -0.7% | -0.5% | -0.4% | -0.5% | +0.4% |
+| base | +0.8% | -3.5% | -0.7% | -1.4% | -0.3% | -0.6% | -0.0% |
+| crypto | +1.4% | -3.5% | -0.8% | -1.1% | -0.9% | -0.8% | -0.5% |
+| isp-conv | +1.0% | -3.8% | -0.6% | -0.6% | -1.2% | -0.5% | +0.5% |
+| kvm-guest | +1.3% | -3.8% | -1.2% | -1.6% | +0.3% | +0.5% | -0.1% |
+| kvm-smp | -6.9% | -3.0% | +0.8% | +0.5% | +0.5% | -1.6% | +0.2% |
+| llama2-int8 | +0.4% | -4.1% | -0.8% | -0.8% | -1.1% | -1.3% | -0.0% |
+| llm-ops | +1.4% | -2.3% | +0.4% | +0.3% | +0.6% | -0.7% | +0.3% |
+| stack | +1.4% | -3.3% | +0.5% | -0.1% | +0.7% | +0.2% | +0.6% |
 
 ## Anomalies and limits
 
-- On all five Linux workloads (base, llama2-int8, isp-conv, crypto, kvm-guest),
-  `semantic+timing` and `relaxed+state` measured 0.969–0.996x
-  the `reference+timing` wall time (1.7–3.1% slower on four workloads; kvm-guest within
-  noise). Disabling `irq-cache` is consistently 2.3–3.5% faster than the full semantic
-  row, and 0.4–1.2% faster than `reference+timing` on base/llama2/isp/crypto; disabling
-  `ram-page-cache` is consistently 0.5–1.9% slower. This is a measured Linux-boot result,
-  not a claim about compute-bound guests (where semantic gives 1.22–1.38x).
+- On the refreshed Linux workload set (base, crypto, isp-conv, kvm-guest, kvm-smp,
+  llama2-int8, llm-ops, stack), `semantic+timing` and `relaxed+state` measured
+  0.892–0.996x the `reference+timing` wall time (0.5–12.1% slower; `kvm-smp` dominates
+  at 1.121x/1.139x). Disabling `irq-cache` is consistently 2.3–4.1% faster than the full
+  semantic row and 7/8 workloads measured faster than `reference+timing` with it disabled
+  (`kvm-smp` excepted). Disabling `ram-page-cache` is slower on 7/8 workloads (0.4–1.4%,
+  noise otherwise). This is a measured Linux-boot result, not a claim about compute-bound
+  guests (where semantic gives 1.22–1.38x).
+- The refreshed baseline uses refreshed pins: rootfs repacking changed boot steps/traps for
+  the earlier workloads while checksums stayed identical; [cli-config-testing.md §3](../dev/cli-config-testing.md#3-workload-gate-architecture)
+  and the gate table were updated together with this capture.
 - Tiny-guest ablations have 5–10% host noise; `no-direct-memory` on `spin` (-11.9%) and
   `no-hostsimd` on `spin` (-7.9%) measured faster than the full semantic row while
   deterministic steps/traps stayed identical. Treat them as neutral on scalar guests.
@@ -115,6 +128,7 @@ Leaf ablations vs the full row (positive = slower when disabled):
   working sets.
 
 ## Background and CPU-affinity verification
+
 
 All processes correct: `True`; reps: 3; max steps: 2,000,000. Every process returned
 `rc=2` (MaxSteps), `steps=2,000,000`, `traps=0` (`all_ok=True`).

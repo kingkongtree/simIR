@@ -36,10 +36,8 @@ Closure rows must close before R1 starts.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---|---:|---:|---:|---:|---|---|
-| [PERF-09](docs/ISSUES.md#perf-09) | PERF | Refresh Linux perf matrix for `llm-ops`/`stack`/`kvm-smp` | none (next baseline run) | yes | 3 | 2 | 2 | 3.55 | Deferred | [PERF-09](docs/ISSUES.md#perf-09) |
-| [PERF-10](docs/ISSUES.md#perf-10) | PERF | Semantic leaf cost on real Linux boot | PERF-09 | yes | 3 | 3 | 3 | 3.00 | Deferred | [PERF-10](docs/ISSUES.md#perf-10) |
-| [PERF-08](docs/ISSUES.md#perf-08) | PERF | Native DBT and intra-machine hart threading | ADR 0029 spike gate | — | 3 | 5 | 4 | 2.15 | Deferred | [PERF-08](docs/ISSUES.md#perf-08) |
-| [PERF-06](docs/ISSUES.md#perf-06) | PERF | O3b two-stage TLB/permission cache | entry gates not met | — | 2 | 5 | 4 | 1.70 | Rejected | [PERF-06](docs/ISSUES.md#perf-06) |
+| [PERF-08](docs/ISSUES.md#perf-08) | PERF | Native DBT and intra-machine hart threading | ADR 0029 spike gate | — | 3 | 5 | 4 | 2.15 | Open | [PERF-08](docs/ISSUES.md#perf-08) |
+| [PERF-06](docs/ISSUES.md#perf-06) | PERF | O3b two-stage TLB/permission cache | entry gates not met | — | 2 | 5 | 4 | 1.70 | Open | [PERF-06](docs/ISSUES.md#perf-06) |
 
 ## R1 — Timing and pipeline simulation
 

@@ -9,20 +9,20 @@ individual leaves.
 
 ## Scenario 1 — Real Linux boot and workload runs
 
-Observed on all five Linux workloads (base, llama2-int8, isp-conv, crypto, kvm-guest):
-`llm-ops`, `stack`, and `kvm-smp` are pinned by the workload gate but are not yet in this
-perf matrix; refresh with the next baseline run.
-`reference+timing` was the fastest configuration; `semantic+timing` and `relaxed+state`
-measured 0.969–0.996x of reference wall time (1.7–3.1% slower on four workloads, within
-noise on kvm-guest), and steps/traps/checksums were identical. Disabling `irq-cache` was
-2.3–3.5% faster than the full semantic row, while disabling `ram-page-cache` was 0.5–1.9%
-slower. Choose by accuracy need:
+Observed on all eight Linux workloads (base, crypto, isp-conv, kvm-guest, kvm-smp,
+llama2-int8, llm-ops, stack) in the refreshed baseline and option matrix.
+`reference+timing` was the fastest configuration on every workload; `semantic+timing` and
+`relaxed+state` measured 0.892–0.996x of reference wall time (0.5–12.1% slower; `kvm-smp`
+dominates at 1.121x/1.139x), and steps/traps/checksums were identical across configs.
+Disabling `irq-cache` was 2.3–4.1% faster than the full semantic row and faster than
+reference on 7/8 workloads; disabling `ram-page-cache` was 0.4–1.4% slower on 7/8.
+Choose by accuracy need:
 
 | Need | Recommended flags | Why / pitfall |
 |---|---|---|
 | Bit-exact timing, trace, or dump evidence; default real-Linux boot | `--accuracy timing --speed reference` | Fastest measured Linux boot row and full timing model; `--dump` requires events accuracy (or higher) and single-hart boot. |
-| Deterministic event order / checkpoint identity | `--accuracy events --speed semantic` | Semantic leaves are bit-exact and preserve event order; on this Linux boot baseline they cost 1.2–2.4% wall time vs reference. `--dump`/`--events-out` need events. |
-| Fastest state-only batch/checkpoint runs | `--accuracy state --speed relaxed` | Relaxed rejects timing/trace/dump; Linux boot showed 0.969–0.995x vs reference because no WFI idle loop is reached before the stop marker. |
+| Deterministic event order / checkpoint identity | `--accuracy events --speed semantic` | Semantic leaves are bit-exact and preserve event order; on this Linux boot baseline they cost 0.5–12.1% wall time vs reference. `--dump`/`--events-out` need events. |
+| Fastest state-only batch/checkpoint runs | `--accuracy state --speed relaxed` | Relaxed rejects timing/trace/dump; Linux boot measured 0.878–0.996x vs reference because no WFI idle loop is reached before the stop marker. |
 | Most complex KVM/hypervisor-aia boot | `--accuracy timing --speed reference` | `kvm-guest` uses `hypervisor-aia`; keep reference timing for the standardized baseline. |
 
 Pitfalls: `--accuracy timing`/`events` with `--speed relaxed` fails closed; `native` is

@@ -344,41 +344,44 @@ captured sequence range and decoded sample counts below.
 
 | Workload | Profile | Dump lines | Decoded samples | Seq range | Trap causes | Device accesses | Priv | Static insns | Runtime stop |
 |---|---|---:|---:|---|---:|---:|---|---:|---|
-| base | base | 22257 | 7422 | 0..185525000 | - | 2 | m,s | 2242 | Marker("SIMIR_BOOT_OK") steps=185529942 traps=98687 |
-| llama2-int8 | base | 23224 | 7749 | 0..193750000 | 2,5 | 3 | m,s,u | 2242 | Marker("SIMIR_BOOT_OK") steps=193771428 traps=100022 |
-| isp-conv | base | 24799 | 8492 | 0..212450000 | 2 | 1 | m,s,u | 2242 | Marker("SIMIR_BOOT_OK") steps=212457841 traps=106108 |
-| crypto | base | 25429 | 8463 | 0..212600000 | 2,7 | 4 | m,s,u | 2242 | Marker("SIMIR_BOOT_OK") steps=212600372 traps=105885 |
-| kvm-guest | hypervisor-aia | 20087 | 7042 | 0..176025000 | - | 2 | m,s | 434 | Marker("SIMIR_KVM_HOST_DONE") steps=176043788 traps=5865 |
+| base | base | 22245 | 7419 | 0..185450000 | - | 2 | m,s | 3942 | Marker("SIMIR_BOOT_OK") steps=185464406 traps=98611 |
+| llama2-int8 | base | 23217 | 7749 | 0..193750000 | 2,5 | 3 | m,s,u | 3942 | Marker("SIMIR_BOOT_OK") steps=193772174 traps=100026 |
+| isp-conv | base | 24859 | 8494 | 0..212500000 | 2 | 1 | m,s,u | 3942 | Marker("SIMIR_BOOT_OK") steps=212511858 traps=106137 |
+| crypto | base | 25410 | 8465 | 0..212650000 | 2,7 | 4 | m,s,u | 3942 | Marker("SIMIR_BOOT_OK") steps=212653920 traps=105897 |
+| kvm-guest | hypervisor-aia | 20103 | 7043 | 0..176050000 | - | 2 | m,s | 468 | Marker("SIMIR_KVM_HOST_DONE") steps=176068146 traps=5869 |
+| llm-ops | base | 0 | 0 | - | - | 0 | - | 3942 | - |
+| stack | base | 0 | 0 | - | - | 0 | - | 3942 | - |
+| kvm-smp | hypervisor-aia | 0 | 0 | - | - | 0 | - | 3942 | - |
 
 ### Coverage matrix
 
-| Feature | base | llama2-int8 | isp-conv | crypto | kvm-guest |
-|---|---|---|---|---|---|
-| RV64I base integer (`rv64i`) | R | R | R | R | R |
-| M multiply/divide (`m`) | R | R | R | R | R |
-| A atomics (`a`) | R | R | R | R | R |
-| F single FP (`f`) | F | F | F | F | F |
-| D double FP (`d`) | F | F | F | F | F |
-| C compressed (`c`) | R | R | R | R | R |
-| Zba address generation (`zba`) | F | F | R | R | F |
-| Zbb bit manipulation (`zbb`) | R | R | R | R | R |
-| Zbs single-bit (`zbs`) | F | F | F | F | F |
-| Zicsr CSR instructions (`zicsr`) | R | R | R | R | R |
-| Zifencei fence.i (`zifencei`) | F | F | F | F | F |
-| Zicntr counters (`zicntr`) | - | - | - | - | R |
-| Zihpm HPM counters (`zihpm`) | - | - | - | - | F |
-| Sstc supervisor timer (`sstc`) | - | - | - | - | R |
-| Svadu hardware A/D (`svadu`) | - | - | - | - | F |
-| Smaia/Ssaia AIA (`aia`) | - | - | - | - | R |
-| H hypervisor (`h`) | - | - | - | - | R |
-| Zve64x integer vector (`zve64x`) | - | - | - | - | - |
-| V vector FP (`v`) | - | - | - | - | - |
-| M/S/U privilege modes (`priv`) | R | R | R | R | R |
-| Sv39/Sv48/Sv57 MMU (`mmu`) | R | R | R | R | R |
-| PMP (`pmp`) | F | F | F | F | F |
-| Platform devices (UART/CLINT/PLIC/virtio/fw_cfg) (`devices`) | R | R | R | R | R |
-| KVM host/VS guest (`kvm`) | - | - | - | - | R |
-| Accelerator domains (NPU/matrix/SIMT/hostsimd) (`accel`) | - | - | - | - | - |
+| Feature | base | llama2-int8 | isp-conv | crypto | kvm-guest | llm-ops | stack | kvm-smp |
+|---|---|---|---|---|---|---|---|---|
+| RV64I base integer (`rv64i`) | R | R | R | R | R | F | F | F |
+| M multiply/divide (`m`) | R | R | R | R | R | F | F | F |
+| A atomics (`a`) | R | R | R | R | R | F | F | F |
+| F single FP (`f`) | F | F | F | F | F | F | F | F |
+| D double FP (`d`) | F | F | F | F | F | F | F | F |
+| C compressed (`c`) | R | R | R | R | R | F | F | F |
+| Zba address generation (`zba`) | F | F | R | R | F | F | F | F |
+| Zbb bit manipulation (`zbb`) | R | R | R | R | R | F | F | F |
+| Zbs single-bit (`zbs`) | F | F | F | F | F | F | F | F |
+| Zicsr CSR instructions (`zicsr`) | R | R | R | R | R | F | F | F |
+| Zifencei fence.i (`zifencei`) | F | F | F | F | F | F | F | F |
+| Zicntr counters (`zicntr`) | - | - | - | - | R | - | - | F |
+| Zihpm HPM counters (`zihpm`) | - | - | - | - | F | - | - | F |
+| Sstc supervisor timer (`sstc`) | - | - | - | - | R | - | - | F |
+| Svadu hardware A/D (`svadu`) | - | - | - | - | F | - | - | F |
+| Smaia/Ssaia AIA (`aia`) | - | - | - | - | R | - | - | F |
+| H hypervisor (`h`) | - | - | - | - | R | - | - | F |
+| Zve64x integer vector (`zve64x`) | - | - | - | - | - | - | - | - |
+| V vector FP (`v`) | - | - | - | - | - | - | - | - |
+| M/S/U privilege modes (`priv`) | R | R | R | R | R | F | F | F |
+| Sv39/Sv48/Sv57 MMU (`mmu`) | R | R | R | R | R | F | F | F |
+| PMP (`pmp`) | F | F | F | F | F | F | F | F |
+| Platform devices (UART/CLINT/PLIC/virtio/fw_cfg) (`devices`) | R | R | R | R | R | F | F | F |
+| KVM host/VS guest (`kvm`) | - | - | - | - | R | - | - | - |
+| Accelerator domains (NPU/matrix/SIMT/hostsimd) (`accel`) | - | - | - | - | - | - | - | - |
 
 ### Gap priority ranking
 

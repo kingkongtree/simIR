@@ -23,7 +23,7 @@ Phase tags: `R1` performance/baseline, `R2` CPU vector/matrix/SIMD/NPU domains (
 ## Coverage summary
 
 [//]: # (coverage-summary:start)
-Latest workload coverage: `52` real / `30` formal / `43` none cells.
+Latest workload coverage: `52` real / `81` formal / `67` none cells.
 Full per-feature matrix, evidence metadata, and gap ranking live in
 [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). Coverage gaps are tracked
 by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [ISA-04](#isa-04).
@@ -35,6 +35,9 @@ by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [IS
 | isp-conv | base | 10 | 5 | 10 |
 | crypto | base | 10 | 5 | 10 |
 | kvm-guest | hypervisor-aia | 14 | 8 | 3 |
+| llm-ops | base | 0 | 15 | 10 |
+| stack | base | 0 | 15 | 10 |
+| kvm-smp | hypervisor-aia | 0 | 21 | 4 |
 [//]: # (coverage-summary:end)
 
 ## Issue index
@@ -81,10 +84,8 @@ by [COV-01](#cov-01) through [COV-08](#cov-08) and [ISA-01](#isa-01) through [IS
 | [PROC-02](#proc-02) | Documentation drift and developer-experience gate | Continuous | TOOLING | Open | P2 | 3 | 2 | 3 | 3.30 |
 | [TOOL-01](#tool-01) | Hybrid knowledge-base retrieval | Continuous | TOOLING | Deferred | P3 | 2 | 3 | 3 | 2.55 |
 | [TOOL-02](#tool-02) | Renderer-safe Markdown maintenance | Continuous | TOOLING | Open | P2 | 3 | 2 | 2 | 3.55 |
-| [PERF-06](#perf-06) | O3b two-stage TLB/permission cache | R1 | PERF | Rejected | P3 | 2 | 5 | 4 | 1.70 |
-| [PERF-08](#perf-08) | Native DBT and intra-machine hart threading | R1 | PERF | Deferred | P2 | 3 | 5 | 4 | 2.15 |
-| [PERF-09](#perf-09) | Refresh Linux perf matrix for new workloads | R1 | PERF | Deferred | P2 | 3 | 2 | 2 | 3.55 |
-| [PERF-10](#perf-10) | Semantic leaf cost on real Linux boot | R1 | PERF | Deferred | P2 | 3 | 3 | 3 | 3.00 |
+| [PERF-06](#perf-06) | O3b two-stage TLB/permission cache | R1 | PERF | Open | P3 | 2 | 5 | 4 | 1.70 |
+| [PERF-08](#perf-08) | Native DBT and intra-machine hart threading | R1 | PERF | Open | P2 | 3 | 5 | 4 | 2.15 |
 
 Covered capabilities (已覆盖) are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
@@ -549,7 +550,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **O3b two-stage TLB/permission cache**
 
-- Stage/Category: R1 / PERF | Status: Rejected | Priority: P3 | Risk: 5 | Effort: 4
+- Stage/Category: R1 / PERF | Status: Open | Priority: P3 | Risk: 5 | Effort: 4
 - Decision: entry gates not met (no VS-heavy gate, no measured win); canonical path unchanged.
 - Re-evaluation: remains Rejected; revisit only if a VS-heavy gate and paired rows exist.
 - Rejection conditions: any permission/A-D/fault divergence, L1 cost, or checkpoint/ABI change.
@@ -558,39 +559,11 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **Native DBT and intra-machine hart threading**
 
-- Stage/Category: R1 / PERF | Status: Deferred | Priority: P2 | Risk: 5 | Effort: 4
+- Stage/Category: R1 / PERF | Status: Open | Priority: P2 | Risk: 5 | Effort: 4
 - Trigger: ADR 0029 spike gate passes kill-or-adopt evaluation.
 - Goal: isolated DBT and intra-machine threading leaves behind spike-gated re-adoption.
 - Dependency: none active; re-adoption ADR required before implementation.
 - Acceptance: real-workload makespan and equivalence evidence; until then `native` stays unavailable.
-
-### PERF-09
-
-**Refresh Linux perf matrix for new workloads**
-
-- Stage/Category: R1 / PERF | Status: Deferred | Priority: P2 | Risk: 2 | Effort: 2
-- Trigger: next `docs/performance/generate-baseline.sh` run.
-- Goal: include `llm-ops`, `stack`, and `kvm-smp` in the Linux boot baseline, option
-  matrix, selection guide, and coverage sync.
-- Dependency: none active; run with the next baseline capture.
-- Phases: capture matrix → refresh baseline/boot-baselines/coverage → update selection guide.
-- Acceptance: baseline block and 14-config matrix cover all eight manifest workloads;
-  coverage sync regenerated; pinned steps/traps/checksum unchanged.
-
-### PERF-10
-
-**Semantic leaf cost on real Linux boot**
-
-- Stage/Category: R1 / PERF | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 3
-- Trigger: R3 timing evidence rows accepted, or same-host boot wall regression exceeds
-  the 10% budget.
-- Goal: explain and reduce the measured semantic-leaf cost on Linux boot (1.7–3.1% slower
-  than reference; disabling `irq-cache` 2.3–3.5% faster) without changing bit-exact behavior.
-- Dependency: PERF-09 or next baseline capture for current rows.
-- Phases: profile hot leaves → per-leaf cost attribution → optimize or set defaults →
-  re-measure the 3-rep matrix.
-- Acceptance: semantic leaves are at least neutral on real Linux boot, or the cost is
-  documented with `reference` recommended for boot; all pins identical.
 
 ## Covered capabilities
 
@@ -605,6 +578,7 @@ and removed from tracking. This section is a summary index only.
 | Two-axis acceleration model and leaf tuning | [docs/adr/0040-two-axis-accuracy-speed-acceleration-model.md](adr/0040-two-axis-accuracy-speed-acceleration-model.md), [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#1-frontend-and-configuration-architecture) |
 | Unified Linux workload harness (eight workloads, KVM UP/SMP host) | [docs/dev/cli-config-testing.md](dev/cli-config-testing.md#3-workload-gate-architecture) |
 | Linux workload baseline, option matrix, selection guide, boot baselines, coverage evidence | [docs/performance/README.md](performance/README.md), [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/performance/boot-baselines.md](performance/boot-baselines.md), [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items) |
+| Refreshed eight-workload Linux perf matrix and semantic boot-cost analysis (R0 closure of PERF-09/PERF-10) | [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture) |
 
 ## Maintenance rule
 

@@ -207,12 +207,12 @@ Pinned results (reference/semantic cadence; bit-exact leaves):
 
 | Workload | Steps | Traps | Checksum |
 |---|---:|---:|---|
-| `base` | 185529942 | 98687 | — |
-| `llama2-int8` | 193771428 | 100022 | 0f05a352f0a7d9a1 |
-| `isp-conv` | 212457841 | 106108 | e57ec28a8a9c30ff |
-| `crypto` | 212600372 | 105885 | 7180a0650a6d83a0 |
-| `kvm-guest` | 176043788 | 5865 | — |
-| `llm-ops` | 226736343 | 109991 | 99553b53b99c5f1a |
+| `base` | 185464406 | 98611 | — |
+| `llama2-int8` | 193772174 | 100026 | 0f05a352f0a7d9a1 |
+| `isp-conv` | 212511858 | 106137 | e57ec28a8a9c30ff |
+| `crypto` | 212653920 | 105897 | 7180a0650a6d83a0 |
+| `kvm-guest` | 176068146 | 5869 | — |
+| `llm-ops` | 226736326 | 109991 | 99553b53b99c5f1a |
 | `stack` | 185279921 | 97359 | f3342c6e178c02c6 |
 | `kvm-smp` | 361478762 | 12079 | — |
 

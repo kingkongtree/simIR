@@ -21,26 +21,130 @@ under gitignored `evidence/log/perf/` (`baseline.json`, `baseline.md`, `coverage
 ## Current Linux workload baseline
 
 The generated block below is replaced by `docs/performance/generate-baseline.sh`. It
-summarizes the worst-case (reference+timing), semantic, and relaxed acceleration rows per
-workload; the full 14-config matrix and ablations are in
+replaces the per-workload rows for all eight manifest workloads; the complete 14-config
+matrix is the generated block below, and its curated summary is in
 [option-matrix.md](option-matrix.md).
 
 [//]: # (perf-baseline:start)
-All runs were consistent: steps/traps/checksums/markers identical across configs and
-repetitions.
+Groups: 112, raw runs: 336, consistent: True
 
-| Workload | reference+timing | semantic+timing | relaxed+state | semantic / reference | relaxed / reference |
-|---|---:|---:|---:|---:|---:|
-| base | 173.89 ±0.11 s | 181.79 ±0.62 s | 182.21 ±1.19 s | 0.956x | 0.954x |
-| llama2-int8 | 181.80 ±0.96 s | 188.02 ±3.09 s | 191.23 ±0.23 s | 0.967x | 0.951x |
-| isp-conv | 201.00 ±1.82 s | 208.88 ±0.20 s | 207.01 ±2.78 s | 0.962x | 0.971x |
-| crypto | 198.21 ±0.26 s | 203.74 ±2.76 s | 207.74 ±0.34 s | 0.973x | 0.954x |
-| kvm-guest | 192.38 ±1.33 s | 195.43 ±4.05 s | 195.64 ±3.68 s | 0.984x | 0.983x |
+Purpose: same-host Linux workload baseline; compare candidate captures only on
+the same host/build (wall time is not a cross-host absolute claim).
 
-On this Linux baseline `reference+timing` is fastest; the 14-config full matrix in
-[option-matrix.md](option-matrix.md) shows `semantic+timing`/`relaxed+state` at
-0.969–0.996x with `no-irq-cache` 2.3–3.5% faster than the full semantic row. Use
-[selection-guide.md](selection-guide.md) for scenario recommendations.
+| workload | config | reps | wall mean (s) | stdev (s) | steps | traps | checksum |
+|---|---|---|---|---||---:|---:|---|
+| base | reference+events | 3 | 173.3207 | 0.1255 | 185464406 | 98611 | - |
+| base | reference+state | 3 | 173.5107 | 0.5246 | 185464406 | 98611 | - |
+| base | reference+timing | 3 | 173.0573 | 0.5143 | 185464406 | 98611 | - |
+| base | relaxed+state | 3 | 178.4363 | 2.1771 | 185464406 | 98611 | - |
+| base | relaxed-state-no-parallel-batch | 3 | 178.4123 | 1.2660 | 185464406 | 98611 | - |
+| base | relaxed-state-no-wfi-idle | 3 | 177.3893 | 1.1139 | 185464406 | 98611 | - |
+| base | semantic+events | 3 | 175.9597 | 0.3781 | 185464406 | 98611 | - |
+| base | semantic+state | 3 | 176.3840 | 0.8751 | 185464406 | 98611 | - |
+| base | semantic+timing | 3 | 177.3983 | 2.1053 | 185464406 | 98611 | - |
+| base | semantic-timing-no-direct-memory | 3 | 174.9117 | 0.4962 | 185464406 | 98611 | - |
+| base | semantic-timing-no-effects-fusion | 3 | 176.2357 | 0.6146 | 185464406 | 98611 | - |
+| base | semantic-timing-no-hostsimd | 3 | 176.9507 | 1.7551 | 185464406 | 98611 | - |
+| base | semantic-timing-no-irq-cache | 3 | 171.1150 | 0.4063 | 185464406 | 98611 | - |
+| base | semantic-timing-no-ram-page-cache | 3 | 178.9040 | 1.1628 | 185464406 | 98611 | - |
+| crypto | reference+events | 3 | 197.5800 | 0.3267 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | reference+state | 3 | 197.7217 | 0.2010 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | reference+timing | 3 | 197.6910 | 0.4308 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | relaxed+state | 3 | 202.3463 | 1.3265 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | relaxed-state-no-parallel-batch | 3 | 201.3673 | 0.8531 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | relaxed-state-no-wfi-idle | 3 | 200.6713 | 0.7583 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | semantic+events | 3 | 202.0363 | 2.5232 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | semantic+state | 3 | 200.3200 | 2.0292 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | semantic+timing | 3 | 202.1630 | 4.9194 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | semantic-timing-no-direct-memory | 3 | 199.9313 | 0.6732 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | semantic-timing-no-effects-fusion | 3 | 200.6097 | 1.1168 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | semantic-timing-no-hostsimd | 3 | 200.2820 | 0.6438 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | semantic-timing-no-irq-cache | 3 | 195.0920 | 1.1090 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| crypto | semantic-timing-no-ram-page-cache | 3 | 204.9413 | 1.1118 | 212653920 | 105897 | 0x7180a0650a6d83a0 |
+| isp-conv | reference+events | 3 | 200.4517 | 0.4352 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | reference+state | 3 | 200.2203 | 0.3277 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | reference+timing | 3 | 200.2537 | 0.4578 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | relaxed+state | 3 | 204.2820 | 0.6625 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | relaxed-state-no-parallel-batch | 3 | 205.3570 | 0.1412 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | relaxed-state-no-wfi-idle | 3 | 203.3553 | 0.3082 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | semantic+events | 3 | 204.7300 | 1.7088 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | semantic+state | 3 | 205.1473 | 1.7339 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | semantic+timing | 3 | 205.4080 | 4.1216 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | semantic-timing-no-direct-memory | 3 | 204.1790 | 1.0478 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | semantic-timing-no-effects-fusion | 3 | 204.2497 | 0.5606 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | semantic-timing-no-hostsimd | 3 | 202.9617 | 0.3583 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | semantic-timing-no-irq-cache | 3 | 197.5933 | 0.3856 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| isp-conv | semantic-timing-no-ram-page-cache | 3 | 207.4813 | 2.2540 | 212511858 | 106137 | 0xe57ec28a8a9c30ff |
+| kvm-guest | reference+events | 3 | 192.5810 | 1.7333 | 176068146 | 5869 | - |
+| kvm-guest | reference+state | 3 | 192.2733 | 0.7414 | 176068146 | 5869 | - |
+| kvm-guest | reference+timing | 3 | 192.1343 | 0.7962 | 176068146 | 5869 | - |
+| kvm-guest | relaxed+state | 3 | 192.8353 | 0.9324 | 176068146 | 5869 | - |
+| kvm-guest | relaxed-state-no-parallel-batch | 3 | 192.6443 | 0.9835 | 176068146 | 5869 | - |
+| kvm-guest | relaxed-state-no-wfi-idle | 3 | 193.7537 | 1.2087 | 176068146 | 5869 | - |
+| kvm-guest | semantic+events | 3 | 190.5897 | 0.6215 | 176068146 | 5869 | - |
+| kvm-guest | semantic+state | 3 | 191.3250 | 1.2133 | 176068146 | 5869 | - |
+| kvm-guest | semantic+timing | 3 | 193.1910 | 2.7866 | 176068146 | 5869 | - |
+| kvm-guest | semantic-timing-no-direct-memory | 3 | 190.0277 | 0.4203 | 176068146 | 5869 | - |
+| kvm-guest | semantic-timing-no-effects-fusion | 3 | 190.8823 | 1.7461 | 176068146 | 5869 | - |
+| kvm-guest | semantic-timing-no-hostsimd | 3 | 193.7610 | 4.5841 | 176068146 | 5869 | - |
+| kvm-guest | semantic-timing-no-irq-cache | 3 | 185.8537 | 0.3910 | 176068146 | 5869 | - |
+| kvm-guest | semantic-timing-no-ram-page-cache | 3 | 195.7520 | 0.3081 | 176068146 | 5869 | - |
+| kvm-smp | reference+events | 3 | 386.1697 | 3.0617 | 361478762 | 12079 | - |
+| kvm-smp | reference+state | 3 | 386.1170 | 4.5782 | 361478762 | 12079 | - |
+| kvm-smp | reference+timing | 3 | 385.4860 | 2.9014 | 361478762 | 12079 | - |
+| kvm-smp | relaxed+state | 3 | 439.2170 | 1.0871 | 361478762 | 12079 | - |
+| kvm-smp | relaxed-state-no-parallel-batch | 3 | 440.1670 | 0.8353 | 361478762 | 12079 | - |
+| kvm-smp | relaxed-state-no-wfi-idle | 3 | 432.2510 | 2.3568 | 361478762 | 12079 | - |
+| kvm-smp | semantic+events | 3 | 434.2177 | 1.9491 | 361478762 | 12079 | - |
+| kvm-smp | semantic+state | 3 | 433.8093 | 1.4742 | 361478762 | 12079 | - |
+| kvm-smp | semantic+timing | 3 | 432.3107 | 0.5685 | 361478762 | 12079 | - |
+| kvm-smp | semantic-timing-no-direct-memory | 3 | 434.4643 | 1.5271 | 361478762 | 12079 | - |
+| kvm-smp | semantic-timing-no-effects-fusion | 3 | 435.9227 | 4.0314 | 361478762 | 12079 | - |
+| kvm-smp | semantic-timing-no-hostsimd | 3 | 434.2747 | 3.8510 | 361478762 | 12079 | - |
+| kvm-smp | semantic-timing-no-irq-cache | 3 | 419.5030 | 2.0718 | 361478762 | 12079 | - |
+| kvm-smp | semantic-timing-no-ram-page-cache | 3 | 402.5647 | 3.8229 | 361478762 | 12079 | - |
+| llama2-int8 | reference+events | 3 | 181.1683 | 0.3821 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | reference+state | 3 | 181.1687 | 0.1929 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | reference+timing | 3 | 181.1743 | 0.1447 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | relaxed+state | 3 | 185.8003 | 1.1940 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | relaxed-state-no-parallel-batch | 3 | 185.7810 | 0.4384 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | relaxed-state-no-wfi-idle | 3 | 183.4550 | 0.8156 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | semantic+events | 3 | 185.6060 | 2.1346 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | semantic+state | 3 | 184.2110 | 0.9480 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | semantic+timing | 3 | 185.9860 | 4.4819 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | semantic-timing-no-direct-memory | 3 | 184.4140 | 1.3335 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | semantic-timing-no-effects-fusion | 3 | 184.5167 | 0.7325 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | semantic-timing-no-hostsimd | 3 | 183.9267 | 1.0161 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | semantic-timing-no-irq-cache | 3 | 178.4097 | 0.3165 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llama2-int8 | semantic-timing-no-ram-page-cache | 3 | 186.7910 | 0.2153 | 193772174 | 100026 | 0x0f05a352f0a7d9a1 |
+| llm-ops | reference+events | 3 | 213.8473 | 0.4594 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | reference+state | 3 | 214.9070 | 0.9783 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | reference+timing | 3 | 214.4657 | 0.3338 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | relaxed+state | 3 | 219.6583 | 2.1731 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | relaxed-state-no-parallel-batch | 3 | 220.2407 | 1.7653 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | relaxed-state-no-wfi-idle | 3 | 218.0993 | 0.4793 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | semantic+events | 3 | 218.0663 | 1.9172 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | semantic+state | 3 | 218.3890 | 1.0423 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | semantic+timing | 3 | 217.5890 | 0.6677 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | semantic-timing-no-direct-memory | 3 | 218.1690 | 0.2706 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | semantic-timing-no-effects-fusion | 3 | 218.4317 | 0.5027 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | semantic-timing-no-hostsimd | 3 | 218.8910 | 1.9092 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | semantic-timing-no-irq-cache | 3 | 212.5493 | 1.1744 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| llm-ops | semantic-timing-no-ram-page-cache | 3 | 220.6333 | 0.1717 | 226736326 | 109991 | 0x99553b53b99c5f1a |
+| stack | reference+events | 3 | 173.3037 | 0.3269 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | reference+state | 3 | 173.3280 | 0.1481 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | reference+timing | 3 | 173.9597 | 1.8008 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | relaxed+state | 3 | 177.3213 | 0.7677 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | relaxed-state-no-parallel-batch | 3 | 178.4110 | 2.6780 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | relaxed-state-no-wfi-idle | 3 | 177.7230 | 1.7855 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | semantic+events | 3 | 175.8487 | 0.3452 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | semantic+state | 3 | 176.0523 | 1.0640 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | semantic+timing | 3 | 176.0403 | 0.3341 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | semantic-timing-no-direct-memory | 3 | 175.8863 | 2.0863 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | semantic-timing-no-effects-fusion | 3 | 176.9017 | 1.9372 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | semantic-timing-no-hostsimd | 3 | 177.2797 | 1.3164 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | semantic-timing-no-irq-cache | 3 | 170.2490 | 0.3416 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
+| stack | semantic-timing-no-ram-page-cache | 3 | 178.5903 | 0.6574 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
 [//]: # (perf-baseline:end)
 
 ## Simulator cost profile
