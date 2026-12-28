@@ -15,6 +15,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import formal_hooks  # noqa: E402
 import random_diff  # noqa: E402
+import rvvts_suite  # noqa: E402
+import sail_spike_diff  # noqa: E402
 import upstream_suite  # noqa: E402
 
 
@@ -95,6 +97,43 @@ class UpstreamSuiteTest(unittest.TestCase):
             rc = upstream_suite.main(["--src", "/nonexistent", "--simir", "/nonexistent"])
         self.assertEqual(rc, 0)
         self.assertIn("SKIP", out.getvalue())
+
+
+class SailSpikeDiffTest(unittest.TestCase):
+    def test_classification_helpers(self):
+        class Proc:
+            def __init__(self, rc, out="", err=""):
+                self.returncode = rc
+                self.stdout = out
+                self.stderr = err
+
+        self.assertEqual(sail_spike_diff.classify_sail(Proc(0, "SUCCESS\n")), "pass")
+        self.assertEqual(sail_spike_diff.classify_sail(Proc(1, "FAILURE\n")), "fail")
+        self.assertEqual(sail_spike_diff.classify_spike(Proc(0)), "pass")
+        self.assertEqual(sail_spike_diff.classify_spike(Proc(156)), "fail")
+        self.assertEqual(sail_spike_diff.classify_simir(Proc(0, err="guest PASS")), "pass")
+        self.assertEqual(sail_spike_diff.deviation_class("pass", "pass", "fail", ""), "sail_vs_spike")
+        self.assertEqual(sail_spike_diff.deviation_class("fail", "pass", "pass", ""), "simir_vs_reference")
+        self.assertEqual(sail_spike_diff.deviation_class("pass", "pass", "pass", ""), "match")
+        self.assertEqual(sail_spike_diff.deviation_class("pass", "pass", "pass", "timeout"), "resource")
+
+    def test_skip_without_assets(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = sail_spike_diff.main(["--src", "/nonexistent", "--simir", "/nonexistent"])
+        self.assertEqual(rc, 0)
+        self.assertIn("SKIP", out.getvalue())
+
+
+class RvvtsSuiteTest(unittest.TestCase):
+    def test_skip_without_dir(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = rvvts_suite.main(["--dir", "", "--sail", "", "--spike", ""])
+        self.assertEqual(rc, 0)
+        self.assertIn("RVVTS_SUITE", out.getvalue())
+        self.assertIn("SKIP", out.getvalue())
+        self.assertEqual(rvvts_suite.RVVTS_PIN, "f76bff121dce91b6b23e1d37be77a5e44af914c3")
 
 
 if __name__ == "__main__":

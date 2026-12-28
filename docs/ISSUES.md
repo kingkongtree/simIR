@@ -175,6 +175,13 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Dependency: DV-01 (covered) (sequential); can run in parallel with RTL-01.
 - Steps: Sail reference pin → RVVTS adapter → deviation triage with Spike fallback.
 - Acceptance: pinned pass/fail summary with every deviation classified and attributed.
+- Progress (2026-12-29): Sail pinned release 2026-12-28-63268e3 and Spike 1.1.1-dev
+  pinned; `tools/dv/sail_spike_diff.py` differential over the 9 upstream riscv-tests ISA
+  suites reports 150 tests: 149 match, 1 classified `sail_vs_spike` deviation
+  (`rv64ui/ma_data`, Spike strict misaligned-access trap; simIR and Sail pass); RVVTS
+  source pinned (f76bff121dce91b6b23e1d37be77a5e44af914c3) and
+  `tools/dv/rvvts_suite.py` adapter wired, clean SKIP pending generator prerequisites;
+  see [progress record](audits/2026-12-29-dv02-sail-spike-differential-progress.md).
 
 ### DV-03
 

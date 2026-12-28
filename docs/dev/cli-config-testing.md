@@ -187,11 +187,13 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
   harness on the tiny spin timing guest; it skips cleanly when `SIM_GEM5`/PATH locates no
   GEM5 binary or the `simir` binary is not built, and reports a real failure otherwise.
 - [scripts/check-dv.sh](../../scripts/check-dv.sh) runs the DV-01 bounded formal hook,
-  the optional upstream riscv-tests suite adapter (`SIM_RISCV_TESTS_SRC`), and the seeded
-  random differential against the QEMU oracle (`SIM_QEMU`); each piece skips cleanly when
-  its assets or binary are absent. [scripts/check-kb-hybrid.sh](../../scripts/check-kb-hybrid.sh)
-  requires hybrid retrieval to beat the lexical baseline on the paraphrase benchmark with
-  zero invalid citations while the main corpus stays at 100 percent.
+  the optional upstream riscv-tests suite adapter (`SIM_RISCV_TESTS_SRC`), the seeded
+  random differential against the QEMU oracle (`SIM_QEMU`), the optional Sail/Spike
+  differential (`SIM_SAIL_BIN`, `SIM_SPIKE_BIN`), and the optional RVVTS adapter
+  (`SIM_RVVTS_DIR`); each piece skips cleanly when assets are absent.
+  [scripts/check-kb-hybrid.sh](../../scripts/check-kb-hybrid.sh) requires hybrid retrieval
+  to beat the lexical baseline on the paraphrase benchmark with zero invalid citations
+  while the main corpus stays at 100 percent.
 - [scripts/check-qemu-delta.sh](../../scripts/check-qemu-delta.sh) runs the DV-04 QEMU
   oracle delta probes against the pinned and reference source trees
   (`SIM_QEMU_DELTA_PIN_SRC`, `SIM_QEMU_DELTA_REF_SRC`) and dumps the frozen oracle DTB
