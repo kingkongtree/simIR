@@ -5,6 +5,16 @@ the published release commits and the GitHub release workflow packages each tag.
 separate archived branches are kept. Each entry records the commit reference, timestamp,
 scope, and lifecycle state for an iteration.
 
+## Patch release (v0.4.1)
+
+| Field | Value |
+|---|---|
+| Baseline | Patch release — DV oracles, KB hybrid benchmark, and repeatable MSRV gate |
+| Release | tag `v0.4.1`, workspace version `0.4.1`; GitHub release attaches the musl binary, source archive, CycloneDX SBOM, and `SHA256SUMS` |
+| Timestamp | 2026-12-29T01:50+08:00 |
+| Scope | DV closures (`DV-05` kvm-smp `-smp 2` oracle parity, `DV-04` QEMU 11.2.0 delta probe keeping frozen 11.1.3, `DV-01` riscv-tests adapter, random differential, bounded formal/Sail hooks, `slli.uw` decode fix), tooling closures (`TOOL-02` renderer-safe gate, `PROC-02` register-drift gate and walkthrough, `PROC-01` upstream source register, `TOOL-01` hybrid KB retrieval), declared MSRV 1.88 with the optional repeatable `check-msrv.sh` gate, and the expanded 19-question hybrid paraphrase benchmark |
+| Lifecycle | Released tag baseline; the tagged commit is immutable |
+
 ## Final R2 release (v0.4.0)
 
 | Field | Value |
