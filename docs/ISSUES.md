@@ -61,7 +61,6 @@ coverage gaps are closed; remaining ISA breadth and server gaps are tracked by [
 | [COSIM-01](#cosim-01) | External co-sim bridge runtime | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [COSIM-02](#cosim-02) | TLM, Fast Models, and LISA adapters | COSIM | Deferred | P3 | 2 | 4 | 4 | 2.00 |
 | [RTL-01](#rtl-01) | RVFI trace and Verilator lockstep | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
-| [DV-02](#dv-02) | Sail/Spike differential and RVVTS vector compliance | DV | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [DV-03](#dv-03) | E-Trace 2.0 trace output conformance | DV | Deferred | P3 | 2 | 3 | 4 | 2.30 |
 | [HOST-02](#host-02) | Linux 7.5 KVM RISC-V host delta adoption | RUNTIME | Deferred | P2 | 3 | 3 | 3 | 3.00 |
 | [HOST-03](#host-03) | KVM guest second-vCPU preemption gap | RUNTIME | Deferred | P2 | 3 | 4 | 4 | 2.45 |
@@ -163,24 +162,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Dependency: TIM-01 (covered).
 - Steps: RVFI schema/export (available) → target pin/harness → lockstep evidence.
 - Acceptance: first-difference reporting on pinned workloads; missing toolchain skips cleanly.
-
-### DV-02
-
-**Sail/Spike differential and RVVTS vector compliance**
-
-- Category: DV | Status: Open | Priority: P2 | Risk: 3 | Effort: 4
-- Goal: add Sail-RISC-V reference comparison (default for ACT4, Spike fallback) and RVVTS
-  vector compliance coverage, targeting the reported RVV negative-test deviations.
-- Dependency: DV-01 (covered) (sequential); can run in parallel with RTL-01.
-- Steps: Sail reference pin → RVVTS adapter → deviation triage with Spike fallback.
-- Acceptance: pinned pass/fail summary with every deviation classified and attributed.
-- Progress (2026-12-29): Sail pinned release 2026-12-28-63268e3 and Spike 1.1.1-dev
-  pinned; `tools/dv/sail_spike_diff.py` differential over the 9 upstream riscv-tests ISA
-  suites reports 150 tests: 149 match, 1 classified `sail_vs_spike` deviation
-  (`rv64ui/ma_data`, Spike strict misaligned-access trap; simIR and Sail pass); RVVTS
-  source pinned (f76bff121dce91b6b23e1d37be77a5e44af914c3) and
-  `tools/dv/rvvts_suite.py` adapter wired, clean SKIP pending generator prerequisites;
-  see [progress record](audits/2026-12-29-dv02-sail-spike-differential-progress.md).
 
 ### DV-03
 
@@ -338,6 +319,7 @@ and removed from tracking. This section is a summary index only.
 | kvm-smp QEMU oracle SMP flag parity (DV-05 closure): the unified workload gate runs the kvm-smp oracle with `-smp 2` to match the manifest 2-hart SMP host; frozen QEMU 11.1.3 markers match within the 25 s budget and the full ignored workload gate reports kvm-smp `qemu=match` | [workloads_linux.rs](../src/rust/simctl/tests/workloads_linux.rs), [cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture), [closure record](audits/2026-12-29-r3-dv-and-kb-closures.md) |
 | QEMU 11.2.0 oracle delta probe and keep 11.1.3 (DV-04 closure): five delta rows (IMSIC stride, G-stage A/D write permission, Svnapot/PBMT PTE checks, svinval virtual-instruction, LCOFI) probed by source comparison plus QEMU 11.1.3 DTB layout probes; disposition keeps the frozen 11.1.3 oracle with a reference-only 11.2.0 tree | [ADR 0056](adr/0056-qemu-11-2-oracle-delta-probe-and-keep-11-1-3.md), [qemu_delta_probe.py](../tools/dv/qemu_delta_probe.py), [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references), [closure record](audits/2026-12-29-r3-dv-and-kb-closures.md) |
 | Upstream compliance suites, random differential, and bounded formal/Sail hooks (DV-01 closure): env-gated riscv-tests adapter (150/150 with patched pass/fail writer), seeded random differential vs QEMU 11.1.3 (16/16 byte-exact), bounded exhaustive grid hook (1668 cases) plus Sail hook; fixed the `slli.uw` 6-bit shamt decode exposed by rv64uzba/slli_uw with decode/exec regression tests | [upstream_suite.py](../tools/dv/upstream_suite.py), [random_diff.py](../tools/dv/random_diff.py), [formal_hooks.py](../tools/dv/formal_hooks.py), [decode.rs](../src/rust/isa/syntax/decode.rs), [cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence), [closure record](audits/2026-12-29-r3-dv-and-kb-closures.md) |
+| Sail/Spike differential and RVVTS vector compliance (DV-02 closure): Sail release 2026-12-28-63268e3 pinned via SIM_SAIL_BIN, Spike 1.1.1-dev fallback pinned, riscv-tests differential 150 tests (149 match, 1 classified sail_vs_spike deviation rv64ui/ma_data), RVVTS pinned f76bff121dce91b6b23e1d37be77a5e44af914c3 with stage2 subset generated at VLEN=128 machine mode: 10/10 match across simIR (--profile rvv), Sail (vlen_exp=7) and Spike, all deviations classified | [closure record](audits/2026-12-29-dv02-sail-spike-rvvts-closure.md), [progress record](audits/2026-12-29-dv02-sail-spike-differential-progress.md), [sail_spike_diff.py](../tools/dv/sail_spike_diff.py), [rvvts_suite.py](../tools/dv/rvvts_suite.py) |
 | QEMU 11.2.0 oracle re-pin and parity re-baseline (DV-06 closure): frozen QEMU 11.2.0 built from the pinned source tarball and installed at the env-level oracle path, oracle fallback paths/toolchain checks/docs updated, delta source probes (IMSIC stride refactor, unchanged G-stage A/D, Svnapot/PBMT, svinval, LCOFI) and IMSIC DTB probes (`aia-guests=1`/`7`) pass, undocumented behavior deltas none, ADR 0057 supersedes ADR 0056 | [ADR 0057](adr/0057-qemu-11-2-oracle-re-pin-and-parity-rebaseline.md), [closure record](audits/2026-12-29-dv06-qemu-11-2-0-oracle-rebaseline.md), [upstream-sync.md](dev/upstream-sync.md) |
 | Hybrid knowledge-base retrieval (TOOL-01 closure): optional `--hybrid` mode fuses lexical BM25 with plural-stem/synonym-expanded query lists by reciprocal rank (1.0/0.70) with identical citations; eval `--queries`/`--hybrid` reports accuracy and MRR; paraphrase benchmark hybrid 100%/0.252 vs lexical 14%/0.029, main corpus 100% both modes, zero invalid citations; K1-K3 gate in check.sh | [tools/kb/README.md](../tools/kb/README.md), [hybrid_questions.json](../tools/kb/eval/hybrid_questions.json), [check-kb-hybrid.sh](../scripts/check-kb-hybrid.sh), [cli-config-testing.md §4](dev/cli-config-testing.md#4-knowledge-base-architecture), [closure record](audits/2026-12-29-r3-dv-and-kb-closures.md) |
 

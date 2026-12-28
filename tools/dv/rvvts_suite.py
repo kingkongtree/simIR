@@ -19,7 +19,7 @@ from pathlib import Path
 
 RVVTS_SOURCE = "https://github.com/chipsalliance/riscv-vector-tests"
 RVVTS_PIN = "f76bff121dce91b6b23e1d37be77a5e44af914c3"
-SPIKE_ISA = "rv64gcv_zba_zbb_zbs_zfh_zvfh"
+SPIKE_ISA = "rv64gcv_zfh_zvfh_zvl128b_zve64d_zfh_zfhmin_zvfh"
 CLAIM = (
     "pre-generated RVVTS stage2 ELFs run on simIR (converted sifive_test writer when "
     "provided) against pinned Sail default reference and Spike fallback; per-test outcome "
@@ -81,6 +81,8 @@ def main(argv=None):
     parser.add_argument("--spike", default=os.environ.get("SIM_SPIKE_BIN", ""))
     parser.add_argument("--simir", default=os.environ.get("SIMIR_BIN", "target/release/simir"))
     parser.add_argument("--spike-isa", default=os.environ.get("SIM_RVVTS_SPIKE_ISA", SPIKE_ISA))
+    parser.add_argument("--sail-config", default=os.environ.get("SIM_SAIL_CONFIG", ""))
+    parser.add_argument("--simir-profile", default=os.environ.get("SIM_RVVTS_SIMIR_PROFILE", "rvv"))
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--max-steps", type=int, default=2000000)
@@ -108,7 +110,11 @@ def main(argv=None):
     rows = []
     resource_errors = 0
     for elf in elfs:
-        sail_proc, err1 = run_cmd([args.sail, str(elf)], args.timeout)
+        sail_cmd = [args.sail]
+        if args.sail_config:
+            sail_cmd += ["--config", args.sail_config]
+        sail_cmd.append(str(elf))
+        sail_proc, err1 = run_cmd(sail_cmd, args.timeout)
         spike_proc, err2 = run_cmd([args.spike, f"--isa={args.spike_isa}", str(elf)], args.timeout)
         sail_status = classify_sail(sail_proc)
         spike_status = classify_spike(spike_proc)
@@ -118,7 +124,8 @@ def main(argv=None):
             converted = simir_dir / elf.name
             if converted.is_file():
                 proc, err3 = run_cmd(
-                    [args.simir, "run", str(converted), "--board", "virt", "--max-steps", str(args.max_steps)],
+                    [args.simir, "run", str(converted), "--board", "virt", "--profile", args.simir_profile,
+                     "--max-steps", str(args.max_steps)],
                     args.timeout,
                 )
                 simir_status = classify_simir(proc)

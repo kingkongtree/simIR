@@ -19,12 +19,11 @@ surface.
 
 ## Open issues
 
-Open issues are the active work queue. `DV-02` adds Sail/Spike differential and RVVTS
-vector compliance on the DV-01 adapter.
+Open issues are the active work queue; none remain after the v0.5 final release.
+Deferred issues start only when their named trigger fires or a new issue is opened.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---:|---:|---:|---:|---|---|
-| [DV-02](docs/ISSUES.md#dv-02) | DV | Sail/Spike differential and RVVTS vector compliance | DV-01 (covered) → DV-02 | yes | 3 | 3 | 4 | 2.75 | Open | [DV-02](docs/ISSUES.md#dv-02) |
 
 ## Deferred issues
 

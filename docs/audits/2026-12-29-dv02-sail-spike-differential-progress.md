@@ -72,3 +72,5 @@ Sail/Spike classification and skip tests plus the RVVTS skip/pin test (13 tests 
    and run simIR (sifive_test-converted) against Sail with Spike fallback.
 2. Produce the pinned pass/fail summary and classify every RVVTS positive/negative
    deviation, including the reported Sail-vs-Spike RVV differences.
+
+Status: superseded by the [DV-02 closure record](2026-12-29-dv02-sail-spike-rvvts-closure.md) (RVVTS stage2 subset generated and 10/10 matched; DV-02 closed 2026-12-29).
