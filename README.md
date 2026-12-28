@@ -23,7 +23,10 @@ developers.
   lockstep warp, fixed `vec_mac`/`dot_reduce` kernels, shared-memory TCM, two-phase DMA,
   typed events, and checkpoint split/resume.
 - Unified Linux workload gate: OpenSBI v1.9 + clang/LLD Linux 7.3 Image + freestanding
-  ext4 rootfs, pinned and compared against the frozen QEMU 11.1.3 oracle.
+  ext4 rootfs or deterministic initramfs (SIMD/SMP/SIMT/crypto/real-data), pinned and
+  compared against the frozen QEMU 11.1.3 oracle.
+- Zephyr RTOS gate: upstream v4.4.3 hello/shell and 2-core SMP images with pinned digests,
+  steps/traps, and marker parity against QEMU 11.1.3 (`run --stop-marker`).
 - Extension seams for device IR, vhost-user-blk, co-simulation protocol, the accelerator
   domain, and host-backend work.
 
@@ -50,9 +53,10 @@ third-party crates, so the source package builds offline with a stable Rust tool
 
 - Profiles: `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv`, default `base`. Composition and extension
   dependencies are defined in [docs/ISA.md](docs/ISA.md#5-runtime-profiles).
-- Boards: `virt`, `virt-1g`, `virt-full`, `virt-aia`,
-  `virt-aia-1g`, `virt-hypervisor-aia`, `virt-hypervisor-aia-1g`, `virt-accel`,
-  `virt-simt`, `virt-simt-1g`, and `bare`.
+- Boards: `virt`, `virt-256m`, `virt-1g`, `virt-full`, `virt-aia`,
+  `virt-aia-1g`, `virt-aia-pcie`, `virt-aia-pcie-1g`, `virt-aia-pcie-iommu`, `virt-hypervisor-aia`,
+  `virt-hypervisor-aia-1g`, `virt-hypervisor-aia-geilen7`, `virt-hypervisor-aia-geilen7-1g`,
+  `virt-accel`, `virt-simt`, `virt-simt-1g`, and `bare`.
 - Two-axis acceleration: `--accuracy timing|events|state` and
   `--speed reference|semantic|relaxed|native` (see
   [docs/dev/cli-config-testing.md §1](docs/dev/cli-config-testing.md#two-axis-acceleration));
@@ -93,7 +97,7 @@ third-party crates, so the source package builds offline with a stable Rust tool
   `machine`, `accel`, `platform-ir`, `devir`, `dialect`, `vhost`, `cosim-proto`,
   `simt`, `hostsimd`, `ffi`, and `simctl` (binary `simir`).
 - `tests/linux/workloads/` — freestanding static Linux workloads, runtime, KVM host init,
-  and flat VS guest; `tests/linux/workloads.manifest` lists the unified gate entries.
+  flat VS guest, and VS guest OS runtime; `tests/linux/workloads.manifest` lists gate entries.
 - `docs/` — release references, developer guides, performance data, and ADRs.
 - `tools/kb/` — knowledge-base indexing, query, and evaluation.
 - Scratch files are written to gitignored `.stage/`. Run evidence is written to gitignored

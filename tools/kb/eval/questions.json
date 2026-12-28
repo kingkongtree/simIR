@@ -1497,7 +1497,7 @@
     },
     {
       "id": "added-213",
-      "question": "What happens when a workload exceeds the gate max-steps budget, and what is that budget?",
+      "question": "What happens when a Linux workload exceeds the unified gate max-steps budget, and what is that budget?",
       "expect_paths": [
         "src/rust/simctl/tests/workloads_linux.rs"
       ],

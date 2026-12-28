@@ -14,8 +14,8 @@
 //! callers may choose a larger fixed ticks-per-step budget; the value is data on Memory.
 
 use devices::{
-    BuildCtx, DeviceKind, DeviceSpec, DeviceStateError, NativeDevice, build_native_with_backend,
-    build_native_with_host,
+    BuildCtx, DeviceKind, DeviceSpec, DeviceStateError, IommuHost, NativeDevice, PcieHost,
+    build_native_with_backend, build_native_with_host,
 };
 use devir::{LoweredDevice, lower_device};
 use fabric::{
@@ -280,6 +280,10 @@ pub struct Memory {
     slots: Vec<DeviceSlot>,
     accel: Option<AccelSlot>,
     simt: Option<SimtSlot>,
+    /// Optional PCIe root complex/endpoint (ADR 0053); empty on frozen boards.
+    pcie: Option<PcieHost>,
+    /// Optional platform RISC-V IOMMU (ADR 0054); empty on frozen boards.
+    iommu: Option<IommuHost>,
     routes: RouteTable,
     /// Slot indices of DMA-capable frontends (fw_cfg, virtio-mmio); empty on basic boards,
     /// so the pump costs nothing there.
@@ -334,6 +338,8 @@ pub(crate) struct PreparedMemory {
     devices: Vec<NativeDevice>,
     accel: Option<::accel::NpuDevice>,
     simt: Option<::simt::SimtDevice>,
+    pcie: Option<PcieHost>,
+    iommu: Option<IommuHost>,
     clock_ticks: u64,
     stats: KernelStats,
     reservations: [Option<(u64, u32)>; MAX_HARTS],
@@ -681,12 +687,22 @@ impl Memory {
             }
             None => None,
         };
+        let pcie = board.pcie.map(|spec| {
+            if board.iommu.is_some() {
+                PcieHost::with_dma_endpoint(spec)
+            } else {
+                PcieHost::new(spec)
+            }
+        });
+        let iommu = board.iommu.map(IommuHost::new);
         let mut mem = Self {
             ram: board.ram.clone(),
             store,
             slots,
             accel,
             simt,
+            pcie,
+            iommu,
             routes,
             dma_devices,
             clocked_devices,
@@ -1082,7 +1098,129 @@ impl Memory {
 
     fn sync_plic(&mut self) {
         self.sync_wired_irqs();
+        self.sync_iommu_irqs();
         self.sync_aia();
+        self.sync_pcie_msi();
+    }
+
+    /// Forward pending IOMMU wired-interrupt pulses to the root APLIC as one-cycle
+    /// high/low pairs on sources `irq_base + vector`; delegated sources reach the S child
+    /// through the existing child-domain forwarding.
+    fn sync_iommu_irqs(&mut self) {
+        let Some(iommu) = &mut self.iommu else {
+            return;
+        };
+        let pulses = iommu.take_irq_pulses();
+        if pulses.is_empty() {
+            return;
+        }
+        let base = iommu.spec().irq_base;
+        let Some(aplic_m) = self.aplic_m else {
+            return;
+        };
+        for vector in pulses {
+            let source = base + u32::from(vector);
+            self.slots[aplic_m].device.set_input_level(source, true);
+            self.slots[aplic_m].device.set_input_level(source, false);
+        }
+    }
+
+    /// Service a queued IOMMU-board endpoint DMA write. Returns the QEMU `iommu-testdev`
+    /// result code: 0 on a translated write and physical readback match, otherwise one of
+    /// the `DMA_ERR_*` values.
+    fn service_pcie_dma(&mut self, request: &devices::PcieDmaRequest) -> u32 {
+        let pattern = request.pattern();
+        let len = u64::from(request.len);
+        let mut offset = 0u64;
+        while offset < len {
+            let iova = request.gva.wrapping_add(offset);
+            let Some(iommu) = &mut self.iommu else {
+                return devices::pcie::DMA_ERR_TX_FAIL;
+            };
+            let translated = match iommu.translate(
+                request.devid,
+                iova,
+                devices::iommu::IOMMU_WO,
+                &mut self.store,
+            ) {
+                Ok(translated) => translated,
+                Err(_) => return devices::pcie::DMA_ERR_TX_FAIL,
+            };
+            let offset_in_mapping = iova & translated.addr_mask;
+            let boundary = translated.addr_mask - offset_in_mapping + 1;
+            let chunk = (len - offset).min(boundary);
+            let start = offset as usize;
+            let end = start + chunk as usize;
+            if !self.store.contains(translated.addr, chunk)
+                || self
+                    .store
+                    .load(translated.addr, &pattern[start..end])
+                    .is_err()
+            {
+                return devices::pcie::DMA_ERR_TX_FAIL;
+            }
+            self.invalidate_reservations(translated.addr, chunk.min(u64::from(u32::MAX)) as u32);
+            offset += chunk;
+        }
+        self.invalidate_ram_cache();
+        let mut readback = vec![0u8; request.len as usize];
+        if self.store.read(request.gpa, &mut readback).is_err() {
+            return devices::pcie::DMA_ERR_RD_FAIL;
+        }
+        if !request.matches_pattern(&readback) {
+            return devices::pcie::DMA_ERR_MISMATCH;
+        }
+        0
+    }
+
+    /// Drain one pending endpoint DMA request; requests are produced only by a BAR0
+    /// `DMA_TRIGGERING` read and complete before the CPU observes the next instruction.
+    fn pump_pcie_dma(&mut self) {
+        let Some(request) = self.pcie.as_mut().and_then(PcieHost::take_dma_request) else {
+            return;
+        };
+        let result = self.service_pcie_dma(&request);
+        if let Some(pcie) = &mut self.pcie {
+            pcie.complete_dma(result);
+        }
+    }
+
+    /// Drain endpoint MSI/MSI-X writes into the board's M/S IMSIC windows. Each queued
+    /// request is a 4-byte write at the guest-programmed address; matching IMSIC windows
+    /// accept the identity as an EIID, while addresses outside any IMSIC are discarded.
+    fn sync_pcie_msi(&mut self) {
+        if self.pcie.is_none() {
+            return;
+        }
+        const MAX_PCIE_MSI_ROUNDS: usize = 64;
+        for _ in 0..MAX_PCIE_MSI_ROUNDS {
+            let requests = self
+                .pcie
+                .as_mut()
+                .map(|pcie| pcie.take_msi_requests())
+                .unwrap_or_default();
+            if requests.is_empty() {
+                break;
+            }
+            for request in requests {
+                let target = [self.imsic_s, self.imsic_m]
+                    .into_iter()
+                    .flatten()
+                    .find(|&index| {
+                        let slot = &self.slots[index];
+                        request.address >= slot.base
+                            && request.address - slot.base < slot.end - slot.base
+                    });
+                if let Some(index) = target {
+                    let offset = request.address - self.slots[index].base;
+                    if let DeviceModel::Native(NativeDevice::Imsic(imsic)) =
+                        &mut self.slots[index].device
+                    {
+                        let _ = imsic.msi_write(offset, request.data);
+                    }
+                }
+            }
+        }
     }
 
     /// Sample routed device levels and drive the board's external interrupt controller
@@ -1215,6 +1353,16 @@ impl Memory {
         if let Some(simt) = &self.simt
             && addr < simt.end
             && simt.base < end
+        {
+            return true;
+        }
+        if let Some(pcie) = &self.pcie
+            && pcie.overlaps(addr, end)
+        {
+            return true;
+        }
+        if let Some(iommu) = &self.iommu
+            && iommu.overlaps(addr, end)
         {
             return true;
         }
@@ -1510,6 +1658,24 @@ impl Memory {
                     write: false,
                 });
             }
+            if let Some(pcie) = &self.pcie
+                && pcie.contains(cur)
+            {
+                return Err(BusError::BadAccess {
+                    addr: cur,
+                    width: 1,
+                    write: false,
+                });
+            }
+            if let Some(iommu) = &self.iommu
+                && iommu.contains(cur)
+            {
+                return Err(BusError::BadAccess {
+                    addr: cur,
+                    width: 1,
+                    write: false,
+                });
+            }
             if let Some(index) = self.device_slot_at(cur) {
                 let slot = &self.slots[index];
                 let offset = cur - slot.base;
@@ -1640,8 +1806,11 @@ impl Memory {
     /// Devices section: count plus length-prefixed canonical device state in board order.
     pub(crate) fn encode_devices_section(&self) -> Result<Vec<u8>, CheckpointError> {
         self.check_checkpointable()?;
-        let device_count =
-            self.slots.len() + usize::from(self.accel.is_some()) + usize::from(self.simt.is_some());
+        let device_count = self.slots.len()
+            + usize::from(self.accel.is_some())
+            + usize::from(self.simt.is_some())
+            + usize::from(self.pcie.is_some())
+            + usize::from(self.iommu.is_some());
         let count = u32::try_from(device_count)
             .map_err(|_| CheckpointError::Unsupported("device count exceeds u32"))?;
         let mut out = Vec::new();
@@ -1686,6 +1855,32 @@ impl Memory {
             })?;
             let len = u32::try_from(payload.len())
                 .map_err(|_| CheckpointError::Unsupported("SIMT state exceeds u32"))?;
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&payload);
+        }
+        if let Some(pcie) = &self.pcie {
+            let index = self.slots.len()
+                + usize::from(self.accel.is_some())
+                + usize::from(self.simt.is_some());
+            let mut payload = Vec::new();
+            pcie.encode_state(&mut payload)
+                .map_err(|error| CheckpointError::DeviceState { index, error })?;
+            let len = u32::try_from(payload.len())
+                .map_err(|_| CheckpointError::Unsupported("PCIe state exceeds u32"))?;
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&payload);
+        }
+        if let Some(iommu) = &self.iommu {
+            let index = self.slots.len()
+                + usize::from(self.accel.is_some())
+                + usize::from(self.simt.is_some())
+                + usize::from(self.pcie.is_some());
+            let mut payload = Vec::new();
+            iommu
+                .encode_state(&mut payload)
+                .map_err(|error| CheckpointError::DeviceState { index, error })?;
+            let len = u32::try_from(payload.len())
+                .map_err(|_| CheckpointError::Unsupported("IOMMU state exceeds u32"))?;
             out.extend_from_slice(&len.to_le_bytes());
             out.extend_from_slice(&payload);
         }
@@ -1821,8 +2016,11 @@ impl Memory {
 
         let mut device_reader = Reader::new(devices);
         let device_count = device_reader.u32("truncated devices section")? as usize;
-        let expected_devices =
-            self.slots.len() + usize::from(self.accel.is_some()) + usize::from(self.simt.is_some());
+        let expected_devices = self.slots.len()
+            + usize::from(self.accel.is_some())
+            + usize::from(self.simt.is_some())
+            + usize::from(self.pcie.is_some())
+            + usize::from(self.iommu.is_some());
         if device_count != expected_devices {
             return Err(CheckpointError::Corrupt(
                 "device count does not match the board",
@@ -1869,6 +2067,35 @@ impl Memory {
                     index,
                     error: simt_state_error(error),
                 })?;
+            Some(restored)
+        } else {
+            None
+        };
+        let restored_pcie = if let Some(pcie) = &self.pcie {
+            let index = self.slots.len()
+                + usize::from(self.accel.is_some())
+                + usize::from(self.simt.is_some());
+            let len = device_reader.u32("truncated devices section")? as usize;
+            let payload = device_reader.take(len, "truncated PCIe state payload")?;
+            let mut restored = pcie.clone();
+            restored
+                .restore_state(payload)
+                .map_err(|error| CheckpointError::DeviceState { index, error })?;
+            Some(restored)
+        } else {
+            None
+        };
+        let restored_iommu = if let Some(iommu) = &self.iommu {
+            let index = self.slots.len()
+                + usize::from(self.accel.is_some())
+                + usize::from(self.simt.is_some())
+                + usize::from(self.pcie.is_some());
+            let len = device_reader.u32("truncated devices section")? as usize;
+            let payload = device_reader.take(len, "truncated IOMMU state payload")?;
+            let mut restored = iommu.clone();
+            restored
+                .restore_state(payload)
+                .map_err(|error| CheckpointError::DeviceState { index, error })?;
             Some(restored)
         } else {
             None
@@ -1996,6 +2223,8 @@ impl Memory {
             devices: restored_devices,
             accel: restored_accel,
             simt: restored_simt,
+            pcie: restored_pcie,
+            iommu: restored_iommu,
             clock_ticks,
             stats,
             reservations,
@@ -2018,6 +2247,12 @@ impl Memory {
         }
         if let (Some(slot), Some(device)) = (&mut self.simt, prepared.simt) {
             slot.device = device;
+        }
+        if let (Some(slot), Some(device)) = (&mut self.pcie, prepared.pcie) {
+            *slot = device;
+        }
+        if let (Some(slot), Some(device)) = (&mut self.iommu, prepared.iommu) {
+            *slot = device;
         }
         if let Some(index) = self.aclint {
             self.time = self.slots[index].device.mtime().unwrap_or(0);
@@ -2220,6 +2455,26 @@ impl Bus for Memory {
             self.invalidate_irq_cache();
             return result;
         }
+        if let Some(pcie) = &mut self.pcie
+            && pcie.contains(addr)
+        {
+            let result = pcie.read(addr, width).map_err(fabric_error);
+            self.pump_hosts();
+            self.pump_dma();
+            self.pump_pcie_dma();
+            self.sync_plic();
+            self.invalidate_irq_cache();
+            return result;
+        }
+        if let Some(iommu) = &mut self.iommu
+            && iommu.contains(addr)
+        {
+            let result = iommu.read(addr, width).map_err(fabric_error);
+            self.pump_pcie_dma();
+            self.sync_plic();
+            self.invalidate_irq_cache();
+            return result;
+        }
         if let Some(index) = self.device_slot_at(addr) {
             let slot = &self.slots[index];
             let offset = addr - slot.base;
@@ -2304,6 +2559,34 @@ impl Bus for Memory {
             self.invalidate_irq_cache();
             return result;
         }
+        if let Some(pcie) = &mut self.pcie
+            && pcie.contains(addr)
+        {
+            let result = pcie.write(addr, width, value).map_err(fabric_error);
+            if result.is_ok() {
+                self.invalidate_reservations(addr, width);
+            }
+            self.pump_hosts();
+            self.pump_dma();
+            self.pump_pcie_dma();
+            self.sync_plic();
+            self.invalidate_irq_cache();
+            return result;
+        }
+        if let Some(iommu) = &mut self.iommu
+            && iommu.contains(addr)
+        {
+            let result = iommu
+                .write(addr, width, value, &mut self.store)
+                .map_err(fabric_error);
+            if result.is_ok() {
+                self.invalidate_reservations(addr, width);
+            }
+            self.pump_pcie_dma();
+            self.sync_plic();
+            self.invalidate_irq_cache();
+            return result;
+        }
         if let Some(index) = self.device_slot_at(addr) {
             let slot = &self.slots[index];
             let offset = addr - slot.base;
@@ -2344,7 +2627,12 @@ impl Bus for Memory {
             .simt
             .as_ref()
             .is_some_and(|slot| addr >= slot.base && addr < slot.end);
-        if in_accel || in_simt || self.device_slot_at(addr).is_some() {
+        let in_pcie = self.pcie.as_ref().is_some_and(|pcie| pcie.contains(addr));
+        let in_iommu = self
+            .iommu
+            .as_ref()
+            .is_some_and(|iommu| iommu.contains(addr));
+        if in_accel || in_simt || in_pcie || in_iommu || self.device_slot_at(addr).is_some() {
             MemoryAttrs::device()
         } else {
             MemoryAttrs::ram()
@@ -2470,6 +2758,8 @@ mod tests {
             irq_wires: Vec::new(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -2525,6 +2815,8 @@ mod tests {
             irq_wires: Vec::new(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
         let mut m = Memory::new(&adjacent).unwrap();
@@ -2769,6 +3061,90 @@ mod tests {
     }
 
     #[test]
+    fn pcie_endpoint_msi_and_msix_deliver_to_m_imsic() {
+        let mut m = Memory::new(&BoardSpec::virt_aia_pcie()).unwrap();
+        // Enable M-level IMSIC delivery and EI 33/34.
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Machine, false, 0, 0x70, 1, u64::MAX),
+            Ok(0)
+        );
+        assert_eq!(
+            m.imsic_rmw(
+                0,
+                isa::Privilege::Machine,
+                false,
+                0,
+                0xc0,
+                (1u64 << 33) | (1u64 << 34),
+                u64::MAX
+            ),
+            Ok(0)
+        );
+        let ecam = devices::pcie::PCIE_ECAM_BASE + (1 << 15);
+        m.write(ecam + 0x10, 4, 0xffff_ffff).unwrap();
+        assert_eq!(m.read(ecam + 0x10, 4).unwrap(), 0xffff_f000);
+        m.write(ecam + 0x10, 4, 0x4000_0000).unwrap();
+        m.write(ecam + 0x18, 4, 0xffff_ffff).unwrap();
+        assert_eq!(m.read(ecam + 0x18, 4).unwrap(), 0xffff_f000);
+        m.write(ecam + 0x18, 4, 0x4000_1000).unwrap();
+        m.write(ecam + 0x04, 4, 0x2).unwrap();
+        // MSI capability: address 0x2400_0000, data 33, enable, doorbell 0.
+        m.write(ecam + 0x44, 4, 0x2400_0000).unwrap();
+        m.write(ecam + 0x48, 4, 33).unwrap();
+        let msi_ctrl = m.read(ecam + 0x40, 4).unwrap() | (1 << 16);
+        m.write(ecam + 0x40, 4, msi_ctrl).unwrap();
+        m.write(0x4000_1f00, 4, 0).unwrap();
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Machine, false, 0, 0x80, 0, 0),
+            Ok(1u64 << 33)
+        );
+        assert!(m.irq_lines(0).meip);
+        // Claiming mtopei clears the pending EI and drops meip.
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Machine, false, 0, 0x200, 0, u64::MAX),
+            Ok((33u64 << 16) | 33)
+        );
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Machine, false, 0, 0x80, 0, 0),
+            Ok(0)
+        );
+        assert!(!m.irq_lines(0).meip);
+
+        // MSI-X vector 1 -> EI 34; masking keeps the PBA pending bit and queues nothing.
+        m.write(0x4000_1010, 8, 0x2400_0000).unwrap();
+        m.write(0x4000_1018, 4, 34).unwrap();
+        m.write(0x4000_101c, 4, 1).unwrap();
+        m.write(ecam + 0x50, 4, 0x8003_0000).unwrap();
+        m.write(0x4000_1f00, 4, 2).unwrap();
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Machine, false, 0, 0x80, 0, 0),
+            Ok(0)
+        );
+        assert_eq!(m.read(0x4000_1800, 4).unwrap(), 0x2);
+        m.write(0x4000_101c, 4, 0).unwrap();
+        assert_eq!(m.read(0x4000_1800, 4).unwrap(), 0);
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Machine, false, 0, 0x80, 0, 0),
+            Ok(1u64 << 34)
+        );
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Machine, false, 0, 0x200, 0, u64::MAX),
+            Ok((34u64 << 16) | 34)
+        );
+        // An MSI address outside every IMSIC window is discarded without error.
+        m.write(ecam + 0x44, 4, 0x8000_0000).unwrap();
+        m.write(0x4000_1f00, 4, 0).unwrap();
+        assert_eq!(
+            m.imsic_rmw(0, isa::Privilege::Machine, false, 0, 0x80, 0, 0),
+            Ok(0)
+        );
+        // The frozen virt-aia board has no PCIe window: the same access traps.
+        let mut plain = Memory::new(&BoardSpec::virt_aia()).unwrap();
+        assert!(plain.read(ecam, 4).is_err());
+        assert!(m.debug_read(ecam, &mut [0u8; 4]).is_err());
+    }
+
+    #[test]
     fn multi_hart_irq_routing_and_aclint_plic_instances() {
         let mut m = Memory::new(&BoardSpec::virt().with_harts(2)).unwrap();
         assert_eq!(m.harts(), 2);
@@ -2839,6 +3215,69 @@ mod tests {
                 .is_err()
         );
         assert_eq!(m.irq_lines(1).hgeip, 0);
+    }
+
+    #[test]
+    fn hypervisor_aia_geilen7_drives_seven_guest_files_and_clears_each() {
+        let mut m = Memory::new(&BoardSpec::virt_hypervisor_aia_geilen7()).unwrap();
+        for guest in 1..=7u32 {
+            assert_eq!(
+                m.imsic_rmw(
+                    0,
+                    isa::Privilege::Supervisor,
+                    true,
+                    guest,
+                    0x70,
+                    1,
+                    u64::MAX
+                ),
+                Ok(0)
+            );
+            assert_eq!(
+                m.imsic_rmw(
+                    0,
+                    isa::Privilege::Supervisor,
+                    true,
+                    guest,
+                    0xc0,
+                    1u64 << guest,
+                    u64::MAX
+                ),
+                Ok(0)
+            );
+            // Guest g lives on page g of the 0x8000 per-hart S window.
+            m.write(
+                devices::virt::IMSIC_S_BASE + 0x1000 * u64::from(guest),
+                4,
+                u64::from(guest),
+            )
+            .unwrap();
+            let lines = m.irq_lines(0);
+            assert_eq!(lines.hgeip, (1u64 << (guest + 1)) - 2, "guest {guest}");
+            assert!(!lines.seip, "guest files keep the host S line low");
+        }
+        assert!(
+            m.imsic_rmw(0, isa::Privilege::Supervisor, true, 8, 0x70, 1, u64::MAX)
+                .is_err()
+        );
+        let mut remaining = 0xfeu64;
+        for guest in 1..=7u32 {
+            assert_eq!(
+                m.imsic_rmw(0, isa::Privilege::Supervisor, true, guest, 0x200, 1, 1),
+                Ok((u64::from(guest) << 16) | u64::from(guest)),
+                "guest {guest} topei"
+            );
+            remaining &= !(1u64 << guest);
+            assert_eq!(m.irq_lines(0).hgeip, remaining, "cleared guest {guest}");
+        }
+        assert_eq!(m.irq_lines(0).hgeip, 0);
+        assert_eq!(m.irq_lines(1).hgeip, 0);
+        // The guest count is part of the board geometry: a one-guest board rejects guest 2.
+        let mut one = Memory::new(&BoardSpec::virt_hypervisor_aia()).unwrap();
+        assert!(
+            one.imsic_rmw(0, isa::Privilege::Supervisor, true, 2, 0x70, 1, u64::MAX)
+                .is_err()
+        );
     }
 
     #[test]
@@ -3543,5 +3982,103 @@ mod tests {
             assert!(m.read(RAM + VIRT_RAM_SIZE, 1).is_err());
             assert!(m.write(RAM - 1, 1, 0).is_err());
         }
+    }
+
+    #[test]
+    fn iommu_board_translates_dma_and_records_faults_through_the_bus() {
+        let mut m = Memory::new(&BoardSpec::virt_aia_pcie_iommu()).unwrap();
+        let io = devices::iommu::IOMMU_VIRT_BASE;
+        let base = RAM + 0x10_0000;
+        let ddt = base;
+        let root = base + 0x1000;
+        let l1 = base + 0x2000;
+        let l0 = base + 0x3000;
+        let target = base + 0x4000;
+        let target2 = base + 0x5000;
+        let fq = base + 0x6000;
+        let cq = base + 0x7000;
+        let pq = base + 0x8000;
+
+        // Enable CQ/FQ/PQ with 16 entries each.
+        for (qb, qt, csr, addr) in [
+            (0x018usize, 0x024usize, 0x048usize, cq),
+            (0x028, 0x034, 0x04c, fq),
+            (0x038, 0x044, 0x050, pq),
+        ] {
+            m.write(io + qb as u64, 8, ((addr >> 12) << 10) | 3)
+                .unwrap();
+            m.write(io + qt as u64, 4, 0).unwrap();
+            m.write(io + csr as u64, 4, 1).unwrap();
+            assert_eq!(m.read(io + csr as u64, 4).unwrap(), 0x10001);
+        }
+        // Device context (1LVL slot 0x10 -> DDT + 0x200) and Sv39 tables.
+        let mut dc = [0u8; 32];
+        dc[0..8].copy_from_slice(&1u64.to_le_bytes());
+        let fsc = (8u64 << 60) | (root >> 12);
+        dc[24..32].copy_from_slice(&fsc.to_le_bytes());
+        m.load_bytes(ddt + 0x200, &dc).unwrap();
+        m.write(root, 8, ((l1 >> 12) << 10) | 1).unwrap();
+        m.write(l1 + 0x400, 8, ((l0 >> 12) << 10) | 1).unwrap();
+        m.write(l0, 8, ((target >> 12) << 10) | 0xd7).unwrap();
+        m.write(io + 0x010, 8, ((ddt >> 12) << 10) | 2).unwrap();
+
+        // Endpoint 00:02.0 BAR0 + command memory enable.
+        let ecam = devices::pcie::PCIE_ECAM_BASE + 0x1_0000;
+        m.write(ecam + 0x10, 4, 0xffff_ffff).unwrap();
+        assert_eq!(m.read(ecam + 0x10, 4).unwrap(), 0xffff_f000);
+        let bar = 0x4000_2000u64;
+        m.write(ecam + 0x10, 4, bar).unwrap();
+        m.write(ecam + 0x04, 4, 2).unwrap();
+        let dma = |m: &mut Memory, gva: u64, gpa: u64, len: u32| {
+            m.write(bar + 0x04, 4, gva & 0xffff_ffff).unwrap();
+            m.write(bar + 0x08, 4, gva >> 32).unwrap();
+            m.write(bar + 0x1c, 4, gpa & 0xffff_ffff).unwrap();
+            m.write(bar + 0x20, 4, gpa >> 32).unwrap();
+            m.write(bar + 0x0c, 4, u64::from(len)).unwrap();
+            m.write(bar + 0x14, 4, 1).unwrap();
+            assert_eq!(m.read(bar, 4).unwrap(), 0);
+            m.read(bar + 0x10, 4).unwrap()
+        };
+        assert_eq!(dma(&mut m, 0x1000_0000, target, 8), 0);
+        assert_eq!(m.read(target, 8).unwrap(), 0x1234_5678_1234_5678);
+        assert_eq!(m.read(io + 0x034, 4).unwrap(), 0);
+
+        // Unmapped IOVA faults WR_FAULT_S with a fault-queue record.
+        assert_eq!(
+            dma(&mut m, 0x3000_0000, 0, 4),
+            u64::from(devices::pcie::DMA_ERR_TX_FAIL)
+        );
+        assert_eq!(m.read(io + 0x034, 4).unwrap(), 1);
+        let hdr = (u64::from(devices::pcie::DMA_ENDPOINT_RID) << 40) | (3 << 34) | 15;
+        assert_eq!(m.read(fq, 8).unwrap(), hdr);
+        assert_eq!(m.read(fq + 16, 8).unwrap(), 0x3000_0000);
+        assert_eq!(m.read(fq + 24, 8).unwrap(), 0x3000_0000);
+
+        // Translation-request debug reuses the same walk.
+        m.write(io + 0x258, 8, 0x1000_0000).unwrap();
+        m.write(
+            io + 0x260,
+            8,
+            (u64::from(devices::pcie::DMA_ENDPOINT_RID) << 40) | 1,
+        )
+        .unwrap();
+        assert_eq!(m.read(io + 0x268, 8).unwrap(), (target >> 12) << 10);
+        assert_eq!(
+            m.read(io + 0x260, 8).unwrap(),
+            u64::from(devices::pcie::DMA_ENDPOINT_RID) << 40
+        );
+
+        // DDTP BARE bypasses translation; endpoint MSI remains functional on dev 1.
+        m.write(io + 0x010, 8, 1).unwrap();
+        assert_eq!(dma(&mut m, target2, target2, 4), 0);
+        assert_eq!(m.read(target2, 4).unwrap(), 0x1234_5678);
+
+        // The IOMMU board's devices section carries the extra endpoint and IOMMU payload,
+        // while the frozen PCIe-only board has neither.
+        let frozen = Memory::new(&BoardSpec::virt_aia_pcie()).unwrap();
+        let frozen_devices = frozen.encode_devices_section().unwrap();
+        let iommu_devices = m.encode_devices_section().unwrap();
+        assert_ne!(frozen_devices, iommu_devices);
+        assert_eq!(iommu_devices[0], frozen_devices[0] + 1);
     }
 }

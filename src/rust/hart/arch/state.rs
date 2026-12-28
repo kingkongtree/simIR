@@ -13,6 +13,7 @@ use crate::csr::{
     LOCAL_INTERRUPTS, MENVCFG_ADUE, MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_MPV,
     MSTATUS_RESET, MSTATUS_VS, SENVCFG_MASK, default_hviprio, default_iprio_m, default_iprio_s,
 };
+use crate::debug::{DebugState, NUM_TRIGGERS, Trigger, valid_dcsr, valid_trigger};
 use crate::hooks::TranslationContext;
 use crate::mmu;
 use crate::pmp::{Pmp, PmpDecodeError};
@@ -59,6 +60,8 @@ pub enum StateError {
     InvalidRvvVcsr(u64),
     InvalidVirtualEnabled(u8),
     InvalidXatp(&'static str),
+    InvalidDebugState(&'static str),
+    InvalidDebugModeTag(u8),
     VirtualInMachineMode,
     HartIdMismatch { expected: u32, found: u32 },
     ProfileMismatch,
@@ -90,6 +93,8 @@ impl std::fmt::Display for StateError {
                 write!(f, "invalid virtual_enabled tag {tag}")
             }
             Self::InvalidXatp(name) => write!(f, "invalid {name} mode"),
+            Self::InvalidDebugState(name) => write!(f, "invalid debug state {name}"),
+            Self::InvalidDebugModeTag(tag) => write!(f, "invalid debug_mode tag {tag}"),
             Self::VirtualInMachineMode => {
                 write!(f, "virtual_enabled set while in Machine mode")
             }
@@ -223,6 +228,8 @@ pub struct State {
     pub(crate) stimecmp: u64,
     /// Last sampled platform time (ACLINT mtime), refreshed at every step boundary.
     pub(crate) time: u64,
+    /// Sdtrig/Sdext state (ADR 0052): trigger module, context filters, dcsr/dpc/dscratch.
+    pub(crate) debug: DebugState,
     /// Zihpm counter storage for mhpmcounter3..18 (no event sampling in this model).
     pub(crate) mhpmcounter: [u64; 16],
     /// Zihpm event storage for mhpmevent3..31 (WARL mask applied on write).
@@ -484,6 +491,7 @@ impl State {
             profile,
             stimecmp: 0,
             time: 0,
+            debug: DebugState::reset(),
             mhpmcounter: [0; 16],
             mhpmevent: [0; 29],
             miselect: 0,
@@ -882,6 +890,29 @@ impl State {
                 put_u64(out, value);
             }
         }
+        // Debug section (ADR 0052): appended only for Sdtrig/Sdext profiles; frozen
+        // profile payloads stay byte-for-byte unchanged.
+        if self.profile.contains(Extension::Sdtrig) {
+            put_u64(out, self.debug.tselect);
+            put_u64(out, self.debug.mcontext);
+            put_u64(out, self.debug.scontext);
+            for trigger in &self.debug.triggers {
+                put_u64(out, trigger.tdata1);
+                put_u64(out, trigger.tdata2);
+                put_u64(out, trigger.tdata3);
+            }
+        }
+        if self.profile.contains(Extension::Sdext) {
+            out.push(u8::from(self.debug.debug_mode));
+            for value in [
+                self.debug.dcsr,
+                self.debug.dpc,
+                self.debug.dscratch[0],
+                self.debug.dscratch[1],
+            ] {
+                put_u64(out, value);
+            }
+        }
     }
 
     /// Decode a payload produced by [`State::encode_checkpoint`] for `profile` and
@@ -1095,6 +1126,53 @@ impl State {
             vxrm = raw_vxrm as u8;
             vxsat = raw_vxsat == 1;
         }
+        let epc_mask = if profile.contains(Extension::C) {
+            !1u64
+        } else {
+            !3u64
+        };
+        let mut debug = DebugState::reset();
+        if profile.contains(Extension::Sdtrig) {
+            debug.tselect = cur.u64()?;
+            if debug.tselect >= NUM_TRIGGERS as u64 {
+                return Err(StateError::InvalidDebugState("tselect"));
+            }
+            debug.mcontext = cur.u64()?;
+            if debug.mcontext & !0x1fff != 0 {
+                return Err(StateError::InvalidDebugState("mcontext"));
+            }
+            debug.scontext = cur.u64()?;
+            if debug.scontext & !0xffff_ffff != 0 {
+                return Err(StateError::InvalidDebugState("scontext"));
+            }
+            for slot in &mut debug.triggers {
+                *slot = Trigger {
+                    tdata1: cur.u64()?,
+                    tdata2: cur.u64()?,
+                    tdata3: cur.u64()?,
+                };
+                if !valid_trigger(slot) {
+                    return Err(StateError::InvalidDebugState("trigger"));
+                }
+            }
+        }
+        if profile.contains(Extension::Sdext) {
+            debug.debug_mode = match cur.u8()? {
+                0 => false,
+                1 => true,
+                tag => return Err(StateError::InvalidDebugModeTag(tag)),
+            };
+            debug.dcsr = cur.u64()?;
+            if !valid_dcsr(debug.dcsr) {
+                return Err(StateError::InvalidDebugState("dcsr"));
+            }
+            debug.dpc = cur.u64()?;
+            if debug.dpc & !epc_mask != 0 {
+                return Err(StateError::InvalidDebugState("dpc"));
+            }
+            debug.dscratch[0] = cur.u64()?;
+            debug.dscratch[1] = cur.u64()?;
+        }
         if cur.pos != bytes.len() {
             return Err(StateError::TrailingBytes);
         }
@@ -1139,6 +1217,7 @@ impl State {
         state.miprio = miprio;
         state.siprio = siprio;
         state.reservation = reservation;
+        state.debug = debug;
         if profile.contains(Extension::H) {
             state.virtual_enabled = virtual_enabled;
             [
@@ -1534,6 +1613,7 @@ mod tests {
             (tail + 2 + 16, 1u64 << 3, "hvip"),
             (tail + 2 + 24, 1u64 << 2, "vsie"),
             (tail + 2 + 32, 1u64 << 0, "hgeip"),
+            (tail + 2 + 32, 1u64 << 8, "hgeip"),
         ] {
             let mut bad = bytes.clone();
             let cur = u64::from_le_bytes(bad[offset..offset + 8].try_into().unwrap());
@@ -1544,6 +1624,15 @@ mod tests {
                 "{name}"
             );
         }
+        // GEILEN=7 uses all seven hgeip bits (1..=7); the full mask round-trips.
+        let mut seven = bytes.clone();
+        seven[tail + 2 + 32..tail + 2 + 40].copy_from_slice(&0xfeu64.to_le_bytes());
+        assert_eq!(
+            State::decode_checkpoint(&seven, hypervisor_aia, 0)
+                .unwrap()
+                .hgeip,
+            0xfe
+        );
         // A non-zero priority in a rdzero/non-writable hviprio slot fails closed.
         for slot in [0usize, 3, 63] {
             let mut bad = bytes.clone();

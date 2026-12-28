@@ -3,7 +3,9 @@
 # Keys: board, harts, profile, append, stop_marker, markers (comma list),
 #       rootfs (required|none, default required), initrd (none|required, default none),
 #       backend_selector (virtio-mmio node path for the canonical-blk root disk).
-# Every entry boots the same base kernel with the base ext4 rootfs via root=/dev/vda.
+# Default entries boot the frozen lean base kernel with the base ext4 rootfs via
+# root=/dev/vda; the opt-in [distro] entry boots the COV-12 full-config kernel and
+# pinned Debian trixie riscv64 rootfs supplied by the COV-12 gate.
 
 [base]
 board = virt-full
@@ -95,3 +97,60 @@ profile = crypto
 append = console=ttyS0 rdinit=/init simir.workload=crypto-zk
 stop_marker = SIMIR_BOOT_OK
 markers = SIMIR_WORKLOAD_BEGIN crypto-zk,LINUX_CRYPTO_OK,SIMIR_WORKLOAD_DONE crypto-zk,SIMIR_BOOT_OK
+
+# ISA-01 CMO workload: Linux 7.3 user-mode init under the `cmo` profile exercising
+# cbo.zero block zeroing, cbo.clean/cbo.flush and prefetch.i/r/w with a pinned checksum.
+[cmo]
+board = virt
+rootfs = none
+initrd = required
+profile = cmo
+append = console=ttyS0 rdinit=/init simir.workload=cmo
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN cmo,LINUX_CMO_OK,SIMIR_WORKLOAD_DONE cmo,SIMIR_BOOT_OK
+
+# COV-13 real-data workload: reads the pinned public-domain Project Gutenberg eBook #11
+# text packed into the deterministic initrd by tools/workloads/initrd.py; frozen rootfs
+# and all existing workload pins stay unchanged.
+[realdata]
+board = virt
+rootfs = none
+initrd = required
+profile = base
+append = console=ttyS0 rdinit=/init simir.workload=realdata
+stop_marker = SIMIR_BOOT_OK
+markers = SIMIR_WORKLOAD_BEGIN realdata,REALDATA_INPUT bytes=151191,LINUX_REALDATA_OK,SIMIR_WORKLOAD_DONE realdata,SIMIR_BOOT_OK
+
+# HOST-01 KVM host completeness: initramfs boot of the Linux 7.3 KVM host driving a
+# VS guest OS runtime (SBI BASE/TIME/IPI/RFENCE, Sstc timer interrupts, SBI IPI
+# software interrupt, MMIO console). Same guest initrd for the 2-hart host entry;
+# the QEMU oracle keeps -smp 1 for the 50 s TCG budget (same markers/checksum).
+[kvm-rtos]
+board = virt-hypervisor-aia-1g
+harts = 1
+rootfs = none
+initrd = required
+profile = hypervisor-aia
+append = console=ttyS0 rdinit=/init
+stop_marker = SIMIR_KVM_HOST_DONE
+markers = SIMIR_KVM_GUEST_ENTRY_OK,SIMIR_KVM_GUEST_SBI_OK spec=0x0000000003000000 impl=0x0000000000000003 probe=0x000000000000001f,SIMIR_KVM_GUEST_TICKS timer=0x0000000000000004 ipi=0x0000000000000001 rfence=0x0000000000000000,SIMIR_KVM_GUEST_RTOS_OK,SIMIR_KVM_HOST_DONE
+
+[kvm-rtos-smp]
+board = virt-hypervisor-aia-1g
+harts = 2
+rootfs = none
+initrd = required
+profile = hypervisor-aia
+append = console=ttyS0 rdinit=/init
+stop_marker = SIMIR_KVM_HOST_DONE
+markers = SIMIR_KVM_GUEST_ENTRY_OK,SIMIR_KVM_GUEST_SBI_OK spec=0x0000000003000000 impl=0x0000000000000003 probe=0x000000000000001f,SIMIR_KVM_GUEST_TICKS timer=0x0000000000000004 ipi=0x0000000000000001 rfence=0x0000000000000000,SIMIR_KVM_GUEST_RTOS_OK,SIMIR_KVM_HOST_DONE
+
+# COV-12 opt-in full-kernel + distro-rootfs scenario: full-config Linux 7.3 Image and
+# pinned Debian trixie riscv64 rootfs (glibc 2.41, dash, busybox, zlib/zstd/lzma) on
+# the base ext4 virtio-blk path. Not part of the frozen default workload gate list.
+[distro]
+board = virt-full
+rootfs = required
+append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=distro
+stop_marker = SIMIR_DISTRO_OK
+markers = SIMIR_DISTRO_BEGIN debian 13.8 arch=riscv64,SIMIR_DISTRO_SHELL 04639b0dedc4cbb66c007b923b7f7daa0988138b63a8faf8a13b3c8a7fc28c24,DISTRO_GLIBC 2.41,DISTRO_LIB zlib=1.3.1 hash=502a90a8f7e11db6,DISTRO_LIB zstd=10507,DISTRO_LIB lzma=50080012,DISTRO_PROBE checksum=0xce9b185aa5783583,SIMIR_DISTRO_OK

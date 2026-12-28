@@ -85,7 +85,32 @@ fn finish_guest(result: RunResult, max_steps: u64, pc: u64) -> ExitCode {
     }
 }
 
-/// Stop a single-hart run at guest exit, `checkpoint_at` or `max_steps`.
+/// Why a `run` step loop returned: guest exit, checkpoint pause, step budget, or a
+/// console stop marker (used by non-Linux images such as Zephyr that never call the
+/// finisher).
+struct StepsOutcome {
+    exit: Option<u32>,
+    paused: bool,
+    marker: Option<String>,
+}
+
+/// Scan bytes that arrived since the previous scan for `marker`, rescanning
+/// `marker.len() - 1` bytes of overlap so a marker split across UART writes is still found.
+fn scan_stop_marker(output: &[u8], scanned: &mut usize, marker: &str) -> Option<String> {
+    let len = output.len();
+    if len <= *scanned {
+        return None;
+    }
+    let from = scanned.saturating_sub(marker.len().saturating_sub(1));
+    let hit = output
+        .get(from..)
+        .is_some_and(|bytes| bytes.windows(marker.len()).any(|w| w == marker.as_bytes()));
+    *scanned = len;
+    hit.then(|| marker.to_string())
+}
+
+/// Stop a single-hart run at guest exit, `checkpoint_at`, a console stop marker or
+/// `max_steps`.
 ///
 /// A restored checkpoint whose cumulative steps already reached `checkpoint_at` pauses
 /// immediately without dispatching another instruction.
@@ -93,20 +118,52 @@ fn run_steps_single(
     machine: &mut Machine,
     max_steps: u64,
     checkpoint_at: Option<u64>,
-) -> (Option<u32>, bool) {
-    if machine.accel_leaves().contains(AccelLeaves::WFI_IDLE) && checkpoint_at.is_none() {
+    stop_marker: Option<&str>,
+) -> StepsOutcome {
+    if stop_marker.is_none()
+        && machine.accel_leaves().contains(AccelLeaves::WFI_IDLE)
+        && checkpoint_at.is_none()
+    {
         let result = machine.run(max_steps);
-        return (result.exit, false);
+        return StepsOutcome {
+            exit: result.exit,
+            paused: false,
+            marker: None,
+        };
     }
+    let mut scanned = machine.memory().uart_output_len();
     loop {
         if checkpoint_at.is_some_and(|at| machine.steps() >= at) {
-            return (None, true);
+            return StepsOutcome {
+                exit: None,
+                paused: true,
+                marker: None,
+            };
         }
         if machine.steps() >= max_steps {
-            return (None, false);
+            return StepsOutcome {
+                exit: None,
+                paused: false,
+                marker: None,
+            };
         }
-        if let StepOutcome::Exited(code) = machine.step() {
-            return (Some(code), false);
+        let outcome = machine.step();
+        if let Some(marker) = stop_marker
+            && let Some(hit) =
+                scan_stop_marker(machine.memory().uart_output(), &mut scanned, marker)
+        {
+            return StepsOutcome {
+                exit: None,
+                paused: false,
+                marker: Some(hit),
+            };
+        }
+        if let StepOutcome::Exited(code) = outcome {
+            return StepsOutcome {
+                exit: Some(code),
+                paused: false,
+                marker: None,
+            };
         }
     }
 }
@@ -118,17 +175,42 @@ fn run_observed_steps_single(
     machine: &mut Machine,
     max_steps: u64,
     checkpoint_at: Option<u64>,
+    stop_marker: Option<&str>,
     sink: &mut dyn EventSink,
-) -> (Option<u32>, bool) {
+) -> StepsOutcome {
+    let mut scanned = machine.memory().uart_output_len();
     loop {
         if checkpoint_at.is_some_and(|at| machine.steps() >= at) {
-            return (None, true);
+            return StepsOutcome {
+                exit: None,
+                paused: true,
+                marker: None,
+            };
         }
         if machine.steps() >= max_steps {
-            return (None, false);
+            return StepsOutcome {
+                exit: None,
+                paused: false,
+                marker: None,
+            };
         }
-        if let StepOutcome::Exited(code) = machine.step_observed(sink) {
-            return (Some(code), false);
+        let outcome = machine.step_observed(sink);
+        if let Some(marker) = stop_marker
+            && let Some(hit) =
+                scan_stop_marker(machine.memory().uart_output(), &mut scanned, marker)
+        {
+            return StepsOutcome {
+                exit: None,
+                paused: false,
+                marker: Some(hit),
+            };
+        }
+        if let StepOutcome::Exited(code) = outcome {
+            return StepsOutcome {
+                exit: Some(code),
+                paused: false,
+                marker: None,
+            };
         }
     }
 }
@@ -166,25 +248,58 @@ fn finish_dump(sink: Option<DumpSink>) -> Result<(), ExitCode> {
     Ok(())
 }
 
-/// Stop a multi-hart run at guest exit, `checkpoint_at` or `max_steps`.
+/// Stop a multi-hart run at guest exit, `checkpoint_at`, a console stop marker or
+/// `max_steps`.
 fn run_steps_smp(
     machine: &mut SmpMachine,
     max_steps: u64,
     checkpoint_at: Option<u64>,
-) -> (Option<u32>, bool) {
-    if machine.accel_leaves().contains(AccelLeaves::WFI_IDLE) && checkpoint_at.is_none() {
+    stop_marker: Option<&str>,
+) -> StepsOutcome {
+    if stop_marker.is_none()
+        && machine.accel_leaves().contains(AccelLeaves::WFI_IDLE)
+        && checkpoint_at.is_none()
+    {
         let result = machine.run(max_steps);
-        return (result.exit, false);
+        return StepsOutcome {
+            exit: result.exit,
+            paused: false,
+            marker: None,
+        };
     }
+    let mut scanned = machine.memory().uart_output_len();
     loop {
         if checkpoint_at.is_some_and(|at| machine.steps() >= at) {
-            return (None, true);
+            return StepsOutcome {
+                exit: None,
+                paused: true,
+                marker: None,
+            };
         }
         if machine.steps() >= max_steps {
-            return (None, false);
+            return StepsOutcome {
+                exit: None,
+                paused: false,
+                marker: None,
+            };
         }
-        if let StepOutcome::Exited(code) = machine.step() {
-            return (Some(code), false);
+        let outcome = machine.step();
+        if let Some(marker) = stop_marker
+            && let Some(hit) =
+                scan_stop_marker(machine.memory().uart_output(), &mut scanned, marker)
+        {
+            return StepsOutcome {
+                exit: None,
+                paused: false,
+                marker: Some(hit),
+            };
+        }
+        if let StepOutcome::Exited(code) = outcome {
+            return StepsOutcome {
+                exit: Some(code),
+                paused: false,
+                marker: None,
+            };
         }
     }
 }
@@ -292,8 +407,9 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             // identical. The plain step path stays untouched when no observer is requested.
             let wants_trace = run.rvfi_out.is_some() || run.events_out.is_some();
             let mut trace = EventTrace::new();
-            let (exit, paused) = if wants_trace {
-                let (exit, paused) = if let Some(dump) = dump_sink.as_mut() {
+            let stop_marker = run.stop_marker.as_deref();
+            let steps_outcome = if wants_trace {
+                let steps_outcome = if let Some(dump) = dump_sink.as_mut() {
                     let mut tee = TeeSink {
                         trace: &mut trace,
                         dump,
@@ -302,6 +418,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
                         &mut machine,
                         run.max_steps,
                         run.checkpoint_at,
+                        stop_marker,
                         &mut tee,
                     )
                 } else {
@@ -309,6 +426,7 @@ fn cmd_run(run: RunArgs) -> ExitCode {
                         &mut machine,
                         run.max_steps,
                         run.checkpoint_at,
+                        stop_marker,
                         &mut trace,
                     )
                 };
@@ -322,14 +440,20 @@ fn cmd_run(run: RunArgs) -> ExitCode {
                     let text = trace::render_rvfi(&trace);
                     write_trace_file(path, &text)?;
                 }
-                (exit, paused)
+                steps_outcome
             } else if let Some(dump) = dump_sink.as_mut() {
-                run_observed_steps_single(&mut machine, run.max_steps, run.checkpoint_at, dump)
+                run_observed_steps_single(
+                    &mut machine,
+                    run.max_steps,
+                    run.checkpoint_at,
+                    stop_marker,
+                    dump,
+                )
             } else {
-                run_steps_single(&mut machine, run.max_steps, run.checkpoint_at)
+                run_steps_single(&mut machine, run.max_steps, run.checkpoint_at, stop_marker)
             };
             let result = RunResult {
-                exit,
+                exit: steps_outcome.exit,
                 steps: machine.steps(),
                 traps: machine.traps(),
             };
@@ -342,7 +466,13 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             }
             let pc = machine.state().pc();
             let output = machine.memory().uart_output().to_vec();
-            Ok::<_, ExitCode>((result, pc, output, paused))
+            Ok::<_, ExitCode>((
+                result,
+                pc,
+                output,
+                steps_outcome.paused,
+                steps_outcome.marker,
+            ))
         })
     } else {
         SmpMachine::with_hosts(&bytes, &board, &plan, hosts, backing).map(|mut machine| {
@@ -356,9 +486,11 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             if !serial.is_empty() {
                 machine.memory_mut().push_uart_input(&serial);
             }
-            let (exit, paused) = run_steps_smp(&mut machine, run.max_steps, run.checkpoint_at);
+            let stop_marker = run.stop_marker.as_deref();
+            let steps_outcome =
+                run_steps_smp(&mut machine, run.max_steps, run.checkpoint_at, stop_marker);
             let result = RunResult {
-                exit,
+                exit: steps_outcome.exit,
                 steps: machine.steps(),
                 traps: machine.traps(),
             };
@@ -371,16 +503,29 @@ fn cmd_run(run: RunArgs) -> ExitCode {
             }
             let pc = machine.state(0).map(|state| state.pc()).unwrap_or(0);
             let output = machine.memory().uart_output().to_vec();
-            Ok::<_, ExitCode>((result, pc, output, paused))
+            Ok::<_, ExitCode>((
+                result,
+                pc,
+                output,
+                steps_outcome.paused,
+                steps_outcome.marker,
+            ))
         })
     };
     if let Err(code) = finish_dump(dump_sink) {
         return code;
     }
     match loaded {
-        Ok(Ok((result, pc, output, paused))) => {
+        Ok(Ok((result, pc, output, paused, marker))) => {
             if !output.is_empty() {
                 print!("{}", String::from_utf8_lossy(&output));
+            }
+            if let Some(marker) = marker {
+                eprintln!(
+                    "simir: run stop=Marker({marker:?}) steps={} traps={} pc=0x{pc:x}",
+                    result.steps, result.traps
+                );
+                return ExitCode::SUCCESS;
             }
             if paused {
                 eprintln!(
@@ -388,6 +533,15 @@ fn cmd_run(run: RunArgs) -> ExitCode {
                     result.steps, pc, result.traps
                 );
                 return ExitCode::SUCCESS;
+            }
+            if result.exit.is_none()
+                && let Some(marker) = run.stop_marker.as_deref()
+            {
+                eprintln!(
+                    "simir: guest did not reach stop marker {marker:?} within {} steps (pc=0x{pc:x} traps={})",
+                    run.max_steps, result.traps
+                );
+                return ExitCode::from(2);
             }
             finish_guest(result, run.max_steps, pc)
         }

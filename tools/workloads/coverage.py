@@ -89,6 +89,7 @@ CRYPTO_SET = {
     "sha256sum0", "sha256sum1", "sha256sig0", "sha256sig1", "sha512sum0", "sha512sum1",
     "sha512sig0", "sha512sig1", "sm3p0", "sm3p1", "sm4ed", "sm4ks",
 }
+CMO_SET = {"cbo.clean", "cbo.flush", "cbo.inval", "cbo.zero", "prefetch.i", "prefetch.r", "prefetch.w"}
 PRIV_SET = {"ecall", "ebreak", "mret", "sret", "uret", "wfi", "sfence.vma", "hfence.vvma", "hfence.gvma"}
 VECTOR_PREFIXES = ("vset", "vadd", "vsub", "vand", "vor", "vxor", "vsll", "vsrl", "vsra",
                    "vmin", "vmax", "vmul", "vmv", "vle", "vse", "vlse", "vsse", "vmerge",
@@ -137,6 +138,8 @@ def classify_mnemonic(mnemonic: str) -> set[str]:
         out.add("zicsr")
     if m in CRYPTO_SET:
         out.add("crypto")
+    if m in CMO_SET:
+        out.add("cmo")
     if m == "fence.i":
         out.add("zifencei")
     if m in PRIV_SET:
@@ -331,6 +334,7 @@ FEATURES = [
     ("zve64x", "Zve64x integer vector"),
     ("v", "V vector FP"),
     ("crypto", "Scalar crypto (Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh)"),
+    ("cmo", "Cache management (Zicbom/Zicboz/Zicbop)"),
     ("priv", "M/S/U privilege modes"),
     ("mmu", "Sv39/Sv48/Sv57 MMU"),
     ("pmp", "PMP"),
@@ -342,7 +346,6 @@ FEATURES = [
 # Gap priority model: score = 0.45*impact + 0.35*priority + 0.20*(6-cost), each 1..5.
 # Each gap maps to its tracking issue in docs/ISSUES.md.
 GAPS = [
-    ("GAP-09", "CMO extensions (Zicbom/Zicboz/Zicbop)", 3, 2, 4, "ISA-01"),
     ("GAP-10", "Remaining unprivileged extensions", 2, 2, 3, "ISA-06"),
     ("GAP-12", "Privileged/system breadth", 2, 2, 4, "ISA-08"),
     ("GAP-11", "Security/IOMMU extensions", 2, 2, 5, "ISA-02"),
@@ -409,6 +412,8 @@ def analyze(args: argparse.Namespace) -> dict:
             profile_feats.add("v")
         if profile == "crypto":
             profile_feats.add("crypto")
+        if profile == "cmo":
+            profile_feats.add("cmo")
         runtime_feats: set[str] = set()
         if runtime["stop"] and runtime["steps"]:
             runtime_feats.add("rv64i")
@@ -431,6 +436,8 @@ def analyze(args: argparse.Namespace) -> dict:
             runtime_feats.add("accel")
         if any(m.startswith("LINUX_CRYPTO_OK") for m in runtime["markers"]):
             runtime_feats.add("crypto")
+        if any(m.startswith("LINUX_CMO_OK") for m in runtime["markers"]):
+            runtime_feats.add("cmo")
         if dump["device_accesses"] > 0:
             runtime_feats.add("devices")
         if dump["trap_causes"]:
@@ -579,8 +586,8 @@ def render_issues_block(payload: dict) -> str:
         f"Latest workload coverage: `{real}` real / `{formal}` formal / `{none}` none cells.",
         "Full per-feature matrix, evidence metadata, and gap ranking live in",
         "[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). R2 closed the Linux workload",
-        "coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-01](#isa-01),",
-        "[ISA-02](#isa-02), [ISA-06](#isa-06), [ISA-08](#isa-08), and [ISA-09](#isa-09).",
+        "coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02),",
+        "[ISA-06](#isa-06), [ISA-08](#isa-08), and [ISA-09](#isa-09).",
         "",
         "| Workload | Profile | Real cells | Formal cells | None cells |",
         "|---|---|---:|---:|---:|",

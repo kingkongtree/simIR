@@ -40,7 +40,10 @@
 //! threshold values are stored as full unsigned 32-bit values (max priority `0xffff_ffff`,
 //! claimable when `priority > threshold`). QEMU's `virt` machine programs 3 priority bits
 //! (0..=7); OpenSBI writes 0 and Linux writes 1 with thresholds 7 and 0, so the 32-bit model
-//! is a strict superset for the boot path and never depends on WARL masking.
+//! is a strict superset for the boot path and never depends on WARL masking. Unimplemented
+//! register offsets inside the aperture read as zero and ignore writes, matching QEMU's
+//! guest-error fallback (for example Zephyr writes enable word 3 because its devicetree
+//! advertises 1024 sources); only accesses outside the aperture are unmapped.
 //!
 //! [`Plic::meip`] and [`Plic::seip`] are cached combinational outputs per hart (recomputed
 //! on every state change), so the machine can sample them cheaply on every step.
@@ -487,7 +490,7 @@ impl Plic {
                 let word = (in_ctx / 4) as usize;
                 return Ok(u64::from(self.enable[ctx][word]));
             }
-            return Err(self.window.bad(offset, width, false));
+            return Ok(0);
         }
         if (CONTEXT_BASE..self.context_end()).contains(&offset) {
             let ctx = ((offset - CONTEXT_BASE) / CONTEXT_STRIDE) as usize;
@@ -495,16 +498,18 @@ impl Plic {
             return match in_ctx {
                 THRESHOLD_OFFSET => Ok(u64::from(self.threshold[ctx])),
                 CLAIM_OFFSET => Ok(u64::from(self.claimable(ctx))),
-                _ => Err(self.window.bad(offset, width, false)),
+                _ => Ok(0),
             };
         }
-        Err(self.window.bad(offset, width, false))
+        // QEMU logs and returns 0 for unimplemented registers inside the PLIC aperture.
+        Ok(0)
     }
 
     /// Read a 4-byte PLIC register at `offset` relative to the base.
     ///
     /// Reads of the claim register have the side effect of claiming (see [`Plic::claim`]).
     /// Pending reads return the current pending bits; source 0 priority reads 0.
+    /// Unimplemented registers inside the aperture read 0, as in QEMU.
     pub fn read(&mut self, offset: u64, width: u32) -> Result<u64, FabricError> {
         self.window.check(offset, width)?;
         if width != 4 || !offset.is_multiple_of(4) {
@@ -525,7 +530,7 @@ impl Plic {
                 let word = (in_ctx / 4) as usize;
                 return Ok(u64::from(self.enable[ctx][word]));
             }
-            return Err(self.window.bad(offset, width, false));
+            return Ok(0);
         }
         if (CONTEXT_BASE..self.context_end()).contains(&offset) {
             let ctx = ((offset - CONTEXT_BASE) / CONTEXT_STRIDE) as usize;
@@ -533,17 +538,19 @@ impl Plic {
             return match in_ctx {
                 THRESHOLD_OFFSET => Ok(u64::from(self.threshold[ctx])),
                 CLAIM_OFFSET => Ok(u64::from(self.claim(ctx))),
-                _ => Err(self.window.bad(offset, width, false)),
+                _ => Ok(0),
             };
         }
-        Err(self.window.bad(offset, width, false))
+        // QEMU logs and returns 0 for unimplemented registers inside the PLIC aperture.
+        Ok(0)
     }
 
     /// Write a 4-byte PLIC register at `offset` relative to the base.
     ///
     /// Writing the claim/complete register completes the written source for that context
     /// (see [`Plic::complete`]). Pending is a read-only status region: writes are ignored,
-    /// as in QEMU. Source 0 priority writes are ignored.
+    /// as in QEMU. Source 0 priority writes and unimplemented registers inside the
+    /// aperture are ignored, as in QEMU (guest-error log only).
     pub fn write(&mut self, offset: u64, width: u32, value: u64) -> Result<(), FabricError> {
         self.window.check(offset, width)?;
         if width != 4 || !offset.is_multiple_of(4) {
@@ -567,13 +574,13 @@ impl Plic {
         if (ENABLE_BASE..self.enable_end()).contains(&offset) {
             let ctx = ((offset - ENABLE_BASE) / ENABLE_STRIDE) as usize;
             let in_ctx = (offset - ENABLE_BASE) % ENABLE_STRIDE;
+            // Words beyond the modeled source set are ignored, as in QEMU.
             if in_ctx < NUM_WORDS as u64 * 4 {
                 let word = (in_ctx / 4) as usize;
                 self.enable[ctx][word] = value as u32;
                 self.refresh_irq();
-                return Ok(());
             }
-            return Err(self.window.bad(offset, width, true));
+            return Ok(());
         }
         if (CONTEXT_BASE..self.context_end()).contains(&offset) {
             let ctx = ((offset - CONTEXT_BASE) / CONTEXT_STRIDE) as usize;
@@ -588,10 +595,11 @@ impl Plic {
                     self.complete(ctx, value as u32);
                     Ok(())
                 }
-                _ => Err(self.window.bad(offset, width, true)),
+                _ => Ok(()),
             };
         }
-        Err(self.window.bad(offset, width, true))
+        // QEMU logs and ignores writes to unimplemented registers inside the aperture.
+        Ok(())
     }
 }
 
@@ -1033,7 +1041,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_widths_offsets_and_ranges_are_rejected() {
+    fn invalid_widths_are_rejected_and_unimplemented_offsets_ignore() {
         let mut d = dev();
         // Every register is 4 bytes wide.
         for width in [1u32, 2, 8] {
@@ -1056,28 +1064,30 @@ mod tests {
         assert_eq!(d.read(0x2, 4), Err(bad(0x2, 4, false)));
         assert_eq!(d.read(0x1002, 4), Err(bad(0x1002, 4, false)));
         assert_eq!(d.write(0x200002, 4, 1), Err(bad(0x200002, 4, true)));
-        // Unimplemented words/context offsets inside the window are bad accesses.
-        assert_eq!(d.read(0x180, 4), Err(bad(0x180, 4, false)));
-        assert_eq!(d.write(0x180, 4, 1), Err(bad(0x180, 4, true)));
-        assert_eq!(d.read(pending(3), 4), Err(bad(pending(3), 4, false)));
-        assert_eq!(d.write(pending(3), 4, 1), Err(bad(pending(3), 4, true)));
+        // QEMU parity: unimplemented offsets inside the aperture read 0 and ignore writes.
+        // Zephyr's PLIC driver writes enable word 3 because its DT advertises 1024 sources;
+        // QEMU ignores that write instead of faulting the store.
+        assert_eq!(d.read(0x180, 4), Ok(0));
+        assert_eq!(d.write(0x180, 4, 1), Ok(()));
+        assert_eq!(d.read(pending(3), 4), Ok(0));
+        assert_eq!(d.write(pending(3), 4, 1), Ok(()));
+        assert_eq!(d.read(enable(CONTEXT_M, 3), 4), Ok(0));
         assert_eq!(
-            d.read(enable(CONTEXT_M, 3), 4),
-            Err(bad(enable(CONTEXT_M, 3), 4, false))
+            d.write(enable(CONTEXT_M, 3), 4, u64::from(u32::MAX)),
+            Ok(())
         );
+        assert_eq!(d.read(enable(CONTEXT_S, 3), 4), Ok(0));
         assert_eq!(
-            d.read(enable(CONTEXT_S, 3), 4),
-            Err(bad(enable(CONTEXT_S, 3), 4, false))
+            d.write(enable(CONTEXT_S, 3), 4, u64::from(u32::MAX)),
+            Ok(())
         );
-        assert_eq!(
-            d.read(enable(CONTEXT_S, 0) + 0x7c, 4),
-            Err(bad(enable(CONTEXT_S, 0) + 0x7c, 4, false))
-        );
-        assert_eq!(d.read(0x200008, 4), Err(bad(0x200008, 4, false)));
-        assert_eq!(d.write(0x200008, 4, 1), Err(bad(0x200008, 4, true)));
-        assert_eq!(d.read(0x201008, 4), Err(bad(0x201008, 4, false)));
-        assert_eq!(d.read(0x202000, 4), Err(bad(0x202000, 4, false)));
-        assert_eq!(d.read(0x5ffffc, 4), Err(bad(0x5ffffc, 4, false)));
+        assert_eq!(d.read(enable(CONTEXT_S, 0), 4), Ok(0));
+        assert_eq!(d.read(enable(CONTEXT_S, 0) + 0x7c, 4), Ok(0));
+        assert_eq!(d.read(0x200008, 4), Ok(0));
+        assert_eq!(d.write(0x200008, 4, 1), Ok(()));
+        assert_eq!(d.read(0x201008, 4), Ok(0));
+        assert_eq!(d.read(0x202000, 4), Ok(0));
+        assert_eq!(d.read(0x5ffffc, 4), Ok(0));
         // Outside the 6 MiB aperture is unmapped.
         assert_eq!(d.read(0x600000, 4), Err(unmapped(0x600000)));
         assert_eq!(d.write(0x600000, 4, 1), Err(unmapped(0x600000)));
@@ -1086,17 +1096,10 @@ mod tests {
             d.read(u64::MAX, 4),
             Err(FabricError::Unmapped { addr: u64::MAX })
         );
-        // Error addresses follow a custom base as well.
+        // Unimplemented in-aperture offsets ignore on a custom base as well.
         let custom_base = 0x3000_0000;
         let mut custom = Plic::new(custom_base, 0x1000);
-        assert_eq!(
-            custom.read(0x180, 4),
-            Err(FabricError::BadAccess {
-                addr: custom_base + 0x180,
-                width: 4,
-                write: false
-            })
-        );
+        assert_eq!(custom.read(0x180, 4), Ok(0));
         assert_eq!(
             custom.read(0x201004, 4),
             Err(FabricError::Unmapped {

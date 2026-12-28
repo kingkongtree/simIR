@@ -51,6 +51,27 @@ pub(crate) fn is_xatp_csr(addr: CsrAddr) -> bool {
     matches!(addr, csr::SATP | csr::VSATP | csr::HGATP)
 }
 
+/// True for the Sdtrig/Sdext CSRs added by ADR 0052 (trigger module, context filters,
+/// core debug registers). These bypass the H-specific raw CSR path and dispatch through
+/// the debug state handlers.
+pub(crate) fn is_debug_csr(addr: CsrAddr) -> bool {
+    matches!(
+        addr,
+        csr::SCONTEXT
+            | csr::MSCONTEXT
+            | csr::TSELECT
+            | csr::TDATA1
+            | csr::TDATA2
+            | csr::TDATA3
+            | csr::TINFO
+            | csr::MCONTEXT
+            | csr::DCSR
+            | csr::DPC
+            | csr::DSCRATCH0
+            | csr::DSCRATCH1
+    )
+}
+
 /// Result of an AIA CSR RMW: either completed locally or deferred to the hart's IMSIC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AiaOutcome {
@@ -462,6 +483,16 @@ impl State {
 
     /// Read a CSR with privilege/read-only/TVM legality from isa metadata.
     pub fn csr_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
+        if is_debug_csr(addr) {
+            let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
+            if self.debug_csr_blocked(addr) {
+                return Err(CsrError::Illegal(addr));
+            }
+            if self.mode < spec.min_priv {
+                return Err(CsrError::Privilege(addr));
+            }
+            return self.read_debug_csr(addr);
+        }
         if self.profile.contains(Extension::H) {
             self.h_csr_check(addr, false)?;
             return if is_h_aia_csr(addr) {
@@ -499,6 +530,12 @@ impl State {
     /// unknown CSRs and honors read masks and derived SD. Never mutates state.
     pub fn debug_csr_read(&self, addr: CsrAddr) -> Result<u64, CsrError> {
         csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
+        if is_debug_csr(addr) {
+            if self.debug_csr_blocked(addr) {
+                return Err(CsrError::Illegal(addr));
+            }
+            return self.read_debug_csr(addr);
+        }
         if self.profile.contains(Extension::H) {
             return if is_h_aia_csr(addr) {
                 self.h_aia_local_read(addr)
@@ -591,6 +628,19 @@ impl State {
 
     /// Write a CSR with privilege/read-only/WARL rules.
     pub fn csr_write(&mut self, addr: CsrAddr, value: u64) -> Result<(), CsrError> {
+        if is_debug_csr(addr) {
+            let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
+            if self.mode < spec.min_priv {
+                return Err(CsrError::Privilege(addr));
+            }
+            if spec.read_only {
+                return Err(CsrError::ReadOnly(addr));
+            }
+            if self.debug_csr_blocked(addr) {
+                return Err(CsrError::Illegal(addr));
+            }
+            return self.write_debug_csr(addr, value);
+        }
         if self.profile.contains(Extension::H) {
             self.h_csr_op(addr, value, u64::MAX, true)?;
             return Ok(());
@@ -627,6 +677,12 @@ impl State {
         let spec = csr::lookup_profile(addr, self.profile).ok_or(CsrError::Unknown(addr))?;
         if spec.read_only {
             return Err(CsrError::ReadOnly(addr));
+        }
+        if is_debug_csr(addr) {
+            if self.debug_csr_blocked(addr) {
+                return Err(CsrError::Illegal(addr));
+            }
+            return self.write_debug_csr(addr, value);
         }
         if self.profile.contains(Extension::H) {
             if is_h_aia_csr(addr) {

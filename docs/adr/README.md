@@ -59,6 +59,16 @@ consequences; one page each; add only when a decision is actually made.
 
 - [0048 — Unprivileged and supervisor-system ISA breadth, u64 extension bits, and RVA23.1/RVB23.1 + Zibi intake](0048-unpriv-sv-breadth-and-u64-extension-bits.md) (accepted 2026-12-28: closes ISA-03/ISA-04/ISA-05 with appended bits 28..33 (`unpriv`: Zbc/Zicond/Zihintpause/Zihintntl/Zimop/Zacas) and 34..37 (`sv`: Svpbmt/Svinval/Svade/Svvptc), u64 extension bits with legacy 4-byte low-word checkpoint encoding, and RVA23.1/RVB23.1 + Zibi intake dispositions; residual breadth split into Deferred ISA-06..ISA-09; frozen profiles and oracle strings unchanged)
 
+- [0049 — CMO extensions (Zicbom/Zicboz/Zicbop), explicit consumer, observable effects, and oracle](0049-cmo-zicbom-zicboz-zicbop-profile-and-consumer.md) (accepted 2026-12-28: closes ISA-01 with appended bits 38..40 and `--profile cmo`, typed `cbo.*`/`prefetch.*` decode/encode/execute, envcfg legality across M/S/U/HS/VS/VU, aligned 64-byte `cbo.zero` effects, DT block-size advertisement, LLVM-MC corpus, and the QEMU-matched `cmo` Linux initrd workload; frozen profiles and pins unchanged)
+
+- [0050 — RISC-V Server Platform v1.0 assessment, gap matrix, and recorded exclusion](0050-server-platform-v1-assessment-and-exclusion.md) (accepted 2026-12-28: closes PLAT-02 with a rule-by-rule gap matrix and an explicit exclusion — no server board preset/profile without golden evidence; frozen boards/profiles/DTB/pins unchanged)
+
+- [0051 — RVA23S64 profile composition audit and recorded exclusion](0051-rva23s64-composition-audit-and-exclusion.md) (accepted 2026-12-28: closes ISA-11 with a rule-by-rule composition matrix for RVA23S64 v1.0, LLVM 21.1.8/QEMU 11.1.3 support probes, and an explicit exclusion — no RVA23S64 profile alias/preset without golden evidence; mandatory gaps routed to ISA-06/ISA-08/ISA-10; frozen profiles/boards/DTB/pins unchanged)
+
+- [0052 — Sdtrig/Sdext minimal debug subset and opt-in `debug` profile](0052-sdtrig-sdext-debug-profile.md) (accepted 2026-12-28: closes ISA-10 with appended bits 41..42, `--profile debug`, 8-trigger mcontrol6/icount/itrigger/etrigger module with filters and action=0, Sdext `dcsr`/`dpc`/`dscratch` and `dcsr.step` behind a Debug Module seam, Debug Spec v1.0 (2025-02-21) pin, QEMU 11.1.3 shared mcontrol6 parity; frozen profiles/boards/DTB/pins unchanged)
+
+- [0055 — Accelerator ISA domain boundary and exclusion (Zve/Zvt, Coral NPU matrix/tensor)](0055-accelerator-isa-domain-boundary-exclusion.md) (accepted 2026-12-28: closes ISA-07 with a candidate-by-candidate boundary audit and explicit exclusion — no CPU-executed NPU Zve/Zvt or Coral NPU matrix/tensor instruction/CSR/profile/board/DTB/workload claim; CPU vector remains `rvv`/`rvv-fp`, accelerator stays `virt-accel`/`virt-simt`; LLVM 21/QEMU 11.1.3 reject experimental Zvt, no pinned manual revision; frozen profiles/boards/DTB/pins unchanged)
+
 Developer guides live in [docs/dev/](../dev/README.md). Host acceleration is tracked as
 tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029), the O3b two-stage
 TLB/permission cache is formally closed (ADR 0041), and native DBT/intra-machine threading
@@ -66,4 +76,10 @@ is formally closed without adoption (ADR 0042). Timing local models, offline cal
 cache-dimension parity, DSE admission boundaries, and R2 scope are
 ADR 0026/0043/0044/0045/0046; scalar cryptography and the `crypto` profile are
 ADR 0047; unprivileged/supervisor-system breadth, u64 extension bits, and RVA23.1/RVB23.1
-+ Zibi intake are ADR 0048.
++ Zibi intake are ADR 0048; CMO extensions, the `cmo` profile, and the `cmo` workload
+are ADR 0049; the Server Platform v1.0 assessment and recorded exclusion are ADR 0050;
+the RVA23S64 composition audit and recorded exclusion are ADR 0051; the Sdtrig/Sdext
+minimal debug subset and `debug` profile are ADR 0052; the minimal PCIe ECAM/MMIO/MSI
+subsystem and opt-in `virt-aia-pcie` boards are ADR 0053; the RISC-V IOMMU minimal
+host-bridge subset and opt-in `virt-aia-pcie-iommu` board are ADR 0054; the accelerator
+ISA domain boundary and recorded exclusion are ADR 0055.

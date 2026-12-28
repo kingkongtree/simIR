@@ -20,6 +20,7 @@ const MATTR_CRYPTO: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h,+zbkb
 const MATTR_UNPRIV: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h,+zbc,+zicond,+zihintpause,+zihintntl,+zimop,+zacas";
 const MATTR_SV: &str =
     "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h,+svpbmt,+svinval,+svade,+svvptc";
+const MATTR_CMO: &str = "+m,+a,+f,+d,+zba,+zbb,+zbs,+zicsr,+zifencei,+h,+zicbom,+zicboz,+zicbop";
 
 const CORPUS_UNPRIV: &[&str] = &[
     "clmulr a0, a1, a2",
@@ -48,6 +49,18 @@ const CORPUS_SV: &[&str] = &[
     "sinval.vma zero, zero",
     "sfence.w.inval",
     "sfence.inval.ir",
+];
+
+const CORPUS_CMO: &[&str] = &[
+    "cbo.inval (a0)",
+    "cbo.clean (a1)",
+    "cbo.flush (a2)",
+    "cbo.zero (a3)",
+    "prefetch.i 0(a0)",
+    "prefetch.i 32(a0)",
+    "prefetch.i -32(a1)",
+    "prefetch.r 64(a2)",
+    "prefetch.w 2016(a3)",
 ];
 
 const CORPUS_CRYPTO: &[&str] = &[
@@ -686,6 +699,17 @@ fn llvm_mc_assembles_simir_decodes_and_reassembles_identically() {
         .collect();
     let reassembledsv = assemble(&mc, MATTR_SV, &sim_textssv, &out.join("simsv.s"));
     assert_roundtrip(CORPUS_SV, &encodedsv, &reassembledsv, &sim_textssv);
+
+    let linescmo: Vec<String> = CORPUS_CMO.iter().map(|line| line.to_string()).collect();
+    let encodedcmo = assemble(&mc, MATTR_CMO, &linescmo, &out.join("corpuscmo.s"));
+    let sim_textscmo: Vec<String> = CORPUS_CMO
+        .iter()
+        .zip(encodedcmo.iter())
+        .enumerate()
+        .map(|(index, (case, original))| check_32bit_case(case, index, original))
+        .collect();
+    let reassembledcmo = assemble(&mc, MATTR_CMO, &sim_textscmo, &out.join("simcmo.s"));
+    assert_roundtrip(CORPUS_CMO, &encodedcmo, &reassembledcmo, &sim_textscmo);
 }
 
 #[test]

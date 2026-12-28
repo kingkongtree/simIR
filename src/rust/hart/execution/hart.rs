@@ -24,6 +24,8 @@ use crate::trap::{Trap, TrapCause, mmu_fault_cause};
 pub enum StepOutcome {
     Retired,
     Trapped,
+    /// Hart is halted in architectural Debug Mode (Sdext DM seam, ADR 0052).
+    Halted,
 }
 
 pub struct Hart {
@@ -256,6 +258,23 @@ impl Hart {
         result
     }
 
+    /// External Debug Module seam (ADR 0052): halt in Debug Mode with the supplied cause
+    /// (3 haltreq, 6 group, 7 other; pass 1 for ebreak only via the retired EBREAK path).
+    pub fn debug_halt(&mut self, cause: u64) {
+        self.state.debug_halt(cause);
+    }
+
+    /// External Debug Module seam: resume from Debug Mode to dpc/dcsr.prv; when
+    /// `dcsr.step` is set the next step re-enters Debug Mode with cause 4.
+    pub fn debug_resume(&mut self) -> bool {
+        self.state.debug_resume()
+    }
+
+    /// True while the hart is halted in Debug Mode.
+    pub fn in_debug_mode(&self) -> bool {
+        self.state.debug_mode()
+    }
+
     /// Trap registers active for the current privilege (debugger stop reasons).
     pub fn trap_info(&self) -> crate::state::TrapInfo {
         self.state.trap_info()
@@ -288,6 +307,10 @@ impl Hart {
     }
 
     fn step_inner(&mut self, bus: &mut impl Bus, sink: Option<&mut dyn EventSink>) -> StepOutcome {
+        if self.state.debug_mode() {
+            return StepOutcome::Halted;
+        }
+        self.state.debug.icount_write_suppressed = false;
         let pc = self.state.pc;
         if self.idle_detect {
             self.wfi_this_step = false;
@@ -315,11 +338,36 @@ impl Hart {
                 self.wfi_last_pc = None;
                 self.wfi_loop = None;
             }
-            self.state.enter_interrupt(code);
+            let source_mode = self.state.mode;
+            let stepping = self.state.dcsr_step();
+            self.state.trigger_icount_event(source_mode);
+            let target_mode = self.state.enter_interrupt(code);
+            let handler_pc = self.state.pc;
+            let mut trap_pc = pc;
+            let mut trap_epc = pc;
+            let mut trap_cause = (1u64 << 63) | code;
+            let trap_tval = 0;
+            if self
+                .state
+                .trigger_trap(source_mode, target_mode, code, true)
+            {
+                self.state
+                    .enter_trap(TrapCause::Breakpoint.code(), 0, handler_pc);
+                trap_pc = handler_pc;
+                trap_epc = handler_pc;
+                trap_cause = TrapCause::Breakpoint.code();
+            }
             let next_pc = self.state.pc;
-            obs.trap(pc, (1u64 << 63) | code, 0, pc, next_pc, None);
+            obs.trap(trap_pc, trap_cause, trap_tval, trap_epc, next_pc, None);
             self.state.tick(false);
+            if stepping {
+                self.state.enter_debug_step(next_pc);
+            }
             return StepOutcome::Trapped;
+        }
+        // Icount `pending` fires just before the next instruction in an enabled mode.
+        if let Some(tval) = self.state.trigger_pending_icount(pc) {
+            return self.take_trap(Trap::new(TrapCause::Breakpoint, tval, pc), None, &mut obs);
         }
         // IALIGN is 16 with C and 32 without it. Fetch parcels are 16-bit; a 32-bit
         // instruction may straddle a page boundary when pc % 4 == 2 (QEMU does the same
@@ -368,6 +416,13 @@ impl Hart {
             decode(bits).map_err(|_| ())
         };
         let raw = RawInsn { bits, len };
+        if let Some(tval) = self.state.trigger_exec(pc, bits, len) {
+            return self.take_trap(
+                Trap::new(TrapCause::Breakpoint, tval, pc),
+                Some(raw),
+                &mut obs,
+            );
+        }
         let ins = match decoded {
             Ok(ins) => ins,
             Err(()) => {
@@ -409,6 +464,17 @@ impl Hart {
         // Source operands are sampled before execution so the commit record carries the
         // pre-state values even when rd aliases rs1/rs2. The plain path has no observer and
         // skips these reads.
+        // Sdext: EBREAK in a mode whose dcsr.ebreakX bit is set enters Debug Mode directly
+        // (cause 1 beats step cause 4). Debug Mode itself is halted and never executes here.
+        if ins.op == Op::Ebreak && self.state.debug_ebreak_enabled(self.state.mode) {
+            self.state.enter_debug_ebreak(pc, ins.raw.len);
+            return StepOutcome::Halted;
+        }
+        let stepping = self.state.dcsr_step();
+        let source_mode = self.state.mode;
+        // Source operands are sampled before execution so the commit record carries the
+        // pre-state values even when rd aliases rs1/rs2. The plain path has no observer and
+        // skips these reads.
         let sources = if obs.is_active() {
             CommitRegs {
                 rs1_rdata: register_value(&self.state, ins.rs1),
@@ -423,6 +489,7 @@ impl Hart {
             Exec::Next(next) => {
                 self.state.pc = next;
                 self.state.tick(true);
+                self.state.trigger_icount_event(source_mode);
                 if self.idle_detect {
                     if self.wfi_this_step {
                         self.wfi_this_step = false;
@@ -452,6 +519,9 @@ impl Hart {
                         None => ir::effects(&ins),
                     };
                     obs.commit(pc, &ins, next, regs, effects);
+                }
+                if stepping {
+                    self.state.enter_debug_step(next);
                 }
                 StepOutcome::Retired
             }
@@ -520,18 +590,32 @@ impl Hart {
         // Synchronous delegation: a trap from below M goes to S when medeleg[cause] is
         // set (or stays in VS when hedeleg delegates a guest trap); M never delegates.
         // Asynchronous delivery goes through `enter_interrupt`, following mideleg/hideleg.
-        self.state
-            .enter_trap(trap.cause.code(), trap.tval, trap.epc);
+        let source_mode = self.state.mode;
+        self.state.trigger_icount_event(source_mode);
+        let cause = trap.cause.code();
+        let target_mode = self.state.enter_trap(cause, trap.tval, trap.epc);
+        let handler_pc = self.state.pc;
+        let mut trap_pc = trap.epc;
+        let mut trap_epc = trap.epc;
+        let mut trap_cause = cause;
+        let mut trap_tval = trap.tval;
+        if self
+            .state
+            .trigger_trap(source_mode, target_mode, cause, false)
+        {
+            self.state
+                .enter_trap(TrapCause::Breakpoint.code(), 0, handler_pc);
+            trap_pc = handler_pc;
+            trap_epc = handler_pc;
+            trap_cause = TrapCause::Breakpoint.code();
+            trap_tval = 0;
+        }
         let next_pc = self.state.pc;
-        obs.trap(
-            trap.epc,
-            trap.cause.code(),
-            trap.tval,
-            trap.epc,
-            next_pc,
-            insn,
-        );
+        obs.trap(trap_pc, trap_cause, trap_tval, trap_epc, next_pc, insn);
         self.state.tick(false);
+        if self.state.dcsr_step() {
+            self.state.enter_debug_step(next_pc);
+        }
         StepOutcome::Trapped
     }
 }
@@ -1490,5 +1574,245 @@ mod tests {
                 u64::from(word)
             );
         }
+    }
+
+    // ---- ADR 0049 CMO (Zicbom/Zicboz/Zicbop) guest execution and envcfg gating ------
+
+    const CBO_INVAL: u32 = 0x0005_200f;
+    const CBO_CLEAN: u32 = 0x0015_200f;
+    const CBO_FLUSH: u32 = 0x0025_200f;
+    const CBO_ZERO: u32 = 0x0045_200f;
+    const CBO_CBIE: u64 = 0x30;
+    const CBO_CBCFE: u64 = 1 << 6;
+    const CBO_CBZE: u64 = 1 << 7;
+
+    fn cmo_profile() -> Profile {
+        Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop()
+    }
+
+    #[test]
+    fn cmo_profile_executes_cache_management_and_prefetch() {
+        let reg = |i: u8| isa::Reg::new(i).unwrap();
+        let mut bus = RamBus::new();
+        let mut h = Hart::new(RAM_BASE, cmo_profile());
+        let addr = RAM_BASE + 0x2000;
+        for o in 0..128u64 {
+            bus.put(addr + o, 1, 0xa5);
+        }
+        // cbo.zero aligns rs1 down to the 64-byte block and writes eight 8-byte zeros.
+        h.state.write_x(reg(10), addr + 13);
+        assert_eq!(step_word(&mut h, &mut bus, CBO_ZERO), StepOutcome::Retired);
+        for o in 0..64u64 {
+            assert_eq!(bus.mem[(addr - RAM_BASE + o) as usize], 0, "zero byte {o}");
+        }
+        for o in 64..128u64 {
+            assert_eq!(bus.mem[(addr - RAM_BASE + o) as usize], 0xa5, "tail {o}");
+        }
+        assert_eq!(bus.writes.len(), 8);
+        assert!(
+            bus.writes
+                .iter()
+                .all(|&(a, w, v)| w == 8 && v == 0 && (a < addr + 64))
+        );
+        bus.writes.clear();
+        // clean/flush/inval retire without data writes (coherent memory model).
+        for word in [CBO_CLEAN, CBO_FLUSH, CBO_INVAL] {
+            assert_eq!(
+                step_word(&mut h, &mut bus, word),
+                StepOutcome::Retired,
+                "{word:#x}"
+            );
+        }
+        assert!(bus.writes.is_empty());
+        // Zicbop prefetch hints are NOPs in the cmo profile and in the frozen base profile.
+        for word in [0x0005_6013u32, 0x0215_6013, 0x0435_6013, 0xfe05_6013] {
+            assert_eq!(
+                step_word(&mut h, &mut bus, word),
+                StepOutcome::Retired,
+                "{word:#x}"
+            );
+            let mut base_bus = RamBus::new();
+            let mut base = Hart::new(RAM_BASE, Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs());
+            assert_eq!(
+                step_word(&mut base, &mut base_bus, word),
+                StepOutcome::Retired,
+                "{word:#x} base"
+            );
+            assert!(base_bus.writes.is_empty());
+        }
+        // cbo.zero on an unmapped block reports a store access fault at the aligned base.
+        h.state.write_x(reg(10), 0x9000_0013);
+        assert_eq!(step_word(&mut h, &mut bus, CBO_ZERO), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 7);
+        assert_eq!(h.state().csr_read(isa::csr::MTVAL).unwrap(), 0x9000_0000);
+    }
+
+    fn cmo_attempt(
+        profile: Profile,
+        mode: isa::Privilege,
+        virt: bool,
+        menvcfg: u64,
+        henvcfg: u64,
+        senvcfg: u64,
+        word: u32,
+    ) -> (StepOutcome, isa::Privilege, u64, Option<u64>) {
+        let mut bus = RamBus::new();
+        let mut h = Hart::new(RAM_BASE, profile);
+        let reg10 = isa::Reg::new(10).unwrap();
+        h.state.write_x(reg10, RAM_BASE + 0x2000);
+        if mode != isa::Privilege::Machine {
+            h.state.pmp.addr_write(0, (1u64 << 54) - 1);
+            h.state.pmp.cfg_write(0, 0x1f);
+        }
+        h.state.mode = mode;
+        h.state.virtual_enabled = virt;
+        h.state.menvcfg = menvcfg;
+        h.state.henvcfg = henvcfg;
+        h.state.senvcfg = senvcfg;
+        let outcome = step_word(&mut h, &mut bus, word);
+        let (cause, scause) = match h.state().mode() {
+            isa::Privilege::Machine => (h.state().csr_read(isa::csr::MCAUSE).unwrap(), None),
+            isa::Privilege::Supervisor => (0, Some(h.state().csr_read(isa::csr::SCAUSE).unwrap())),
+            isa::Privilege::User => (0, None),
+        };
+        (outcome, h.state().mode(), cause, scause)
+    }
+
+    #[test]
+    fn cmo_envcfg_gating_across_privilege_and_guest_modes() {
+        let cmo = cmo_profile();
+        let base = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        // Base profile: cbo.* is an illegal instruction even in M mode.
+        let mut bus = RamBus::new();
+        let mut h = Hart::new(RAM_BASE, base);
+        assert_eq!(step_word(&mut h, &mut bus, CBO_ZERO), StepOutcome::Trapped);
+        assert_eq!(h.state().csr_read(isa::csr::MCAUSE).unwrap(), 2);
+
+        // M mode ignores envcfg enables.
+        for word in [CBO_INVAL, CBO_CLEAN, CBO_FLUSH, CBO_ZERO] {
+            let (out, _, _, _) = cmo_attempt(cmo, isa::Privilege::Machine, false, 0, 0, 0, word);
+            assert_eq!(out, StepOutcome::Retired, "{word:#x} M");
+        }
+        // S mode V=0: menvcfg field gates each group (CBIE any nonzero, CBCFE/CBZE bits).
+        for (word, mask) in [
+            (CBO_INVAL, CBO_CBIE),
+            (CBO_CLEAN, CBO_CBCFE),
+            (CBO_FLUSH, CBO_CBCFE),
+            (CBO_ZERO, CBO_CBZE),
+        ] {
+            for enabled in [0u64, mask] {
+                let (out, _, cause, _) =
+                    cmo_attempt(cmo, isa::Privilege::Supervisor, false, enabled, 0, 0, word);
+                if enabled == 0 {
+                    assert_eq!(out, StepOutcome::Trapped, "{word:#x} S off");
+                    assert_eq!(cause, 2, "{word:#x} S off cause");
+                } else {
+                    assert_eq!(out, StepOutcome::Retired, "{word:#x} S on");
+                }
+            }
+            // Unrelated groups stay illegal.
+            let other = if mask == CBO_CBZE {
+                CBO_CBCFE
+            } else {
+                CBO_CBZE
+            };
+            let (out, _, cause, _) =
+                cmo_attempt(cmo, isa::Privilege::Supervisor, false, other, 0, 0, word);
+            assert_eq!(out, StepOutcome::Trapped, "{word:#x} S wrong bit");
+            assert_eq!(cause, 2, "{word:#x} S wrong bit cause");
+        }
+        // CBIE is a 2-bit field: values 1 (flush) and 3 (inval) both enable.
+        for cbie in [0x10u64, CBO_CBIE] {
+            let (out, _, _, _) = cmo_attempt(
+                cmo,
+                isa::Privilege::Supervisor,
+                false,
+                cbie,
+                0,
+                0,
+                CBO_INVAL,
+            );
+            assert_eq!(out, StepOutcome::Retired, "cbie {cbie:#x}");
+        }
+        // U mode V=0: menvcfg and senvcfg both need the enable; illegal traps delegate.
+        for (word, mask) in [(CBO_ZERO, CBO_CBZE), (CBO_INVAL, CBO_CBIE)] {
+            let (out, _, cause, _) =
+                cmo_attempt(cmo, isa::Privilege::User, false, mask, 0, 0, word);
+            assert_eq!(out, StepOutcome::Trapped, "{word:#x} U senvcfg off");
+            assert_eq!(cause, 2);
+            let (out, _, _, _) = cmo_attempt(cmo, isa::Privilege::User, false, mask, 0, mask, word);
+            assert_eq!(out, StepOutcome::Retired, "{word:#x} U on");
+        }
+        // Delegated illegal instruction from U reaches S with stval = raw bits.
+        let mut bus = RamBus::new();
+        let mut h = Hart::new(RAM_BASE, cmo);
+        h.state.pmp.addr_write(0, (1u64 << 54) - 1);
+        h.state.pmp.cfg_write(0, 0x1f);
+        h.state.csr_write(isa::csr::MEDELEG, 1 << 2).unwrap();
+        h.state.mode = isa::Privilege::User;
+        assert_eq!(step_word(&mut h, &mut bus, CBO_ZERO), StepOutcome::Trapped);
+        assert_eq!(h.state().mode(), isa::Privilege::Supervisor);
+        assert_eq!(h.state().csr_read(isa::csr::SCAUSE).unwrap(), 2);
+        assert_eq!(
+            h.state().csr_read(isa::csr::STVAL).unwrap(),
+            u64::from(CBO_ZERO)
+        );
+
+        // VS/VU: menvcfg first (illegal when off), then henvcfg/senvcfg raise virtual
+        // instruction faults (cause 22), matching QEMU check_zicbo_envcfg.
+        let cmo_h = Profile::from_bits(cmo.bits() | (1u64 << Extension::H as u32)).unwrap();
+        let (out, _, cause, _) = cmo_attempt(
+            cmo_h,
+            isa::Privilege::Supervisor,
+            true,
+            0,
+            CBO_CBZE,
+            0,
+            CBO_ZERO,
+        );
+        assert_eq!(out, StepOutcome::Trapped);
+        assert_eq!(cause, 2, "VS menvcfg off is illegal");
+        let (out, _, cause, _) = cmo_attempt(
+            cmo_h,
+            isa::Privilege::Supervisor,
+            true,
+            CBO_CBZE,
+            0,
+            0,
+            CBO_ZERO,
+        );
+        assert_eq!(out, StepOutcome::Trapped);
+        assert_eq!(cause, 22, "VS henvcfg off is virtual");
+        let (out, _, _, _) = cmo_attempt(
+            cmo_h,
+            isa::Privilege::Supervisor,
+            true,
+            CBO_CBZE,
+            CBO_CBZE,
+            0,
+            CBO_ZERO,
+        );
+        assert_eq!(out, StepOutcome::Retired, "VS enabled cbo.zero");
+        let (out, _, cause, _) = cmo_attempt(
+            cmo_h,
+            isa::Privilege::User,
+            true,
+            CBO_CBZE,
+            CBO_CBZE,
+            0,
+            CBO_ZERO,
+        );
+        assert_eq!(out, StepOutcome::Trapped);
+        assert_eq!(cause, 22, "VU senvcfg off is virtual");
+        let (out, _, _, _) = cmo_attempt(
+            cmo_h,
+            isa::Privilege::User,
+            true,
+            CBO_CBZE,
+            CBO_CBZE,
+            CBO_CBZE,
+            CBO_ZERO,
+        );
+        assert_eq!(out, StepOutcome::Retired, "VU enabled cbo.zero");
     }
 }

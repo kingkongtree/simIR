@@ -17,7 +17,7 @@ SAMPLE=25000
 MAX_STEPS=400000000
 STOP_MARKER=""
 JOBS=5
-WORKLOADS="base,llama2-int8,isp-conv,crypto,kvm-guest,llm-ops,stack,kvm-smp,simd,smp,simt,crypto-zk"
+WORKLOADS="base,llama2-int8,isp-conv,crypto,kvm-guest,llm-ops,stack,kvm-smp,simd,smp,simt,crypto-zk,cmo,realdata"
 LAYERS="ir,dialect"
 CATEGORIES="decode,csr,control,memory,device,trap"
 while [ $# -gt 0 ]; do
@@ -70,13 +70,14 @@ source "$ROOT/scripts/env.sh"
 : "${SIM_LINUX_FW:?SIM_LINUX_FW not set}"
 : "${SIM_LINUX_KERNEL:?SIM_LINUX_KERNEL not set}"
 : "${SIM_WORKLOAD_ROOTFS:?SIM_WORKLOAD_ROOTFS not set}"
+: "${SIM_REALDATA_DATASET:?SIM_REALDATA_DATASET not set}"
 SIMIR="$ROOT/target/release/simir"
 [ -x "$SIMIR" ] || { echo "[collect-dump] missing $SIMIR; run scripts/build.sh --release" >&2; exit 2; }
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR/summary.txt"
 INITRD_DIR="$ROOT/evidence/log/workloads/initrd"
 mkdir -p "$INITRD_DIR"
-for n in simd smp simt crypto-zk; do
+for n in simd smp simt crypto-zk cmo realdata; do
     python3 "$ROOT/tools/workloads/initrd.py" build --name "$n" --out-dir "$INITRD_DIR" --root "$ROOT" >/dev/null
 done
 pids=()
@@ -88,7 +89,7 @@ for w in "${WL[@]}"; do
         extra=()
         [ -n "$STOP_MARKER" ] && extra+=(--stop-marker "$STOP_MARKER")
         case "$w" in
-            simd|smp|simt|crypto-zk) extra+=(--initrd "$INITRD_DIR/$w.cpio") ;;
+            simd|smp|simt|crypto-zk|cmo|realdata) extra+=(--initrd "$INITRD_DIR/$w.cpio") ;;
             *) extra+=(--rootfs "$SIM_WORKLOAD_ROOTFS") ;;
         esac
         rc=0

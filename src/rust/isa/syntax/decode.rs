@@ -393,7 +393,31 @@ fn decode_op_imm(f: &Fields) -> Result<Instruction, DecodeError> {
         2 => Ok(f.i(Op::Slti, imm)),
         3 => Ok(f.i(Op::Sltiu, imm)),
         4 => Ok(f.i(Op::Xori, imm)),
-        6 => Ok(f.i(Op::Ori, imm)),
+        6 => {
+            // Zicbop prefetch.i/r/w: ORI with rd=x0 and imm[4:0] = 0/1/3; the upper
+            // immediate bits hold a 32-byte-scaled signed offset. The degenerate
+            // ori x0, x0, imm hint stays ORI.
+            let low = (f.word >> 20) & 0x1f;
+            if f.rd_bits == 0 && f.rs1_bits != 0 && matches!(low, 0 | 1 | 3) {
+                let op = match low {
+                    0 => Op::PrefetchI,
+                    1 => Op::PrefetchR,
+                    _ => Op::PrefetchW,
+                };
+                let offset = imm_i(f.word) & !0x1f;
+                return Ok(Instruction {
+                    raw: f.raw(),
+                    op,
+                    rd: None,
+                    rs1: Some(f.rs1),
+                    rs2: None,
+                    rs3: None,
+                    imm: Some(Imm::I(offset)),
+                    csr: None,
+                });
+            }
+            Ok(f.i(Op::Ori, imm))
+        }
         7 => Ok(f.i(Op::Andi, imm)),
         1 => match funct6 {
             0x00 => Ok(f.i(Op::Slli, Imm::Shamt(shamt))),
@@ -655,6 +679,30 @@ fn decode_misc_mem(f: &Fields) -> Result<Instruction, DecodeError> {
                 return Err(DecodeError::new(f.word, "fence.i reserved fields"));
             }
             Ok(f.system(Op::FenceI))
+        }
+        2 => {
+            // Zicbom/Zicboz CMO encodings: funct7=0, rd=0, and bits 24:20 select the
+            // operation (0 inval, 1 clean, 2 flush, 4 zero).
+            if f.rd_bits != 0 || f.funct7 != 0 {
+                return Err(DecodeError::new(f.word, "reserved CMO encoding"));
+            }
+            let op = match f.rs2_bits {
+                0 => Op::CboInval,
+                1 => Op::CboClean,
+                2 => Op::CboFlush,
+                4 => Op::CboZero,
+                _ => return Err(DecodeError::new(f.word, "reserved CMO selector")),
+            };
+            Ok(Instruction {
+                raw: f.raw(),
+                op,
+                rd: None,
+                rs1: Some(f.rs1),
+                rs2: None,
+                rs3: None,
+                imm: None,
+                csr: None,
+            })
         }
         _ => Err(DecodeError::new(f.word, "reserved misc-mem funct3")),
     }
@@ -1291,6 +1339,59 @@ mod tests {
         // FENCE rd/rs1 are reserved and must be zero.
         assert!(decode(0x0ff0_000f | (1 << 7)).is_err());
         assert!(decode(0x0ff0_000f | (1 << 15)).is_err());
+    }
+
+    #[test]
+    fn decodes_cmo_and_prefetch_hints() {
+        for (word, op) in [
+            (0x0005_200f, Op::CboInval),
+            (0x0015_200f, Op::CboClean),
+            (0x0025_200f, Op::CboFlush),
+            (0x0045_200f, Op::CboZero),
+        ] {
+            let i = ins(word);
+            assert_eq!(i.op, op, "{word:#x}");
+            assert_eq!(i.rd, None);
+            assert_eq!(i.rs1, Reg::new(10));
+            assert_eq!(i.rs2, None);
+            assert_eq!(i.imm, None);
+            assert_eq!(crate::encode(&i).unwrap(), word, "{word:#x}");
+            assert_eq!(
+                crate::format_instruction(&i),
+                format!("{} (a0)", op.mnemonic()),
+                "{word:#x}"
+            );
+        }
+        // Zicbom/Zicboz errors: reserved selector, rd != 0, funct7 != 0.
+        assert!(decode(0x0035_200f).is_err());
+        assert!(decode(0x0045_200f | (1 << 7)).is_err());
+        assert!(decode(0x0045_200f | (1 << 25)).is_err());
+
+        // Zicbop prefetch.i/r/w: ORI x0, rs1, offset<<5 | kind (0/1/3).
+        for (word, op, offset, text) in [
+            (0x0005_6013, Op::PrefetchI, 0i64, "prefetch.i 0(a0)"),
+            (0x0205_6013, Op::PrefetchI, 32, "prefetch.i 32(a0)"),
+            (0xfe05_6013, Op::PrefetchI, -32, "prefetch.i -32(a0)"),
+            (0x0215_6013, Op::PrefetchR, 32, "prefetch.r 32(a0)"),
+            (0x0435_6013, Op::PrefetchW, 64, "prefetch.w 64(a0)"),
+        ] {
+            let i = ins(word);
+            assert_eq!(i.op, op, "{word:#x}");
+            assert_eq!(i.rs1, Reg::new(10));
+            assert_eq!(i.imm, Some(Imm::I(offset)), "{word:#x}");
+            assert_eq!(crate::encode(&i).unwrap(), word, "{word:#x}");
+            assert_eq!(crate::format_instruction(&i), text, "{word:#x}");
+        }
+        // ORI x0, a0, imm with a non-prefetch low-5 selector stays ORI; the
+        // canonical ori x0, x0, 0 HINT also stays ORI.
+        assert_eq!(ins(0x0025_6013).op, Op::Ori);
+        assert_eq!(ins(0x0000_6013).op, Op::Ori);
+        // Encoding rejects misaligned/out-of-range prefetch offsets.
+        let mut bad = ins(0x0205_6013);
+        bad.imm = Some(Imm::I(1));
+        assert!(crate::encode(&bad).is_err());
+        bad.imm = Some(Imm::I(2048));
+        assert!(crate::encode(&bad).is_err());
     }
 
     #[test]

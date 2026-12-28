@@ -134,6 +134,11 @@ const fn test_phandle_aia(harts: u32) -> u32 {
     5 + 2 * harts
 }
 
+/// Phandle for /soc/iommu@base on an IOMMU board, after the AIA test phandle.
+const fn iommu_phandle(harts: u32) -> u32 {
+    6 + 2 * harts
+}
+
 /// Phandle of /soc/test@100000 (and the poweroff/reboot regmap) for this config.
 fn test_phandle_for(cfg: &DtbConfig) -> u32 {
     if cfg.aia.is_some() {
@@ -376,6 +381,28 @@ pub struct VirtioMmioConfig {
     pub irq: u32,
 }
 
+/// PCIe host bridge windows (/soc/pci@ecam_base), matching the QEMU GPEX DTB node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PciConfig {
+    pub ecam_base: u64,
+    pub ecam_size: u64,
+    pub mmio32_base: u64,
+    pub mmio32_size: u64,
+    pub mmio64_base: u64,
+    pub mmio64_size: u64,
+    pub pio_base: u64,
+    pub pio_size: u64,
+}
+
+/// Platform RISC-V IOMMU node (/soc/iommu@base) matching QEMU `iommu-sys=on`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IommuConfig {
+    pub base: u64,
+    pub size: u64,
+    /// First APLIC_S wired interrupt source (four contiguous sources: base..=base+3).
+    pub irq_base: u32,
+}
+
 /// Typed description of the generated device tree.
 ///
 /// Default (and [DtbConfig::virt_1g]) matches the QEMU virt board with -m 1024, one hart
@@ -400,6 +427,10 @@ pub struct DtbConfig {
     pub isa_extensions: Vec<String>,
     /// mmu-type for the CPU (e.g. riscv,sv57).
     pub mmu_type: String,
+    /// Optional Zicbom/Zicboz/Zicbop block sizes (bytes), omitted for frozen profiles.
+    pub cbom_block_size: Option<u32>,
+    pub cboz_block_size: Option<u32>,
+    pub cbop_block_size: Option<u32>,
     /// /chosen/bootargs.
     pub bootargs: String,
     /// Optional /chosen/linux,initrd-start and -end range. QEMU overwrites these when
@@ -423,6 +454,10 @@ pub struct DtbConfig {
     pub virtio_mmio: Vec<VirtioMmioConfig>,
     /// Optional AIA interrupt-controller layout; `None` keeps the PLIC tree.
     pub aia: Option<AiaConfig>,
+    /// Optional `/soc/pci@` ECAM host bridge node; absent from frozen trees.
+    pub pci: Option<PciConfig>,
+    /// Optional `/soc/iommu@` platform IOMMU node (ADR 0054); absent from frozen trees.
+    pub iommu: Option<IommuConfig>,
 }
 
 impl Default for DtbConfig {
@@ -439,6 +474,9 @@ impl Default for DtbConfig {
                 .map(|ext| (*ext).to_string())
                 .collect(),
             mmu_type: DEFAULT_MMU_TYPE.to_string(),
+            cbom_block_size: None,
+            cboz_block_size: None,
+            cbop_block_size: None,
             bootargs: DEFAULT_BOOTARGS.to_string(),
             initrd: None,
             serial: SerialConfig::default(),
@@ -450,6 +488,8 @@ impl Default for DtbConfig {
             fw_cfg: None,
             virtio_mmio: Vec::new(),
             aia: None,
+            pci: None,
+            iommu: None,
         }
     }
 }
@@ -487,6 +527,18 @@ impl DtbConfig {
     /// Add one virtio-mmio transport slot under /soc.
     pub fn with_virtio_mmio(mut self, slot: VirtioMmioConfig) -> Self {
         self.virtio_mmio.push(slot);
+        self
+    }
+
+    /// Add the `/soc/pci@` ECAM host bridge node.
+    pub fn with_pci(mut self, pci: PciConfig) -> Self {
+        self.pci = Some(pci);
+        self
+    }
+
+    /// Add the `/soc/iommu@` platform IOMMU node and the PCIe `iommu-map` link.
+    pub fn with_iommu(mut self, iommu: IommuConfig) -> Self {
+        self.iommu = Some(iommu);
         self
     }
 
@@ -714,6 +766,15 @@ fn encode_cpus(w: &mut FdtWriter, cfg: &DtbConfig) {
         w.prop_str("riscv,isa-base", &cfg.isa_base);
         w.prop_str("riscv,isa", &isa);
         w.prop_str("mmu-type", &cfg.mmu_type);
+        if let Some(size) = cfg.cbom_block_size {
+            w.prop_u32("riscv,cbom-block-size", size);
+        }
+        if let Some(size) = cfg.cboz_block_size {
+            w.prop_u32("riscv,cboz-block-size", size);
+        }
+        if let Some(size) = cfg.cbop_block_size {
+            w.prop_u32("riscv,cbop-block-size", size);
+        }
         w.begin_node("interrupt-controller");
         w.prop_u32("#interrupt-cells", 1);
         w.prop_empty("interrupt-controller");
@@ -858,7 +919,101 @@ fn encode_soc(w: &mut FdtWriter, cfg: &DtbConfig) {
     w.prop_string_list("compatible", &["sifive,clint0", "riscv,clint0"]);
     w.end_node();
 
+    encode_pci(w, cfg, PciInterrupts::Plic(plic));
     w.end_node();
+}
+
+/// Emit the `/soc/pci@` ECAM host bridge node (QEMU GPEX shape: reg, ranges, bus-range,
+/// interrupt-map swizzle, optional AIA `msi-parent`). Absent unless `cfg.pci` is set.
+fn encode_pci(w: &mut FdtWriter, cfg: &DtbConfig, interrupts: PciInterrupts) {
+    let Some(pci) = cfg.pci else {
+        return;
+    };
+    w.begin_node(&format!("pci@{:x}", pci.ecam_base));
+    w.prop_u32("#address-cells", 3);
+    w.prop_u32("#interrupt-cells", 1);
+    w.prop_u32("#size-cells", 2);
+    w.prop_str("compatible", "pci-host-ecam-generic");
+    w.prop_str("device_type", "pci");
+    w.prop_u32("linux,pci-domain", 0);
+    let last_bus = if pci.ecam_size >= 0x10_0000 {
+        (pci.ecam_size / 0x10_0000 - 1).min(0xff) as u32
+    } else {
+        0
+    };
+    w.prop_cells("bus-range", &[0, last_bus]);
+    w.prop_empty("dma-coherent");
+    if let PciInterrupts::Aia { imsic_s, .. } = interrupts {
+        w.prop_u32("msi-parent", imsic_s);
+    }
+    if let (Some(_), PciInterrupts::Aia { .. }) = (cfg.iommu, interrupts) {
+        w.prop_cells(
+            "iommu-map",
+            &[0, iommu_phandle(cpu_count(cfg)), 0, 0x1_0000],
+        );
+    }
+    w.prop_reg("reg", pci.ecam_base, pci.ecam_size);
+    let mut ranges = Vec::with_capacity(21);
+    for (kind, child_base, parent_base, size) in [
+        (0x0100_0000u32, 0u64, pci.pio_base, pci.pio_size),
+        (
+            0x0200_0000u32,
+            pci.mmio32_base,
+            pci.mmio32_base,
+            pci.mmio32_size,
+        ),
+        (
+            0x0300_0000u32,
+            pci.mmio64_base,
+            pci.mmio64_base,
+            pci.mmio64_size,
+        ),
+    ] {
+        push_u64_cells(&mut ranges, child_base);
+        push_u64_cells(&mut ranges, parent_base);
+        push_u64_cells(&mut ranges, size);
+        // The PCI address is a 3-cell phys.hi/phys.mid/phys.lo triple where the range kind
+        // occupies phys.hi; rebuild the first cell ahead of the two address cells.
+        let pos = ranges.len() - 6;
+        ranges.insert(pos, kind);
+    }
+    w.prop_cells("ranges", &ranges);
+    w.prop_cells("interrupt-map-mask", &[0x1800, 0, 0, 7]);
+    let mut map = Vec::with_capacity(16 * 7);
+    for dev in 0..4u32 {
+        for pin in 0..4u32 {
+            let irq_nr = 0x20 + ((pin + dev) % 4);
+            map.push(dev << 11);
+            map.push(0);
+            map.push(0);
+            map.push(pin + 1);
+            match interrupts {
+                PciInterrupts::Plic(phandle) => {
+                    map.push(phandle);
+                    map.push(irq_nr);
+                }
+                PciInterrupts::Aia { parent, .. } => {
+                    map.push(parent);
+                    map.push(irq_nr);
+                    map.push(4);
+                }
+            }
+        }
+    }
+    w.prop_cells("interrupt-map", &map);
+    w.end_node();
+}
+
+fn push_u64_cells(out: &mut Vec<u32>, value: u64) {
+    out.push((value >> 32) as u32);
+    out.push(value as u32);
+}
+
+/// Interrupt routing target for the PCIe host node.
+#[derive(Clone, Copy)]
+enum PciInterrupts {
+    Plic(u32),
+    Aia { parent: u32, imsic_s: u32 },
 }
 
 /// Per-hart IMSIC `interrupts-extended` pairs `[cpu-intc phandle, line]` in hart order.
@@ -919,6 +1074,25 @@ fn encode_soc_aia(w: &mut FdtWriter, cfg: &DtbConfig, harts: u32, aia: AiaConfig
         w.prop_u32("interrupt-parent", aplic_s);
         w.prop_reg("reg", slot.base, slot.size);
         w.prop_str("compatible", "virtio,mmio");
+        w.end_node();
+    }
+
+    // Platform RISC-V IOMMU (QEMU `iommu-sys=on`): four edge-low interrupts on the
+    // S-level APLIC and MSI parent S IMSIC; the PCIe iommu-map links RIDs to this phandle.
+    if let Some(iommu) = cfg.iommu {
+        w.begin_node(&format!("iommu@{:x}", iommu.base));
+        w.prop_u32("msi-parent", imsic_s);
+        let mut irqs = Vec::with_capacity(8);
+        for offset in 0..4u32 {
+            irqs.push(iommu.irq_base + offset);
+            irqs.push(1);
+        }
+        w.prop_cells("interrupts", &irqs);
+        w.prop_u32("interrupt-parent", aplic_s);
+        w.prop_reg("reg", iommu.base, iommu.size);
+        w.prop_u32("phandle", iommu_phandle(harts));
+        w.prop_u32("#iommu-cells", 1);
+        w.prop_str("compatible", "riscv,iommu");
         w.end_node();
     }
 
@@ -992,6 +1166,14 @@ fn encode_soc_aia(w: &mut FdtWriter, cfg: &DtbConfig, harts: u32, aia: AiaConfig
     w.prop_string_list("compatible", &["sifive,clint0", "riscv,clint0"]);
     w.end_node();
 
+    encode_pci(
+        w,
+        cfg,
+        PciInterrupts::Aia {
+            parent: aplic_s,
+            imsic_s,
+        },
+    );
     w.end_node();
 }
 
@@ -1924,6 +2106,9 @@ mod tests {
                 .map(|ext| (*ext).to_string())
                 .collect(),
             mmu_type: "riscv,sv48".to_string(),
+            cbom_block_size: None,
+            cboz_block_size: None,
+            cbop_block_size: None,
             bootargs: "console=ttyS0 debug".to_string(),
             initrd: Some(InitrdRange::new(0x5000_0000, 0x5000_1000)),
             serial: SerialConfig {
@@ -1962,6 +2147,8 @@ mod tests {
             fw_cfg: None,
             virtio_mmio: Vec::new(),
             aia: None,
+            pci: None,
+            iommu: None,
         };
         let fdt = Fdt::parse(build_dtb(&cfg));
         let root = &fdt.root;
@@ -2170,6 +2357,147 @@ mod tests {
         assert_eq!(
             DtbConfig::default().with_bootargs("debug").bootargs,
             "debug"
+        );
+    }
+
+    #[test]
+    fn pcie_node_matches_qemu_gpex_shape_only_when_configured() {
+        let frozen = Fdt::parse(build_dtb(&DtbConfig::virt_aia()));
+        assert!(frozen.root.child("soc").opt_child("pci@30000000").is_none());
+
+        let pci = PciConfig {
+            ecam_base: 0x3000_0000,
+            ecam_size: 0x1000_0000,
+            mmio32_base: 0x4000_0000,
+            mmio32_size: 0x4000_0000,
+            mmio64_base: 0x4_0000_0000,
+            mmio64_size: 0x4_0000_0000,
+            pio_base: 0x0300_0000,
+            pio_size: 0x1_0000,
+        };
+        let fdt = Fdt::parse(build_dtb(&DtbConfig::virt_aia().with_pci(pci)));
+        let soc = fdt.root.child("soc");
+        let node = soc.child("pci@30000000");
+        assert_eq!(node.str_prop("compatible"), "pci-host-ecam-generic");
+        assert_eq!(node.str_prop("device_type"), "pci");
+        assert_eq!(node.u32_prop("#address-cells"), 3);
+        assert_eq!(node.u32_prop("#interrupt-cells"), 1);
+        assert_eq!(node.u32_prop("#size-cells"), 2);
+        assert_eq!(node.u32_prop("linux,pci-domain"), 0);
+        assert_eq!(node.u32_prop("msi-parent"), imsic_s_phandle(1));
+        assert_reg(node, 0x3000_0000, 0x1000_0000);
+        assert_eq!(node.cells_prop("bus-range"), vec![0, 0xff]);
+        assert_eq!(
+            node.cells_prop("ranges"),
+            vec![
+                0x0100_0000,
+                0,
+                0,
+                0,
+                0x0300_0000,
+                0,
+                0x1_0000,
+                0x0200_0000,
+                0,
+                0x4000_0000,
+                0,
+                0x4000_0000,
+                0,
+                0x4000_0000,
+                0x0300_0000,
+                4,
+                0,
+                4,
+                0,
+                4,
+                0,
+            ]
+        );
+        assert_eq!(node.cells_prop("interrupt-map-mask"), vec![0x1800, 0, 0, 7]);
+        let map = node.cells_prop("interrupt-map");
+        assert_eq!(map.len(), 16 * 7);
+        // First slot (dev 0 swizzle base) maps pin 1..4 to APLIC_S sources 0x20..0x23.
+        for pin in 0..4usize {
+            let entry = &map[pin * 7..(pin + 1) * 7];
+            assert_eq!(entry[0..4], [0, 0, 0, pin as u32 + 1]);
+            assert_eq!(entry[4], aplic_s_phandle(1));
+            assert_eq!(entry[5], 0x20 + pin as u32);
+            assert_eq!(entry[6], 4);
+        }
+        // Dev 1 (our endpoint) swizzles pin 1 to 0x21 like QEMU.
+        let dev1 = &map[4 * 7..5 * 7];
+        assert_eq!(dev1[0..5], [0x800, 0, 0, 1, aplic_s_phandle(1)]);
+        assert_eq!(dev1[5], 0x21);
+        // PLIC boards route to the PLIC phandle with one-cell specifiers.
+        let plic = Fdt::parse(build_dtb(&DtbConfig::virt_full().with_pci(pci)));
+        let plic_node = plic.root.child("soc").child("pci@30000000");
+        assert!(!plic_node.has_prop("msi-parent"));
+        let plic_map = plic_node.cells_prop("interrupt-map");
+        assert_eq!(plic_map.len(), 16 * 6);
+        assert_eq!(plic_map[4], plic_phandle(1));
+        assert_eq!(plic_map[5], 0x20);
+    }
+
+    #[test]
+    fn iommu_node_matches_qemu_shape_only_when_configured() {
+        let pci = PciConfig {
+            ecam_base: 0x3000_0000,
+            ecam_size: 0x1000_0000,
+            mmio32_base: 0x4000_0000,
+            mmio32_size: 0x4000_0000,
+            mmio64_base: 0x4_0000_0000,
+            mmio64_size: 0x4_0000_0000,
+            pio_base: 0x0300_0000,
+            pio_size: 0x1_0000,
+        };
+        let iommu = IommuConfig {
+            base: 0x0301_0000,
+            size: 0x1000,
+            irq_base: 36,
+        };
+        let fdt = Fdt::parse(build_dtb(
+            &DtbConfig::virt_aia().with_pci(pci).with_iommu(iommu),
+        ));
+        let soc = fdt.root.child("soc");
+        let node = soc.child("iommu@3010000");
+        assert_eq!(node.str_prop("compatible"), "riscv,iommu");
+        assert_eq!(node.u32_prop("#iommu-cells"), 1);
+        assert_eq!(node.u32_prop("phandle"), iommu_phandle(1));
+        assert_eq!(node.u32_prop("msi-parent"), imsic_s_phandle(1));
+        assert_eq!(node.u32_prop("interrupt-parent"), aplic_s_phandle(1));
+        assert_reg(node, 0x0301_0000, 0x1000);
+        assert_eq!(
+            node.cells_prop("interrupts"),
+            vec![0x24, 1, 0x25, 1, 0x26, 1, 0x27, 1]
+        );
+        let pci_node = soc.child("pci@30000000");
+        assert_eq!(
+            pci_node.cells_prop("iommu-map"),
+            vec![0, iommu_phandle(1), 0, 0x1_0000]
+        );
+        // Frozen AIA trees and PCIe-only boards carry neither node nor map.
+        let pcie_only = Fdt::parse(build_dtb(&DtbConfig::virt_aia().with_pci(pci)));
+        assert!(
+            pcie_only
+                .root
+                .child("soc")
+                .opt_child("iommu@3010000")
+                .is_none()
+        );
+        assert!(
+            !pcie_only
+                .root
+                .child("soc")
+                .child("pci@30000000")
+                .has_prop("iommu-map")
+        );
+        let frozen = Fdt::parse(build_dtb(&DtbConfig::virt_aia()));
+        assert!(
+            frozen
+                .root
+                .child("soc")
+                .opt_child("iommu@3010000")
+                .is_none()
         );
     }
 

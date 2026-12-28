@@ -740,7 +740,7 @@ impl Session {
         };
         match outcome {
             StepOutcome::Exited(code) => self.exit_stop(code).into_bytes(),
-            StepOutcome::Retired => self
+            StepOutcome::Retired | StepOutcome::Halted => self
                 .complete_stop(hart, StopReason::Step, SIGTRAP, false)
                 .into_bytes(),
             StepOutcome::Trapped => {
@@ -873,6 +873,10 @@ impl Session {
                             self.complete_stop(dispatched, StopReason::Trap(info), sig, false);
                         return Ok(Some(reply));
                     }
+                }
+                StepOutcome::Halted => {
+                    let reply = self.complete_stop(dispatched, StopReason::Step, SIGTRAP, false);
+                    return Ok(Some(reply));
                 }
                 StepOutcome::Retired | StepOutcome::Trapped => {}
             }

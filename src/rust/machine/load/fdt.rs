@@ -609,6 +609,116 @@ fn frontend_kind(compatibles: &[String]) -> Option<DeviceKind> {
         .map(|frontend| frontend.kind)
 }
 
+/// Discover the optional `/soc/pci@` ECAM host bridge node: reg (ECAM) plus the three
+/// QEMU GPEX ranges and the AIA `msi-parent` link. Anything else fails closed.
+fn discover_pci(
+    node: &Node,
+    inherited_address_cells: usize,
+    inherited_size_cells: usize,
+    phandles: &BTreeMap<u32, &Node>,
+    discovery: &mut Discovery,
+) -> Result<(), FdtError> {
+    if discovery.pcie.is_some() {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "multiple PCIe host bridges are not supported".to_string(),
+        });
+    }
+    let regs = registers(node, inherited_address_cells, inherited_size_cells)?;
+    if regs.len() != 1 || regs[0].size == 0 {
+        return Err(invalid(&node.path, "reg"));
+    }
+    let ecam = regs[0];
+    let ranges_bytes = node
+        .property("ranges")
+        .ok_or_else(|| missing(&node.path, "ranges"))?;
+    let values = cells(ranges_bytes, &node.path, "ranges")?;
+    if values.len() < 21 || !values.len().is_multiple_of(7) {
+        return Err(invalid(&node.path, "ranges"));
+    }
+    let mut pio: Option<(u64, u64)> = None;
+    let mut mmio32: Option<(u64, u64)> = None;
+    let mut mmio64: Option<(u64, u64)> = None;
+    for entry in values.chunks(7) {
+        let kind = entry[0] & 0x0300_0000;
+        let parent = (u64::from(entry[3]) << 32) | u64::from(entry[4]);
+        let size = (u64::from(entry[5]) << 32) | u64::from(entry[6]);
+        let slot = match kind {
+            0x0100_0000 => &mut pio,
+            0x0200_0000 => &mut mmio32,
+            0x0300_0000 => &mut mmio64,
+            _ => return Err(invalid(&node.path, "ranges")),
+        };
+        if slot.replace((parent, size)).is_some() {
+            return Err(invalid(&node.path, "ranges"));
+        }
+    }
+    let (
+        Some((pio_base, pio_size)),
+        Some((mmio32_base, mmio32_size)),
+        Some((mmio64_base, mmio64_size)),
+    ) = (pio, mmio32, mmio64)
+    else {
+        return Err(invalid(&node.path, "ranges"));
+    };
+    let msi_parent = node
+        .u32_property("msi-parent")?
+        .ok_or_else(|| missing(&node.path, "msi-parent"))?;
+    let target = phandles.get(&msi_parent).ok_or(FdtError::UnknownPhandle {
+        path: node.path.clone(),
+        phandle: msi_parent,
+    })?;
+    let compat = target.compatible()?.unwrap_or_default();
+    if !compat
+        .iter()
+        .any(|item| item == "qemu,imsics" || item == "riscv,imsics")
+    {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "PCIe msi-parent must be an IMSIC".to_string(),
+        });
+    }
+    if let Some(raw) = node.property("iommu-map") {
+        let map = cells(raw, &node.path, "iommu-map")?;
+        if map.len() != 4 || map[0] != 0 || map[2] != 0 || map[3] != 0x1_0000 {
+            return Err(FdtError::UnsupportedTopology {
+                path: node.path.clone(),
+                detail: "PCIe iommu-map must map RIDs 0..0xffff to one IOMMU".to_string(),
+            });
+        }
+        let iommu_phandle = map[1];
+        let target = phandles
+            .get(&iommu_phandle)
+            .ok_or(FdtError::UnknownPhandle {
+                path: node.path.clone(),
+                phandle: iommu_phandle,
+            })?;
+        if !target
+            .compatible()?
+            .unwrap_or_default()
+            .iter()
+            .any(|item| item == "riscv,iommu")
+        {
+            return Err(FdtError::UnsupportedTopology {
+                path: node.path.clone(),
+                detail: "PCIe iommu-map must reference a riscv,iommu node".to_string(),
+            });
+        }
+        discovery.pci_iommu_map = Some(iommu_phandle);
+    }
+    discovery.pcie = Some(devices::PcieSpec {
+        ecam_base: ecam.base,
+        ecam_size: ecam.size,
+        mmio32_base,
+        mmio32_size,
+        mmio64_base,
+        mmio64_size,
+        pio_base,
+        pio_size,
+    });
+    Ok(())
+}
+
 fn discover_console(
     root: &Node,
     devices: &[(DeviceSpec, String)],
@@ -728,6 +838,109 @@ fn collect_aplic_children(node: &Node, children: &mut BTreeSet<u32>) -> Result<(
     Ok(())
 }
 
+fn is_imsic_target(target: &Node) -> Result<bool, FdtError> {
+    let compat = target.compatible()?.unwrap_or_default();
+    Ok(compat
+        .iter()
+        .any(|item| item == "qemu,imsics" || item == "riscv,imsics"))
+}
+
+fn is_aplic_target(target: &Node) -> Result<bool, FdtError> {
+    let compat = target.compatible()?.unwrap_or_default();
+    Ok(compat
+        .iter()
+        .any(|item| item == "qemu,aplic" || item == "riscv,aplic"))
+}
+
+/// Discover the optional `/soc/iommu@` platform IOMMU node (ADR 0054): `riscv,iommu`,
+/// `#iommu-cells = 1`, one register window, four edge-low interrupts on an APLIC node,
+/// and an IMSIC `msi-parent`. Anything else fails closed.
+fn discover_iommu(
+    node: &Node,
+    inherited_address_cells: usize,
+    inherited_size_cells: usize,
+    inherited_interrupt_parent: Option<u32>,
+    phandles: &BTreeMap<u32, &Node>,
+    discovery: &mut Discovery,
+) -> Result<(), FdtError> {
+    if discovery.iommu.is_some() {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "multiple IOMMU nodes are not supported".to_string(),
+        });
+    }
+    let phandle = node
+        .phandle()?
+        .ok_or_else(|| missing(&node.path, "phandle"))?;
+    if node.u32_property("#iommu-cells")? != Some(1) {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "IOMMU requires #iommu-cells = 1".to_string(),
+        });
+    }
+    let regs = registers(node, inherited_address_cells, inherited_size_cells)?;
+    if regs.len() != 1 || regs[0].size == 0 {
+        return Err(invalid(&node.path, "reg"));
+    }
+    let range = regs[0];
+    let msi_parent = node
+        .u32_property("msi-parent")?
+        .ok_or_else(|| missing(&node.path, "msi-parent"))?;
+    let target = phandles.get(&msi_parent).ok_or(FdtError::UnknownPhandle {
+        path: node.path.clone(),
+        phandle: msi_parent,
+    })?;
+    if !is_imsic_target(target)? {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "IOMMU msi-parent must be an IMSIC".to_string(),
+        });
+    }
+    let irq_parent_phandle = node
+        .u32_property("interrupt-parent")?
+        .or(inherited_interrupt_parent)
+        .ok_or_else(|| missing(&node.path, "interrupt-parent"))?;
+    let irq_parent = phandles
+        .get(&irq_parent_phandle)
+        .ok_or(FdtError::UnknownPhandle {
+            path: node.path.clone(),
+            phandle: irq_parent_phandle,
+        })?;
+    if !is_aplic_target(irq_parent)? || !discovery.aplic_children.contains(&irq_parent_phandle) {
+        return Err(FdtError::UnsupportedTopology {
+            path: node.path.clone(),
+            detail: "IOMMU wired interrupts must target the S-level APLIC".to_string(),
+        });
+    }
+    let irq_cells = cells(
+        node.property("interrupts")
+            .ok_or_else(|| missing(&node.path, "interrupts"))?,
+        &node.path,
+        "interrupts",
+    )?;
+    if irq_cells.len() != 8 {
+        return Err(invalid(&node.path, "interrupts"));
+    }
+    let irq_base = irq_cells[0];
+    if irq_base == 0 {
+        return Err(invalid(&node.path, "interrupts"));
+    }
+    for entry in 0..4u32 {
+        if irq_cells[entry as usize * 2] != irq_base + entry
+            || irq_cells[entry as usize * 2 + 1] != 1
+        {
+            return Err(invalid(&node.path, "interrupts"));
+        }
+    }
+    discovery.iommu = Some(devices::IommuSpec {
+        base: range.base,
+        size: range.size,
+        irq_base,
+    });
+    discovery.iommu_phandle = Some(phandle);
+    Ok(())
+}
+
 #[derive(Default)]
 struct Discovery {
     ram: Vec<MemRegion>,
@@ -737,6 +950,10 @@ struct Discovery {
     interrupt_controllers: BTreeMap<u32, u32>,
     aplic_children: BTreeSet<u32>,
     timebase_hz: Option<u64>,
+    pcie: Option<devices::PcieSpec>,
+    iommu: Option<devices::IommuSpec>,
+    iommu_phandle: Option<u32>,
+    pci_iommu_map: Option<u32>,
 }
 
 fn external_irq(
@@ -910,6 +1127,39 @@ fn discover_node(
     if !node.enabled()? {
         return Ok(());
     }
+    let compatibles = node.compatible()?;
+    let device_type = node
+        .property("device_type")
+        .map(|bytes| string(bytes, &node.path, "device_type"))
+        .transpose()?;
+    let is_pci = device_type == Some("pci")
+        || compatibles
+            .as_ref()
+            .is_some_and(|list| list.iter().any(|item| item == "pci-host-ecam-generic"));
+    if is_pci {
+        discover_pci(
+            node,
+            inherited_address_cells,
+            inherited_size_cells,
+            phandles,
+            discovery,
+        )?;
+        return Ok(());
+    }
+    if compatibles
+        .as_ref()
+        .is_some_and(|list| list.iter().any(|item| item == "riscv,iommu"))
+    {
+        discover_iommu(
+            node,
+            inherited_address_cells,
+            inherited_size_cells,
+            inherited_interrupt_parent,
+            phandles,
+            discovery,
+        )?;
+        return Ok(());
+    }
     let address_cells = cell_count(node, "#address-cells", inherited_address_cells)?;
     let size_cells = cell_count(node, "#size-cells", inherited_size_cells)?;
     let interrupt_parent = node
@@ -924,11 +1174,6 @@ fn discover_node(
             detail: "non-identity bus address translation is not implemented".to_string(),
         });
     }
-    let compatibles = node.compatible()?;
-    let device_type = node
-        .property("device_type")
-        .map(|bytes| string(bytes, &node.path, "device_type"))
-        .transpose()?;
     if node.path == "/cpus" {
         discovery.timebase_hz = Some(u64::from(
             node.u32_property("timebase-frequency")?
@@ -1305,6 +1550,26 @@ pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
     });
     discovery.irq_wires.sort_by_key(|wire| wire.source);
     let console_path = discover_console(&root, &discovery.devices)?;
+    let iommu = match (discovery.iommu, discovery.pci_iommu_map) {
+        (Some(spec), Some(mapped))
+            if discovery.iommu_phandle == Some(mapped) && discovery.pcie.is_some() =>
+        {
+            Some(spec)
+        }
+        (Some(_), _) => {
+            return Err(FdtError::UnsupportedTopology {
+                path: "/soc".to_string(),
+                detail: "IOMMU node requires a matching PCIe iommu-map".to_string(),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(FdtError::UnsupportedTopology {
+                path: "/soc".to_string(),
+                detail: "PCIe iommu-map references a missing IOMMU node".to_string(),
+            });
+        }
+        (None, None) => None,
+    };
     let board = BoardSpec {
         name: "external-dtb",
         harts: discovery.harts.len() as u32,
@@ -1322,6 +1587,8 @@ pub fn board_from_dtb(bytes: &[u8]) -> Result<BoardSpec, FdtError> {
         irq_wires: discovery.irq_wires,
         accel: None,
         simt: None,
+        pcie: discovery.pcie,
+        iommu,
         default_profile: match (has_aia, has_h) {
             (true, true) => crate::board::hypervisor_aia_profile(),
             (true, false) => crate::board::aia_profile(),
@@ -1413,6 +1680,92 @@ mod tests {
             memory.read(0x1010_0010, 8).unwrap(),
             0x4746_4320_554d_4551 // fw_cfg DMA signature
         );
+    }
+
+    #[test]
+    fn pcie_dtb_discovers_host_bridge_windows_and_round_trips() {
+        let pci = crate::dtb::PciConfig {
+            ecam_base: 0x3000_0000,
+            ecam_size: 0x1000_0000,
+            mmio32_base: 0x4000_0000,
+            mmio32_size: 0x4000_0000,
+            mmio64_base: 0x4_0000_0000,
+            mmio64_size: 0x4_0000_0000,
+            pio_base: 0x0300_0000,
+            pio_size: 0x1_0000,
+        };
+        let bytes = build_dtb(&DtbConfig::virt_aia().with_pci(pci));
+        let board = board_from_dtb(&bytes).unwrap();
+        assert_eq!(board.pcie, Some(devices::PcieSpec::virt_default()));
+        assert_eq!(board.default_profile, crate::board::aia_profile());
+        // Frozen AIA DTB stays PCIe-free.
+        let frozen = build_dtb(&DtbConfig::virt_aia());
+        assert_eq!(board_from_dtb(&frozen).unwrap().pcie, None);
+    }
+
+    #[test]
+    fn iommu_dtb_discovers_subset_and_rejects_half_topologies() {
+        let pci = crate::dtb::PciConfig {
+            ecam_base: 0x3000_0000,
+            ecam_size: 0x1000_0000,
+            mmio32_base: 0x4000_0000,
+            mmio32_size: 0x4000_0000,
+            mmio64_base: 0x4_0000_0000,
+            mmio64_size: 0x4_0000_0000,
+            pio_base: 0x0300_0000,
+            pio_size: 0x1_0000,
+        };
+        let iommu = crate::dtb::IommuConfig {
+            base: 0x0301_0000,
+            size: 0x1000,
+            irq_base: 36,
+        };
+        let bytes = build_dtb(&DtbConfig::virt_aia().with_pci(pci).with_iommu(iommu));
+        let board = board_from_dtb(&bytes).unwrap();
+        assert_eq!(board.iommu, Some(devices::IommuSpec::virt_default()));
+        assert_eq!(board.pcie, Some(devices::PcieSpec::virt_default()));
+        assert_eq!(board.default_profile, crate::board::aia_profile());
+        // PCIe-only and frozen AIA DTBs remain IOMMU-free.
+        let pcie_only = build_dtb(&DtbConfig::virt_aia().with_pci(pci));
+        assert_eq!(board_from_dtb(&pcie_only).unwrap().iommu, None);
+        assert_eq!(
+            board_from_dtb(&build_dtb(&DtbConfig::virt_aia()))
+                .unwrap()
+                .iommu,
+            None
+        );
+        // An IOMMU node without a PCIe iommu-map fails closed.
+        let mut bad = bytes.clone();
+        let needle = b"iommu-map";
+        let mut replaced = false;
+        let mut cursor = 0;
+        while let Some(pos) = bad[cursor..]
+            .windows(needle.len())
+            .position(|w| w == needle)
+        {
+            let start = cursor + pos;
+            bad[start..start + needle.len()].copy_from_slice(b"iommu-maP");
+            replaced = true;
+            cursor = start + needle.len();
+        }
+        assert!(replaced);
+        assert!(board_from_dtb(&bad).is_err());
+        // A PCIe iommu-map referencing a non-riscv,iommu node fails closed.
+        let mut bad = bytes.clone();
+        let needle = b"riscv,iommu\0";
+        let mut replaced = false;
+        let mut cursor = 0;
+        while let Some(pos) = bad[cursor..]
+            .windows(needle.len())
+            .position(|w| w == needle)
+        {
+            let start = cursor + pos;
+            bad[start..start + needle.len()].copy_from_slice(b"riscv,ioMMu\0");
+            replaced = true;
+            cursor = start + needle.len();
+        }
+        assert!(replaced);
+        assert!(board_from_dtb(&bad).is_err());
     }
 
     #[test]

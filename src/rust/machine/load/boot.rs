@@ -325,6 +325,25 @@ pub fn dtb_for_layout(
             ..PlicConfig::default()
         };
     }
+    if let Some(pcie) = board.pcie {
+        cfg.pci = Some(crate::dtb::PciConfig {
+            ecam_base: pcie.ecam_base,
+            ecam_size: pcie.ecam_size,
+            mmio32_base: pcie.mmio32_base,
+            mmio32_size: pcie.mmio32_size,
+            mmio64_base: pcie.mmio64_base,
+            mmio64_size: pcie.mmio64_size,
+            pio_base: pcie.pio_base,
+            pio_size: pcie.pio_size,
+        });
+    }
+    if let Some(iommu) = board.iommu {
+        cfg.iommu = Some(crate::dtb::IommuConfig {
+            base: iommu.base,
+            size: iommu.size,
+            irq_base: iommu.irq_base,
+        });
+    }
     // Platform devices beyond the base virt set (virt-full): fw_cfg and virtio-mmio
     // transports are emitted from the board specs so a disk-backed Linux boot can probe
     // the same windows the memory model lowers. Base boards emit nothing here.
@@ -374,10 +393,26 @@ pub fn dtb_for_layout(
         (Extension::Svinval, "svinval"),
         (Extension::Svade, "svade"),
         (Extension::Svvptc, "svvptc"),
+        (Extension::Zicbom, "zicbom"),
+        (Extension::Zicboz, "zicboz"),
+        (Extension::Zicbop, "zicbop"),
+        (Extension::Sdtrig, "sdtrig"),
+        (Extension::Sdext, "sdext"),
     ] {
         if board.default_profile.contains(ext.0) {
             cfg.isa_extensions.push(ext.1.to_string());
         }
+    }
+    // CMO block-size properties (QEMU 11.1.3 default 64 bytes) appear only with the
+    // corresponding cmo-profile extension; frozen boards keep byte-identical DTBs.
+    if board.default_profile.contains(Extension::Zicbom) {
+        cfg.cbom_block_size = Some(64);
+    }
+    if board.default_profile.contains(Extension::Zicboz) {
+        cfg.cboz_block_size = Some(64);
+    }
+    if board.default_profile.contains(Extension::Zicbop) {
+        cfg.cbop_block_size = Some(64);
     }
     if board.default_profile.contains(Extension::V) {
         // Full V: advertise the single-letter `v` right after the base letters and
@@ -1375,6 +1410,72 @@ mod tests {
     }
 
     #[test]
+    fn dtb_advertises_cmo_extensions_and_block_sizes_only_for_cmo_profile() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let frozen = BoardSpec::virt();
+        let (_, frozen_dtb) = prepare_boot(&frozen, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let cmo_exts = [
+            b"zicbom\0".as_slice(),
+            b"zicboz\0".as_slice(),
+            b"zicbop\0".as_slice(),
+        ];
+        let cmo_props = [
+            b"riscv,cbom-block-size\0".as_slice(),
+            b"riscv,cboz-block-size\0".as_slice(),
+            b"riscv,cbop-block-size\0".as_slice(),
+        ];
+        for ext in cmo_exts.iter().chain(cmo_props.iter()) {
+            assert!(
+                frozen_dtb.windows(ext.len()).all(|w| w != *ext),
+                "frozen dtb must not advertise {ext:?}"
+            );
+        }
+        let mut cmo_board = BoardSpec::virt();
+        cmo_board.default_profile =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop();
+        let (_, cmo_dtb) = prepare_boot(&cmo_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let cmo_isa = b"rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop\0";
+        assert!(cmo_dtb.windows(cmo_isa.len()).any(|w| w == cmo_isa));
+        for ext in cmo_exts.iter().chain(cmo_props.iter()) {
+            assert!(
+                cmo_dtb.windows(ext.len()).any(|w| w == *ext),
+                "cmo dtb missing {ext:?}"
+            );
+        }
+        // The three block-size properties are emitted as 64-byte cells by DtbConfig
+        // (verified through `simir inspect dtb` in the closure evidence).
+        assert!(cmo_dtb.len() > frozen_dtb.len());
+    }
+
+    #[test]
+    fn dtb_advertises_sdtrig_and_sdext_only_for_debug_profile() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        let frozen = BoardSpec::virt();
+        let (_, frozen_dtb) = prepare_boot(&frozen, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        for ext in [b"sdtrig\0".as_slice(), b"sdext\0".as_slice()] {
+            assert!(
+                frozen_dtb.windows(ext.len()).all(|w| w != ext),
+                "frozen dtb must not advertise {ext:?}"
+            );
+        }
+        let mut debug_board = BoardSpec::virt();
+        debug_board.default_profile = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sdtrig_sdext();
+        let (_, debug_dtb) =
+            prepare_boot(&debug_board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        for ext in [b"sdtrig\0".as_slice(), b"sdext\0".as_slice()] {
+            assert!(
+                debug_dtb.windows(ext.len()).any(|w| w == ext),
+                "debug dtb missing {ext:?}"
+            );
+        }
+        assert!(debug_dtb.len() > frozen_dtb.len());
+    }
+
+    #[test]
     fn dtb_advertises_zve64x_only_for_rvv_profile() {
         let fw = vec![0u8; 0x1000];
         let kernel = vec![0u8; 0x1000];
@@ -1548,6 +1649,52 @@ mod tests {
         parsed_three.validate().unwrap();
         assert_same_devices(&parsed_three, &three_guests);
         assert_eq!(parsed_three.default_profile, three_guests.default_profile);
+    }
+
+    #[test]
+    fn geilen7_dtb_encodes_guest_index_bits_three_and_round_trips() {
+        let fw = vec![0u8; 0x1000];
+        let kernel = vec![0u8; 0x1000];
+        let initrd = vec![0u8; 0x1000];
+        for board in [
+            BoardSpec::virt_hypervisor_aia_geilen7(),
+            BoardSpec::virt_hypervisor_aia_geilen7_1g(),
+        ] {
+            let (_, dtb) = prepare_boot(&board, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+            assert!(dtb.windows(23).any(|w| w == b"riscv,guest-index-bits\0"));
+            let parsed = BoardSpec::from_dtb(&dtb).expect("geilen7 dtb parses");
+            parsed.validate().unwrap();
+            assert_eq!(parsed.s_imsic_geilen(), 7);
+            assert_same_devices(&parsed, &board);
+            assert_eq!(parsed.default_profile, board.default_profile);
+            assert_eq!(parsed.irq_wires, board.irq_wires);
+        }
+        let two = BoardSpec::virt_hypervisor_aia_geilen7().with_harts(2);
+        let (_, two_dtb) = prepare_boot(&two, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let parsed_two = BoardSpec::from_dtb(&two_dtb).expect("2-hart geilen7 dtb parses");
+        parsed_two.validate().unwrap();
+        assert_same_devices(&parsed_two, &two);
+        assert_eq!(parsed_two.harts, 2);
+        for device in parsed_two.devices {
+            if let DeviceSpec::Imsic {
+                mmode,
+                size,
+                guests,
+                ..
+            } = device
+            {
+                if mmode {
+                    assert_eq!((size, guests), (0x2000, 0));
+                } else {
+                    assert_eq!((size, guests), (0x10000, 7));
+                }
+            }
+        }
+        // The frozen one-guest DTB keeps its exact geometry.
+        let frozen = BoardSpec::virt_hypervisor_aia();
+        let (_, frozen_dtb) = prepare_boot(&frozen, &fw, &kernel, &initrd, LINUX_BOOTARGS).unwrap();
+        let parsed_frozen = BoardSpec::from_dtb(&frozen_dtb).expect("frozen dtb parses");
+        assert_eq!(parsed_frozen.s_imsic_geilen(), 1);
     }
 
     #[test]

@@ -47,21 +47,38 @@ lives in [performance/baseline.md](../performance/baseline.md).
 ### Profiles and boards
 
 `--profile` accepts `base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`,
-`rvv-fp`, `crypto`, `unpriv`, and `sv` (default `base`); extension composition is defined
-in [ISA.md §5](../ISA.md#5-runtime-profiles). `--profile aia` without `--board` selects
-`virt-aia` or `virt-aia-1g`; `hypervisor-aia` selects `virt-hypervisor-aia` or
-`virt-hypervisor-aia-1g`; `hypervisor`, `rvv`, `rvv-fp`, `crypto`, `unpriv`, and `sv` keep
-`virt`. The profile is part of checkpoint identity and a cross-profile restore fails closed.
+`rvv-fp`, `crypto`, `unpriv`, `sv`, `cmo`, and `debug` (default `base`); extension
+composition is defined in [ISA.md §5](../ISA.md#5-runtime-profiles). `--profile aia` without
+`--board` selects `virt-aia` or `virt-aia-1g`; `hypervisor-aia` selects `virt-hypervisor-aia`
+or `virt-hypervisor-aia-1g`; the opt-in `virt-hypervisor-aia-geilen7` / `-1g` GEILEN=7 boards
+are selected with `--board`; the opt-in `virt-aia-pcie` / `-1g` GEILEN=1 AIA boards add
+the minimal PCIe host complex and endpoint selected with `--board` (ADR 0053), and
+`virt-aia-pcie-iommu` adds the minimal RISC-V IOMMU platform device and `00:02.0` DMA
+endpoint (ADR 0054);
+`hypervisor`, `rvv`, `rvv-fp`, `crypto`, `unpriv`, `sv`, `cmo`, and `debug` keep `virt`.
+There is no server-platform compliance board preset or RVA23S64 profile alias; the
+RISC-V Server Platform v1.0 assessment and recorded exclusion are in
+[ADR 0050](../adr/0050-server-platform-v1-assessment-and-exclusion.md), the RVA23S64
+composition audit/recorded exclusion is in
+[ADR 0051](../adr/0051-rva23s64-composition-audit-and-exclusion.md), and the opt-in `debug`
+profile (Sdtrig/Sdext) is in [ADR 0052](../adr/0052-sdtrig-sdext-debug-profile.md). The
+profile is part of checkpoint identity and a cross-profile restore fails closed.
 
 | Board | Platform summary |
 |---|---|
 | `virt` | Default 128 MiB RAM, ACLINT, PLIC, UART8250, RTC, test-exit |
+| `virt-256m` | 256 MiB RAM with the same device map, matching QEMU `-m 256` and the Zephyr gate |
 | `virt-1g` | 1 GiB RAM with the same device map, used for Linux boot |
 | `virt-full` | Adds fw_cfg, eight virtio-mmio v2 slots, and canonical block support |
 | `virt-aia` | AIA board with IMSIC and APLIC instead of PLIC |
 | `virt-aia-1g` | AIA board with 1 GiB RAM |
-| `virt-hypervisor-aia` | AIA board with guest interrupt files for `hypervisor-aia` |
+| `virt-aia-pcie` | Opt-in AIA board plus GPEX ECAM/MMIO/PIO host complex and minimal pci-testdev/MSI-X endpoint (ADR 0053) |
+| `virt-aia-pcie-1g` | `virt-aia-pcie` with 1 GiB RAM for the Linux PCIe enumeration gate |
+| `virt-aia-pcie-iommu` | Opt-in `virt-aia-pcie` plus minimal RISC-V IOMMU at `0x0301_0000` and `iommu-testdev` DMA endpoint `00:02.0` (ADR 0054) |
+| `virt-hypervisor-aia` | AIA board with guest interrupt files for `hypervisor-aia` (GEILEN=1) |
 | `virt-hypervisor-aia-1g` | `virt-hypervisor-aia` with 1 GiB RAM |
+| `virt-hypervisor-aia-geilen7` | Opt-in AIA board with seven guest interrupt files per hart (GEILEN=7, `guest-index-bits=3`) |
+| `virt-hypervisor-aia-geilen7-1g` | `virt-hypervisor-aia-geilen7` with 1 GiB RAM for the GEILEN=7 Linux gate |
 | `virt-accel` | `virt` plus the deterministic NPU mailbox at `0x0010_2000` |
 | `virt-simt` | `virt` plus the deterministic GPU SIMT mailbox at `0x0010_3000` |
 | `virt-simt-1g` | `virt-simt` with 1 GiB RAM, for real Linux SIMT/SIMD boot gates |
@@ -71,8 +88,11 @@ in [ISA.md §5](../ISA.md#5-runtime-profiles). `--profile aia` without `--board`
 two-phase DMA and additive matrix tile registers/commands (ADR 0036, ADR 0037); `virt-simt`
 adds a 4 KiB SIMT mailbox window with one 8-lane warp and shared-memory TCM (ADR 0039).
 Both are opt-in, have no DTB node, and keep the board profile unchanged; checkpoint board
-identity binds their geometry. Detailed memory maps, interrupt wiring, DTB generation, and
-validation rules live in [board-machine.md](board-machine.md).
+identity binds their geometry. The opt-in `virt-aia-pcie` boards emit a `/soc/pci@` DTB
+node, bind the checkpoint board-identity tag and endpoint state, and keep `virt-aia*`
+frozen; `virt-aia-pcie-iommu` adds `/soc/iommu@3010000`, the PCIe `iommu-map`, board
+identity tag 4, an IOMMU state payload, and PCIe state version 2. Detailed memory maps,
+interrupt wiring, DTB generation, and validation rules live in [board-machine.md](board-machine.md).
 
 ### Two-axis acceleration
 
@@ -113,6 +133,9 @@ validation rules live in [board-machine.md](board-machine.md).
   `--checkpoint-at N` pauses at an absolute step count and exits 0 after saving; a restored
   machine at or past `--checkpoint-at` pauses immediately. Saves and restores bind build
   artifact, board, profile, and boot asset identity; mismatches fail closed.
+- `run --stop-marker S` stops successfully once S appears in console output (`simir: run
+  stop=Marker(...) steps=... traps=... pc=...`, exit 0); it is used by images that idle
+  after their marker instead of writing the finisher (Zephyr gate).
 - Exit codes: `0` passed/stop marker/command completed, `1` guest failure, `2` usage/ELF/
   no-exit/checkpoint/config/tool failure, `5` internal timing error. Guest stdout carries
   only guest UART bytes; diagnostics go to stderr.
@@ -134,8 +157,9 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
 - [scripts/env.sh](../../scripts/env.sh) resolves tool locations. Every entry point resolves
   the repository root from its own path and works from any working directory.
 - [scripts/setup-toolchain.sh](../../scripts/setup-toolchain.sh) verifies the same-host
-  LLVM 21/cargo/QEMU/mke2fs toolchain and staged OpenSBI/Linux assets, builds the
-  freestanding rootfs when missing, and writes `.stage/workload-env.sh`.
+  LLVM 21/cargo/QEMU/mke2fs toolchain, staged OpenSBI/Linux assets, and the SHA-256 of the
+  real-data dataset, builds the freestanding rootfs when missing, and writes
+  `.stage/workload-env.sh`.
 - Scripts use `set -euo pipefail`. Failures print the exact command and the reason.
 - Logic beyond invocation belongs in Rust crates or the unified workload gate. Python is
   used only for the knowledge base, the workload matrix, offline performance baseline
@@ -167,8 +191,12 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
 - Bootstrap tool discovery uses only these environment variables:
   `SIM_CC`, `SIM_LLD`, `SIM_OBJCOPY`, `SIM_OBJDUMP`, `SIM_QEMU`, `SIM_LLVM_MC`, `SIM_GEM5`
   for [scripts/env.sh](../../scripts/env.sh); `SIM_LINUX_FW`, `SIM_LINUX_KERNEL`,
-  `SIM_WORKLOAD_ROOTFS`, and `SIM_QEMU` for the unified workload gate. There are no
-  `SIMIR_*` runtime switches.
+  `SIM_WORKLOAD_ROOTFS`, `SIM_REALDATA_DATASET`, and `SIM_QEMU` for the Linux workload
+  gate (`SIM_DISTRO_KERNEL` and `SIM_DISTRO_ROOTFS` for the opt-in COV-12 distro gate;
+  `SIM_DEBIAN_MIRROR` overrides the package mirror for
+  [fetch-distro-rootfs.sh](../../scripts/fetch-distro-rootfs.sh)); `SIM_ZEPHYR_ASSETS`
+  for the Zephyr gate; `SIM_ZEPHYR_BASE`, `SIM_ZEPHYR_SDK`, and
+  `SIM_ZEPHYR_PYTHON` for the Zephyr asset builder. There are no `SIMIR_*` runtime switches.
 
 | Script | Role |
 |---|---|
@@ -181,6 +209,11 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
 | [scripts/check-gem5.sh](../../scripts/check-gem5.sh) | Optional GEM5 reference gate; skips without GEM5 |
 | [scripts/build-base-kernel.sh](../../scripts/build-base-kernel.sh) | `LLVM=1` Linux 7.3 Image (lean base config) |
 | [scripts/build-workload-rootfs.sh](../../scripts/build-workload-rootfs.sh) | clang+lld freestanding ext4 rootfs (no libc/sysroot) |
+| [scripts/build-distro-kernel.sh](../../scripts/build-distro-kernel.sh) | `LLVM=1` Linux 7.3 Image (COV-12 full-config consumer kernel) |
+| [scripts/fetch-distro-rootfs.sh](../../scripts/fetch-distro-rootfs.sh) | Fetch and SHA-256-verify pinned COV-12 Debian trixie riscv64 packages into `.stage/vendor/distro-rootfs/debs/` |
+| [scripts/build-distro-rootfs.sh](../../scripts/build-distro-rootfs.sh) | Compile the glibc probe against the pinned dev sysroot and pack the deterministic 64 MiB Debian runtime rootfs ext4 |
+| [scripts/build-zephyr-workloads.sh](../../scripts/build-zephyr-workloads.sh) | Zephyr v4.4.3 hello/shell/SMP-Pi debug-stripped ELFs (SDK 1.0.1) |
+| [scripts/fetch-realdata-dataset.sh](../../scripts/fetch-realdata-dataset.sh) | Fetch and SHA-256-verify the pinned COV-13 public-domain text dataset into `.stage/vendor/realdata/` |
 | [scripts/collect-dump-evidence.sh](../../scripts/collect-dump-evidence.sh) | Sampled dump evidence logs per Linux workload |
 | [scripts/kb.sh](../../scripts/kb.sh) | KB `ingest`, `query`, `eval`, `stats`, `list` |
 | [docs/performance/generate-baseline.sh](../performance/generate-baseline.sh) | Linux baseline + mandatory coverage sync |
@@ -198,12 +231,17 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
 - The manifest is the single entry list: `base`, `llama2-int8`, `isp-conv`, `crypto`,
   `kvm-guest`, `llm-ops`, `stack`, and `kvm-smp` with board/profile/append/markers/rootfs
   settings, plus R2 initrd entries `simd` (rvv-fp), `smp` (2 harts), `simt`
-  (virt-simt-1g), and `crypto-zk` (crypto profile) with `rootfs = none`, `initrd =
-  required`. `simir boot --workload NAME` resolves a section and explicit CLI flags override
-  manifest fields.
-- The ignored gate boots each manifest workload on OpenSBI v1.9 + Linux 7.3 + the ext4
-  rootfs, pins steps/traps/checksums, and compares the stop marker and checksum with the
-  frozen QEMU 11.1.3 oracle. Results are cached under the content digest of the assets.
+  (virt-simt-1g), `crypto-zk` (crypto profile), `cmo` (cmo profile), and `realdata`
+  (base, pinned real text)
+  and HOST-01 initrd entries `kvm-rtos` (harts=1) and `kvm-rtos-smp` (harts=2) on
+  `virt-hypervisor-aia-1g` with `rootfs = none`, `initrd = required`; the opt-in COV-12
+  `distro` entry (`virt-full`, `rootfs = required`) is booted only by the separate ignored
+  distro gate with env-located full-config kernel and distro rootfs assets. `simir boot
+  --workload NAME` resolves a section and explicit CLI flags override manifest fields.
+- The ignored default gate boots each of its manifest workloads on OpenSBI v1.9 + the
+  frozen base Linux 7.3 Image + the base ext4 rootfs or deterministic initramfs, pins
+  steps/traps/checksums, and compares the stop marker and checksum with the frozen
+  QEMU 11.1.3 oracle. Results are cached under the content digest of the assets.
 - R2 initrd workloads leave the frozen ext4 rootfs untouched: [initrd.py](../../tools/workloads/initrd.py)
   compiles `tests/linux/workloads/<name>.c` into a static initramfs `/init` and a
   deterministic newc cpio; the gate boots with `--initrd`. `simd` executes RVV Zve64x and
@@ -214,14 +252,33 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
   `simir.qemu_oracle=1`, no SIMT device) matches; `crypto-zk` executes all 27 RV64
   Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh instructions plus AES-128/SM4/SHA-2/SM3/bitmanip
   known-answer and reference checks, printing `LINUX_CRYPTO_OK`, and matches the QEMU
-  11.1.3 oracle with explicit zk CPU flags (ADR 0047). `simd` and `smp` match QEMU markers and
+  11.1.3 oracle with explicit zk CPU flags (ADR 0047); `cmo` executes user-mode `cbo.zero`,
+  `cbo.clean`, `cbo.flush`, and `prefetch.i/r/w` under the `cmo` profile, checks aligned
+  64-byte zeroing and data preservation, and matches the QEMU 11.1.3 oracle with explicit
+  `zicbom`/`zicboz`/`zicbop` CPU flags and 64-byte DT block sizes (ADR 0049); `realdata`
+  reads the pinned
+  public-domain Project Gutenberg eBook #11 text from `/data/corpus.txt` in the initramfs,
+  prints byte/line/word counts and an FNV-1a feature checksum (`LINUX_REALDATA_OK`, 151191
+  bytes / 3384 lines / 27439 words), and matches QEMU markers and checksum directly while
+  all existing synthetic pins stay unchanged. `kvm-rtos` boots the Linux 7.3 `CONFIG_KVM=y`
+  host from an initramfs whose `/init` is
+  [kvm_rtos_init.c](../../tests/linux/workloads/kvm_rtos_init.c) and whose flat VS guest OS
+  runtime ([kvm_rtos_guest.S](../../tests/linux/workloads/kvm_rtos_guest.S),
+  `/data/kvm-guest.bin`) exercises SBI BASE/TIME/IPI/RFENCE,
+  four Sstc VS timer interrupts, one SBI IPI software interrupt, MMIO console forwarding,
+  and a pinned summary checksum; `kvm-rtos-smp` runs the same guest on a 2-hart host. Both
+  match the QEMU 11.1.3 H/AIA oracle markers and checksum, and the gate also verifies
+  mid-runtime checkpoint/resume equivalence. `simd` and `smp` match QEMU markers and
   checksums directly; the SIMT mailbox golden checksum is pinned on the simIR side.
 - The gate command is: [scripts/setup-toolchain.sh](../../scripts/setup-toolchain.sh), then
   source [scripts/env.sh](../../scripts/env.sh) and `.stage/workload-env.sh`, then
   run `cargo test --manifest-path` [src/rust/Cargo.toml](../../src/rust/Cargo.toml)
   `-p simctl --test workloads_linux --release -- --ignored --nocapture` (R2 initrd subset:
-  `--test workloads_linux workloads_r2_initrd -- --ignored --nocapture`). The gate runs in
-  the background and caches serial logs/metadata under `evidence/log/workloads/<digest>/`.
+  `--test workloads_linux workloads_r2_initrd -- --ignored --nocapture`). The initrd gate
+  requires `SIM_REALDATA_DATASET` (staged by
+  [fetch-realdata-dataset.sh](../../scripts/fetch-realdata-dataset.sh) and checked by
+  [scripts/setup-toolchain.sh](../../scripts/setup-toolchain.sh)). The gate runs in the
+  background and caches serial logs/metadata under `evidence/log/workloads/<digest>/`.
 - Guest tests and upstream differential entries are not in the gate: ISA/device/accelerator/
   SIMT behaviour is covered by Rust unit/integration tests, and real Linux coverage is the
   unified workload gate.
@@ -245,18 +302,65 @@ Pinned results (reference/semantic cadence; bit-exact leaves):
 | `smp` | 373035597 | 175991 | efc2e98f9a8e71e9 |
 | `simt` | 152425031 | 5489 | 8b074d42bb9d49d9 |
 | `crypto-zk` | 175514413 | 93715 | 23f359187d8849af |
+| `cmo` | 174129066 | 95142 | 5d71c9b6cdb11f65 |
+| `realdata` | 175713234 | 94293 | 5114d974e525314d |
+| `kvm-rtos` | 178222679 | 6926 | 8777e048f1c53625 |
+| `kvm-rtos-smp` | 364785579 | 12948 | 8777e048f1c53625 |
 
 `llm-ops` runs the mandatory LLM operator classes (int8 GEMM, multi-channel convolution,
 transformer core with RMSNorm/RoPE/fixed-point attention/SwiGLU); `stack` runs the
 full-tech-stack path (thread clone/identity, file ops, procfs, freestanding middleware);
-`kvm-smp` boots a 2-hart SMP Linux host with a Linux KVM guest. See
-[audits/2026-12-27-workload-verification-analysis.md](../audits/2026-12-27-workload-verification-analysis.md).
+`kvm-smp` boots a 2-hart SMP Linux host with a Linux KVM guest. `kvm-rtos` and
+`kvm-rtos-smp` boot the KVM host initrd gate with a VS guest OS runtime and verify
+mid-runtime checkpoint/resume equivalence (paused inside the VS timer loop at
+steps - 2400000 for `kvm-rtos` and steps - 4600000 for `kvm-rtos-smp`; paused+resumed
+stdout equals the uninterrupted run and final checkpoints are byte-identical at 67601662 B
+for `kvm-rtos` and 68375898 B for `kvm-rtos-smp`); the QEMU
+oracle keeps `-smp 1` for the 50 s TCG budget on `kvm-rtos-smp`. See
+[audits/2026-12-27-workload-verification-analysis.md](../audits/2026-12-27-workload-verification-analysis.md)
+and [audits/2026-12-28-host01-kvm-completeness.md](../audits/2026-12-28-host01-kvm-completeness.md).
 
 Two boot-path behaviours pinned by the gate remain: virtio-blk accepts merged readahead
 requests up to 8 MiB (`MAX_BLK_DATA`), and M-mode `mip` writes clear software SEIP when the
 PLIC external line falls. The QEMU oracle uses `-snapshot` so the shared rootfs image stays
 clean; markers and checksum lines must match simIR. QEMU is a marker/checksum oracle, not a
 cycle oracle.
+
+### Zephyr RTOS gate
+
+Module: [simctl/tests/workloads_zephyr.rs](../../src/rust/simctl/tests/workloads_zephyr.rs).
+External assets are built by [build-zephyr-workloads.sh](../../scripts/build-zephyr-workloads.sh)
+from the pinned Zephyr v4.4.3 checkout and Zephyr SDK 1.0.1 into `SIM_ZEPHYR_ASSETS`; the
+builder verifies the checkout revision, strips debug sections from upstream `zephyr.elf`
+outputs so digests are build-directory independent, and never commits images. The images
+are upstream samples for the `qemu_riscv64` board: `hello.elf` (`samples/hello_world`),
+`shell.elf` (`samples/subsys/shell/shell_module`, NS16550 console plus shell subsystem),
+and `smp-pi.elf` (`samples/arch/smp/pi` on the 2-CPU board variant: CLINT IPI/MSIP, PLIC,
+PMP, FPU, timer). Zephyr boots in M-mode with its compiled-in devicetree, ignores the
+boot DTB, and idles after its console marker without writing the finisher, so the gate uses
+`simir run --stop-marker` instead of the OpenSBI/Linux boot path. The gate uses `virt-256m`
+(256 MiB RAM, same device map as `virt`), which matches the image's SRAM window with stacks
+at the top (`0x8fff_xxxx`) and the upstream QEMU `-bios none -m 256 -cpu rv64i,...`
+invocation with `-smp 1` or `-smp 2`; QEMU is killed by `timeout` after its marker appears.
+PLIC parity required by the image is pinned:
+unimplemented register offsets inside the PLIC aperture read 0 and ignore writes as in
+QEMU (Zephyr writes enable word 3 for its 1024-source devicetree), while accesses outside
+the aperture stay unmapped.
+The gate command sources [scripts/env.sh](../../scripts/env.sh), sets
+`SIM_ZEPHYR_ASSETS`, and runs `cargo test --manifest-path` [src/rust/Cargo.toml](../../src/rust/Cargo.toml)
+`-p simctl --test workloads_zephyr --release -- --ignored --nocapture`; the test asserts
+each image digest, pinned steps/traps/pc, console markers, and QEMU oracle marker parity.
+
+| Zephyr workload | Harts | Steps | Traps | PC | Stop condition |
+|---|---:|---:|---:|---|---|
+| `hello` | 1 | 19832 | 0 | 0x80000ed4 | `Hello World!` sample line |
+| `shell` | 1 | 99126 | 9 | 0x80009ce2 | `uart:~$` prompt |
+| `smp-pi` | 2 | 8028136 | 27 | 0x8000527e | `All 16 threads executed by 2 cores` |
+
+The full upstream `tests/kernel/smp` suite is not a gate: its busy-wait tests consume about
+60 guest-time seconds (600M+ platform ticks) before the success marker. SMP coverage stays
+on the deterministic `smp-pi` sample; the shell gate stops at the prompt and does not
+exercise interactive shell commands.
 
 ## 4. Knowledge base architecture
 
@@ -302,10 +406,16 @@ and `.stage/workload-env.sh` (see §2).
 | Linux kernel | 7.3 LTS, clang/LLD `LLVM=1` lean Image (defconfig minus drivers/debug/tracing; KVM, AIA, virtio-blk, ext4, PLIC built in; HZ=100; `RISCV_ISA_V` enabled for KVM), sha256 `9b5444d59a96803dde00f2e98da5ef639931af74ac2099e8ce6e4f7237dcc57e` | Unified workload gate |
 | Base rootfs | freestanding clang/LLD ext4 image (raw syscalls, local `memcpy`/`memset`, no libc), sha256 `baa83a4761c304a1c5591fae4c561cf9b7dab1f030827c09f9fcf46aa626f8ff`; rebuild via [build-workload-rootfs.sh](../../scripts/build-workload-rootfs.sh) | Unified workload gate |
 | QEMU | frozen oracle 11.1.3, used with `-snapshot` so the shared rootfs image stays clean and its digest stable; R2 SIMT uses the SIMD-only oracle path | Marker/checksum oracle in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
-| Initramfs workloads | deterministic newc cpio built from [tests/linux/workloads/](../../tests/linux/workloads/) by [initrd.py](../../tools/workloads/initrd.py); no frozen binary asset | R2 initrd gate (`simd`, `smp`, `simt`, `crypto-zk`) |
+| Initramfs workloads | deterministic newc cpio built from [tests/linux/workloads/](../../tests/linux/workloads/) by [initrd.py](../../tools/workloads/initrd.py); no frozen binary asset | R2 initrd gate (`simd`, `smp`, `simt`, `crypto-zk`, `cmo`, `realdata`) and PLAT-09 `pcie` Linux gate in [plat09_pcie_linux.rs](../../src/rust/simctl/tests/plat09_pcie_linux.rs) |
+| Real-data dataset | Project Gutenberg eBook #11 (`Alice's Adventures in Wonderland`, public domain) text from `https://www.gutenberg.org/files/11/11-0.txt`, 151191 bytes, sha256 `a3a27f8edbf7fcd9b8ba8435494440e24952deaa3e2f2d65192d4cb7ca403754`; env-located via `SIM_REALDATA_DATASET`, fetched/verified by [fetch-realdata-dataset.sh](../../scripts/fetch-realdata-dataset.sh), packed as `/data/corpus.txt` by [initrd.py](../../tools/workloads/initrd.py) | COV-13 `realdata` manifest workload in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
+| Distro kernel and rootfs (COV-12) | Full-config Linux 7.3 Image from riscv defconfig plus built-in virtio-mmio blk/net/console, virtio-pci/virtio-fs, NET/IPv6/9p, ext4/xattr/acl, overlayfs/squashfs/fuse/vfat/iso9660, initramfs, POSIX mqueue/audit/seccomp/BPF/io_uring/AIO, cgroups/namespaces, KALLSYMS/IKCONFIG and modules (1521 `=y`/194 `=m`; tracing/BPF-event infrastructure, kprobes/uprobes, and KALLSYMS_ALL disabled to keep the base boot budget; config sha256 `971552ca4eb5ab68a454d4ed495cb5911e347b7d3e2f90d0bb385c6f0193ab5a`, Image sha256 `12c61ae9de72fe92cc2edda90f3683d522e2cd36435c384676524bfe81cf47b2`, built by [build-distro-kernel.sh](../../scripts/build-distro-kernel.sh)); Debian trixie 13.8 riscv64 64 MiB rootfs with glibc 2.41, libgcc_s, base-files, dash, busybox-static 1.37.0, zlib 1.3.1, zstd 1.5.7, lzma 5.8.1 from 11 SHA-256-pinned packages (rootfs sha256 `edec23c3db09cd22cf154a3d38678837de8b9decbf6bf9897b610010f9433e8e`, built by [build-distro-rootfs.sh](../../scripts/build-distro-rootfs.sh) and [fetch-distro-rootfs.sh](../../scripts/fetch-distro-rootfs.sh)); env-located via `SIM_DISTRO_KERNEL`/`SIM_DISTRO_ROOTFS` | COV-12 opt-in `distro` Linux gate in [cov12_distro_linux.rs](../../src/rust/simctl/tests/cov12_distro_linux.rs) |
+| Zephyr source | upstream v4.4.3 checkout inside a west workspace, `samples/hello_world`, `samples/subsys/shell/shell_module`, `samples/arch/smp/pi` | Zephyr gate assets built by [build-zephyr-workloads.sh](../../scripts/build-zephyr-workloads.sh) |
+| Zephyr SDK | 1.0.1 GNU `riscv64-zephyr-elf` toolchain and host tools layout | Zephyr gate assets (`qemu_riscv64` images) |
+| Zephyr images | debug-stripped ELFs `hello.elf` `48a330f1c38dc46538ef3f121f5635560f949452e290af999213ca4d959cedb3`, `shell.elf` `48f7e423f8999917496883ddc5fd151643bc7ec7b1070eb02d3b788975843c6b`, `smp-pi.elf` `dc132d591a2153cfe434f21f5c0f443358f37fb26baca4c270362dda3d7b21a4` | Zephyr gate in [workloads_zephyr.rs](../../src/rust/simctl/tests/workloads_zephyr.rs); rebuild with [build-zephyr-workloads.sh](../../scripts/build-zephyr-workloads.sh) |
 | LLVM/clang | LLVM 21 environment pin in [scripts/env.sh](../../scripts/env.sh) | Rootfs build, `llvm-mc` cross-check |
 | RISC-V specifications | Ratified manual snapshot 20260120 (Volumes I and II, Cryptography Extensions Volume I v1.0.1), official Ratified index | [ISA.md §7](../ISA.md#7-isa-completeness-and-specification-stages) |
-| QEMU device/board behaviour | Register maps, reset values, and side effects verified by differential guests; PCIe, pflash, virtio-net, and virtio-fs are not included | Native device models and DTB discovery |
+| RISC-V Debug Specification | v1.0, ratified 2025-02-21; Sdtrig trigger fields and Sdext `dcsr`/`dpc`/`dscratch` fields from the specification register XML | ISA-10 Sdtrig/Sdext subset in `--profile debug`; [closure record](../audits/2026-12-28-isa10-sdtrig-sdext-closure.md) |
+| QEMU device/board behaviour | Register maps, reset values, and side effects verified by differential guests; GPEX PCIe ECAM/MMIO/PIO and pci-testdev BAR protocol are pinned by ADR 0053, and IOMMU CAP/register/queue/translation/fault and iommu-testdev DMA protocol are pinned by ADR 0054, while PCIe beyond that minimal subset, IOMMU extensions, pflash, virtio-net, and virtio-fs are not included | Native device models and DTB discovery |
 
 Asset pins are environment-level inputs, not repository content; missing optional tools skip
 cleanly and never fail the default gate. QEMU is a marker/checksum oracle, not a cycle oracle.
@@ -323,25 +433,38 @@ External code is never copied into the repository; borrowing and dependency-tier
   boots the manifest workloads and compares stop markers and workload checksums with the
   frozen QEMU 11.1.3 oracle (SIMT uses the SIMD-only oracle path plus pinned golden
   checksum).
-- Tests do not depend on external guest source trees, cross glibc sysroots, libgcc, or
-  Spike/Sail. Missing optional tooling (`llvm-mc`) skips cleanly; the workload gate is
+- The Zephyr RTOS gate is the real non-Linux OS evidence: upstream v4.4.3 hello/shell and
+  2-core SMP Pi images run through `run --stop-marker`, with pinned digests, steps/traps/pc,
+  console markers, and QEMU 11.1.3 marker parity.
+- The `realdata` manifest workload is the real-data coverage evidence: the pinned
+  Project Gutenberg #11 corpus is read through `/data/corpus.txt`, and byte/line/word
+  counts plus the feature checksum match the QEMU 11.1.3 oracle; the frozen synthetic
+  workload pins stay unchanged.
+- Default tests do not depend on external guest source trees, cross glibc sysroots, libgcc,
+  or Spike/Sail; the opt-in COV-12 ignored distro gate uses the env-located pinned Debian
+  glibc/gcc dev sysroot to build its dynamic [distro_probe.c](../../tests/linux/workloads/distro_probe.c).
+  Missing optional tooling (`llvm-mc`) skips cleanly; the workload gate is
   ignored by default and requires the staged assets described in §6.
+- The Sdtrig/Sdext subset gate runs a hermetic `--profile debug` guest (mcontrol6 execute/store/icount with base-profile rejection) and a shared mcontrol6 execute/store guest on QEMU 11.1.3 `-cpu ...,sdtrig=true,num-triggers=8`; QEMU lacks icount/itrigger/etrigger and Sdext, so those rules use unit evidence and the closure record records the QEMU exclusion.
+- The PCIe gate runs a shared ECAM/BAR/PIO enumeration guest on `virt-aia-pcie` and QEMU 11.1.3 `-device pci-testdev,bus=pcie.0`, a simIR-only MSI/MSI-X guest against M IMSIC, and the ignored `pcie` Linux initrd gate on `virt-aia-pcie-1g` with QEMU marker parity; endpoint MSI/MSI-X oracle parity is recorded as an exclusion in ADR 0053.
+- The IOMMU gate runs a shared guest on `virt-aia-pcie-iommu` and QEMU 11.1.3 `-M virt,aia=aplic-imsic,iommu-sys=on` with `intremap=false,ats=false,g-stage=false,hpm-counters=0` and `-device iommu-testdev,addr=2.0` (capability subset, queue setup, DDTP transitions, positive/negative DMA, TR debug, command/fault queues, overflow, IPSR, BARE), a simIR-only exact-CAP/exclusions guest (which traps on `virt-aia-pcie`), and mid-run checkpoint resume on the same board; QEMU capability superset bits and context/translation cache differences are recorded in ADR 0054.
+- The COV-12 opt-in gate boots the `distro` manifest entry on the full-config Linux 7.3 Image and pinned Debian trixie riscv64 rootfs (glibc 2.41, dash, busybox-static, zlib/zstd/lzma, dynamically linked [distro_probe.c](../../tests/linux/workloads/distro_probe.c)) through `virt-full`/virtio-blk, pins steps/traps and the probe checksum, and matches markers and checksum with the QEMU 11.1.3 oracle; the frozen base kernel/rootfs and default gate list stay unchanged.
 - Behavioural limits and exclusions are recorded in [ISA.md §6](../ISA.md#6-not-included-in-this-release-and-known-limitations).
 
 | Area | Unit | Integration | Ignored |
 |---|---:|---:|---:|
-| `isa` | 80 | — | — |
-| `hart` | 156 | — | — |
+| `isa` | 84 | — | — |
+| `hart` | 166 | — | — |
 | `ir` | 19 | — | — |
-| `devices` | 110 | — | — |
+| `devices` | 124 | — | — |
 | `fabric` | 14 | — | — |
 | `timing` | 58 | — | — |
-| `machine` | 98 | 25 (`accel`, `accel_leaves`, `checkpoint`, `device_ir_equiv`, `device_trace`, `simt`) | 1 |
+| `machine` | 112 | 25 (`accel`, `accel_leaves`, `checkpoint`, `device_ir_equiv`, `device_trace`, `simt`) | 1 |
 | `platform-ir` / `devir` / `dialect` | 8 / 3 / 1 | — | — |
 | `accel` / `simt` / `hostsimd` | 20 / 9 / 4 | — | — |
 | `vhost` / `cosim-proto` / `ffi` | 11 / 13 / 0 | 1 / 1 / 2 | — |
-| `simctl` | 61 | 36 (`checkpoint_cli`, `config_doctor`, `gdb`, `mc_xcheck`, `perf`, `platform_cli`, `r2_gates`, `trace_golden`) | 16 (`perf` 14 + `workloads_linux` 2) |
-| **Total** | **665** | **65** | **17** |
+| `simctl` | 63 | 43 (`checkpoint_cli`, `config_doctor`, `gdb`, `isa10_debug`, `mc_xcheck`, `perf`, `plat09_pcie`, `plat10_iommu`, `platform_cli`, `r2_gates`, `trace_golden`) | 20 (`perf` 14 + `cov12_distro_linux` 1 + `plat09_pcie_linux` 1 + `workloads_linux` 3 + `workloads_zephyr` 1) |
+| **Total** | **709** | **72** | **21** |
 
 Counts come from `cargo test --workspace --release` (excluding doc-tests; plus one `machine`
 doc-test). `simctl` unit tests cover dump filters and CLI rejection; `trace_golden` covers
@@ -351,7 +474,8 @@ Coverage evidence by area:
 
 - **ISA contracts** — Rust decode/execute/effects tests cover encodings, register effects,
   CSR access, atomics, FP, compressed and bitmanip forms, `unpriv`/`sv` ops (Zacas,
-  Svinval, PBMT/Svade), traps, privilege, MMU, PMP, vector execution, IMSIC/APLIC, H/VS
+  Svinval, PBMT/Svade), `cmo` ops (`cbo.*`/`prefetch.*`, envcfg legality, aligned
+  64-byte `cbo.zero`), traps, privilege, MMU, PMP, vector execution, IMSIC/APLIC, H/VS
   CSRs, and two-stage translation; the workload gate
   exercises these paths end to end on real Linux. Exact cells and gap ranking live in
   [ISA.md §8](../ISA.md#8-workload-coverage-and-uncovered-items).

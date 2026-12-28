@@ -23,7 +23,7 @@ use timing::{
 pub(crate) const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const PROFILE_NAME: &str = "rv64imafdc_zicsr_zifencei_zba_zbb_zbs";
 
-/// Typed `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv`: base is the frozen
+/// Typed `--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv|cmo|debug`: base is the frozen
 /// profile, sstc adds Sstc/Zicntr/Zihpm (ADR 0015), svadu adds Svadu/ADUE (ADR 0017), aia
 /// adds Smaia/Ssaia on top of svadu (ADR 0019), hypervisor adds the hypervisor extension H
 /// on top of svadu (ADR 0020, non-AIA virt), hypervisor-aia adds H on top of aia
@@ -44,6 +44,8 @@ pub(crate) enum ProfileArg {
     Crypto,
     Unpriv,
     Sv,
+    Cmo,
+    Debug,
 }
 
 fn parse_profile_value(value: &str) -> Result<ProfileArg, String> {
@@ -59,8 +61,10 @@ fn parse_profile_value(value: &str) -> Result<ProfileArg, String> {
         "crypto" => Ok(ProfileArg::Crypto),
         "unpriv" => Ok(ProfileArg::Unpriv),
         "sv" => Ok(ProfileArg::Sv),
+        "cmo" => Ok(ProfileArg::Cmo),
+        "debug" => Ok(ProfileArg::Debug),
         other => Err(format!(
-            "expected base, sstc, svadu, aia, hypervisor, hypervisor-aia, rvv, rvv-fp, crypto, unpriv or sv, got '{other}'"
+            "expected base, sstc, svadu, aia, hypervisor, hypervisor-aia, rvv, rvv-fp, crypto, unpriv, sv, cmo or debug, got '{other}'"
         )),
     }
 }
@@ -83,6 +87,8 @@ impl ProfileArg {
             ProfileArg::Crypto => "crypto",
             ProfileArg::Unpriv => "unpriv",
             ProfileArg::Sv => "sv",
+            ProfileArg::Cmo => "cmo",
+            ProfileArg::Debug => "debug",
         }
     }
 
@@ -115,6 +121,12 @@ impl ProfileArg {
             }
             ProfileArg::Sv => {
                 isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc()
+            }
+            ProfileArg::Cmo => {
+                isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop()
+            }
+            ProfileArg::Debug => {
+                isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sdtrig_sdext()
             }
         }
     }
@@ -706,6 +718,8 @@ pub(crate) struct RunArgs {
     pub events_out: Option<PathBuf>,
     /// Optional streaming IR/dialect/event dump log.
     pub dump: Option<DumpArgs>,
+    /// Optional serial stop marker: stop successfully once it appears on the console.
+    pub stop_marker: Option<String>,
     /// Resolved acceleration choice (accuracy, speed, leaves).
     pub accel: AccelArgs,
 }
@@ -1081,6 +1095,7 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
     let mut dtb: Option<PathBuf> = None;
     let mut backends: Vec<BackendArgBinding> = Vec::new();
     let mut serial_in: Option<PathBuf> = None;
+    let mut stop_marker: Option<String> = None;
     let mut checkpoint_in: Option<PathBuf> = None;
     let mut checkpoint_out: Option<PathBuf> = None;
     let mut checkpoint_at: Option<u64> = None;
@@ -1158,6 +1173,14 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
                 return Err("--serial-in may only be given once".into());
             }
             serial_in = Some(PathBuf::from(value));
+            continue;
+        }
+        if a == "--stop-marker" {
+            let value = next_value(args, &mut i, "--stop-marker")?;
+            if value.is_empty() {
+                return Err("--stop-marker must not be empty".into());
+            }
+            stop_marker = Some(value);
             continue;
         }
         if a == "--checkpoint-in" {
@@ -1288,6 +1311,9 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
             ("harts", board.harts.to_string()),
             ("max_steps", max_steps.to_string()),
         ];
+        if let Some(marker) = &stop_marker {
+            entries.push(("stop_marker", marker.clone()));
+        }
         entries.extend(accel_config_entries(&accel, surface));
         return Ok(Command::PrintConfig(entries));
     }
@@ -1304,6 +1330,7 @@ fn parse_run(args: &[String], config: &Config, print_config: bool) -> Result<Com
         rvfi_out,
         events_out,
         dump,
+        stop_marker,
         accel,
     }))
 }
@@ -2764,13 +2791,13 @@ Global options (before the command):
   --accel-list                       print the acceleration leaf registry and exit 0
 
 Config keys (flat key=value, full-line # comments, no inline comments, no duplicates):
-  board NAME, profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv, harts N, max_steps N,
+  board NAME, profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv|cmo|debug, harts N, max_steps N,
   stop_marker S, append S   (CLI flags override config; config overrides defaults)
 
 Usage:
   simir run <elf> [--board NAME] [--max-steps N] [--harts N]   run a bare-metal RV64 guest ELF
-                   [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE]
-                   [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv]
+                   [--dtb FILE] [--backend SEL=SPEC]... [--serial-in FILE] [--stop-marker S]
+                   [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv|cmo|debug]
                    [--accuracy timing|events|state] [--speed reference|semantic|relaxed|native]
                    [--accel LEAF]... [--no-accel LEAF]...
                    [--checkpoint-in FILE] [--checkpoint-out FILE] [--checkpoint-at N]
@@ -2780,7 +2807,7 @@ Usage:
   simir timing <elf> [options] [--events-out FILE] [--dump FILE]  timing model over the same board
   simir boot linux --bios F --kernel F --initrd F  boot OpenSBI+Linux+initrd (UP default)
   simir boot smp --bios F --kernel F --initrd F    boot OpenSBI+Linux+initrd (2 harts default)
-  simir boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv]
+  simir boot ... [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv|cmo|debug]
                   [--workload NAME] [--manifest FILE] [--rootfs FILE]
                   [--backend SEL=SPEC]... [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
                   [--checkpoint-in FILE] [--checkpoint-out FILE]
@@ -2790,17 +2817,23 @@ Usage:
   simir ckpt read|verify <file>                    summarize or verify a checkpoint (ADR 0011)
   simir doctor                                     host/toolchain/config diagnostics
   simir debug gdb <elf> [--board NAME] [--harts N] [--port N]  minimal GDB RSP server (127.0.0.1)
-                 [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv]
+                 [--profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv|cmo|debug]
                  [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
                  [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
   simir --version                                  print version, profile and build artifact
   simir --help                                     print this help
 
-Boards: {boards} (default virt; virt-1g = 1 GiB for Linux boot tests;
+Boards: {boards} (default virt; virt-256m = 256 MiB RAM for the Zephyr gate;
+virt-1g = 1 GiB for Linux boot tests;
 virt-full = fw_cfg + 8 virtio-mmio slots; virt-aia / virt-aia-1g =
 IMSIC+APLIC AIA controllers; virt-hypervisor-aia / virt-hypervisor-aia-1g = AIA with one
-IMSIC guest file per hart; virt-accel = virt + deterministic ACC-01 NPU mailbox (ADR 0036);
+IMSIC guest file per hart; virt-hypervisor-aia-geilen7 / virt-hypervisor-aia-geilen7-1g =
+AIA with seven IMSIC guest files per hart (GEILEN=7);
+virt-aia-pcie / virt-aia-pcie-1g = virt-aia + GPEX PCIe ECAM/MMIO host complex with a
+minimal pci-testdev/MSI-X endpoint (ADR 0053); virt-aia-pcie-iommu = virt-aia-pcie +
+minimal RISC-V IOMMU platform device and iommu-testdev DMA endpoint at 00:02.0 (ADR 0054);
+virt-accel = virt + deterministic ACC-01 NPU mailbox (ADR 0036);
 virt-simt = virt + deterministic ACC-04 GPU SIMT mailbox (ADR 0039);
 virt-simt-1g = virt-simt with 1 GiB RAM for real Linux SIMT/SIMD boot gates;
 bare = RAM only, no test-exit). The ELF
@@ -2808,7 +2841,7 @@ must fit the board's RAM; --harts N (1..=8) selects the hart count (1 = Machine,
 2..=8 = deterministic round-robin SmpMachine).
 
 Profile options (ADR 0015/0017/0019/0020/0021/0025; base is the frozen default, no runtime env switches):
-  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv (base)  base = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
+  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv|cmo|debug (base)  base = frozen rv64imafdc_zicsr_zifencei_zba_zbb_zbs;
                                     sstc = base + Sstc/Zicntr/Zihpm; svadu = sstc + Svadu
                                     (hardware A/D gated by menvcfg.ADUE); aia = svadu + Smaia/Ssaia
                                     and defaults to virt-aia (boot: virt-aia-1g);
@@ -2821,7 +2854,11 @@ Profile options (ADR 0015/0017/0019/0020/0021/0025; base is the frozen default, 
                                     unpriv = base + Zbc/Zicond/Zihintpause/Zihintntl/Zimop/Zacas
                                     (unprivileged breadth, ADR 0048);
                                     sv = base + Svpbmt/Svinval/Svade/Svvptc
-                                    (supervisor paging breadth, ADR 0048).
+                                    (supervisor paging breadth, ADR 0048);
+                                    cmo = base + Zicbom/Zicboz/Zicbop
+                                    (cache management and prefetch, ADR 0049);
+                                    debug = base + Sdtrig/Sdext
+                                    (8-trigger debug module + dcsr.step, ADR 0052).
                                     Applies to run, timing, boot and debug gdb; the
                                     checkpoint's board and profile sections bind the
                                     chosen profile.
@@ -2858,6 +2895,8 @@ Run platform options:
                                     socket, shares RAM via memfd; other hosts exit 2)
   --serial-in FILE                  push file bytes into the console UART RX before running
                                     (after --checkpoint-in restore, if both are given)
+  --stop-marker S                   stop successfully once S appears in console output
+                                    (exit 0; for images that never write the finisher)
 
 Checkpoint options (ADR 0011; versioned fail-closed container, no runtime switches):
   --checkpoint-in FILE              restore FILE after loading the ELF or boot assets; any
@@ -2872,7 +2911,7 @@ Debug options (ADR 0012; minimal RSP leaf, zero external crates):
   --board NAME (virt)          board preset (same as run)
   --harts N (1)                     hart count 1..=8 (1 = Machine, 2..=8 = SmpMachine)
   --port N (1234)                   TCP port on 127.0.0.1; 0 asks the OS for a free port
-  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv (base)  ISA profile (same as run)
+  --profile base|sstc|svadu|aia|hypervisor|hypervisor-aia|rvv|rvv-fp|crypto|unpriv|sv|cmo|debug (base)  ISA profile (same as run)
   --symbols FILE                    extra ELF symbols layered over the target ELF (repeatable;
                                     ADR 0016); target ELF symtab is loaded automatically
   --checkpoint-in FILE              restore FILE before serving (after ELF + board load)
@@ -2984,6 +3023,7 @@ mod tests {
                 rvfi_out: None,
                 events_out: None,
                 dump: None,
+                stop_marker: None,
                 accel: AccelArgs::default(),
             })
         );
@@ -3002,6 +3042,7 @@ mod tests {
                 rvfi_out: None,
                 events_out: None,
                 dump: None,
+                stop_marker: None,
                 accel: AccelArgs::default(),
             })
         );
@@ -3115,6 +3156,22 @@ mod tests {
         assert!(parse(&args(&["run", "guest.elf", "--dtb"])).is_err());
         assert!(parse(&args(&["run", "guest.elf", "--backend"])).is_err());
         assert!(parse(&args(&["run", "guest.elf", "--serial-in"])).is_err());
+    }
+
+    #[test]
+    fn run_stop_marker_parses_and_rejects_empty() {
+        let Command::Run(run) = parse(&args(&[
+            "run",
+            "guest.elf",
+            "--stop-marker",
+            "Hello World!",
+        ]))
+        .unwrap() else {
+            panic!("expected run");
+        };
+        assert_eq!(run.stop_marker.as_deref(), Some("Hello World!"));
+        assert!(parse(&args(&["run", "guest.elf", "--stop-marker"])).is_err());
+        assert!(parse(&args(&["run", "guest.elf", "--stop-marker", ""])).is_err());
     }
 
     #[test]
@@ -5104,6 +5161,122 @@ mod tests {
             ]))
             .is_err()
         );
+        // The GEILEN=7 presets are opt-in boards selected with the hypervisor-aia profile.
+        for (argv, want) in [
+            (
+                vec![
+                    "run",
+                    "guest.elf",
+                    "--profile",
+                    "hypervisor-aia",
+                    "--board",
+                    "virt-hypervisor-aia-geilen7",
+                ],
+                BoardSpec::virt_hypervisor_aia_geilen7(),
+            ),
+            (
+                vec![
+                    "boot",
+                    "linux",
+                    "--bios",
+                    "f",
+                    "--kernel",
+                    "k",
+                    "--initrd",
+                    "i",
+                    "--profile",
+                    "hypervisor-aia",
+                    "--board",
+                    "virt-hypervisor-aia-geilen7-1g",
+                ],
+                BoardSpec::virt_hypervisor_aia_geilen7_1g(),
+            ),
+        ] {
+            let parsed = parse(&args(&argv)).unwrap();
+            let got = match &parsed {
+                Command::Run(a) => &a.board,
+                Command::Boot(a) => &a.board,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(got, &want);
+            assert_eq!(got.default_profile, hypervisor_aia_profile);
+            assert_eq!(got.s_imsic_geilen(), 7);
+        }
+        assert!(
+            parse(&args(&[
+                "run",
+                "guest.elf",
+                "--profile",
+                "hypervisor",
+                "--board",
+                "virt-hypervisor-aia-geilen7",
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parses_opt_in_pcie_boards_without_changing_aia_defaults() {
+        for (argv, want) in [
+            (
+                vec![
+                    "run",
+                    "guest.elf",
+                    "--profile",
+                    "aia",
+                    "--board",
+                    "virt-aia-pcie",
+                ],
+                BoardSpec::virt_aia_pcie(),
+            ),
+            (
+                vec![
+                    "boot",
+                    "linux",
+                    "--bios",
+                    "f",
+                    "--kernel",
+                    "k",
+                    "--initrd",
+                    "i",
+                    "--profile",
+                    "aia",
+                    "--board",
+                    "virt-aia-pcie-1g",
+                ],
+                BoardSpec::virt_aia_pcie_1g(),
+            ),
+            (
+                vec![
+                    "run",
+                    "guest.elf",
+                    "--profile",
+                    "aia",
+                    "--board",
+                    "virt-aia-pcie-iommu",
+                ],
+                BoardSpec::virt_aia_pcie_iommu(),
+            ),
+        ] {
+            let parsed = parse(&args(&argv)).unwrap();
+            let got = match &parsed {
+                Command::Run(a) => &a.board,
+                Command::Boot(a) => &a.board,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(got, &want);
+            assert_eq!(got.pcie, want.pcie);
+            assert_eq!(got.iommu, want.iommu);
+            assert!(got.pcie.is_some());
+        }
+        let parsed = parse(&args(&["run", "guest.elf", "--profile", "aia"])).unwrap();
+        let got = match &parsed {
+            Command::Run(a) => &a.board,
+            other => panic!("unexpected command: {other:?}"),
+        };
+        assert_eq!(got, &BoardSpec::virt_aia());
+        assert_eq!(got.pcie, None);
+        assert_eq!(got.iommu, None);
     }
 
     #[test]

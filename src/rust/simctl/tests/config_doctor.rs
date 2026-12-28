@@ -426,7 +426,7 @@ fn doctor_fails_closed_on_unusable_tool_paths() {
 
 #[test]
 fn profiles_unpriv_and_sv_are_accepted_by_cli_and_config() {
-    for name in ["unpriv", "sv"] {
+    for name in ["unpriv", "sv", "cmo"] {
         let out = run(&["--print-config", "run", "guest.elf", "--profile", name]);
         assert_eq!(out.code, 0, "stderr: {}", out.stderr);
         assert!(
@@ -436,7 +436,7 @@ fn profiles_unpriv_and_sv_are_accepted_by_cli_and_config() {
         );
     }
     let out = out_dir("unpriv_sv");
-    for name in ["unpriv", "sv"] {
+    for name in ["unpriv", "sv", "cmo"] {
         let text = format!("profile = {name}\n");
         let cfg = write_config(&out, &format!("{name}.conf"), &text);
         let printed = run(&[

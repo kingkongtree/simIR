@@ -253,6 +253,15 @@ pub fn effects(ins: &Instruction) -> Effects {
         Op::Sb | Op::Sh | Op::Sw | Op::Sd | Op::Fsw | Op::Fsd | Op::ScW | Op::ScD => {
             out.mem_write = true;
         }
+        // cbo.zero writes the zeroed 64-byte cache block; the management ops and prefetch
+        // hints move no data bytes (clean/flush/inval only probe permissions).
+        Op::CboZero => out.mem_write = true,
+        Op::CboClean
+        | Op::CboFlush
+        | Op::CboInval
+        | Op::PrefetchI
+        | Op::PrefetchR
+        | Op::PrefetchW => {}
         Op::AmoSwapW
         | Op::AmoAddW
         | Op::AmoXorW
@@ -331,6 +340,13 @@ fn writes_rd(op: Op) -> bool {
             | Op::SfenceInvalIr
             | Op::HfenceVvma
             | Op::HfenceGvma
+            | Op::CboClean
+            | Op::CboFlush
+            | Op::CboInval
+            | Op::CboZero
+            | Op::PrefetchI
+            | Op::PrefetchR
+            | Op::PrefetchW
             | Op::Wfi
             | Op::Vector(_)
     )
@@ -632,6 +648,19 @@ mod tests {
         assert_eq!(clz.reg_reads.bits(), 1u64 << 11);
         assert_eq!(clz.reg_writes.bits(), 1u64 << 10);
         assert!(!clz.has_memory());
+
+        // cbo.zero: reads the address register, writes the 64-byte block, no rd write.
+        let cz = effects(&decode(0x0045_200f).unwrap());
+        assert!(cz.reg_reads.contains(Reg::x(10).unwrap()));
+        assert!(cz.reg_writes.is_empty());
+        assert!(cz.mem_write && !cz.mem_read);
+        // clean/flush/inval and prefetch hints move no data and write no rd.
+        for word in [0x0015_200fu32, 0x0025_200f, 0x0005_200f, 0x0215_6013] {
+            let e = effects(&decode(word).unwrap());
+            assert!(e.reg_writes.is_empty(), "{word:#x}");
+            assert!(!e.has_memory(), "{word:#x}");
+            assert!(e.reg_reads.contains(Reg::x(10).unwrap()), "{word:#x}");
+        }
     }
 
     #[test]

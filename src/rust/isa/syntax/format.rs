@@ -153,6 +153,7 @@ pub fn format_instruction(ins: &Instruction) -> String {
         Op::Lb | Op::Lh | Op::Lw | Op::Ld | Op::Lbu | Op::Lhu | Op::Lwu | Op::Flw | Op::Fld => {
             format!("{m} {}, {}", rd(ins), mem(ins))
         }
+        Op::PrefetchI | Op::PrefetchR | Op::PrefetchW => format!("{m} {}", mem(ins)),
         Op::Sb | Op::Sh | Op::Sw | Op::Sd | Op::Fsw | Op::Fsd => {
             format!("{m} {}, {}", rs2(ins), mem(ins))
         }
@@ -392,6 +393,9 @@ pub fn format_instruction(ins: &Instruction) -> String {
         Op::SfenceVma | Op::SinvalVma | Op::HfenceVvma | Op::HfenceGvma => {
             format!("{m} {}, {}", rs1(ins), rs2(ins))
         }
+        Op::CboClean | Op::CboFlush | Op::CboInval | Op::CboZero => {
+            format!("{m} ({})", rs1(ins))
+        }
         Op::Csrrw | Op::Csrrs | Op::Csrrc => {
             format!(
                 "{m} {}, {}, {}",
@@ -477,6 +481,18 @@ mod tests {
         assert_eq!(text(0x16b5_0073), "sinval.vma a0, a1");
         assert_eq!(text(0x1800_0073), "sfence.w.inval");
         assert_eq!(text(0x1810_0073), "sfence.inval.ir");
+    }
+
+    #[test]
+    fn formats_cmo_and_prefetch() {
+        assert_eq!(text(0x0005_200f), "cbo.inval (a0)");
+        assert_eq!(text(0x0015_200f), "cbo.clean (a0)");
+        assert_eq!(text(0x0025_200f), "cbo.flush (a0)");
+        assert_eq!(text(0x0045_200f), "cbo.zero (a0)");
+        assert_eq!(text(0x0005_6013), "prefetch.i 0(a0)");
+        assert_eq!(text(0x0215_6013), "prefetch.r 32(a0)");
+        assert_eq!(text(0x0435_6013), "prefetch.w 64(a0)");
+        assert_eq!(text(0xfe05_6013), "prefetch.i -32(a0)");
     }
 
     #[test]

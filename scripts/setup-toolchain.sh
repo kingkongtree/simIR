@@ -16,6 +16,8 @@
 #   OpenSBI v1.9         SIM_LINUX_FW (default .stage/vendor/opensbi-build-v19/...)
 #   Linux 7.3 Image      SIM_LINUX_KERNEL (default .stage/vendor/linux-7.3-clang-build/...)
 #   Workload rootfs      SIM_WORKLOAD_ROOTFS (default .stage/vendor/workload-rootfs-freestanding/...)
+#   Real-data dataset    SIM_REALDATA_DATASET (default .stage/vendor/realdata/pg11.txt;
+#                        fetch with scripts/fetch-realdata-dataset.sh)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -f "$ROOT/.stage/workload-env.sh" ]; then
@@ -96,11 +98,25 @@ ROOTFS="${SIM_WORKLOAD_ROOTFS:-$ROOT/.stage/vendor/workload-rootfs-freestanding/
 [ -f "$FW" ] && ok "OpenSBI fw_dynamic: $FW" || bad "OpenSBI firmware missing: $FW (set SIM_LINUX_FW)"
 [ -f "$KERNEL" ] && ok "Linux Image: $KERNEL" || bad "Linux kernel Image missing: $KERNEL (set SIM_LINUX_KERNEL)"
 
+DATASET="${SIM_REALDATA_DATASET:-$ROOT/.stage/vendor/realdata/pg11.txt}"
+DATASET_SHA="a3a27f8edbf7fcd9b8ba8435494440e24952deaa3e2f2d65192d4cb7ca403754"
+if [ -f "$DATASET" ]; then
+    dataset_sha="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$DATASET")"
+    if [ "$dataset_sha" = "$DATASET_SHA" ]; then
+        ok "real-data dataset: $DATASET (sha256 $DATASET_SHA)"
+    else
+        bad "real-data dataset sha256 mismatch: $DATASET ($dataset_sha)"
+    fi
+else
+    bad "real-data dataset missing: $DATASET (set SIM_REALDATA_DATASET or run scripts/fetch-realdata-dataset.sh)"
+fi
+
 if [ "$PRINT_ENV" -eq 1 ]; then
     cat <<EOF
 export SIM_LINUX_FW="$FW"
 export SIM_LINUX_KERNEL="$KERNEL"
 export SIM_WORKLOAD_ROOTFS="$ROOTFS"
+export SIM_REALDATA_DATASET="$DATASET"
 export SIM_QEMU="$QEMU"
 EOF
     exit "$fail"
@@ -125,6 +141,7 @@ if [ "$CHECK_ONLY" -eq 0 ]; then
 export SIM_LINUX_FW="$FW"
 export SIM_LINUX_KERNEL="$KERNEL"
 export SIM_WORKLOAD_ROOTFS="$ROOTFS"
+export SIM_REALDATA_DATASET="$DATASET"
 export SIM_QEMU="$QEMU"
 EOF
     echo "[setup-toolchain] wrote $ENV_FILE"

@@ -30,6 +30,8 @@ pub const VIRT_RAM_BASE: u64 = 0x8000_0000;
 pub const VIRT_RAM_SIZE: u64 = 128 * 1024 * 1024;
 /// QEMU `virt` RAM with `-m 1024` (used for real Linux boot tests).
 pub const VIRT_1G_RAM_SIZE: u64 = 1024 * 1024 * 1024;
+/// QEMU `virt` RAM with `-m 256` (matches the Zephyr `qemu_riscv64` SRAM window).
+pub const VIRT_256M_RAM_SIZE: u64 = 256 * 1024 * 1024;
 /// QEMU `virt` sifive_test finisher page (4-byte write: low 16 status, high 16 code).
 pub const VIRT_TEST_EXIT_BASE: u64 = 0x0010_0000;
 /// The sifive_test device occupies a 4 KiB page in QEMU's `virt` map.
@@ -51,6 +53,8 @@ pub const VIRT_IMSIC_HART_SIZE: u64 = 0x1000;
 pub const VIRT_IMSIC_NUM_IDS: u32 = 0xff;
 /// Supervisor guest interrupt files per hart on the `hypervisor-aia` oracle (`aia-guests=1`).
 pub const VIRT_IMSIC_GUESTS: u8 = 1;
+/// Supervisor guest interrupt files per hart on the `aia-guests=7` (GEILEN=7) variant.
+pub const VIRT_IMSIC_GUESTS_GEILEN7: u8 = 7;
 /// QEMU virt AIA: M/S APLIC domains (96 sources, 3 priority bits, MSI delivery).
 pub const VIRT_APLIC_M_BASE: u64 = 0x0c00_0000;
 pub const VIRT_APLIC_S_BASE: u64 = 0x0d00_0000;
@@ -197,6 +201,8 @@ pub enum BoardError {
     MissingIrqController,
     AiaRequiresProfile,
     AiaRequiresImsic,
+    PcieRequiresAia,
+    IommuRequiresPcie,
     PlicForbiddenWithAia,
     MixedIrqControllers,
     InvalidDeviceGeometry { index: usize, detail: &'static str },
@@ -262,6 +268,12 @@ impl fmt::Display for BoardError {
             }
             BoardError::AiaRequiresImsic => {
                 write!(f, "Smaia/Ssaia profile requires an IMSIC device")
+            }
+            BoardError::PcieRequiresAia => {
+                write!(f, "PCIe root complex requires the AIA IMSIC/APLIC topology")
+            }
+            BoardError::IommuRequiresPcie => {
+                write!(f, "RISC-V IOMMU requires a PCIe root complex")
             }
             BoardError::PlicForbiddenWithAia => {
                 write!(f, "PLIC is incompatible with the Smaia/Ssaia profile")
@@ -330,6 +342,11 @@ pub struct BoardSpec {
     /// Optional deterministic GPU SIMT domain (ADR 0039); `None` keeps the board
     /// byte-identical to the frozen QEMU-compatible presets.
     pub simt: Option<SimtBoardSpec>,
+    /// Optional PCIe root complex (ADR 0053); `None` keeps the frozen presets unchanged.
+    pub pcie: Option<devices::PcieSpec>,
+    /// Optional platform RISC-V IOMMU (ADR 0054); requires `pcie` and keeps all other
+    /// presets byte-identical when `None`.
+    pub iommu: Option<devices::IommuSpec>,
     pub default_profile: Profile,
 }
 
@@ -505,18 +522,24 @@ pub const fn hypervisor_aia_profile() -> Profile {
 /// the AIA devices with one supervisor guest interrupt file per hart (S IMSIC window
 /// `harts * 0x2000`, M IMSIC window `harts * 0x1000`).
 pub fn virt_hypervisor_aia_devices(harts: u32) -> Vec<DeviceSpec> {
+    virt_hypervisor_aia_devices_with_guests(harts, VIRT_IMSIC_GUESTS)
+}
+
+/// AIA devices with `guests` supervisor guest interrupt files per hart; the S IMSIC
+/// window is `harts * stride_bytes(guests)` and the M window stays `harts * 0x1000`.
+fn virt_hypervisor_aia_devices_with_guests(harts: u32, guests: u8) -> Vec<DeviceSpec> {
     let harts = harts.clamp(1, MAX_HARTS);
     let mut devices = virt_aia_devices(harts);
     for device in &mut devices {
         if let DeviceSpec::Imsic {
             mmode: false,
             size,
-            guests,
+            guests: device_guests,
             ..
         } = device
         {
-            *guests = VIRT_IMSIC_GUESTS;
-            *size = u64::from(harts) * devices::imsic::stride_bytes(VIRT_IMSIC_GUESTS);
+            *device_guests = guests;
+            *size = u64::from(harts) * devices::imsic::stride_bytes(guests);
         }
     }
     devices
@@ -537,6 +560,8 @@ impl BoardSpec {
             irq_wires: virt_irq_wires(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -554,6 +579,28 @@ impl BoardSpec {
             irq_wires: virt_irq_wires(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
+            default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
+        }
+    }
+
+    /// QEMU RISC-V `virt` with `-m 256` (256 MiB RAM), matching the Zephyr
+    /// `qemu_riscv64` image layout with the same device map as [`BoardSpec::virt`].
+    pub fn virt_256m() -> Self {
+        Self {
+            name: "virt-256m",
+            harts: 1,
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_256M_RAM_SIZE)],
+            devices: virt_devices(),
+            device_paths: virt_device_paths(),
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::virt::TIMEBASE_HZ,
+            irq_wires: virt_irq_wires(),
+            accel: None,
+            simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -631,6 +678,8 @@ impl BoardSpec {
             irq_wires,
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -649,6 +698,8 @@ impl BoardSpec {
             irq_wires: Vec::new(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -666,6 +717,8 @@ impl BoardSpec {
             irq_wires: virt_aia_irq_wires(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: aia_profile(),
         }
     }
@@ -683,6 +736,8 @@ impl BoardSpec {
             irq_wires: virt_aia_irq_wires(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: aia_profile(),
         }
     }
@@ -700,6 +755,8 @@ impl BoardSpec {
             irq_wires: virt_aia_irq_wires(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: hypervisor_aia_profile(),
         }
     }
@@ -718,8 +775,76 @@ impl BoardSpec {
             irq_wires: virt_aia_irq_wires(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: hypervisor_aia_profile(),
         }
+    }
+
+    /// QEMU RISC-V `virt` AIA with `aia-guests=7` (GEILEN=7, `riscv,guest-index-bits = 3`
+    /// and seven S-level guest interrupt files per hart) and 128 MiB RAM.
+    pub fn virt_hypervisor_aia_geilen7() -> Self {
+        Self {
+            name: "virt-hypervisor-aia-geilen7",
+            harts: 1,
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_RAM_SIZE)],
+            devices: virt_hypervisor_aia_devices_with_guests(1, VIRT_IMSIC_GUESTS_GEILEN7),
+            device_paths: virt_aia_device_paths(),
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::virt::TIMEBASE_HZ,
+            irq_wires: virt_aia_irq_wires(),
+            accel: None,
+            simt: None,
+            pcie: None,
+            iommu: None,
+            default_profile: hypervisor_aia_profile(),
+        }
+    }
+
+    /// QEMU RISC-V `virt` AIA with `aia-guests=7` (GEILEN=7) and `-m 1024` (1 GiB RAM),
+    /// for Linux gates on the GEILEN>=5 variant.
+    pub fn virt_hypervisor_aia_geilen7_1g() -> Self {
+        Self {
+            name: "virt-hypervisor-aia-geilen7-1g",
+            harts: 1,
+            ram: vec![MemRegion::new(VIRT_RAM_BASE, VIRT_1G_RAM_SIZE)],
+            devices: virt_hypervisor_aia_devices_with_guests(1, VIRT_IMSIC_GUESTS_GEILEN7),
+            device_paths: virt_aia_device_paths(),
+            console_path: Some("/soc/serial@10000000".to_string()),
+            timebase_hz: devices::virt::TIMEBASE_HZ,
+            irq_wires: virt_aia_irq_wires(),
+            accel: None,
+            simt: None,
+            pcie: None,
+            iommu: None,
+            default_profile: hypervisor_aia_profile(),
+        }
+    }
+
+    /// QEMU RISC-V `virt` AIA with the GPEX PCIe host bridge geometry and minimal
+    /// pci-testdev/MSI-X endpoint (ADR 0053), 128 MiB RAM.
+    pub fn virt_aia_pcie() -> Self {
+        let mut board = Self::virt_aia();
+        board.name = "virt-aia-pcie";
+        board.pcie = Some(devices::PcieSpec::virt_default());
+        board
+    }
+
+    /// `virt-aia-pcie` with `-m 1024` (1 GiB RAM), for Linux PCIe enumeration gates.
+    pub fn virt_aia_pcie_1g() -> Self {
+        let mut board = Self::virt_aia_1g();
+        board.name = "virt-aia-pcie-1g";
+        board.pcie = Some(devices::PcieSpec::virt_default());
+        board
+    }
+
+    /// `virt-aia-pcie` plus the QEMU-compatible minimal RISC-V IOMMU platform device and
+    /// its `00:02.0` DMA endpoint (ADR 0054), 128 MiB RAM.
+    pub fn virt_aia_pcie_iommu() -> Self {
+        let mut board = Self::virt_aia_pcie();
+        board.name = "virt-aia-pcie-iommu";
+        board.iommu = Some(devices::IommuSpec::virt_default());
+        board
     }
 
     /// Builder helper: request `harts` harts; `validate` rejects values outside 1..=8.
@@ -741,12 +866,18 @@ impl BoardSpec {
     pub fn names() -> &'static [&'static str] {
         &[
             "virt",
+            "virt-256m",
             "virt-1g",
             "virt-full",
             "virt-aia",
             "virt-aia-1g",
+            "virt-aia-pcie",
+            "virt-aia-pcie-1g",
+            "virt-aia-pcie-iommu",
             "virt-hypervisor-aia",
             "virt-hypervisor-aia-1g",
+            "virt-hypervisor-aia-geilen7",
+            "virt-hypervisor-aia-geilen7-1g",
             "virt-accel",
             "virt-simt",
             "virt-simt-1g",
@@ -758,12 +889,18 @@ impl BoardSpec {
     pub fn by_name(name: &str) -> Option<Self> {
         match name {
             "virt" => Some(Self::virt()),
+            "virt-256m" => Some(Self::virt_256m()),
             "virt-1g" => Some(Self::virt_1g()),
             "virt-full" => Some(Self::virt_full()),
             "virt-aia" => Some(Self::virt_aia()),
             "virt-aia-1g" => Some(Self::virt_aia_1g()),
+            "virt-aia-pcie" => Some(Self::virt_aia_pcie()),
+            "virt-aia-pcie-1g" => Some(Self::virt_aia_pcie_1g()),
+            "virt-aia-pcie-iommu" => Some(Self::virt_aia_pcie_iommu()),
             "virt-hypervisor-aia" => Some(Self::virt_hypervisor_aia()),
             "virt-hypervisor-aia-1g" => Some(Self::virt_hypervisor_aia_1g()),
+            "virt-hypervisor-aia-geilen7" => Some(Self::virt_hypervisor_aia_geilen7()),
+            "virt-hypervisor-aia-geilen7-1g" => Some(Self::virt_hypervisor_aia_geilen7_1g()),
             "virt-accel" => Some(Self::virt_accel()),
             "virt-simt" => Some(Self::virt_simt()),
             "virt-simt-1g" => Some(Self::virt_simt_1g()),
@@ -1125,6 +1262,156 @@ impl BoardSpec {
                 }
             }
         }
+        if let Some(pcie) = self.pcie {
+            let index = self.devices.len();
+            if !has_aia {
+                return Err(BoardError::PcieRequiresAia);
+            }
+            let windows = [
+                ("ecam", pcie.ecam_base, pcie.ecam_size, 0x10_0000u64),
+                ("mmio32", pcie.mmio32_base, pcie.mmio32_size, 0x1000),
+                ("mmio64", pcie.mmio64_base, pcie.mmio64_size, 0x1000),
+                ("pio", pcie.pio_base, pcie.pio_size, 0x1000),
+            ];
+            for (name, base, size, align) in windows {
+                if size == 0
+                    || !size.is_multiple_of(align)
+                    || !base.is_multiple_of(align)
+                    || base.checked_add(size).is_none()
+                {
+                    return Err(BoardError::InvalidDeviceGeometry {
+                        index,
+                        detail: "PCIe window must be aligned, non-zero and not overflow",
+                    });
+                }
+                let end = base + size;
+                if let Some(a) = self.accel
+                    && a.base < end
+                    && base < a.base + a.size
+                {
+                    return Err(BoardError::InvalidDeviceGeometry {
+                        index,
+                        detail: "PCIe window overlaps accelerator window",
+                    });
+                }
+                if let Some(s) = self.simt
+                    && s.base < end
+                    && base < s.base + s.size
+                {
+                    return Err(BoardError::InvalidDeviceGeometry {
+                        index,
+                        detail: "PCIe window overlaps SIMT window",
+                    });
+                }
+                for r in &self.ram {
+                    if r.base < end && base < r.end().unwrap_or(u64::MAX) {
+                        return Err(BoardError::DeviceOverlapRam {
+                            device: index,
+                            ram: 0,
+                        });
+                    }
+                }
+                for other in &self.devices {
+                    let (ob, oe) = other.range();
+                    if base < oe && ob < end {
+                        return Err(BoardError::DeviceOverlapDevice {
+                            first: 0,
+                            second: index,
+                        });
+                    }
+                }
+                let _ = name;
+            }
+            for i in 0..windows.len() {
+                for j in 0..i {
+                    let (_, ab, asz, _) = windows[i];
+                    let (_, bb, bsz, _) = windows[j];
+                    if ab < bb + bsz && bb < ab + asz {
+                        return Err(BoardError::InvalidDeviceGeometry {
+                            index,
+                            detail: "PCIe windows overlap each other",
+                        });
+                    }
+                }
+            }
+        }
+        if let Some(iommu) = self.iommu {
+            let index = self.devices.len();
+            let Some(pcie) = self.pcie else {
+                return Err(BoardError::IommuRequiresPcie);
+            };
+            if iommu.size == 0
+                || !iommu.size.is_multiple_of(0x1000)
+                || !iommu.base.is_multiple_of(0x1000)
+                || iommu.base.checked_add(iommu.size).is_none()
+            {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "IOMMU window must be 4 KiB aligned, non-zero and not overflow",
+                });
+            }
+            let end = iommu.base + iommu.size;
+            if let Some(a) = self.accel
+                && a.base < end
+                && iommu.base < a.base + a.size
+            {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "IOMMU window overlaps accelerator window",
+                });
+            }
+            if let Some(s) = self.simt
+                && s.base < end
+                && iommu.base < s.base + s.size
+            {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "IOMMU window overlaps SIMT window",
+                });
+            }
+            for r in &self.ram {
+                if r.base < end && iommu.base < r.end().unwrap_or(u64::MAX) {
+                    return Err(BoardError::DeviceOverlapRam {
+                        device: index,
+                        ram: 0,
+                    });
+                }
+            }
+            for other in &self.devices {
+                let (ob, oe) = other.range();
+                if iommu.base < oe && ob < end {
+                    return Err(BoardError::DeviceOverlapDevice {
+                        first: 0,
+                        second: index,
+                    });
+                }
+            }
+            for (_, base, size, _) in [
+                (0, pcie.ecam_base, pcie.ecam_size, 0u64),
+                (0, pcie.mmio32_base, pcie.mmio32_size, 0),
+                (0, pcie.mmio64_base, pcie.mmio64_size, 0),
+                (0, pcie.pio_base, pcie.pio_size, 0),
+            ] {
+                if iommu.base < base + size && base < end {
+                    return Err(BoardError::InvalidDeviceGeometry {
+                        index,
+                        detail: "IOMMU window overlaps a PCIe window",
+                    });
+                }
+            }
+            let sources = aplic_sources.unwrap_or(0);
+            if iommu.irq_base == 0
+                || iommu
+                    .irq_base
+                    .checked_add(3)
+                    .is_none_or(|last| last > sources)
+            {
+                return Err(BoardError::InvalidDeviceGeometry {
+                    index,
+                    detail: "IOMMU interrupt sources exceed the APLIC source count",
+                });
+            }
+        }
         Ok(())
     }
 
@@ -1184,6 +1471,8 @@ mod tests {
             irq_wires: Vec::new(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         }
     }
@@ -1192,12 +1481,18 @@ mod tests {
     fn presets_validate_and_have_expected_maps() {
         for board in [
             BoardSpec::virt(),
+            BoardSpec::virt_256m(),
             BoardSpec::virt_1g(),
             BoardSpec::virt_full(),
             BoardSpec::virt_aia(),
             BoardSpec::virt_aia_1g(),
+            BoardSpec::virt_aia_pcie(),
+            BoardSpec::virt_aia_pcie_1g(),
+            BoardSpec::virt_aia_pcie_iommu(),
             BoardSpec::virt_hypervisor_aia(),
             BoardSpec::virt_hypervisor_aia_1g(),
+            BoardSpec::virt_hypervisor_aia_geilen7(),
+            BoardSpec::virt_hypervisor_aia_geilen7_1g(),
             BoardSpec::virt_accel(),
             BoardSpec::virt_simt(),
             BoardSpec::virt_simt_1g(),
@@ -1215,10 +1510,31 @@ mod tests {
         assert!(q.ram_contains(VIRT_RAM_BASE + VIRT_RAM_SIZE - 1, 1));
         let g = BoardSpec::virt_1g();
         assert!(g.ram_contains(VIRT_RAM_BASE + VIRT_RAM_SIZE, 4));
+        let m = BoardSpec::virt_256m();
+        assert_eq!(m.ram.len(), 1);
+        assert_eq!(m.ram[0], MemRegion::new(VIRT_RAM_BASE, VIRT_256M_RAM_SIZE));
+        assert_eq!(m.devices, q.devices);
+        assert_eq!(m.device_paths, q.device_paths);
+        assert_eq!(m.default_profile, q.default_profile);
+        assert!(!m.ram_contains(VIRT_RAM_BASE + VIRT_256M_RAM_SIZE, 1));
+        assert!(m.ram_contains(VIRT_RAM_BASE + VIRT_256M_RAM_SIZE - 1, 1));
         assert_eq!(BoardSpec::bare().test_exit(), None);
         assert_eq!(BoardSpec::by_name("virt-1g").unwrap(), g);
+        assert_eq!(BoardSpec::by_name("virt-256m").unwrap(), m);
         assert!(BoardSpec::by_name("nope").is_none());
-        assert_eq!(BoardSpec::names().len(), 11);
+        assert_eq!(BoardSpec::names().len(), 17);
+        assert_eq!(
+            BoardSpec::by_name("virt-aia-pcie").unwrap(),
+            BoardSpec::virt_aia_pcie()
+        );
+        assert_eq!(
+            BoardSpec::by_name("virt-aia-pcie-1g").unwrap(),
+            BoardSpec::virt_aia_pcie_1g()
+        );
+        assert_eq!(
+            BoardSpec::by_name("virt-aia-pcie-iommu").unwrap(),
+            BoardSpec::virt_aia_pcie_iommu()
+        );
         assert_eq!(
             BoardSpec::by_name("virt-accel").unwrap(),
             BoardSpec::virt_accel()
@@ -1257,6 +1573,136 @@ mod tests {
             BoardSpec::by_name("virt-hypervisor-aia-1g").unwrap(),
             BoardSpec::virt_hypervisor_aia_1g()
         );
+        assert_eq!(
+            BoardSpec::by_name("virt-hypervisor-aia-geilen7").unwrap(),
+            BoardSpec::virt_hypervisor_aia_geilen7()
+        );
+        assert_eq!(
+            BoardSpec::by_name("virt-hypervisor-aia-geilen7-1g").unwrap(),
+            BoardSpec::virt_hypervisor_aia_geilen7_1g()
+        );
+    }
+
+    #[test]
+    fn pcie_presets_validate_and_preserve_frozen_boards() {
+        let pcie = BoardSpec::virt_aia_pcie();
+        assert_eq!(pcie.pcie, Some(devices::PcieSpec::virt_default()));
+        assert_eq!(pcie.default_profile, aia_profile());
+        assert_eq!(pcie.devices, BoardSpec::virt_aia().devices);
+        assert_eq!(pcie.device_paths, BoardSpec::virt_aia().device_paths);
+        assert_eq!(pcie.ram, BoardSpec::virt_aia().ram);
+        let pcie_1g = BoardSpec::virt_aia_pcie_1g();
+        assert_eq!(pcie_1g.pcie, Some(devices::PcieSpec::virt_default()));
+        assert_eq!(pcie_1g.ram[0].size, VIRT_1G_RAM_SIZE);
+        assert_eq!(BoardSpec::virt_aia().pcie, None);
+        assert_eq!(BoardSpec::virt().pcie, None);
+
+        // PCIe requires the AIA topology: a PLIC virt board cannot host MSI routing.
+        let mut non_aia = BoardSpec::virt();
+        non_aia.pcie = Some(devices::PcieSpec::virt_default());
+        assert_eq!(non_aia.validate(), Err(BoardError::PcieRequiresAia));
+
+        // Geometry failures fail closed: zero/unaligned windows, RAM/device overlap, and
+        // mutually overlapping windows.
+        let mut bad = BoardSpec::virt_aia_pcie();
+        if let Some(spec) = &mut bad.pcie {
+            spec.ecam_size = 0x800;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::InvalidDeviceGeometry { .. })
+        ));
+        let mut bad = BoardSpec::virt_aia_pcie();
+        if let Some(spec) = &mut bad.pcie {
+            spec.mmio32_base = VIRT_RAM_BASE;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::DeviceOverlapRam { .. })
+        ));
+        let mut bad = BoardSpec::virt_aia_pcie();
+        if let Some(spec) = &mut bad.pcie {
+            spec.pio_base = devices::pcie::PCIE_MMIO32_BASE;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::InvalidDeviceGeometry { .. })
+        ));
+        let mut bad = BoardSpec::virt_aia_pcie();
+        if let Some(spec) = &mut bad.pcie {
+            spec.mmio32_base = 0x1000_0000;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::DeviceOverlapDevice { .. })
+        ));
+    }
+
+    #[test]
+    fn iommu_preset_validates_and_rejects_bad_topology() {
+        let board = BoardSpec::virt_aia_pcie_iommu();
+        assert_eq!(board.name, "virt-aia-pcie-iommu");
+        assert_eq!(board.iommu, Some(devices::IommuSpec::virt_default()));
+        assert_eq!(board.pcie, Some(devices::PcieSpec::virt_default()));
+        assert_eq!(board.default_profile, aia_profile());
+        assert_eq!(board.devices, BoardSpec::virt_aia().devices);
+        assert_eq!(board.device_paths, BoardSpec::virt_aia().device_paths);
+        assert_eq!(board.ram, BoardSpec::virt_aia().ram);
+        assert_eq!(BoardSpec::virt_aia_pcie().iommu, None);
+        assert_eq!(BoardSpec::virt_aia().iommu, None);
+
+        let mut bad = BoardSpec::virt_aia();
+        bad.iommu = Some(devices::IommuSpec::virt_default());
+        assert_eq!(bad.validate(), Err(BoardError::IommuRequiresPcie));
+
+        let mut bad = BoardSpec::virt_aia_pcie_iommu();
+        if let Some(spec) = &mut bad.iommu {
+            spec.size = 0x800;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::InvalidDeviceGeometry { .. })
+        ));
+        let mut bad = BoardSpec::virt_aia_pcie_iommu();
+        if let Some(spec) = &mut bad.iommu {
+            spec.base = VIRT_RAM_BASE;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::DeviceOverlapRam { .. })
+        ));
+        let mut bad = BoardSpec::virt_aia_pcie_iommu();
+        if let Some(spec) = &mut bad.iommu {
+            spec.base = VIRT_UART_BASE;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::DeviceOverlapDevice { .. })
+        ));
+        let mut bad = BoardSpec::virt_aia_pcie_iommu();
+        if let Some(spec) = &mut bad.iommu {
+            spec.base = devices::pcie::PCIE_ECAM_BASE;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::InvalidDeviceGeometry { .. })
+        ));
+        let mut bad = BoardSpec::virt_aia_pcie_iommu();
+        if let Some(spec) = &mut bad.iommu {
+            spec.irq_base = VIRT_APLIC_NUM_SOURCES;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::InvalidDeviceGeometry { .. })
+        ));
+        let mut bad = BoardSpec::virt_aia_pcie_iommu();
+        if let Some(spec) = &mut bad.iommu {
+            spec.irq_base = 0;
+        }
+        assert!(matches!(
+            bad.validate(),
+            Err(BoardError::InvalidDeviceGeometry { .. })
+        ));
     }
 
     #[test]
@@ -1525,6 +1971,67 @@ mod tests {
     }
 
     #[test]
+    fn hypervisor_aia_geilen7_preset_exposes_seven_guest_files() {
+        let hv = BoardSpec::virt_hypervisor_aia_geilen7();
+        let hv_1g = BoardSpec::virt_hypervisor_aia_geilen7_1g();
+        hv.validate().unwrap();
+        hv_1g.validate().unwrap();
+        assert_eq!(hv.default_profile, hypervisor_aia_profile());
+        assert_eq!(hv_1g.default_profile, hypervisor_aia_profile());
+        assert_eq!(hv.s_imsic_geilen(), 7);
+        assert_eq!(hv_1g.s_imsic_geilen(), 7);
+        let imsics = |board: &BoardSpec| -> Vec<(bool, u8, u64)> {
+            board
+                .devices
+                .iter()
+                .filter_map(|d| match *d {
+                    DeviceSpec::Imsic {
+                        mmode,
+                        guests,
+                        size,
+                        ..
+                    } => Some((mmode, guests, size)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(imsics(&hv), vec![(true, 0, 0x1000), (false, 7, 0x8000)]);
+        assert_eq!(imsics(&hv_1g), imsics(&hv));
+        let two = hv.clone().with_harts(2);
+        two.validate().unwrap();
+        assert_eq!(imsics(&two), vec![(true, 0, 0x2000), (false, 7, 0x10000)]);
+        // The frozen one-guest presets stay unchanged.
+        let frozen = BoardSpec::virt_hypervisor_aia();
+        assert_eq!(frozen.s_imsic_geilen(), 1);
+        assert_eq!(imsics(&frozen), vec![(true, 0, 0x1000), (false, 1, 0x2000)]);
+        // A mismatched window and an out-of-range guest count fail closed.
+        let mut bad_stride = hv.clone();
+        bad_stride.devices[5] = DeviceSpec::Imsic {
+            base: VIRT_IMSIC_S_BASE,
+            size: 0x4000,
+            num_ids: VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+            guests: 7,
+        };
+        assert!(matches!(
+            bad_stride.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 5, .. })
+        ));
+        let mut too_many = hv.clone();
+        too_many.devices[5] = DeviceSpec::Imsic {
+            base: VIRT_IMSIC_S_BASE,
+            size: 0x10000,
+            num_ids: VIRT_IMSIC_NUM_IDS,
+            mmode: false,
+            guests: 8,
+        };
+        assert!(matches!(
+            too_many.validate(),
+            Err(BoardError::InvalidDeviceGeometry { index: 5, .. })
+        ));
+    }
+
+    #[test]
     fn adjacent_ram_regions_are_contiguous_for_accesses() {
         let b = BoardSpec {
             name: "adjacent-ram",
@@ -1540,6 +2047,8 @@ mod tests {
             irq_wires: Vec::new(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
         b.validate().unwrap();
@@ -1560,6 +2069,8 @@ mod tests {
             irq_wires: Vec::new(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: b.default_profile,
         };
         gapped.validate().unwrap();

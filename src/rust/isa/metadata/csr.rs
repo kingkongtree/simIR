@@ -124,6 +124,18 @@ pub const MTVAL2: CsrAddr = CsrAddr(0x34b);
 pub const MISELECT: CsrAddr = CsrAddr(0x350);
 pub const MIREG: CsrAddr = CsrAddr(0x351);
 pub const MTOPEI: CsrAddr = CsrAddr(0x35c);
+pub const SCONTEXT: CsrAddr = CsrAddr(0x5a8);
+pub const TSELECT: CsrAddr = CsrAddr(0x7a0);
+pub const TDATA1: CsrAddr = CsrAddr(0x7a1);
+pub const TDATA2: CsrAddr = CsrAddr(0x7a2);
+pub const TDATA3: CsrAddr = CsrAddr(0x7a3);
+pub const TINFO: CsrAddr = CsrAddr(0x7a4);
+pub const MSCONTEXT: CsrAddr = CsrAddr(0x7aa);
+pub const MCONTEXT: CsrAddr = CsrAddr(0x7a8);
+pub const DCSR: CsrAddr = CsrAddr(0x7b0);
+pub const DPC: CsrAddr = CsrAddr(0x7b1);
+pub const DSCRATCH0: CsrAddr = CsrAddr(0x7b2);
+pub const DSCRATCH1: CsrAddr = CsrAddr(0x7b3);
 pub const HSTATUS: CsrAddr = CsrAddr(0x600);
 pub const HEDELEG: CsrAddr = CsrAddr(0x602);
 pub const HIDELEG: CsrAddr = CsrAddr(0x603);
@@ -675,6 +687,81 @@ static MTOPI_SPEC: CsrSpec = CsrSpec {
     min_priv: Privilege::Machine,
     read_only: true,
 };
+// Debug Spec v1.0 Sdtrig/Sdext subset (ADR 0052): 8 triggers with tselect/tdata1-3/
+// tinfo; mcontext/scontext/mscontext context filters; dcsr/dpc/dscratch0-1. The
+// frozen table stays closed; only the appended Sdtrig/Sdext bits expose these CSRs.
+static SCONTEXT_SPEC: CsrSpec = CsrSpec {
+    addr: 0x5a8,
+    name: "scontext",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static TSELECT_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7a0,
+    name: "tselect",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static TDATA1_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7a1,
+    name: "tdata1",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static TDATA2_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7a2,
+    name: "tdata2",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static TDATA3_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7a3,
+    name: "tdata3",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static TINFO_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7a4,
+    name: "tinfo",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static MCONTEXT_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7a8,
+    name: "mcontext",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static MSCONTEXT_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7aa,
+    name: "mscontext",
+    min_priv: Privilege::Supervisor,
+    read_only: false,
+};
+static DCSR_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7b0,
+    name: "dcsr",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static DPC_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7b1,
+    name: "dpc",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static DSCRATCH0_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7b2,
+    name: "dscratch0",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
+static DSCRATCH1_SPEC: CsrSpec = CsrSpec {
+    addr: 0x7b3,
+    name: "dscratch1",
+    min_priv: Privilege::Machine,
+    read_only: false,
+};
 // AIA x H CSRs (ADR 0021). QEMU gates hvien/hvictl/hviprio1-2/vstopei/vstopi on
 // `aia_hmode` (Ssaia + H) and vsiselect/vsireg on `csrind_or_aia_hmode` (Smaia or
 // Ssaia + H). VSTOPI (0xeb0) has bits[11:10]=3, so QEMU treats it as read-only.
@@ -1021,6 +1108,28 @@ pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpe
         match bits {
             0x250 => return Some(&VSISELECT_SPEC),
             0x251 => return Some(&VSIREG_SPEC),
+            _ => {}
+        }
+    }
+    if profile.contains(Extension::Sdtrig) {
+        match bits {
+            0x5a8 => return Some(&SCONTEXT_SPEC),
+            0x7a0 => return Some(&TSELECT_SPEC),
+            0x7a1 => return Some(&TDATA1_SPEC),
+            0x7a2 => return Some(&TDATA2_SPEC),
+            0x7a3 => return Some(&TDATA3_SPEC),
+            0x7a4 => return Some(&TINFO_SPEC),
+            0x7a8 => return Some(&MCONTEXT_SPEC),
+            0x7aa => return Some(&MSCONTEXT_SPEC),
+            _ => {}
+        }
+    }
+    if profile.contains(Extension::Sdext) {
+        match bits {
+            0x7b0 => return Some(&DCSR_SPEC),
+            0x7b1 => return Some(&DPC_SPEC),
+            0x7b2 => return Some(&DSCRATCH0_SPEC),
+            0x7b3 => return Some(&DSCRATCH1_SPEC),
             _ => {}
         }
     }

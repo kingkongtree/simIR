@@ -59,10 +59,18 @@ pub enum Extension {
     Svinval,
     Svade,
     Svvptc,
+    /// Appended by the `cmo` profile (ADR 0049): Zicbom/Zicboz/Zicbop cache management.
+    Zicbom,
+    Zicboz,
+    Zicbop,
+    /// Appended by the `debug` profile (ADR 0052): Sdtrig native trigger module.
+    Sdtrig,
+    /// Appended by the `debug` profile (ADR 0052): Sdext architectural debug mode/step.
+    Sdext,
 }
 
 impl Extension {
-    pub const ALL: [Extension; 38] = [
+    pub const ALL: [Extension; 43] = [
         Extension::I,
         Extension::M,
         Extension::A,
@@ -118,6 +126,15 @@ impl Extension {
         Extension::Svinval,
         Extension::Svade,
         Extension::Svvptc,
+        // Appended by the `cmo` profile (ADR 0049); every earlier profile bitmask stays
+        // unchanged.
+        Extension::Zicbom,
+        Extension::Zicboz,
+        Extension::Zicbop,
+        // Appended by the `debug` profile (ADR 0052); every earlier profile bitmask stays
+        // unchanged.
+        Extension::Sdtrig,
+        Extension::Sdext,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -160,6 +177,11 @@ impl Extension {
             Extension::Svinval => "svinval",
             Extension::Svade => "svade",
             Extension::Svvptc => "svvptc",
+            Extension::Zicbom => "zicbom",
+            Extension::Zicboz => "zicboz",
+            Extension::Zicbop => "zicbop",
+            Extension::Sdtrig => "sdtrig",
+            Extension::Sdext => "sdext",
         }
     }
 
@@ -490,6 +512,38 @@ impl Profile {
         }
     }
 
+    /// `cmo` oracle profile: the base breadth plus Zicbom/Zicboz/Zicbop (ADR 0049).
+    ///
+    /// Appending bits 38..40 keeps every earlier profile bitmask, DTB output for existing
+    /// boards and checkpoint identities unchanged. Zicbom covers cbo.clean/cbo.flush/
+    /// cbo.inval, Zicboz covers cbo.zero, and Zicbop covers the prefetch.i/r/w hints.
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop() -> Self {
+        Self {
+            extensions: Self::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
+                .extensions
+                .with(Extension::Zicbom)
+                .with(Extension::Zicboz)
+                .with(Extension::Zicbop),
+        }
+    }
+
+    /// `debug` oracle profile: the base breadth plus Sdtrig and Sdext (ADR 0052).
+    ///
+    /// Appending bits 41..42 keeps every earlier profile bitmask, DTB output, frozen
+    /// board, checkpoint identity and workload pin unchanged. The profile exposes the
+    /// trigger module CSRs (8 triggers: mcontrol6, icount, itrigger, etrigger; privilege
+    /// and mcontext/scontext filters; action=0) and the Sdext debug CSRs
+    /// (`dcsr`/`dpc`/`dscratch0/1`) with `dcsr.step` single-step behind a Debug Module
+    /// seam; GDB RSP remains a separate frontend.
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sdtrig_sdext() -> Self {
+        Self {
+            extensions: Self::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
+                .extensions
+                .with(Extension::Sdtrig)
+                .with(Extension::Sdext),
+        }
+    }
+
     pub const fn extensions(self) -> ExtensionSet {
         self.extensions
     }
@@ -699,6 +753,10 @@ impl Profile {
             Op::AmoCasW | Op::AmoCasD | Op::AmoCasQ => Extension::Zacas,
             // Supervisor paging breadth (ADR 0048): Svinval instructions.
             Op::SinvalVma | Op::SfenceWInval | Op::SfenceInvalIr => Extension::Svinval,
+            // Cache management (ADR 0049): CMO groups and prefetch hints.
+            Op::CboClean | Op::CboFlush | Op::CboInval => Extension::Zicbom,
+            Op::CboZero => Extension::Zicboz,
+            Op::PrefetchI | Op::PrefetchR | Op::PrefetchW => Extension::Zicbop,
             _ => Extension::I,
         }
     }
@@ -716,6 +774,9 @@ impl Profile {
             // NTL hints are encoded as add x0,x0,xN, a legal HINT/ADD in every profile;
             // Zihintntl only advertises the labelled hint encodings.
             Op::Ntl(_) => true,
+            // Zicbop prefetch encodings alias ORI with rd=x0, a legal HINT/NOP in every
+            // profile; Zicbop only names/decodes them as prefetch hints.
+            Op::PrefetchI | Op::PrefetchR | Op::PrefetchW => true,
             _ => self.extensions.contains(Self::required_extension(ins.op)),
         }
     }
@@ -780,18 +841,20 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas(
             ),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sdtrig_sdext(),
         ] {
             assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
         }
         let all = (1u64 << Extension::ALL.len()) - 1;
         assert!(Profile::from_bits(all).is_some());
-        assert!(Profile::from_bits(all | (1 << 38)).is_none());
-        assert!(ExtensionSet::from_bits(1 << 38).is_none());
-        // 38 contiguous extension bits: the unpriv and sv groups extend the frozen 0..28
-        // range append-only; bit 38 is the first unknown bit.
-        assert_eq!(all, 0x3f_ffff_ffff);
-        assert!(Profile::from_bits(1 << 38).is_none());
-        for bit in 0..38 {
+        assert!(Profile::from_bits(all | (1 << 43)).is_none());
+        assert!(ExtensionSet::from_bits(1 << 43).is_none());
+        // 43 contiguous extension bits: cmo (ADR 0049) plus debug (ADR 0052) extend the
+        // frozen range append-only; bit 43 is the first unknown bit.
+        assert_eq!(all, 0x7ff_ffff_ffff);
+        assert!(Profile::from_bits(1 << 43).is_none());
+        for bit in 0..43 {
             assert!(Profile::from_bits(1 << bit).is_some());
         }
     }
@@ -863,6 +926,29 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc().bits(),
             0x3c_0000_0eff
         );
+        assert_eq!(Extension::Zicbom as u32, 38);
+        assert_eq!(Extension::Zicboz as u32, 39);
+        assert_eq!(Extension::Zicbop as u32, 40);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop().bits(),
+            0x1c0_0000_0eff
+        );
+        assert_eq!(Extension::Sdtrig as u32, 41);
+        assert_eq!(Extension::Sdext as u32, 42);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sdtrig_sdext().bits(),
+            0x600_0000_0eff
+        );
+    }
+
+    #[test]
+    fn debug_profile_is_explicit() {
+        let p = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sdtrig_sdext();
+        assert!(p.contains(Extension::Sdtrig));
+        assert!(p.contains(Extension::Sdext));
+        let base = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        assert!(!base.contains(Extension::Sdtrig));
+        assert!(!base.contains(Extension::Sdext));
     }
 
     #[test]
@@ -1060,6 +1146,42 @@ mod tests {
             Profile::required_extension(Op::SinvalVma),
             Extension::Svinval
         );
+        assert_eq!(Profile::required_extension(Op::CboClean), Extension::Zicbom);
+        assert_eq!(Profile::required_extension(Op::CboZero), Extension::Zicboz);
+        assert_eq!(
+            Profile::required_extension(Op::PrefetchR),
+            Extension::Zicbop
+        );
+    }
+
+    #[test]
+    fn cmo_profile_is_explicit() {
+        let cmo = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop();
+        for ext in [Extension::Zicbom, Extension::Zicboz, Extension::Zicbop] {
+            assert!(cmo.contains(ext), "missing {ext:?}");
+        }
+        let base = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        assert!(!base.contains(Extension::Zicbom));
+        assert!(!cmo.contains(Extension::Zacas));
+        let instruction = |op: Op| Instruction {
+            raw: crate::types::RawInsn::word(0),
+            op,
+            rd: Some(crate::types::Reg::ZERO),
+            rs1: Some(crate::types::Reg::ZERO),
+            rs2: Some(crate::types::Reg::ZERO),
+            rs3: None,
+            imm: None,
+            csr: None,
+        };
+        for op in [Op::CboClean, Op::CboFlush, Op::CboInval, Op::CboZero] {
+            assert!(cmo.allows(&instruction(op)), "cmo allows {op:?}");
+            assert!(!base.allows(&instruction(op)), "base rejects {op:?}");
+        }
+        // Prefetch hints alias ORI with rd=x0 and stay legal in the frozen base profile.
+        for op in [Op::PrefetchI, Op::PrefetchR, Op::PrefetchW] {
+            assert!(cmo.allows(&instruction(op)), "cmo allows {op:?}");
+            assert!(base.allows(&instruction(op)), "base allows {op:?}");
+        }
     }
 
     #[test]

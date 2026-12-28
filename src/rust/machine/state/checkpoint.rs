@@ -682,6 +682,31 @@ pub(crate) fn encode_board(board: &BoardSpec) -> Vec<u8> {
         out.extend_from_slice(&simt.size.to_le_bytes());
         out.extend_from_slice(&simt.shared_bytes.to_le_bytes());
     }
+    // Boards with a PCIe root complex append the four typed windows (tag 3); other boards
+    // keep the frozen board-identity bytes unchanged.
+    if let Some(pcie) = board.pcie {
+        out.push(3);
+        for value in [
+            pcie.ecam_base,
+            pcie.ecam_size,
+            pcie.mmio32_base,
+            pcie.mmio32_size,
+            pcie.mmio64_base,
+            pcie.mmio64_size,
+            pcie.pio_base,
+            pcie.pio_size,
+        ] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    // Boards with a platform IOMMU append its typed geometry (tag 4, distinct from the
+    // PCIe tag); other boards keep the frozen board-identity bytes unchanged.
+    if let Some(iommu) = board.iommu {
+        out.push(4);
+        out.extend_from_slice(&iommu.base.to_le_bytes());
+        out.extend_from_slice(&iommu.size.to_le_bytes());
+        out.extend_from_slice(&iommu.irq_base.to_le_bytes());
+    }
     out
 }
 
@@ -992,6 +1017,34 @@ mod tests {
             shared_bytes: 0x1000,
         });
         assert_ne!(encode_board(&accel), encode_board(&simt));
+    }
+
+    #[test]
+    fn iommu_board_identity_appends_tag_four_only_when_configured() {
+        let frozen = BoardSpec::virt_aia_pcie();
+        let frozen_bytes = encode_board(&frozen);
+        let mut with_iommu = frozen.clone();
+        with_iommu.iommu = Some(devices::IommuSpec::virt_default());
+        let mut expected = frozen_bytes.clone();
+        let spec = devices::IommuSpec::virt_default();
+        expected.push(4);
+        expected.extend_from_slice(&spec.base.to_le_bytes());
+        expected.extend_from_slice(&spec.size.to_le_bytes());
+        expected.extend_from_slice(&spec.irq_base.to_le_bytes());
+        assert_eq!(encode_board(&with_iommu), expected);
+        // Frozen boards without an IOMMU keep their previous bytes.
+        assert_eq!(encode_board(&BoardSpec::virt_aia_pcie()), frozen_bytes);
+        // Geometry changes are bound into the appended tag.
+        let mut moved = with_iommu.clone();
+        if let Some(iommu) = &mut moved.iommu {
+            iommu.irq_base += 4;
+        }
+        assert_ne!(encode_board(&moved), expected);
+        let mut resized = with_iommu.clone();
+        if let Some(iommu) = &mut resized.iommu {
+            iommu.size = 0x2000;
+        }
+        assert_ne!(encode_board(&resized), expected);
     }
 
     #[test]
@@ -1366,7 +1419,8 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas(
             );
         let sv = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc();
-        for profile in [unpriv, sv] {
+        let cmo = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop();
+        for profile in [unpriv, sv, cmo] {
             let bytes = encode_profile(profile);
             assert_eq!(bytes.len(), 8);
             assert_eq!(&bytes[..4], &((profile.bits() as u32).to_le_bytes()));

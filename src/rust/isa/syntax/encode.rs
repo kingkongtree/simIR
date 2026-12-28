@@ -213,6 +213,45 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
             }
         }
         Op::FenceI => Ok(0x0000_100f),
+        // Zicbop prefetch.i/r/w: ORI x0, rs1, offset[11:5]<<5 | kind (0 i, 1 r, 3 w).
+        Op::PrefetchI | Op::PrefetchR | Op::PrefetchW => {
+            if ins.rd.is_some() || ins.rs2.is_some() || ins.rs3.is_some() || ins.csr.is_some() {
+                return Err(EncodeError::BadOperand("prefetch operands"));
+            }
+            let offset = match ins.imm {
+                Some(Imm::I(v)) => v,
+                None => 0,
+                Some(_) => return Err(EncodeError::BadOperand("prefetch offset")),
+            };
+            if offset & 0x1f != 0 || !(-2048..=2016).contains(&offset) {
+                return Err(EncodeError::BadOperand("prefetch offset range"));
+            }
+            let kind: u32 = match ins.op {
+                Op::PrefetchI => 0,
+                Op::PrefetchR => 1,
+                _ => 3,
+            };
+            let imm12 = ((offset as u32) & 0xfff) | kind;
+            Ok((imm12 << 20) | (rs1(ins)? << 15) | (6 << 12) | 0x13)
+        }
+        // Zicbom/Zicboz CMO encodings (MISC-MEM funct3=2, rd=0).
+        Op::CboClean | Op::CboFlush | Op::CboInval | Op::CboZero => {
+            if ins.rd.is_some()
+                || ins.rs2.is_some()
+                || ins.rs3.is_some()
+                || ins.imm.is_some()
+                || ins.csr.is_some()
+            {
+                return Err(EncodeError::BadOperand("cbo operands"));
+            }
+            let sel: u32 = match ins.op {
+                Op::CboInval => 0,
+                Op::CboClean => 1,
+                Op::CboFlush => 2,
+                _ => 4,
+            };
+            Ok((sel << 20) | (rs1(ins)? << 15) | (2 << 12) | 0x0f)
+        }
         Op::SfenceWInval => Ok(0x1800_0073),
         Op::SfenceInvalIr => Ok(0x1810_0073),
         Op::Ecall => Ok(0x0000_0073),

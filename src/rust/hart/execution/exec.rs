@@ -17,6 +17,7 @@ use crate::csr::{
     AiaOutcome, CsrError, HSTATUS_VTSR, HSTATUS_VTVM, ISELECT_IMSIC_TOPEI, MSTATUS_TSR,
     MSTATUS_TVM, is_aia_csr, is_pmp_csr, is_xatp_csr, wfi_legal, wfi_trap_h,
 };
+use crate::debug::TriggerMemoryKind;
 use crate::hart::Hart;
 use crate::mmu;
 use crate::observe::Observation;
@@ -384,6 +385,12 @@ impl Hart {
             | Op::FcvtSD
             | Op::FcvtDS => self.exec_fp(ins, pc, next, bus, obs),
             Op::Fence | Op::FenceI => Exec::Next(next),
+            // Zicbop prefetch hints move no data and raise no exceptions (QEMU maps them
+            // to ORI with rd=x0).
+            Op::PrefetchI | Op::PrefetchR | Op::PrefetchW => Exec::Next(next),
+            Op::CboClean | Op::CboFlush | Op::CboInval | Op::CboZero => {
+                self.exec_cbo(ins, a, pc, next, bus, obs)
+            }
             Op::Wfi => {
                 if self.profile().contains(Extension::H) {
                     // QEMU helper_wfi with H: VS/VU legality depends on hstatus.VTW and the
@@ -737,6 +744,84 @@ impl Hart {
         Exec::Next(next)
     }
 
+    /// QEMU `check_zicbo_envcfg`: CMO legality across M/S/U and HS/VS/VU using the
+    /// `menvcfg`/`henvcfg`/`senvcfg` enable masks (CBIE field nonzero, CBCFE/CBZE bits).
+    fn zicbo_envcfg(&self, mask: u64) -> Result<(), TrapCause> {
+        let env = self.state.menvcfg;
+        if self.state.mode != Privilege::Machine && env & mask == 0 {
+            return Err(TrapCause::IllegalInstruction);
+        }
+        if self.state.virtual_enabled {
+            if matches!(self.state.mode, Privilege::Supervisor | Privilege::User)
+                && self.state.henvcfg & mask == 0
+            {
+                return Err(TrapCause::VirtualInstruction);
+            }
+            if self.state.mode == Privilege::User && self.state.senvcfg & mask == 0 {
+                return Err(TrapCause::VirtualInstruction);
+            }
+        }
+        if self.state.mode == Privilege::User && self.state.senvcfg & mask == 0 {
+            return Err(TrapCause::IllegalInstruction);
+        }
+        Ok(())
+    }
+
+    /// Zicbom/Zicboz cache management (ADR 0049). The cache block is 64 bytes aligned
+    /// down from rs1. cbo.clean/cbo.flush/cbo.inval only probe the effective translation
+    /// for load-or-store permission (no data moves, matching QEMU's coherent memory
+    /// model); cbo.zero requires store permission for the whole block and writes eight
+    /// 8-byte zero stores through the translated address.
+    fn exec_cbo(
+        &mut self,
+        ins: &Instruction,
+        address: u64,
+        pc: u64,
+        next: u64,
+        bus: &mut impl Bus,
+        obs: &mut Observation<'_>,
+    ) -> Exec {
+        const CBIE: u64 = 0x30;
+        const CBCFE: u64 = 1 << 6;
+        const CBZE: u64 = 1 << 7;
+        const BLOCK: u64 = 64;
+        let mask = match ins.op {
+            Op::CboClean | Op::CboFlush => CBCFE,
+            Op::CboInval => CBIE,
+            _ => CBZE,
+        };
+        if let Err(cause) = self.zicbo_envcfg(mask) {
+            return Exec::Trap(Trap::new(cause, u64::from(ins.raw.bits), pc));
+        }
+        let base = address & !(BLOCK - 1);
+        if ins.op == Op::CboZero {
+            let pa = match self.translate_data(base, BLOCK, AccessKind::Store, pc, bus) {
+                Ok(pa) => pa,
+                Err(trap) => return Exec::Trap(trap),
+            };
+            let (mode, _virt) = self.state.effective_data_priv();
+            for i in 0..(BLOCK / 8) {
+                let va = base + i * 8;
+                let p = pa + i * 8;
+                if bus.write(p, 8, 0).is_err() {
+                    return Exec::Trap(Trap::new(TrapCause::StoreAccess, va, pc));
+                }
+                if obs.is_active() {
+                    let attrs = bus.memory_attrs(p);
+                    obs.access_as(pc, AccessKind::Store, va, 8, Some(0), attrs, mode);
+                }
+            }
+            return Exec::Next(next);
+        }
+        match self.translate_data(base, BLOCK, AccessKind::Load, pc, bus) {
+            Ok(_) => Exec::Next(next),
+            Err(_) => match self.translate_data(base, BLOCK, AccessKind::Store, pc, bus) {
+                Ok(_) => Exec::Next(next),
+                Err(trap) => Exec::Trap(trap),
+            },
+        }
+    }
+
     /// Fence/address operand as `Option`: x0 means "all" (`None`), otherwise the register
     /// value.
     fn operand_or_all(&self, reg: Option<Reg>) -> Option<u64> {
@@ -786,6 +871,12 @@ impl Hart {
         bus: &mut impl Bus,
         obs: &mut Observation<'_>,
     ) -> Result<u64, Trap> {
+        if let Some(tval) = self
+            .state
+            .trigger_memory(TriggerMemoryKind::Load, va, width, None, pc)
+        {
+            return Err(Trap::new(TrapCause::Breakpoint, tval, pc));
+        }
         let (mode, virt) = self.state.effective_data_priv();
         let paging = mode != Privilege::Machine && mmu::paging_active(&self.state, virt);
         let crosses_page = (va & 0xfff) + u64::from(width) > 0x1000;
@@ -816,6 +907,12 @@ impl Hart {
                     value |= (b & 0xff) << (8 * (len1 + i));
                 }
             }
+            if let Some(tval) =
+                self.state
+                    .trigger_memory(TriggerMemoryKind::Load, va, width, Some(value), pc)
+            {
+                return Err(Trap::new(TrapCause::Breakpoint, tval, pc));
+            }
             if obs.is_active() {
                 obs.access_as(pc, AccessKind::Load, va, width, Some(value), attrs, mode);
             }
@@ -825,6 +922,12 @@ impl Hart {
         let raw = bus
             .read(pa, width)
             .map_err(|_| Trap::new(TrapCause::LoadAccess, va, pc))?;
+        if let Some(tval) =
+            self.state
+                .trigger_memory(TriggerMemoryKind::Load, va, width, Some(raw), pc)
+        {
+            return Err(Trap::new(TrapCause::Breakpoint, tval, pc));
+        }
         if obs.is_active() {
             let attrs = bus.memory_attrs(pa);
             obs.access_as(pc, AccessKind::Load, va, width, Some(raw), attrs, mode);
@@ -843,6 +946,12 @@ impl Hart {
         bus: &mut impl Bus,
         obs: &mut Observation<'_>,
     ) -> Result<(), Trap> {
+        if let Some(tval) =
+            self.state
+                .trigger_memory(TriggerMemoryKind::Store, va, width, Some(value), pc)
+        {
+            return Err(Trap::new(TrapCause::Breakpoint, tval, pc));
+        }
         let (mode, virt) = self.state.effective_data_priv();
         let paging = mode != Privilege::Machine && mmu::paging_active(&self.state, virt);
         let crosses_page = (va & 0xfff) + u64::from(width) > 0x1000;
@@ -971,6 +1080,12 @@ impl Hart {
         let rd = ins.rd.unwrap_or(Reg::ZERO);
         let (mode, virt) = self.state.effective_data_priv();
         if matches!(ins.op, Op::LrW | Op::LrD) {
+            if let Some(tval) =
+                self.state
+                    .trigger_memory(TriggerMemoryKind::Load, va, width, None, pc)
+            {
+                return Exec::Trap(Trap::new(TrapCause::Breakpoint, tval, pc));
+            }
             if !va.is_multiple_of(u64::from(width)) {
                 // QEMU do_unaligned_access: report a GVA when the access uses a two-stage
                 // context and never an indirect guest-physical address.
@@ -986,6 +1101,12 @@ impl Hart {
                 Ok(v) => v,
                 Err(_) => return Exec::Trap(Trap::new(TrapCause::LoadAccess, va, pc)),
             };
+            if let Some(tval) =
+                self.state
+                    .trigger_memory(TriggerMemoryKind::Load, va, width, Some(raw), pc)
+            {
+                return Exec::Trap(Trap::new(TrapCause::Breakpoint, tval, pc));
+            }
             if obs.is_active() {
                 let attrs = bus.memory_attrs(pa);
                 obs.access_as(pc, AccessKind::Load, va, width, Some(raw), attrs, mode);
@@ -995,6 +1116,18 @@ impl Hart {
             let value = if is_d { raw } else { sext32(raw) };
             self.state.write_x(rd, value);
             return Exec::Next(next);
+        }
+        if let Some(tval) = self
+            .state
+            .trigger_memory(TriggerMemoryKind::Load, va, width, None, pc)
+        {
+            return Exec::Trap(Trap::new(TrapCause::Breakpoint, tval, pc));
+        }
+        if let Some(tval) =
+            self.state
+                .trigger_memory(TriggerMemoryKind::Store, va, width, Some(b), pc)
+        {
+            return Exec::Trap(Trap::new(TrapCause::Breakpoint, tval, pc));
         }
         if !va.is_multiple_of(u64::from(width)) {
             self.state.two_stage_lookup = virt;

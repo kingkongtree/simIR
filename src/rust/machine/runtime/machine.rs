@@ -52,6 +52,9 @@ impl std::error::Error for MachineError {}
 pub enum StepOutcome {
     Retired,
     Trapped,
+    /// Hart halted in architectural Debug Mode (Sdext DM seam); no further steps execute
+    /// until a debugger resume seam is driven externally.
+    Halted,
     Exited(u32),
 }
 
@@ -378,6 +381,7 @@ impl Machine {
                 self.traps += 1;
                 StepOutcome::Trapped
             }
+            HartStep::Halted => StepOutcome::Halted,
         };
         if !observed
             && self
@@ -422,6 +426,7 @@ impl Machine {
             };
             match outcome {
                 StepOutcome::Retired | StepOutcome::Trapped => {}
+                StepOutcome::Halted => break,
                 StepOutcome::Exited(code) => {
                     exit = Some(code);
                     break;
@@ -951,6 +956,7 @@ impl SmpMachine {
                 self.traps += 1;
                 StepOutcome::Trapped
             }
+            HartStep::Halted => StepOutcome::Halted,
         };
         if self
             .memory
@@ -975,9 +981,13 @@ impl SmpMachine {
         let mut exit = None;
         while self.steps < max_steps {
             let remaining = max_steps - self.steps;
-            if let StepOutcome::Exited(code) = self.step_budget(remaining) {
-                exit = Some(code);
-                break;
+            match self.step_budget(remaining) {
+                StepOutcome::Exited(code) => {
+                    exit = Some(code);
+                    break;
+                }
+                StepOutcome::Halted => break,
+                StepOutcome::Retired | StepOutcome::Trapped => {}
             }
         }
         RunResult {
@@ -1045,6 +1055,8 @@ mod tests {
             irq_wires: Vec::new(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
         let mut m = Machine::new(&elf, &board).expect("load custom board");
@@ -1076,6 +1088,8 @@ mod tests {
             irq_wires: Vec::new(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
         };
         let elf = tiny_elf(0x8000_0f00, &[0u8; 0x200]);
@@ -1095,6 +1109,8 @@ mod tests {
             irq_wires: Vec::new(),
             accel: None,
             simt: None,
+            pcie: None,
+            iommu: None,
             default_profile: board.default_profile,
         };
         assert!(matches!(

@@ -13,25 +13,25 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
   runtime, platform, performance, and tooling, plus the coverage summary.
 - [BASELINES.md](BASELINES.md) — baseline commits, timestamps, lifecycle states, and
   synchronization checklist.
-- [audits/2026-12-27-r2-readiness.md](audits/2026-12-27-r2-readiness.md) — R2 release
-  readiness verification report.
+- [audits/2026-12-27-r2-readiness.md](audits/2026-12-27-r2-readiness.md) — R2 release readiness verification report.
 - [audits/2026-12-27-version-adjustment-report.md](audits/2026-12-27-version-adjustment-report.md)
   — version baseline adjustment confirmation report.
-- [audits/2026-12-27-r3-r5-reconciliation.md](audits/2026-12-27-r3-r5-reconciliation.md)
-  — append-only reconciliation record; GAP verification record and operation log are kept
-  alongside it in `audits/`.
+- [audits/2026-12-27-r3-r5-reconciliation.md](audits/2026-12-27-r3-r5-reconciliation.md) — reconciliation record; GAP verification and operation log sit alongside it.
 - [audits/2026-12-27-platform-workload-ambition-assessment.md](audits/2026-12-27-platform-workload-ambition-assessment.md)
   — exploratory platform workload ambition assessment for AOSP Android, OpenHarmony, QNX 8,
   Zephyr RTOS, and community/vendor directions.
+- [audits/2026-12-28-plat03-zephyr-gate.md](audits/2026-12-28-plat03-zephyr-gate.md) — Zephyr RTOS gate closure (PLAT-03), pinned assets, marker gate, and PLIC parity note.
+- [audits/2026-12-28-r2-trigger-recheck.md](audits/2026-12-28-r2-trigger-recheck.md) — post-Zephyr R2 backlog re-evaluation and PLAT-01 promotion.
+- [audits/2026-12-28-plat01-virt-256m.md](audits/2026-12-28-plat01-virt-256m.md) — PLAT-01 preset closure: `virt-256m` 256 MiB preset and Zephyr gate switch.
+- [audits/2026-12-28-cov13-realdata-closure.md](audits/2026-12-28-cov13-realdata-closure.md) — COV-13 real-data workload closure: pinned Project Gutenberg #11 corpus and `realdata` initrd gate.
+- [audits/2026-12-28-decision-todo-triage.md](audits/2026-12-28-decision-todo-triage.md) — decision-only dependency-free TODO triage. KVM host completeness closure: [audits/2026-12-28-host01-kvm-completeness.md](audits/2026-12-28-host01-kvm-completeness.md); CMO Zicbom/Zicboz/Zicbop closure: [audits/2026-12-28-isa01-cmo-closure.md](audits/2026-12-28-isa01-cmo-closure.md); Server Platform v1.0 assessment and exclusion: [audits/2026-12-28-plat02-server-platform-assessment.md](audits/2026-12-28-plat02-server-platform-assessment.md); AIA GEILEN>=5 board variant closure: [audits/2026-12-28-plat08-geilen7-board.md](audits/2026-12-28-plat08-geilen7-board.md); RVA23S64 composition audit and recorded exclusion: [audits/2026-12-28-isa11-rva23s64-composition-audit.md](audits/2026-12-28-isa11-rva23s64-composition-audit.md); Sdtrig/Sdext closure: [audits/2026-12-28-isa10-sdtrig-sdext-closure.md](audits/2026-12-28-isa10-sdtrig-sdext-closure.md); PCIe minimal subsystem closure: [audits/2026-12-28-plat09-pcie-subsystem.md](audits/2026-12-28-plat09-pcie-subsystem.md); RISC-V IOMMU subset closure: [audits/2026-12-28-plat10-riscv-iommu.md](audits/2026-12-28-plat10-riscv-iommu.md); COV-12 full-config kernel and distro-rootfs closure: [audits/2026-12-28-cov12-distro-rootfs-closure.md](audits/2026-12-28-cov12-distro-rootfs-closure.md); ISA-07 accelerator ISA boundary exclusion: [audits/2026-12-28-isa07-accelerator-isa-exclusion.md](audits/2026-12-28-isa07-accelerator-isa-exclusion.md).
 - [audits/2026-12-27-r1-timing-closure.md](audits/2026-12-27-r1-timing-closure.md) — R1
   closure record for TIM-01 (decoupled queue/ROB local timing) and TIM-02 (pinned GEM5
   reference harness), evidence rows, and gate results.
 - [audits/2026-12-27-r1-dse-closure.md](audits/2026-12-27-r1-dse-closure.md) — R1 re-plan
   closure record for memory-system/hazard/TLB/contention timing, offline calibration and
   op-graph dialect, cache-dimension parity and dialect, and the offline DSE/O3/profile loop.
-- [audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) — R2 closure record
-  for the RVV vector timing reference, bare-metal fuzzy/stress suite, real Linux initrd
-  gates, and the Linux workload coverage backlog.
+- [audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) — R2 closure record: RVV vector timing reference, fuzzy/stress suite, Linux initrd gates, and workload coverage backlog.
 - [audits/2026-12-28-cov09-scalar-crypto-closure.md](audits/2026-12-28-cov09-scalar-crypto-closure.md)
   — scalar cryptography, `crypto` profile, and `crypto-zk` gate closure of COV-09.
 - [audits/2026-12-28-isa03-04-05-closure.md](audits/2026-12-28-isa03-04-05-closure.md) — `unpriv`/`sv` breadth profiles, u64 extension bits, and RVA23.1/RVB23.1 + Zibi intake closure.
@@ -83,8 +83,8 @@ the option table. CLI/config rules, test harness, evidence, and pinned assets li
   fabric/devices, machine runtime, checkpoint, and debug.
 - [dev/cli-config-testing.md](dev/cli-config-testing.md) — frontend, configuration,
   scripts, test harness, evidence rules, pinned upstream assets, and KB architecture.
-- [dev/board-machine.md](dev/board-machine.md) — board, machine, boot, DTB, and Linux/SMP
-  gates.
+- [dev/board-machine.md](dev/board-machine.md) — board, machine, boot, DTB, and Linux/SMP/
+  RTOS gates.
 - [dev/extension-seams.md](dev/extension-seams.md) — extension boundaries for
   peripherals, device IR, host backends, co-sim adapters, dependency tiers, and borrowing
   rules.
