@@ -1,6 +1,6 @@
 # 0013 — Real TLB: an architecturally invisible translation cache in the functional model
 
-Date: 2026-12-22 (H-track preparation; owner request "实现真实TLB" with the standing
+Date: 2026-12-22 (H-track preparation; owner request "implement a real TLB" with the standing
 strictness bar: full extensions, AIA, real VM, GDB, checkpoints, real address translation).
 Status: accepted and implemented for first-stage Sv39/Sv48/Sv57. Supersedes the "no TLB"
 decisions in [0004 §4](0004-c4-privilege-mmu-pmp.md) and the rejected alternative "Adding a

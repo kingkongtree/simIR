@@ -1,6 +1,6 @@
 # 0014 — H/AIA/X-track phasing: one vertical stage at a time on a frozen oracle
 
-Date: 2026-12-22/23 (owner request "实现完整扩展、AIA、真实虚拟化、完整 GDB 符号" with the
+Date: 2026-12-22/23 (owner request "implement full extensions, AIA, real virtualization, full GDB symbols" with the
 standing strictness bar; this ADR records the four-track staging agreed before starting the
 work, and is referenced by [0015](0015-x1-oracle-profile-sstc-zicntr-zihpm.md) and
 [0016](0016-gdb-elf-symbols.md)).

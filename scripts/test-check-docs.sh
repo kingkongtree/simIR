@@ -18,6 +18,7 @@ make_fixture() {
   cp "$ROOT/scripts/check-docs.sh" "$d/scripts/check-docs.sh"
   printf 'pub fn x() {}\n' > "$d/src/x.rs"
   printf '# Readme\n\nSee [docs](docs/README.md).\n' > "$d/README.md"
+  printf '# Readme zh\n\nSee [docs](docs/README.md).\n' > "$d/README.zh-CN.md"
   printf '# Docs\n\nSee [ISA](ISA.md).\n' > "$d/docs/README.md"
   printf '# Documentation standards\n\nWriting rules live here.\n' > "$d/docs/DOCS.md"
   printf '# Issues\n\nTracked issue list.\n\n## Issue index\n\n| ID | Title | Category | Status | Priority | P | R | E | Score |\n|---|---|---|---|---:|---:|---:|---:|---:|\n| [PROC-90](#proc-90) | Sample tracked item | TOOLING | Open | P2 | 3 | 2 | 2 | 3.55 |\n\n## Issue details\n\n### PROC-90\n\n**Sample tracked item**\n\n- Category: TOOLING | Status: Open | Priority: P2\n' > "$d/docs/ISSUES.md"
@@ -63,9 +64,9 @@ run_case "$D" fail "commit-hash" R2
 D="$TMP/r3"; cp -a "$BASE" "$D"; printf -- '---\nkind: doc\nupdated: 2026-01-01\n---\n# Glossary\n' > "$D/docs/GLOSSARY.md"
 run_case "$D" fail "document metadata header" R3
 
-# R4: README over its 110-line budget.
-D="$TMP/r4"; cp -a "$BASE" "$D"; for i in $(seq 1 112); do echo "line $i" >> "$D/README.md"; done
-run_case "$D" fail "> budget 110" R4
+# R4: README over its 190-line budget.
+D="$TMP/r4"; cp -a "$BASE" "$D"; for i in $(seq 1 192); do echo "line $i" >> "$D/README.md"; done
+run_case "$D" fail "> budget 190" R4
 
 # R5: phasing/status wording in a checked release doc.
 D="$TMP/r5"; cp -a "$BASE" "$D"; echo "This is planned work." >> "$D/docs/dev/one.md"

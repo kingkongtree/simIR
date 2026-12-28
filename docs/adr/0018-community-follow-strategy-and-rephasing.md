@@ -1,8 +1,10 @@
 # 0018 — Community-follow strategy and top-down re-phasing of H/X/A/T tracks
 
-Date: 2026-12-23. Status: accepted (owner request: "社区跟随策略：在大的feature/milestone开始前
-评估，以最新LTS为主线，以最新dev/forked为参考（加入references.md）；以此为策略重新评估计划
-H/X/A/T track剩余todo/deferred --- top-down re-phasing to meaningful name if necessary").
+Date: 2026-12-23. Status: accepted (owner request: "community-follow strategy: before
+starting a large feature/milestone, evaluate with the latest LTS as the main line and the
+latest dev/forked as reference (add references.md); use this strategy to re-evaluate the
+remaining H/X/A/T track todo/deferred items --- top-down re-phasing to meaningful names if
+necessary").
 Docs-only: no code, frozen oracle, profile, CLI or gate change. Amends the stage names and
 Linux mainline pin of [0014](0014-h-aia-x-t-phasing.md) (its one-vertical-stage rule, frozen
 oracle and hard compromises stand); the dependency tiers in [docs/dev/extension-seams.md §5](../dev/extension-seams.md#5-external-dependency-tiers-and-borrowing-boundaries) are re-ranked accordingly.

@@ -306,8 +306,8 @@ and [upstream-sync.md](dev/upstream-sync.md).
 
 ### 7.2 Covered and uncovered contracts
 
-Each official specification group is either **covered** (已覆盖, implemented and evidenced
-in this release) or **uncovered** (未覆盖, tracked by an issue). There are no other
+Each official specification group is either **covered** (implemented and evidenced
+in this release) or **uncovered** (tracked by an issue). There are no other
 states. Covered entries carry no dates or evidence here; evidence rules live in
 [cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence)
 and coverage cells in [ISA.md §8](#8-workload-coverage-and-uncovered-items). Uncovered

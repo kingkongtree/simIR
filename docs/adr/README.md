@@ -72,6 +72,7 @@ consequences; one page each; add only when a decision is actually made.
 - [0056 — QEMU 11.2.0 oracle delta probe and keep the frozen 11.1.3 oracle](0056-qemu-11-2-oracle-delta-probe-and-keep-11-1-3.md) (accepted 2026-12-29: closes DV-04 with source and behaviour probes for the IMSIC stride refactor, G-stage A/D write permission, Svnapot/PBMT PTE checks, svinval virtual-instruction handling, and LCOFI, plus a frozen-oracle DTB probe; frozen 11.1.3 oracle, pins, DTBs, profiles, boards, and assets unchanged)
 
 - [0057 — QEMU 11.2.0 oracle re-pin and parity re-baseline](0057-qemu-11-2-oracle-re-pin-and-parity-rebaseline.md) (accepted 2026-12-29: closes DV-06 and supersedes ADR 0056 — QEMU 11.2.0 built from the pinned source tarball becomes the frozen oracle; delta source/DTB probes green for the five tracked rows, test fallback paths/toolchain checks/current docs re-pinned, parity gates re-baselined, no simIR architecture change)
+- [0058 — QEMU 11.2.0 performance gap, hot-path profile, and staged speed plan](0058-qemu-11-2-performance-gap-hot-path-profile-and-staged-speed-plan.md) (accepted 2026-12-29 as assessment and direction: same-host advisory measurements, perf hot-path evidence, root causes, and staged PERF-11..PERF-15 direction)
 
 Developer guides live in [docs/dev/](../dev/README.md). Host acceleration is tracked as
 tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029), the O3b two-stage

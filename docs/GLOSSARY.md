@@ -12,7 +12,7 @@ internal codenames.
 | Frozen | Official stage where changes need a high threshold and normally require a follow-on extension; not eligible for a release claim. |
 | Ratified | Official stage where no changes are allowed without a follow-on extension; the only stage eligible for an ISA contract, profile bit, checkpoint ABI, or oracle claim. |
 | ISA completeness matrix | Official-manual-to-release status map (covered / uncovered) in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages); uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
-| ISA contract status | Covered (已覆盖) or uncovered (未覆盖) in [ISA.md §7.2](ISA.md#72-covered-and-uncovered-contracts); uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
+| ISA contract status | Covered or uncovered in [ISA.md §7.2](ISA.md#72-covered-and-uncovered-contracts); uncovered specs are tracked in [ISSUES.md](ISSUES.md). |
 | Runtime profile | Named ISA composition (`base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`, `crypto`, `unpriv`, `sv`) selected by `--profile`. Membership is defined in [ISA.md §5](ISA.md#5-runtime-profiles). |
 | Feature ID | Hierarchical implementation identifier written as `domain.feature` or `domain.feature.subfeature` in [dev/architecture.md §12](dev/architecture.md#12-feature-map). |
 | ISA | Instruction Set Architecture: the architectural contract (instructions, registers, privileged behaviour). |

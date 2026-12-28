@@ -14,7 +14,7 @@ Each fact has one home:
 
 | Document | Owns |
 |---|---|
-| [README.md](../README.md) | Product overview and quick start |
+| [README.md](../README.md) (English) and [README.zh-CN.md](../README.zh-CN.md) (Chinese) | Product overview and quick start; detailed docs are English |
 | [README.md](README.md) | Documentation map |
 | [ISA.md](ISA.md) | Architectural contract, extension dependencies, runtime profile compositions, official specification stages, ratified-manual completeness matrix, workload coverage report, and behavioural limitations/exclusions |
 | [ISSUES.md](ISSUES.md) | Single issue register with domain-meaningful identifiers (`COV-`, `ISA-`, `TIM-`, `COSIM-`, `RTL-`, `DV-`, `HOST-`, `PLAT-`, `PROC-`, `TOOL-`, `PERF-`) |
@@ -87,7 +87,8 @@ statement links to an issue in [ISSUES.md](ISSUES.md).
 
 | File | Maximum lines |
 |---|---|
-| `README.md` | 110 |
+| `README.md` | 190 |
+| `README.zh-CN.md` | 190 |
 | `docs/README.md` | 100 |
 | `docs/DOCS.md` | 180 |
 | `docs/GLOSSARY.md` | 130 |

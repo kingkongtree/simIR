@@ -21,7 +21,7 @@ err() { echo "[check-docs] FAIL: $*"; fail=1; }
 # docs/dev/cli-config-testing.md is hash-exempt (it pins upstream project versions); TODO.md and
 # docs/ISSUES.md are exempt from the current-state style rule (they own the issue status
 # vocabulary).
-CHECKED=(README.md TODO.md docs/DOCS.md docs/README.md docs/ISSUES.md docs/BASELINES.md docs/ISA.md docs/GLOSSARY.md)
+CHECKED=(README.md README.zh-CN.md TODO.md docs/DOCS.md docs/README.md docs/ISSUES.md docs/BASELINES.md docs/ISA.md docs/GLOSSARY.md)
 HASH_EXEMPT=(docs/dev/cli-config-testing.md docs/BASELINES.md)
 while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/dev/*.md 2>/dev/null)
 while IFS= read -r f; do CHECKED+=("$f"); done < <(ls docs/performance/*.md 2>/dev/null)
@@ -47,7 +47,8 @@ done
 
 # R4: size budgets
 budget() { local f=$1 n=$2; local l; l=$(wc -l < "$f"); [ "$l" -le "$n" ] || err "$f: $l lines > budget $n"; }
-budget README.md 110
+budget README.md 190
+budget README.zh-CN.md 190
 budget TODO.md 900
 budget docs/README.md 100
 budget docs/DOCS.md 180

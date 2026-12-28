@@ -69,7 +69,7 @@ crate dependencies, libc symbols declared directly in `vhost::linux`.**
   is small and stable since virtio 1.0, so the reinvention cost is bounded while the binding
   cost is not (§15 three-paths evaluation).
 - Kernel vhost ioctls / vhost-vdpa: out of scope (plan non-goals); different mechanism.
-- Stub-only mechanism verification (R4降级): kept as the canonical fallback, but the real
+- Stub-only mechanism verification (R4 downgrade): kept as the canonical fallback, but the real
   qsd socket probe already succeeded in ARCH, so the real protocol path is deliverable and
   is the stronger mechanism evidence; stub equivalence remains a gate, not a replacement.
 
