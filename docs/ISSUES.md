@@ -71,10 +71,7 @@ coverage gaps; remaining ISA breadth and server gaps are tracked by [ISA-02](#is
 | [PLAT-05](#plat-05) | AOSP Android RVA23 target study | R5 | PLATFORM | Deferred | P2 | 3 | 5 | 5 | 1.90 |
 | [PLAT-06](#plat-06) | QNX 8 RISC-V evaluation watch | R5 | PLATFORM | Deferred | P3 | 2 | 5 | 4 | 1.70 |
 | [PLAT-07](#plat-07) | Community and vendor platform direction watchlist | R5 | PLATFORM | Deferred | P3 | 2 | 3 | 2 | 2.80 |
-| [PROC-01](#proc-01) | Official list and dependency change tracking | Continuous | TOOLING | Open | P1 | 4 | 2 | 3 | 3.75 |
-| [PROC-02](#proc-02) | Documentation drift and developer-experience gate | Continuous | TOOLING | Open | P2 | 3 | 2 | 3 | 3.30 |
 | [TOOL-01](#tool-01) | Hybrid knowledge-base retrieval | Continuous | TOOLING | Open | P3 | 2 | 3 | 3 | 2.55 |
-| [TOOL-02](#tool-02) | Renderer-safe Markdown maintenance | Continuous | TOOLING | Open | P2 | 3 | 2 | 2 | 3.55 |
 
 Covered capabilities (已覆盖) are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
@@ -323,7 +320,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Goal: maintain one watchlist for RVA23 distribution targets, Server Platform and
   UEFI/ACPI, FreeBSD/Xen/OP-TEE, the RTOS family, and vendor boards and verticals; spin off
   a dedicated issue only on trigger.
-- Dependency: PLAT-02 (assessed), ISA-09 (profile refresh follow-up), PROC-01 (scan).
+- Dependency: PLAT-02 (assessed), ISA-09 (profile refresh follow-up), PROC-01 (covered; upstream source register).
 - Review: watchlist rows re-checked on 2026-12-28; profile-delta mapping moved from ISA-05
   to ISA-09, the RTOS row now maps to the covered Zephyr gate (PLAT-03 closed), and no new
   direction met its spin-off trigger; details in the
@@ -334,27 +331,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Acceptance: watchlist rows in the assessment stay current at each phase review; every
   trigger decision is recorded.
 - Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
-
-### PROC-01
-
-**Official list and dependency change tracking**
-
-- Stage/Category: Continuous / TOOLING | Status: Open | Priority: P1 | Risk: 2 | Effort: 3
-- Goal: repeatable sync of official ISA stages, non-ISA lists, and pinned dependencies.
-- Dependency: none; can run in parallel with every track.
-- Phases: P1 source register → P2 sync checklist → P3 disposition loop.
-- Acceptance: every pinned source has an official stage/version; each delta maps to
-  no-action, matrix update, ADR proposal, or evidence update.
-
-### PROC-02
-
-**Documentation drift and developer-experience gate**
-
-- Stage/Category: Continuous / TOOLING | Status: Open | Priority: P2 | Risk: 2 | Effort: 3
-- Goal: developer docs stay accurate as interfaces evolve.
-- Dependency: none; can run in parallel with every track.
-- Phases: D1 docs gate alignment → D2 interface drift checklist → D3 onboarding walkthrough.
-- Acceptance: link/source checks and fresh-reader walkthroughs resolve end to end.
 
 ### TOOL-01
 
@@ -367,18 +343,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Dependency: none internal; can run in parallel when triggered.
 - Phases: K1 evaluation extension → K2 optional index backend → K3 retrieval quality gate.
 - Acceptance: hybrid mode improves declared metrics without breaking citation accuracy.
-
-### TOOL-02
-
-**Renderer-safe Markdown maintenance**
-
-- Stage/Category: Continuous / TOOLING | Status: Open | Priority: P2 | Risk: 2 | Effort: 2
-- Goal: keep docs renderer-safe (no raw HTML `<br>`/`<a id>`/HTML-comment markers;
-  pure-Markdown separators and `[//]: # (...)` markers) and guard it in the docs gate.
-- Dependency: none; runs across all phases.
-- Phases: gate rule for raw HTML in docs → anchor/marker regression checks → KB updates.
-- Acceptance: `scripts/check-docs.sh` rejects raw HTML-only constructs in docs; all
-  links/anchors and marker updates pass; no renderer-specific syntax remains.
 
 ## Covered capabilities
 
@@ -420,6 +384,9 @@ and removed from tracking. This section is a summary index only.
 | Cache-dimension parity and typed cache-hierarchy dialect (R1 closure of TIM-06) | [docs/performance/cache-timing.md](performance/cache-timing.md), [ADR 0044](adr/0044-cache-hierarchy-dialect-and-gem5-classic-dimension-mapping.md), [docs/dev/ir-dialects.md](dev/ir-dialects.md), [docs/audits/2026-12-27-r1-dse-closure.md](audits/2026-12-27-r1-dse-closure.md) |
 | Offline DSE loop, admitted timing profiles, pinned O3 reference, and plugin contract (R1 closure of TIM-07) | [docs/performance/dse-loop.md](performance/dse-loop.md), [ADR 0045](adr/0045-admitted-timing-profiles-and-offline-dse-loop.md), [docs/audits/2026-12-27-r1-dse-closure.md](audits/2026-12-27-r1-dse-closure.md) |
 | Closed without adoption: O3b TLB/permission cache and native DBT/intra-machine threading leaves | [ADR 0041](adr/0041-o3b-two-stage-tlb-permission-cache-closed.md), [ADR 0042](adr/0042-native-dbt-and-intra-machine-threading-closed.md) |
+| Renderer-safe Markdown gate (TOOL-02 closure): `scripts/check-docs.sh` R11 rejects raw HTML constructs (`<br>`, `<a id>`, HTML comments, block/media/text tags) outside code fences and inline code, and requires balanced `[//]: # (...:start)` / `:end` marker pairs in maintained documents; `docs/DOCS.md` writing rule 6 and the format-gate list document the rule; self-test R11 covers br/anchor/comment/code exemption/marker balance; KB eval question `q-docs-renderer-safe` covers the rule | [docs/DOCS.md](DOCS.md), [scripts/check-docs.sh](../scripts/check-docs.sh), [scripts/test-check-docs.sh](../scripts/test-check-docs.sh), [closure record](audits/2026-12-29-continuous-tooling-closures.md) |
+| Documentation drift gate and developer walkthrough (PROC-02 closure): `scripts/check-docs.sh` R12 keeps TODO issue tables, ISSUES index rows, statuses, detail sections, and required TODO columns in sync; `docs/dev/README.md` gains the interface change checklist and fresh-reader walkthrough; KB eval adds register and audit-record questions (`RECT-07`/`RECT-08` closed) | [docs/DOCS.md](DOCS.md), [docs/dev/README.md](dev/README.md), [scripts/check-docs.sh](../scripts/check-docs.sh), [closure record](audits/2026-12-29-continuous-tooling-closures.md), [tools/kb/eval/questions.json](../tools/kb/eval/questions.json) |
+| Upstream source register and sync loop (PROC-01 closure): `docs/dev/upstream-sync.md` registers every pinned specification, platform list, tool, asset, and dataset with official stage or version, pin or snapshot, and sync trigger, plus the sync checklist and no-action/matrix/ADR/evidence disposition loop; `scripts/check-docs.sh` R13 validates the register table; `ISA.md §7`, `cli-config-testing.md §6`, `GLOSSARY.md`, and `dev/README.md` link the register | [docs/dev/upstream-sync.md](dev/upstream-sync.md), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [docs/dev/cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references), [scripts/check-docs.sh](../scripts/check-docs.sh), [closure record](audits/2026-12-29-continuous-tooling-closures.md) |
 
 ## Maintenance rule
 

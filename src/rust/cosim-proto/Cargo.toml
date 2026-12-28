@@ -2,6 +2,7 @@
 name = "cosim-proto"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 # Pure L4 dialect crate (ADR 0009, probe phase): the only dependency is the shared

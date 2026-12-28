@@ -291,7 +291,9 @@ and the [Ratified ISA Specifications library](https://docs.riscv.org/reference/i
 snapshot 20260120 (Volumes I and II); full pins in
 [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references).
 Only official-stage Ratified specifications may enter a contract, profile bit, checkpoint
-ABI, or oracle claim; stage tracking is [PROC-01](ISSUES.md#proc-01).
+ABI, or oracle claim; stage tracking and source sync live in
+[cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references)
+and [upstream-sync.md](dev/upstream-sync.md).
 
 ### 7.1 Official specification stages
 

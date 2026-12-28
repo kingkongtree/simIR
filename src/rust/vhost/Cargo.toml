@@ -2,6 +2,7 @@
 name = "vhost"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 # Leaf crate (ADR 0008): the only dependency is the fabric contract crate. No external

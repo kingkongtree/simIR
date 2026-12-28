@@ -7,7 +7,7 @@ internal codenames.
 |---|---|
 | ISA extension | Modular architectural contract named by RISC-V (M, A, F, D, C, Zba/Zbb/Zbs, Zicsr, Zifencei, Zicntr, Zihpm, Sstc, Svadu, Smaia/Ssaia, H, Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh, Zbc/Zicond/Zihintpause/Zihintntl/Zimop/Zacas, Svpbmt/Svinval/Svade/Svvptc). Only official-stage Ratified specs can become release contracts; contracts are defined in [ISA.md](ISA.md) and uncovered specs in [ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages). |
 | Official specification stage | RISC-V International specification lifecycle label: Draft and Development, Stable, Frozen, or Ratified; source pinned in [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references). Only Ratified is eligible for a simIR contract. |
-| Draft and Development | Official stage where structure and content remain subject to change; monitored via [ISSUES.md](ISSUES.md) `PROC-01`, never claimed by a release contract. |
+| Draft and Development | Official stage where structure and content remain subject to change; monitored via the [upstream source register](dev/upstream-sync.md), never claimed by a release contract. |
 | Stable | Official stage where core structure is settled and changes are limited in scope; monitored only. |
 | Frozen | Official stage where changes need a high threshold and normally require a follow-on extension; not eligible for a release claim. |
 | Ratified | Official stage where no changes are allowed without a follow-on extension; the only stage eligible for an ISA contract, profile bit, checkpoint ABI, or oracle claim. |

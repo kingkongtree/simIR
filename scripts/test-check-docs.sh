@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Negative self-tests for scripts/check-docs.sh: build a tiny valid release docs tree,
-# assert it passes, then mutate one rule at a time (R1..R10) and require the matching failure.
+# assert it passes, then mutate one rule at a time (R1..R13) and require the matching failure.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRATCH="${TMPDIR:-$ROOT/.stage/tmp}"
@@ -20,15 +20,16 @@ make_fixture() {
   printf '# Readme\n\nSee [docs](docs/README.md).\n' > "$d/README.md"
   printf '# Docs\n\nSee [ISA](ISA.md).\n' > "$d/docs/README.md"
   printf '# Documentation standards\n\nWriting rules live here.\n' > "$d/docs/DOCS.md"
-  printf '# Issues\n\nTracked issue list.\n' > "$d/docs/ISSUES.md"
+  printf '# Issues\n\nTracked issue list.\n\n## Issue index\n\n| ID | Title | Stage | Category | Status | Priority | P | R | E | Score |\n|---|---|---|---|---|---|---:|---:|---:|---:|\n| [PROC-90](#proc-90) | Sample tracked item | Continuous | TOOLING | Open | P2 | 3 | 2 | 2 | 3.55 |\n\n## Issue details\n\n### PROC-90\n\n**Sample tracked item**\n\n- Stage/Category: Continuous / TOOLING | Status: Open | Priority: P2\n' > "$d/docs/ISSUES.md"
   printf '# Audit record\n\nChecker and confirmation record.\n' > "$d/docs/audits/record.md"
   printf '# Baselines\n\nSee [ISA](ISA.md).\n' > "$d/docs/BASELINES.md"
   printf '# ISA\n\n## 1. Scope\n' > "$d/docs/ISA.md"
   printf '# Glossary\n' > "$d/docs/GLOSSARY.md"
   printf '# Pins\n\nSource: [x](../../src/x.rs).\n```text\nflow\n```\nSee [x.rs](../../src/x.rs).\n' > "$d/docs/dev/cli-config-testing.md"
   printf '# Baseline\n\nSee [ISA](../ISA.md).\n' > "$d/docs/performance/baseline.md"
-  printf '# TODO\n\nOpen and deferred issue tracking.\n' > "$d/TODO.md"
+  printf '# TODO\n\nOpen and deferred issue tracking.\n\n| ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |\n|---|---|---|---|---:|---:|---:|---:|---|---|\n| [PROC-90](docs/ISSUES.md#proc-90) | TOOLING | Sample tracked item | none | yes | 3 | 2 | 2 | 3.55 | Open | [PROC-90](docs/ISSUES.md#proc-90) |\n' > "$d/TODO.md"
   printf '# Dev\n\nSource: [x](../../src/x.rs).\n```text\nflow\n```\nSee [x.rs](../../src/x.rs).\n' > "$d/docs/dev/one.md"
+  printf '# Upstream sync\n\nSource: [x](../../src/x.rs).\n\n## Source register\n\n| Source | Kind | Official stage or version | Pin or snapshot | Sync trigger |\n|---|---|---|---|---|\n| Sample | ISA specification | Ratified v1.0 | snapshot 20260120 | Official index update |\n' > "$d/docs/dev/upstream-sync.md"
 }
 
 run_case() {
@@ -98,4 +99,34 @@ run_case "$D" fail "legacy phase/stage/feature/issue code" "R10 issue"
 D="$TMP/r10d"; cp -a "$BASE" "$D"; echo "Legacy x1 profile and qemu-virt board." >> "$D/docs/ISA.md"
 run_case "$D" fail "legacy phase/stage/feature/issue code" "R10 legacy names"
 
-echo "[check-docs-selftest] OK (R1-R10)"
+# R11: raw HTML constructs and unbalanced markers in checked docs.
+D="$TMP/r11a"; cp -a "$BASE" "$D"; printf 'Line one<br>\nline two.\n' >> "$D/README.md"
+run_case "$D" fail "raw HTML construct" "R11 br"
+D="$TMP/r11b"; cp -a "$BASE" "$D"; printf '\n<a id="sec"></a>\n' >> "$D/docs/ISA.md"
+run_case "$D" fail "raw HTML construct" "R11 anchor"
+D="$TMP/r11c"; cp -a "$BASE" "$D"; printf '\n<!-- hidden note -->\n' >> "$D/docs/dev/one.md"
+run_case "$D" fail "raw HTML construct" "R11 comment"
+D="$TMP/r11d"; cp -a "$BASE" "$D"; printf '\nSource: [x](../../src/x.rs).\n```text\n<br>\n```\nUse `<br>` in code only.\n' >> "$D/docs/dev/one.md"
+run_case "$D" pass "" "R11 code exemption"
+D="$TMP/r11e"; cp -a "$BASE" "$D"; printf '\n[//]: # (demo:start)\nText.\n[//]: # (demo:start)\n' >> "$D/docs/ISA.md"
+run_case "$D" fail "marker demo:start has no matching :end" "R11 marker balance"
+
+# R12: register sync between docs/ISSUES.md and TODO.md.
+D="$TMP/r12a"; cp -a "$BASE" "$D"; sed -i 's/ | Open | \[PROC-90\]/ | Deferred | [PROC-90]/' "$D/TODO.md"
+run_case "$D" fail "PROC-90 status Deferred != Open" "R12 status"
+D="$TMP/r12b"; cp -a "$BASE" "$D"; printf '| [PROC-91](docs/ISSUES.md#proc-91) | TOOLING | Orphan | none | yes | 3 | 2 | 2 | 3.55 | Open | [PROC-91](docs/ISSUES.md#proc-91) |\n' >> "$D/TODO.md"
+run_case "$D" fail "missing index row for TODO row PROC-91" "R12 orphan"
+D="$TMP/r12c"; cp -a "$BASE" "$D"; sed -i '/^### PROC-90$/d' "$D/docs/ISSUES.md"
+run_case "$D" fail "missing detail section for PROC-90" "R12 detail"
+D="$TMP/r12d"; cp -a "$BASE" "$D"; sed -i 's/| Tracker |/| Track |/' "$D/TODO.md"
+run_case "$D" fail "issue table header does not match the required columns" "R12 columns"
+
+# R13: upstream source register presence and row completeness.
+D="$TMP/r13a"; cp -a "$BASE" "$D"; sed -i 's/| Sync trigger |/| Trigger |/' "$D/docs/dev/upstream-sync.md"
+run_case "$D" fail "register table header does not match the required columns" "R13 columns"
+D="$TMP/r13b"; cp -a "$BASE" "$D"; sed -i 's/| snapshot 20260120 |/|  |/' "$D/docs/dev/upstream-sync.md"
+run_case "$D" fail "register row has empty or missing cells" "R13 row"
+D="$TMP/r13c"; cp -a "$BASE" "$D"; rm "$D/docs/dev/upstream-sync.md"
+run_case "$D" fail "missing upstream source register" "R13 presence"
+
+echo "[check-docs-selftest] OK (R1-R13)"

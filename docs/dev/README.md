@@ -16,6 +16,7 @@ points; writing rules live in [docs/DOCS.md](../DOCS.md). Open work is tracked i
 | Timing or performance work | [performance/README.md](../performance/README.md) → [isa-ir.md §7](isa-ir.md) → [baseline.md](../performance/baseline.md) |
 | Co-simulation or adapter work | [extension-seams.md](extension-seams.md) → [ir-dialects.md](ir-dialects.md) → [ISSUES.md](../ISSUES.md) |
 | CLI, config, or test harness work | `simir --help` → [cli-config-testing.md](cli-config-testing.md) |
+| Upstream pin or list sync work | [upstream-sync.md](upstream-sync.md) → [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references) → [ISA.md §7](../ISA.md#7-isa-completeness-and-specification-stages) |
 
 ## Repository map
 
@@ -50,11 +51,40 @@ bash scripts/check.sh
 The standard gate runs formatting, clippy with warnings denied, the docs gate and
 self-tests, performance tool tests, workspace tests, KB ingest/tests, and KB evaluation at
 100 percent. On x86-64 Linux, [src/rust/.cargo/config.toml](../../src/rust/.cargo/config.toml)
-selects `x86-64-v3` host codegen (no PGO/BOLT); other targets keep defaults. Targeted
+selects `x86-64-v3` host codegen (no PGO/BOLT); other targets keep defaults. The workspace
+declares `rust-version = "1.88"` (edition 2024) and compiles on Rust 1.88 or newer. Targeted
 commands and environment variables are listed in
 [cli-config-testing.md §2](cli-config-testing.md#2-scripts-and-quality-gates).
 Documentation rules live in [docs/DOCS.md](../DOCS.md); uncovered work is tracked in
 [ISSUES.md](../ISSUES.md).
+
+## Documentation drift checklist
+
+When an interface changes, update the matching document in the same change:
+
+| Change | Update together |
+|---|---|
+| CLI surface (`simir --help`, `--accel-list`, exit codes) | [cli-config-testing.md §1](cli-config-testing.md#1-frontend-and-configuration-architecture), invocation tests, KB eval questions |
+| ISA, profile, board, device, or workload coverage | [ISA.md](../ISA.md), [board-machine.md](board-machine.md), [cli-config-testing.md §3](cli-config-testing.md#3-workload-gate-architecture), [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references), closure audit record |
+| Public Rust type, crate boundary, or execution flow | [architecture.md](architecture.md), [interfaces.md](interfaces.md), [data-structures.md](data-structures.md), the matching diagram |
+| Gate, script, or tool behaviour | [DOCS.md](../DOCS.md), [cli-config-testing.md §2](cli-config-testing.md#2-scripts-and-quality-gates), [test-check-docs.sh](../../scripts/test-check-docs.sh) |
+| Issue or baseline state | [ISSUES.md](../ISSUES.md), [TODO.md](../../TODO.md), [BASELINES.md](../BASELINES.md), the closure audit record and operation log |
+| Any documentation change | run [scripts/check-docs.sh](../../scripts/check-docs.sh), refresh the index with [scripts/kb.sh](../../scripts/kb.sh) ingest, and run [scripts/check.sh](../../scripts/check.sh) |
+
+[scripts/check-docs.sh](../../scripts/check-docs.sh) enforces the machine-checkable half:
+links and section pointers resolve, developer paths are relative links, the issue register
+and TODO rows stay in sync, and Markdown stays renderer-safe.
+
+## Fresh-reader walkthrough
+
+A new reader reaches working code through these steps; every link resolves in the docs gate:
+
+1. Read the product and quick start in [README.md](../../README.md), then the map in [docs/README.md](../README.md).
+2. Read the contracts in [ISA.md](../ISA.md) and the layered design in [architecture.md](architecture.md).
+3. Follow the CLI, workload, and pinned-asset rules in [cli-config-testing.md](cli-config-testing.md).
+4. Build and verify with [scripts/check.sh](../../scripts/check.sh) and the script table in [cli-config-testing.md §2](cli-config-testing.md#2-scripts-and-quality-gates).
+5. Trace one execution path with [interfaces.md](interfaces.md) and the repository map above.
+6. Look up open work in [ISSUES.md](../ISSUES.md) and [TODO.md](../../TODO.md).
 
 ## Diagrams and documentation conventions
 

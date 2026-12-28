@@ -66,7 +66,7 @@ in one register, [ISSUES.md](ISSUES.md), with domain-meaningful identifiers.
 
 The generated command surface is `simir --help` and `simir --accel-list`; docs do not copy
 the option table. CLI/config rules, test harness, evidence, and pinned assets live in
-[dev/cli-config-testing.md](dev/cli-config-testing.md).
+[dev/cli-config-testing.md](dev/cli-config-testing.md); the upstream source register and sync checklist live in [dev/upstream-sync.md](dev/upstream-sync.md).
 
 - [dev/README.md](dev/README.md) — third-party developer guide index.
 - [dev/architecture.md](dev/architecture.md) — goals, workspace layers, control flow, data

@@ -6,7 +6,10 @@
 # hashes outside docs/adr/, evidence/ and pinned-asset docs; R3 no metadata header; R4 budgets;
 # R5 current-state style (STYLE_RE); R6 links and `file.md §N` pointers resolve;
 # R7 dev fenced blocks carry a `Source:` line; R8 dev docs link into the code; R9 repo-file
-# paths in dev prose are relative links; R10 legacy stage/phase codes in maintained docs.
+# paths in dev prose are relative links; R10 legacy stage/phase codes in maintained docs;
+# R11 renderer-safe Markdown (no raw HTML constructs outside code; balanced marker pairs);
+# R12 register sync (TODO issue tables mirror the ISSUES index and detail sections);
+# R13 upstream source register (required columns; every row carries stage/version, pin, trigger).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -143,6 +146,24 @@ for f in files:
             if not any(p.endswith("/" + tok) or p == tok for p in realfiles):
                 continue  # not a repo file (external reference, template, or directory)
             bad.append(f"{f}: plain path mention `{tok}` — link it relative to the doc")
+RAW_HTML = re.compile(r'<!--|<br\s*/?>|<a\s+id\s*=|<details\b|<summary\b|<img\b|<div\b|<span\b|<sub\b|<sup\b|<kbd\b|<hr\b|<center\b|<table\b', re.I)
+MARKER = re.compile(r'^\[//\]: # \(([\w-]+):(start|end)\)\s*$', re.M)
+for f in files:
+    if not os.path.isfile(f):
+        continue
+    txt = open(f, encoding="utf-8").read()
+    prose = re.sub(r'```.*?```', '', txt, flags=re.S)
+    prose = re.sub(r'`[^`\n]*`', '', prose)
+    for m in RAW_HTML.finditer(prose):
+        bad.append(f"{f}: raw HTML construct {m.group(0)!r} (use Markdown or a [//]: # (...) marker)")
+    open_markers = []
+    for name, kind in MARKER.findall(txt):
+        if kind == "start":
+            open_markers.append(name)
+        elif not open_markers or open_markers.pop() != name:
+            bad.append(f"{f}: marker {name}:end has no matching :start")
+    for name in open_markers:
+        bad.append(f"{f}: marker {name}:start has no matching :end")
 print("\n".join(bad))
 print(f"SCANDONE files={len(files)} bad={len(bad)}")
 PY
@@ -151,6 +172,98 @@ while IFS= read -r line; do
     SCANDONE*) ;; *) [ -n "$line" ] && err "$line";;
   esac
 done < .stage/tmp/doclinks.out
+
+# R12: issue register and execution plan stay in sync. Every ISSUES index row needs a TODO row
+# with the same status and a detail section; every TODO row needs an issue index row; every
+# TODO table carrying issue rows uses the required columns.
+python3 - <<'PY' > .stage/tmp/regcheck.out 2>&1 || true
+import re
+todo = open("TODO.md", encoding="utf-8").read()
+issues = open("docs/ISSUES.md", encoding="utf-8").read()
+bad = []
+req = "| ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |"
+idx = {}
+for line in issues.splitlines():
+    if re.match(r'^\| \[[A-Z]+-\d+\]\(#', line):
+        f = line.split("|")
+        iid = re.search(r'\[([A-Z]+-\d+)\]', f[1]).group(1)
+        idx[iid] = f[5].strip()
+rows = {}
+for line in todo.splitlines():
+    if re.match(r'^\| \[[A-Z]+-\d+\]\(docs/ISSUES\.md#', line):
+        f = line.split("|")
+        iid = re.search(r'\[([A-Z]+-\d+)\]', f[1]).group(1)
+        rows[iid] = f[-3].strip()
+tables, cur = [], []
+for line in todo.splitlines():
+    if line.startswith("|"):
+        cur.append(line)
+    elif cur:
+        tables.append(cur); cur = []
+if cur:
+    tables.append(cur)
+for tbl in tables:
+    if any(re.match(r'^\| \[[A-Z]+-\d+\]\(docs/ISSUES\.md#', row) for row in tbl):
+        if tbl[0].strip() != req.strip():
+            bad.append("TODO.md: issue table header does not match the required columns")
+for iid, st in sorted(idx.items()):
+    if iid not in rows:
+        bad.append(f"TODO.md: missing row for {iid} ({st})")
+    elif rows[iid] != st:
+        bad.append(f"TODO.md: {iid} status {rows[iid]} != {st}")
+    if not re.search(r'^### ' + re.escape(iid) + r'\s*$', issues, re.M):
+        bad.append(f"docs/ISSUES.md: missing detail section for {iid}")
+for iid in sorted(rows):
+    if iid not in idx:
+        bad.append(f"docs/ISSUES.md: missing index row for TODO row {iid}")
+print("\n".join(bad))
+print(f"REGCHECK issues={len(idx)} todo={len(rows)} bad={len(bad)}")
+PY
+while IFS= read -r line; do
+  case "$line" in
+    REGCHECK*) ;; *) [ -n "$line" ] && err "$line";;
+  esac
+done < .stage/tmp/regcheck.out
+
+# R13: the upstream source register exists, uses the required columns, and every row carries
+# an official stage or version, a pin or snapshot, and a sync trigger.
+python3 - <<'PY' > .stage/tmp/upcheck.out 2>&1 || true
+import os
+bad, rows = [], []
+p = "docs/dev/upstream-sync.md"
+if not os.path.isfile(p):
+    bad.append(f"{p}: missing upstream source register")
+else:
+    lines = open(p, encoding="utf-8").read().splitlines()
+    start = next((i for i, l in enumerate(lines) if l.strip() == "## Source register"), None)
+    if start is None:
+        bad.append(f"{p}: missing '## Source register' section")
+    else:
+        tbl, started = [], False
+        for l in lines[start + 1:]:
+            if l.startswith("|"):
+                tbl.append(l); started = True
+            elif started:
+                break
+        req = "| Source | Kind | Official stage or version | Pin or snapshot | Sync trigger |"
+        if not tbl or tbl[0].strip() != req:
+            bad.append(f"{p}: register table header does not match the required columns")
+        else:
+            rows = [r for r in tbl[2:] if r.strip()]
+            if not rows:
+                bad.append(f"{p}: register table has no rows")
+            for r in rows:
+                cells = [c.strip() for c in r.strip("|").split("|")]
+                if len(cells) != 5 or any(not c for c in cells):
+                    bad.append(f"{p}: register row has empty or missing cells: {r[:60]}")
+print("\n".join(bad))
+print(f"UPCHECK rows={len(rows)} bad={len(bad)}")
+PY
+while IFS= read -r line; do
+  case "$line" in
+    UPCHECK*) ;; *) [ -n "$line" ] && err "$line";;
+  esac
+done < .stage/tmp/upcheck.out
 
 if [ "$fail" -eq 0 ]; then echo "[check-docs] OK (${#CHECKED[@]} files)"; fi
 exit "$fail"

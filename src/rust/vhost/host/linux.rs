@@ -57,7 +57,7 @@ struct Msghdr {
 
 // The read/write signatures below are ABI-compatible with libc (pointer type only);
 // the runtime-symbol lint cannot see through the raw-pointer spelling.
-#[allow(suspicious_runtime_symbol_definitions)]
+#[allow(unknown_lints, suspicious_runtime_symbol_definitions)]
 unsafe extern "C" {
     fn memfd_create(name: *const u8, flags: u32) -> i32;
     fn ftruncate(fd: i32, length: i64) -> i32;

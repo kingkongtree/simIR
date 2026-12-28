@@ -1728,6 +1728,57 @@
         "crypto",
         "coverage"
       ]
+    },
+    {
+      "id": "q-docs-renderer-safe",
+      "question": "Which raw HTML constructs are banned to keep documentation renderer-safe and which gate rejects them?",
+      "expect_paths": [
+        "docs/DOCS.md",
+        "scripts/check-docs.sh"
+      ],
+      "top_k": 5,
+      "tags": [
+        "docs",
+        "tooling",
+        "testing"
+      ]
+    },
+    {
+      "id": "q-register-open-r3",
+      "question": "Which issues are open in the global issue register, and what are their status, priority, score, and dependencies in the TODO plan?",
+      "expect_paths": [
+        "docs/ISSUES.md",
+        "TODO.md"
+      ],
+      "top_k": 5,
+      "tags": [
+        "planning",
+        "tracking"
+      ]
+    },
+    {
+      "id": "q-audit-plat10-iommu",
+      "question": "Where is the RISC-V IOMMU minimal subset closure recorded and which capabilities are excluded?",
+      "expect_paths": [
+        "docs/audits/2026-12-28-plat10-riscv-iommu.md",
+        "docs/adr/0054-riscv-iommu-minimal-host-bridge-subset.md"
+      ],
+      "top_k": 5,
+      "tags": [
+        "planning",
+        "oracle"
+      ]
+    },
+    {
+      "id": "q-audit-zephyr-gate",
+      "question": "What does the Zephyr RTOS gate validate and where is its closure record?",
+      "expect_paths": [
+        "docs/audits/2026-12-28-plat03-zephyr-gate.md"
+      ],
+      "top_k": 5,
+      "tags": [
+        "planning"
+      ]
     }
   ]
 }

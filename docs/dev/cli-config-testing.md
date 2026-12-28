@@ -417,8 +417,9 @@ and `.stage/workload-env.sh` (see §2).
 | RISC-V Debug Specification | v1.0, ratified 2025-02-21; Sdtrig trigger fields and Sdext `dcsr`/`dpc`/`dscratch` fields from the specification register XML | ISA-10 Sdtrig/Sdext subset in `--profile debug`; [closure record](../audits/2026-12-28-isa10-sdtrig-sdext-closure.md) |
 | QEMU device/board behaviour | Register maps, reset values, and side effects verified by differential guests; GPEX PCIe ECAM/MMIO/PIO and pci-testdev BAR protocol are pinned by ADR 0053, and IOMMU CAP/register/queue/translation/fault and iommu-testdev DMA protocol are pinned by ADR 0054, while PCIe beyond that minimal subset, IOMMU extensions, pflash, virtio-net, and virtio-fs are not included | Native device models and DTB discovery |
 
-Asset pins are environment-level inputs, not repository content; missing optional tools skip
-cleanly and never fail the default gate. QEMU is a marker/checksum oracle, not a cycle oracle.
+The source register, sync checklist, and dispositions live in
+[upstream-sync.md](upstream-sync.md). Asset pins are environment-level inputs, not repository
+content; missing optional tools skip cleanly and never fail the default gate. QEMU is a marker/checksum oracle, not a cycle oracle.
 External code is never copied into the repository; borrowing and dependency-tier rules are in
 [extension-seams.md §5](extension-seams.md#5-external-dependency-tiers-and-borrowing-boundaries).
 

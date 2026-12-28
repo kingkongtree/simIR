@@ -58,6 +58,9 @@ statement links to an issue in [ISSUES.md](ISSUES.md).
    text. History lives in git and ADRs. [BASELINES.md](BASELINES.md) is the only exception:
    it records baseline commits and timestamps by definition. Documents start with a `#`
    heading; do not add metadata headers or front matter.
+6. Keep Markdown renderer-safe. Do not use raw HTML constructs such as `<br>`, `<a id>`,
+   or HTML comments; use blank lines or `---` separators for layout, and reserve
+   `[//]: # (...)` markers for generator-managed regions.
 6. Link every referenced file, module, and document. Use relative Markdown links. Code
    links point at repository paths from the document's location. Section references use
    `Document.md §N` or anchors. No bare repository paths in prose.
@@ -102,6 +105,9 @@ statement links to an issue in [ISSUES.md](ISSUES.md).
 - status/track vocabulary, phase codes, legacy profile/board names, and issue references
 - fenced blocks and `Source:` references in developer documents
 - relative file links and section references in maintained documents
+- renderer-safe Markdown (no raw HTML constructs outside code; balanced marker pairs)
+- issue register and TODO row synchronization, detail sections, and required TODO columns
+- upstream source register presence, required columns, and row completeness
 - line budgets
 
 `scripts/test-check-docs.sh` self-tests each negative rule on a temporary fixture. Update

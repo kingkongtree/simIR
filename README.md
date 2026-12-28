@@ -47,7 +47,7 @@ target/release/simir --help
 
 GitHub Releases attach a statically linked x86_64 Linux `simir` executable (musl) and a
 source package containing the full tracked tree and `Cargo.lock`. The workspace has no
-third-party crates, so the source package builds offline with a stable Rust toolchain.
+third-party crates, so the source package builds offline with Rust 1.88 or newer (edition 2024).
 
 ## Interfaces
 

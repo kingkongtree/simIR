@@ -1,0 +1,50 @@
+# Upstream source register and sync
+
+Source: [docs/ISA.md §7](../ISA.md#7-isa-completeness-and-specification-stages),
+[cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references), and
+[scripts/env.sh](../../scripts/env.sh).
+
+Pinned specification lists, platform lists, and tool or asset versions are registered here.
+Every registered source names its official stage or release line and its pinned version. A
+change in an official list or upstream release line is reviewed with the sync checklist and
+classified into one disposition; release contracts only accept Ratified specifications
+([ISA.md §7](../ISA.md#7-isa-completeness-and-specification-stages)).
+
+## Source register
+
+| Source | Kind | Official stage or version | Pin or snapshot | Sync trigger |
+|---|---|---|---|---|
+| RISC-V ISA manuals (Unprivileged, Privileged, Cryptography) | ISA specification | Ratified specifications, manual snapshot 20260120 | Volumes I and II, Crypto v1.0.1 | Ratified index or manual library update |
+| RISC-V Debug Specification | ISA specification | v1.0, ratified 2025-02-21 | `dcsr`/`dpc`/`dscratch` and trigger fields from the specification register XML | New ratified debug revision |
+| RISC-V Server Platform | Non-ISA platform specification | v1.0 rule matrix (RVA/SEE/HSOC/HPER/FIRM/SEC, CTI/IIC/IOM/PCIe/RAS/QOS/MNG/SPM) | [PLAT-02 assessment](../audits/2026-12-28-plat02-server-platform-assessment.md) | Server Platform revision |
+| RVA23.1/RVB23.1 profiles and Zibi | ISA profile revision | RVA23.1/RVB23.1 optional additions; Zibi candidate | [ADR 0048](../adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md) intake | Profile revision ratification |
+| QEMU | Oracle tool | 11.1.3 frozen oracle; 11.2.0 reference tarball only | [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) pins and [ADR 0053](../adr/0053-pcie-minimal-subsystem.md) / [ADR 0054](../adr/0054-riscv-iommu-minimal-host-bridge-subset.md) | Oracle delta probe and re-pin decision |
+| GEM5 | Reference tool | v26.0.0.0 `RiscvO3CPU` and RVV presets | [gem5-reference.md](../performance/gem5-reference.md) | Reference harness version bump |
+| LLVM/clang | Toolchain | LLVM 21.1.8 | [scripts/env.sh](../../scripts/env.sh) | Environment pin change |
+| Linux kernel | OS asset | 7.3 LTS (lean base Image and full-config Image) | sha256 pins in [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references) | LTS or upstream release |
+| OpenSBI | Firmware asset | v1.9 `fw_dynamic.bin` | sha256 pin in [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references) | Upstream release |
+| Zephyr RTOS and SDK | OS and toolchain assets | Zephyr v4.4.3; SDK 1.0.1 | [Zephyr gate closure](../audits/2026-12-28-plat03-zephyr-gate.md) | Upstream release |
+| Debian riscv64 rootfs | OS asset | trixie 13.8 | 11 package sha256 pins in [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references) | Point release or archive update |
+| Project Gutenberg #11 | Data asset | static public-domain text | 151191-byte sha256 pin in [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references) | Dataset content change |
+| Platform and OS direction lists | Non-ISA platform list | Zephyr v4.4.3 evaluated; OpenHarmony, AOSP Android, QNX 8, and vendor directions on watch | [platform workload assessment](../audits/2026-12-27-platform-workload-ambition-assessment.md) | Platform review and watchlist trigger |
+
+## Sync checklist
+
+1. Refresh the official list or upstream release note for each source whose trigger fired;
+   record the URL and observed version.
+2. Compare the observed version and assets against the pinned register rows and the tables
+   in [ISA.md §7](../ISA.md#7-isa-completeness-and-specification-stages) and
+   [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references).
+3. Classify each delta into one disposition below and record it in the operation log and
+   the matching closure audit under [docs/audits/](../audits/2026-12-27-r3-r5-reconciliation.md).
+4. Apply the disposition, refresh the register row, and re-ingest the knowledge base with
+   [scripts/kb.sh](../../scripts/kb.sh); run [scripts/check.sh](../../scripts/check.sh).
+
+## Disposition loop
+
+| Disposition | When the delta is | Recorded in |
+|---|---|---|
+| No action | Outside the claimed contracts, or no behavioural delta | Operation log row |
+| Matrix update | Changes a completeness, stage, or coverage cell | [ISA.md §7](../ISA.md#7-isa-completeness-and-specification-stages), [ISA.md §8](../ISA.md#8-workload-coverage-and-uncovered-items), closure audit |
+| ADR proposal | Changes a contract, profile, board, or oracle decision | New record in [docs/adr/](../adr/README.md) |
+| Evidence update | Changes a pin, checksum, oracle result, or workload gate | [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references), closure audit, pins in tests |
