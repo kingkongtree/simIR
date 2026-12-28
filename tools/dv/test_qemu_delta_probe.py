@@ -121,7 +121,7 @@ class SourceProbeTest(unittest.TestCase):
             self.assertEqual(rows["imsic_stride"]["source"], "none")
             for delta in ("gstage_ad", "svnapot_pbmt", "svinval_vi", "lcofi"):
                 self.assertEqual(rows[delta]["source"], "none", delta)
-                self.assertEqual(rows[delta]["disposition"], "keep_11_1_3")
+                self.assertEqual(rows[delta]["disposition"], "pinned_11_2_0")
 
     def test_refactor_and_pbmt_change_are_detected(self):
         with tempfile.TemporaryDirectory() as tmp:

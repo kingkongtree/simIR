@@ -3,7 +3,7 @@
 
 //! PLAT-10 IOMMU gates: the opt-in `virt-aia-pcie-iommu` board exposes the QEMU-compatible
 //! RISC-V IOMMU platform device (`/soc/iommu@3010000`) and an `iommu-testdev`-compatible
-//! DMA endpoint at `00:02.0`. The shared guest below runs on simIR and on QEMU 11.1.3
+//! DMA endpoint at `00:02.0`. The shared guest below runs on simIR and on QEMU 11.2.0
 //! `-M virt,aia=aplic-imsic,iommu-sys=on` with the narrowed capability globals
 //! (`intremap=false`, `ats=false`, `g-stage=false`, `hpm-counters=0`) as the marker oracle.
 //! A simIR-only guest checks the exact capability value and recorded subset exclusions.
@@ -90,7 +90,7 @@ fn repo_qemu() -> PathBuf {
         .join("../../..")
         .canonicalize()
         .expect("repo root");
-    let staged = root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64");
+    let staged = root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.2.0/build/qemu-system-riscv64");
     std::env::var_os("SIM_QEMU")
         .map(PathBuf::from)
         .filter(|path| path.is_file())
@@ -816,7 +816,7 @@ fn iommu_shared_guest_matches_qemu_iommu_testdev() {
     );
     let qemu = repo_qemu();
     if !qemu.is_file() {
-        eprintln!("SKIP QEMU oracle: QEMU 11.1.3 not at {}", qemu.display());
+        eprintln!("SKIP QEMU oracle: QEMU 11.2.0 not at {}", qemu.display());
         return;
     }
     let output = Command::new(&qemu)
@@ -852,10 +852,10 @@ fn iommu_shared_guest_matches_qemu_iommu_testdev() {
             "-no-reboot",
         ])
         .output()
-        .expect("spawn QEMU 11.1.3");
+        .expect("spawn QEMU 11.2.0");
     assert!(
         output.status.success(),
-        "QEMU 11.1.3 iommu-testdev guest must pass: {}",
+        "QEMU 11.2.0 iommu-testdev guest must pass: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     fs::remove_dir_all(&dir).unwrap();

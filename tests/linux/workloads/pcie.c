@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /* PLAT-09 Linux PCIe enumeration gate (initramfs /init). Runs identically on simIR
- * virt-aia-pcie-1g + aia and the QEMU 11.1.3 `-M virt,aia=aplic-imsic` oracle with
+ * virt-aia-pcie-1g + aia and the QEMU 11.2.0 `-M virt,aia=aplic-imsic` oracle with
  * `-device pci-testdev,bus=pcie.0`: reads sysfs config identity, writes the config
  * command register through sysfs, maps BAR0 via resource0 and verifies the QEMU
  * pci-testdev byte protocol (mmio-no-eventfd test), including one counted write. */

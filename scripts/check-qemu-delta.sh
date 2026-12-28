@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: 2026 simIR contributors
 # SPDX-License-Identifier: Apache-2.0
 
-# Optional DV gate (DV-04): QEMU 11.2.0 reference delta probes against the frozen
-# 11.1.3 oracle. Skips cleanly when the pinned/reference source trees are not configured;
-# the IMSIC DTB probe additionally needs SIM_QEMU and SIM_LINUX_FW.
+# Optional DV gate (DV-04/DV-06): source delta probes for the frozen QEMU 11.2.0 oracle
+# against the previous 11.1.3 source (or a configured reference). Skips cleanly when the
+# pinned/reference source trees are not configured; the IMSIC DTB probe needs SIM_QEMU
+# and SIM_LINUX_FW.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/env.sh"

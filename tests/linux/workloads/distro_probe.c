@@ -4,7 +4,7 @@
 // COV-12 distro rootfs probe: dynamically linked against the pinned Debian trixie
 // glibc 2.41 runtime, exercises pthreads/libm, reports the glibc version, and
 // dlopen()s the pinned zlib/zstd/lzma shared libraries. Output is deterministic
-// so the QEMU 11.1.3 oracle and simIR must print the same markers and checksum.
+// so the QEMU 11.2.0 oracle and simIR must print the same markers and checksum.
 
 #include <dlfcn.h>
 #include <gnu/libc-version.h>

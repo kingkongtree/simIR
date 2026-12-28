@@ -12,7 +12,7 @@
 # External dependencies (override with env; no host-specific paths are hardcoded):
 #   LLVM 21              SIM_CC / SIM_LLD / SIM_OBJCOPY / SIM_OBJDUMP / SIM_LLVM_MC
 #   Rust/cargo           SIM_CARGO / toolchain/cargo + toolchain/rustup
-#   QEMU 11.1.3          SIM_QEMU or qemu-system-riscv64 in PATH
+#   QEMU 11.2.0          SIM_QEMU or qemu-system-riscv64 in PATH
 #   OpenSBI v1.9         SIM_LINUX_FW (default .stage/vendor/opensbi-build-v19/...)
 #   Linux 7.3 Image      SIM_LINUX_KERNEL (default .stage/vendor/linux-7.3-clang-build/...)
 #   Workload rootfs      SIM_WORKLOAD_ROOTFS (default .stage/vendor/workload-rootfs-freestanding/...)
@@ -83,13 +83,13 @@ done
 QEMU="${SIM_QEMU:-}"
 if [ -x "$QEMU" ]; then
     qemu_version="$("$QEMU" --version | head -1)"
-    if printf '%s' "$qemu_version" | grep -q "11\.1\.3"; then
+    if printf '%s' "$qemu_version" | grep -q "11\.2\.0"; then
         ok "qemu: $QEMU ($qemu_version)"
     else
-        bad "qemu version does not contain 11.1.3: $qemu_version"
+        bad "qemu version does not contain 11.2.0: $qemu_version"
     fi
 else
-    bad "qemu 11.1.3 missing: set SIM_QEMU or put qemu-system-riscv64 in PATH"
+    bad "qemu 11.2.0 missing: set SIM_QEMU or put qemu-system-riscv64 in PATH"
 fi
 
 FW="${SIM_LINUX_FW:-$ROOT/.stage/vendor/opensbi-build-v19/platform/generic/firmware/fw_dynamic.bin}"

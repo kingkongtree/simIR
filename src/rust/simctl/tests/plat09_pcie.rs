@@ -3,9 +3,9 @@
 
 //! PLAT-09 PCIe gates: the opt-in `virt-aia-pcie` board exposes the QEMU GPEX ECAM
 //! host complex and a minimal pci-testdev-compatible endpoint with simIR MSI/MSI-X
-//! capabilities. The shared enumeration guest runs on QEMU 11.1.3 with `-device
+//! capabilities. The shared enumeration guest runs on QEMU 11.2.0 with `-device
 //! pci-testdev,bus=pcie.0` as the marker oracle; the MSI/MSI-X guest runs on simIR only
-//! (QEMU 11.1.3 has no GPEX endpoint with a matching simple MSI/MSI-X surface, recorded
+//! (QEMU 11.2.0 has no GPEX endpoint with a matching simple MSI/MSI-X surface, recorded
 //! exclusion in the ADR 0053 closure record).
 
 use std::collections::HashMap;
@@ -484,10 +484,10 @@ fn pcie_enumeration_and_bar_protocol_match_qemu_pci_testdev() {
         simir.status.success() && simir_err.contains("PASS"),
         "simIR PCIe enumeration guest must pass: {simir_err}"
     );
-    // The same guest on QEMU 11.1.3 with `-device pci-testdev` is the oracle.
+    // The same guest on QEMU 11.2.0 with `-device pci-testdev` is the oracle.
     let qemu = repo_qemu();
     if !qemu.is_file() {
-        eprintln!("SKIP QEMU oracle: QEMU 11.1.3 not at {}", qemu.display());
+        eprintln!("SKIP QEMU oracle: QEMU 11.2.0 not at {}", qemu.display());
         return;
     }
     let output = Command::new(&qemu)
@@ -513,10 +513,10 @@ fn pcie_enumeration_and_bar_protocol_match_qemu_pci_testdev() {
             "pci-testdev,bus=pcie.0",
         ])
         .output()
-        .expect("spawn QEMU 11.1.3");
+        .expect("spawn QEMU 11.2.0");
     assert!(
         output.status.success(),
-        "QEMU 11.1.3 pci-testdev guest must pass: {}",
+        "QEMU 11.2.0 pci-testdev guest must pass: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     fs::remove_dir_all(&dir).unwrap();
@@ -598,7 +598,7 @@ fn repo_qemu() -> PathBuf {
         .join("../../..")
         .canonicalize()
         .expect("repo root");
-    let staged = root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64");
+    let staged = root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.2.0/build/qemu-system-riscv64");
     std::env::var_os("SIM_QEMU")
         .map(PathBuf::from)
         .filter(|path| path.is_file())

@@ -75,6 +75,7 @@ scope, and lifecycle state for an iteration.
 | Documentation | DOCS.md, README maps, baselines, audits | `scripts/check-docs.sh` OK |
 | CI/CD | no automatic CI workflow; local `scripts/check.sh` is the gate | workflow absent |
 | Dependencies | Cargo lockfile and pinned asset table | `scripts/check.sh` passes |
+| Oracle | frozen QEMU 11.2.0 ([ADR 0057](adr/0057-qemu-11-2-oracle-re-pin-and-parity-rebaseline.md)) | oracle probes and parity gates pass |
 | Issue/TODO | single register plus issue-level execution plan | open-work links resolve and match |
 
 Baseline identifiers are updated only by a new commit to this file; the recorded commit

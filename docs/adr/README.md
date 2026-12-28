@@ -71,6 +71,8 @@ consequences; one page each; add only when a decision is actually made.
 
 - [0056 — QEMU 11.2.0 oracle delta probe and keep the frozen 11.1.3 oracle](0056-qemu-11-2-oracle-delta-probe-and-keep-11-1-3.md) (accepted 2026-12-29: closes DV-04 with source and behaviour probes for the IMSIC stride refactor, G-stage A/D write permission, Svnapot/PBMT PTE checks, svinval virtual-instruction handling, and LCOFI, plus a frozen-oracle DTB probe; frozen 11.1.3 oracle, pins, DTBs, profiles, boards, and assets unchanged)
 
+- [0057 — QEMU 11.2.0 oracle re-pin and parity re-baseline](0057-qemu-11-2-oracle-re-pin-and-parity-rebaseline.md) (accepted 2026-12-29: closes DV-06 and supersedes ADR 0056 — QEMU 11.2.0 built from the pinned source tarball becomes the frozen oracle; delta source/DTB probes green for the five tracked rows, test fallback paths/toolchain checks/current docs re-pinned, parity gates re-baselined, no simIR architecture change)
+
 Developer guides live in [docs/dev/](../dev/README.md). Host acceleration is tracked as
 tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029), the O3b two-stage
 TLB/permission cache is formally closed (ADR 0041), and native DBT/intra-machine threading
@@ -84,4 +86,5 @@ the RVA23S64 composition audit and recorded exclusion are ADR 0051; the Sdtrig/S
 minimal debug subset and `debug` profile are ADR 0052; the minimal PCIe ECAM/MMIO/MSI
 subsystem and opt-in `virt-aia-pcie` boards are ADR 0053; the RISC-V IOMMU minimal
 host-bridge subset and opt-in `virt-aia-pcie-iommu` board are ADR 0054; the accelerator
-ISA domain boundary and recorded exclusion are ADR 0055.
+ISA domain boundary and recorded exclusion are ADR 0055; the QEMU 11.2.0 oracle re-pin
+and parity re-baseline are ADR 0057.

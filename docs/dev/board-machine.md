@@ -71,7 +71,7 @@ pub struct BoardSpec {
   child, M children require an S-level child and an S-level APLIC an M-level root).
 - Adjacent RAM regions are contiguous for an access; gaps are not bridged. A new board is
   preset data plus a guest linker layout; ISA/hart/IR/timing do not change.
-- TestExit is an MMIO device, not RAM. Device-window atomics follow QEMU 11.1.3: LR/SC/AMO
+- TestExit is an MMIO device, not RAM. Device-window atomics follow QEMU 11.2.0: LR/SC/AMO
   on a device window retire via the device read/write path while unmapped holes fault
   (LR cause 5, AMO cause 7), pinned by
   [interrupts/irq_devices.c](../../tests/linux/workloads) section 6. Bare-metal
@@ -258,7 +258,7 @@ rv64,h=false,sstc=false,svadu=false,zicbom=false,zicboz=false,zicntr=false,zihpm
   [simctl/tests/workloads_zephyr.rs](../../src/rust/simctl/tests/workloads_zephyr.rs)
   boots upstream v4.4.3 debug-stripped hello/shell/2-core SMP Pi ELFs from
   `SIM_ZEPHYR_ASSETS` through `run --stop-marker` on `virt-256m`, pins image digests,
-  steps/traps/pc, and compares console markers with QEMU 11.1.3 (`-bios none -m 256`);
+  steps/traps/pc, and compares console markers with QEMU 11.2.0 (`-bios none -m 256`);
   the builder is [scripts/build-zephyr-workloads.sh](../../scripts/build-zephyr-workloads.sh).
   Zephyr runs in M-mode with its compiled-in devicetree, so no OpenSBI, DTB injection or
   finisher contract is involved; details are in
@@ -266,7 +266,7 @@ rv64,h=false,sstc=false,svadu=false,zicbom=false,zicboz=false,zicntr=false,zihpm
 - **Linux workload gate (real assets, QEMU oracle)** —
   [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs);
   assets via `SIM_LINUX_FW/KERNEL/WORKLOAD_ROOTFS`, never committed (OpenSBI v1.9
-  fw_dynamic.bin, Linux 7.3 LTS Image, freestanding ext4 rootfs, QEMU 11.1.3). The
+  fw_dynamic.bin, Linux 7.3 LTS Image, freestanding ext4 rootfs, QEMU 11.2.0). The
   unified manifest [tests/linux/workloads.manifest](../../tests/linux/workloads.manifest)
   covers base, llama2-int8, isp-conv, crypto, and kvm-guest; setup is
   [scripts/setup-toolchain.sh](../../scripts/setup-toolchain.sh). Which gates exist now:
@@ -324,7 +324,7 @@ rv64,h=false,sstc=false,svadu=false,zicbom=false,zicboz=false,zicntr=false,zihpm
 Modules: [devices/boot/fw_cfg.rs](../../src/rust/devices/boot/fw_cfg.rs),
 [devices/storage/virtio_mmio.rs](../../src/rust/devices/storage/virtio_mmio.rs),
 [devices/storage/virtio_blk.rs](../../src/rust/devices/storage/virtio_blk.rs).
-Semantics pinned against QEMU 11.1.3 probes and source (gitignored `evidence/log/`;
+Semantics pinned against QEMU 11.2.0 probes and source (gitignored `evidence/log/`;
 ADR 0007) — model register behaviour from probes, never assumptions.
 - **fw_cfg** (`qemu,fw-cfg-mmio`, 0x18 bytes): data port +0x00 byte-stream read (1..8
   bytes, zero-fill past item end/unknown keys); selector +0x08 is a 2-byte **big-endian**
@@ -500,7 +500,7 @@ Modules: [simctl/tests/hypervisor_guest.rs](../../src/rust/simctl/tests/workload
   and prints deterministic `SIMIR_KVM_GUEST_SBI_OK`/`SIMIR_KVM_GUEST_TICKS` (checksum)
   lines through the 8250 MMIO exit path before `SIMIR_KVM_GUEST_RTOS_OK`; the host prints
   `SIMIR_KVM_HOST_DONE` and fails closed via `SIMIR_KVM_HOST_FAIL` plus kernel poweroff.
-  QEMU 11.1.3 (`-M virt,aia=aplic-imsic,aia-guests=1`, the hypervisor-aia oracle CPU,
+  QEMU 11.2.0 (`-M virt,aia=aplic-imsic,aia-guests=1`, the hypervisor-aia oracle CPU,
   `-smp 1`) matches markers and checksum. The gate also pauses each KVM initrd entry with
   `--checkpoint-at` inside the VS timer loop, resumes, and requires paused+resumed stdout
   equal to the uninterrupted run plus byte-identical final checkpoints. The frozen
@@ -523,7 +523,7 @@ Modules: [simctl/tests/rvv_guest.rs](../../src/rust/simctl/tests/workloads_linux
 - Oracle/tests: `ORACLE_RVV_CPU` (frozen base plus `zve64x=true,vlen=128,elen=64`) lives in
   [simctl/tests/rvv_guest.rs](../../src/rust/simctl/tests/workloads_linux.rs); the 2 guests
   ([rvv.c](../../tests/linux/workloads), [checkpoint.c](../../tests/linux/workloads))
-  run against QEMU 11.1.3 and simIR, with checkpoint split/resume at step 100
+  run against QEMU 11.2.0 and simIR, with checkpoint split/resume at step 100
   byte-identical to the uninterrupted run and cross-profile restore refused.
   Probe evidence is in gitignored `evidence/log/x-rvv/`.
 
@@ -556,5 +556,5 @@ Core: [core-system-runtime.md](core-system-runtime.md) §6/§8 and [isa-ir.md](i
 - Canonical `simt_warp8` (`vec_mac` + `dot_reduce`) yields 9 words ending 492 and FNV-1a `0xf64dc49795f803a6`; the golden model is shared with [simt/lib.rs](../../src/rust/simt/lib.rs) and [machine/tests/simt.rs](../../src/rust/machine/tests/simt.rs). Real Linux SIMT/SIMD coverage is the `simt`/`simd` initrd gate in [ISA.md §8](../../docs/ISA.md#8-workload-coverage-and-uncovered-items), and baseline rows are in [baseline.md](../../docs/performance/baseline.md).
 ## 12. PCIe board specifics (ADR 0053)
 - `BoardSpec::virt_aia_pcie()`/`-1g`: `virt-aia` plus GPEX ECAM `0x3000_0000`/`0x1000_0000`, MMIO32 `0x4000_0000`/`0x4000_0000`, MMIO64 `0x4_0000_0000`/`0x4_0000_0000`, PIO `0x0300_0000`/`0x1_0000`; host bridge `00:00.0` (`1b36:0008`) and endpoint `00:01.0` (`1b36:0005`: pci-testdev BAR0/BAR1 byte protocol plus simIR MSI/MSI-X capabilities and BAR2 table/PBA/doorbell); DTB `/soc/pci@30000000` (`pci-host-ecam-generic`, ranges/bus-range, 16-entry interrupt-map to APLIC_S `0x20..=0x23`, `msi-parent` S IMSIC), from_dtb round-trip, checkpoint tag 3 + endpoint state; frozen boards/DTBs unchanged.
-- Evidence: [pcie.rs](../../src/rust/devices/pcie.rs), [plat09_pcie.rs](../../src/rust/simctl/tests/plat09_pcie.rs) shared QEMU 11.1.3 `-device pci-testdev` enumeration/BAR/PIO guest and MSI/MSI-X guest, [plat09_pcie_linux.rs](../../src/rust/simctl/tests/plat09_pcie_linux.rs) Linux initrd gate; ACS/AER/ATS/PASID/IOMMU excluded ([ADR 0053](../../docs/adr/0053-pcie-minimal-subsystem.md)).
-- IOMMU (ADR 0054, PLAT-10): `virt-aia-pcie-iommu` adds platform `riscv,iommu` at `0x0301_0000`/`0x1000` (DTB node + PCIe `iommu-map`, APLIC_S wires 36..=39), `iommu-testdev` `00:02.0` DMA endpoint, untagged Sv39 subset, base DC, CQ/FQ/PQ, TR debug, tag-4 identity and fail-closed state; evidence [iommu.rs](../../src/rust/devices/iommu.rs), [plat10_iommu.rs](../../src/rust/simctl/tests/plat10_iommu.rs) QEMU 11.1.3 `iommu-sys=on` parity and checkpoint resume; PASID/SVA, ATS/PRI, MSI remapping/MRIF, HPM, G-stage, NAPOT/PBMT, Sv48/57, MSI notification and Linux driver integration excluded ([ADR 0054](../../docs/adr/0054-riscv-iommu-minimal-host-bridge-subset.md)).
+- Evidence: [pcie.rs](../../src/rust/devices/pcie.rs), [plat09_pcie.rs](../../src/rust/simctl/tests/plat09_pcie.rs) shared QEMU 11.2.0 `-device pci-testdev` enumeration/BAR/PIO guest and MSI/MSI-X guest, [plat09_pcie_linux.rs](../../src/rust/simctl/tests/plat09_pcie_linux.rs) Linux initrd gate; ACS/AER/ATS/PASID/IOMMU excluded ([ADR 0053](../../docs/adr/0053-pcie-minimal-subsystem.md)).
+- IOMMU (ADR 0054, PLAT-10): `virt-aia-pcie-iommu` adds platform `riscv,iommu` at `0x0301_0000`/`0x1000` (DTB node + PCIe `iommu-map`, APLIC_S wires 36..=39), `iommu-testdev` `00:02.0` DMA endpoint, untagged Sv39 subset, base DC, CQ/FQ/PQ, TR debug, tag-4 identity and fail-closed state; evidence [iommu.rs](../../src/rust/devices/iommu.rs), [plat10_iommu.rs](../../src/rust/simctl/tests/plat10_iommu.rs) QEMU 11.2.0 `iommu-sys=on` parity and checkpoint resume; PASID/SVA, ATS/PRI, MSI remapping/MRIF, HPM, G-stage, NAPOT/PBMT, Sv48/57, MSI notification and Linux driver integration excluded ([ADR 0054](../../docs/adr/0054-riscv-iommu-minimal-host-bridge-subset.md)).

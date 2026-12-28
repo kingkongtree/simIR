@@ -6,14 +6,14 @@
 //! Boots the manifest `[distro]` entry on the pinned full-config Linux 7.3 Image and
 //! pinned Debian trixie riscv64 rootfs (glibc 2.41, dash, busybox-static, zlib/zstd/lzma,
 //! dynamically linked `distro_probe`), checks the serial markers/checksum and pinned
-//! steps/traps, then compares markers and checksum against the frozen QEMU 11.1.3 oracle.
+//! steps/traps, then compares markers and checksum against the frozen QEMU 11.2.0 oracle.
 //! The default frozen lean workload gate and its pins are unchanged.
 //!
 //! Assets (environment-located, verified by SHA-256 before boot):
 //!   SIM_LINUX_FW        OpenSBI v1.9 fw_dynamic.bin
 //!   SIM_DISTRO_KERNEL   full-config Linux 7.3 Image built by scripts/build-distro-kernel.sh
 //!   SIM_DISTRO_ROOTFS   Debian rootfs ext4 built by scripts/build-distro-rootfs.sh
-//!   SIM_QEMU            optional QEMU 11.1.3 oracle path
+//!   SIM_QEMU            optional QEMU 11.2.0 oracle path
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -128,7 +128,7 @@ fn cov12_distro_boot_matches_qemu() {
     let root = repo_root();
     let manifest = root.join("tests/linux/workloads.manifest");
     let qemu = asset_env("SIM_QEMU").unwrap_or_else(|| {
-        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64")
+        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.2.0/build/qemu-system-riscv64")
     });
     let simctl = PathBuf::from(env!("CARGO_BIN_EXE_simir"));
 

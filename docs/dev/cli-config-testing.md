@@ -261,7 +261,7 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
 - The ignored default gate boots each of its manifest workloads on OpenSBI v1.9 + the
   frozen base Linux 7.3 Image + the base ext4 rootfs or deterministic initramfs, pins
   steps/traps/checksums, and compares the stop marker and checksum with the frozen
-  QEMU 11.1.3 oracle. Results are cached under the content digest of the assets.
+  QEMU 11.2.0 oracle. Results are cached under the content digest of the assets.
 - Initrd workloads leave the frozen ext4 rootfs untouched: [initrd.py](../../tools/workloads/initrd.py)
   compiles `tests/linux/workloads/<name>.c` into a static initramfs `/init` and a
   deterministic newc cpio; the gate boots with `--initrd`. `simd` executes RVV Zve64x and
@@ -274,7 +274,7 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
   known-answer and reference checks, printing `LINUX_CRYPTO_OK`, and matches the QEMU
   11.1.3 oracle with explicit zk CPU flags (ADR 0047); `cmo` executes user-mode `cbo.zero`,
   `cbo.clean`, `cbo.flush`, and `prefetch.i/r/w` under the `cmo` profile, checks aligned
-  64-byte zeroing and data preservation, and matches the QEMU 11.1.3 oracle with explicit
+  64-byte zeroing and data preservation, and matches the QEMU 11.2.0 oracle with explicit
   `zicbom`/`zicboz`/`zicbop` CPU flags and 64-byte DT block sizes (ADR 0049); `realdata`
   reads the pinned
   public-domain Project Gutenberg eBook #11 text from `/data/corpus.txt` in the initramfs,
@@ -287,7 +287,7 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
   `/data/kvm-guest.bin`) exercises SBI BASE/TIME/IPI/RFENCE,
   four Sstc VS timer interrupts, one SBI IPI software interrupt, MMIO console forwarding,
   and a pinned summary checksum; `kvm-rtos-smp` runs the same guest on a 2-hart host. Both
-  match the QEMU 11.1.3 H/AIA oracle markers and checksum, and the gate also verifies
+  match the QEMU 11.2.0 H/AIA oracle markers and checksum, and the gate also verifies
   mid-runtime checkpoint/resume equivalence. `simd` and `smp` match QEMU markers and
   checksums directly; the SIMT mailbox golden checksum is pinned on the simIR side.
 - The gate command is: [scripts/setup-toolchain.sh](../../scripts/setup-toolchain.sh), then
@@ -430,7 +430,7 @@ and `.stage/workload-env.sh` (see §2).
 | OpenSBI | v1.9 `fw_dynamic.bin`, sha256 `7a5a26027cf4f05a2320cf709067030a522a6a9407dc5324097e25106692ea55` | Boot layout, unified workload gate |
 | Linux kernel | 7.3 LTS, clang/LLD `LLVM=1` lean Image (defconfig minus drivers/debug/tracing; KVM, AIA, virtio-blk, ext4, PLIC built in; HZ=100; `RISCV_ISA_V` enabled for KVM), sha256 `9b5444d59a96803dde00f2e98da5ef639931af74ac2099e8ce6e4f7237dcc57e` | Unified workload gate |
 | Base rootfs | freestanding clang/LLD ext4 image (raw syscalls, local `memcpy`/`memset`, no libc), sha256 `baa83a4761c304a1c5591fae4c561cf9b7dab1f030827c09f9fcf46aa626f8ff`; rebuild via [build-workload-rootfs.sh](../../scripts/build-workload-rootfs.sh) | Unified workload gate |
-| QEMU | frozen oracle 11.1.3, used with `-snapshot` so the shared rootfs image stays clean and its digest stable; the SIMT workload uses the SIMD-only oracle path; the staged 11.2.0 reference stays reference-only per [ADR 0056](../adr/0056-qemu-11-2-oracle-delta-probe-and-keep-11-1-3.md) | Marker/checksum oracle in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
+| QEMU | frozen oracle 11.2.0 built from the pinned source tarball, used with `-snapshot` so the shared rootfs image stays clean and its digest stable; the SIMT workload uses the SIMD-only oracle path; the previous 11.1.3 oracle stays history per [ADR 0057](../adr/0057-qemu-11-2-oracle-re-pin-and-parity-rebaseline.md) | Marker/checksum oracle in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
 | Initramfs workloads | deterministic newc cpio built from [tests/linux/workloads/](../../tests/linux/workloads/) by [initrd.py](../../tools/workloads/initrd.py); no frozen binary asset | Initrd gate (`simd`, `smp`, `simt`, `crypto-zk`, `cmo`, `realdata`) and PLAT-09 `pcie` Linux gate in [plat09_pcie_linux.rs](../../src/rust/simctl/tests/plat09_pcie_linux.rs) |
 | Real-data dataset | Project Gutenberg eBook #11 (`Alice's Adventures in Wonderland`, public domain) text from `https://www.gutenberg.org/files/11/11-0.txt`, 151191 bytes, sha256 `a3a27f8edbf7fcd9b8ba8435494440e24952deaa3e2f2d65192d4cb7ca403754`; env-located via `SIM_REALDATA_DATASET`, fetched/verified by [fetch-realdata-dataset.sh](../../scripts/fetch-realdata-dataset.sh), packed as `/data/corpus.txt` by [initrd.py](../../tools/workloads/initrd.py) | COV-13 `realdata` manifest workload in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
 | Distro kernel and rootfs (COV-12) | Full-config Linux 7.3 Image from riscv defconfig plus built-in virtio-mmio blk/net/console, virtio-pci/virtio-fs, NET/IPv6/9p, ext4/xattr/acl, overlayfs/squashfs/fuse/vfat/iso9660, initramfs, POSIX mqueue/audit/seccomp/BPF/io_uring/AIO, cgroups/namespaces, KALLSYMS/IKCONFIG and modules (1521 `=y`/194 `=m`; tracing/BPF-event infrastructure, kprobes/uprobes, and KALLSYMS_ALL disabled to keep the base boot budget; config sha256 `971552ca4eb5ab68a454d4ed495cb5911e347b7d3e2f90d0bb385c6f0193ab5a`, Image sha256 `12c61ae9de72fe92cc2edda90f3683d522e2cd36435c384676524bfe81cf47b2`, built by [build-distro-kernel.sh](../../scripts/build-distro-kernel.sh)); Debian trixie 13.8 riscv64 64 MiB rootfs with glibc 2.41, libgcc_s, base-files, dash, busybox-static 1.37.0, zlib 1.3.1, zstd 1.5.7, lzma 5.8.1 from 11 SHA-256-pinned packages (rootfs sha256 `edec23c3db09cd22cf154a3d38678837de8b9decbf6bf9897b610010f9433e8e`, built by [build-distro-rootfs.sh](../../scripts/build-distro-rootfs.sh) and [fetch-distro-rootfs.sh](../../scripts/fetch-distro-rootfs.sh)); env-located via `SIM_DISTRO_KERNEL`/`SIM_DISTRO_ROOTFS` | COV-12 opt-in `distro` Linux gate in [cov12_distro_linux.rs](../../src/rust/simctl/tests/cov12_distro_linux.rs) |
@@ -442,20 +442,20 @@ and `.stage/workload-env.sh` (see §2).
 | RISC-V Debug Specification | v1.0, ratified 2025-02-21; Sdtrig trigger fields and Sdext `dcsr`/`dpc`/`dscratch` fields from the specification register XML | ISA-10 Sdtrig/Sdext subset in `--profile debug`; [closure record](../audits/2026-12-28-isa10-sdtrig-sdext-closure.md) |
 | QEMU device/board behaviour | Register maps, reset values, and side effects verified by differential guests; GPEX PCIe ECAM/MMIO/PIO and pci-testdev BAR protocol are pinned by ADR 0053, and IOMMU CAP/register/queue/translation/fault and iommu-testdev DMA protocol are pinned by ADR 0054, while PCIe beyond that minimal subset, IOMMU extensions, pflash, virtio-net, and virtio-fs are not included | Native device models and DTB discovery |
 
-QEMU oracle delta probes (DV-04 closure, reference-only disposition):
+QEMU oracle re-pin delta probes (DV-06 closure, 11.2.0 frozen oracle):
 
 | Delta | Staged 11.2.0 reference | Probe | Disposition |
 |---|---|---|---|
-| IMSIC stride | container mapping plus explicit `m_imsic_stride`/`s_imsic_stride` and overlap assertions | source probe plus QEMU 11.1.3 DTB dumps at `aia-guests=1`/`7`: S IMSIC sizes `0x4000`/`0x10000` with `guest_bits=1`/`3`, strides identical to the 11.1.3 formula | keep 11.1.3 |
-| G-stage A/D write permission | none (`get_physical_address` and `riscv_cpu_tlb_fill` identical) | source probe ([qemu_delta_probe.py](../../tools/dv/qemu_delta_probe.py)); existing `kvm-guest`/`kvm-smp` gates stay the 11.1.3 parity evidence | keep 11.1.3 |
-| Svnapot/PBMT PTE checks | none (page walk and `PTE_PBMT`/`PTE_N` checks identical) | source probe; `sv` profile tests and pins unchanged | keep 11.1.3 |
-| Virtual-instruction on svinval | none (`trans_svinval.c.inc` byte-identical) | source probe; `trans_privileged.c.inc` changes are `Sdext`-only | keep 11.1.3 |
-| LCOFI | none for LCOFI/scountovf; PMU counter accounting changed | source probe notes the PMU accounting delta separately; `zihpm` gate pins unchanged | keep 11.1.3 |
+| IMSIC stride | container mapping plus explicit `m_imsic_stride`/`s_imsic_stride` and overlap assertions | source probe plus QEMU 11.2.0 DTB dumps at `aia-guests=1`/`7`: S IMSIC sizes `0x4000`/`0x10000` with `guest_bits=1`/`3`, matching the 11.2.0 formula | pinned 11.2.0 |
+| G-stage A/D write permission | none (`get_physical_address` and `riscv_cpu_tlb_fill` identical) | source probe ([qemu_delta_probe.py](../../tools/dv/qemu_delta_probe.py)); existing `kvm-guest`/`kvm-smp` gates stay the 11.1.3 parity evidence | pinned 11.2.0 |
+| Svnapot/PBMT PTE checks | none (page walk and `PTE_PBMT`/`PTE_N` checks identical) | source probe; `sv` profile tests and pins unchanged | pinned 11.2.0 |
+| Virtual-instruction on svinval | none (`trans_svinval.c.inc` byte-identical) | source probe; `trans_privileged.c.inc` changes are `Sdext`-only | pinned 11.2.0 |
+| LCOFI | none for LCOFI/scountovf; PMU counter accounting changed | source probe notes the PMU accounting delta separately; `zihpm` gate pins unchanged | pinned 11.2.0 |
 
 The probe runs through [scripts/check-qemu-delta.sh](../../scripts/check-qemu-delta.sh)
 and skips cleanly when `SIM_QEMU_DELTA_PIN_SRC`/`SIM_QEMU_DELTA_REF_SRC` are unset; the
-disposition and additional 11.2.0 observations are in
-[ADR 0056](../adr/0056-qemu-11-2-oracle-delta-probe-and-keep-11-1-3.md).
+disposition is in [ADR 0057](../adr/0057-qemu-11-2-oracle-re-pin-and-parity-rebaseline.md)
+(superseding ADR 0056).
 
 The source register, sync checklist, and dispositions live in
 [upstream-sync.md](upstream-sync.md). Asset pins are environment-level inputs, not repository
@@ -472,24 +472,24 @@ External code is never copied into the repository; borrowing and dependency-tier
 - The unified Linux workload gate is the real-Linux evidence: one base (OpenSBI v1.9 +
   Linux 7.3 clang/LLD Image + freestanding ext4 rootfs or deterministic initramfs)
   boots the manifest workloads and compares stop markers and workload checksums with the
-  frozen QEMU 11.1.3 oracle (SIMT uses the SIMD-only oracle path plus pinned golden
+  frozen QEMU 11.2.0 oracle (SIMT uses the SIMD-only oracle path plus pinned golden
   checksum).
 - The Zephyr RTOS gate is the real non-Linux OS evidence: upstream v4.4.3 hello/shell and
   2-core SMP Pi images run through `run --stop-marker`, with pinned digests, steps/traps/pc,
-  console markers, and QEMU 11.1.3 marker parity.
+  console markers, and QEMU 11.2.0 marker parity.
 - The `realdata` manifest workload is the real-data coverage evidence: the pinned
   Project Gutenberg #11 corpus is read through `/data/corpus.txt`, and byte/line/word
-  counts plus the feature checksum match the QEMU 11.1.3 oracle; the frozen synthetic
+  counts plus the feature checksum match the QEMU 11.2.0 oracle; the frozen synthetic
   workload pins stay unchanged.
 - Default tests do not depend on external guest source trees, cross glibc sysroots, libgcc,
   or Spike/Sail; the opt-in COV-12 ignored distro gate uses the env-located pinned Debian
   glibc/gcc dev sysroot to build its dynamic [distro_probe.c](../../tests/linux/workloads/distro_probe.c).
   Missing optional tooling (`llvm-mc`) skips cleanly; the workload gate is
   ignored by default and requires the staged assets described in §6.
-- The Sdtrig/Sdext subset gate runs a hermetic `--profile debug` guest (mcontrol6 execute/store/icount with base-profile rejection) and a shared mcontrol6 execute/store guest on QEMU 11.1.3 `-cpu ...,sdtrig=true,num-triggers=8`; QEMU lacks icount/itrigger/etrigger and Sdext, so those rules use unit evidence and the closure record records the QEMU exclusion.
-- The PCIe gate runs a shared ECAM/BAR/PIO enumeration guest on `virt-aia-pcie` and QEMU 11.1.3 `-device pci-testdev,bus=pcie.0`, a simIR-only MSI/MSI-X guest against M IMSIC, and the ignored `pcie` Linux initrd gate on `virt-aia-pcie-1g` with QEMU marker parity; endpoint MSI/MSI-X oracle parity is recorded as an exclusion in ADR 0053.
-- The IOMMU gate runs a shared guest on `virt-aia-pcie-iommu` and QEMU 11.1.3 `-M virt,aia=aplic-imsic,iommu-sys=on` with `intremap=false,ats=false,g-stage=false,hpm-counters=0` and `-device iommu-testdev,addr=2.0` (capability subset, queue setup, DDTP transitions, positive/negative DMA, TR debug, command/fault queues, overflow, IPSR, BARE), a simIR-only exact-CAP/exclusions guest (which traps on `virt-aia-pcie`), and mid-run checkpoint resume on the same board; QEMU capability superset bits and context/translation cache differences are recorded in ADR 0054.
-- The COV-12 opt-in gate boots the `distro` manifest entry on the full-config Linux 7.3 Image and pinned Debian trixie riscv64 rootfs (glibc 2.41, dash, busybox-static, zlib/zstd/lzma, dynamically linked [distro_probe.c](../../tests/linux/workloads/distro_probe.c)) through `virt-full`/virtio-blk, pins steps/traps and the probe checksum, and matches markers and checksum with the QEMU 11.1.3 oracle; the frozen base kernel/rootfs and default gate list stay unchanged.
+- The Sdtrig/Sdext subset gate runs a hermetic `--profile debug` guest (mcontrol6 execute/store/icount with base-profile rejection) and a shared mcontrol6 execute/store guest on QEMU 11.2.0 `-cpu ...,sdtrig=true,num-triggers=8`; QEMU lacks icount/itrigger/etrigger and Sdext, so those rules use unit evidence and the closure record records the QEMU exclusion.
+- The PCIe gate runs a shared ECAM/BAR/PIO enumeration guest on `virt-aia-pcie` and QEMU 11.2.0 `-device pci-testdev,bus=pcie.0`, a simIR-only MSI/MSI-X guest against M IMSIC, and the ignored `pcie` Linux initrd gate on `virt-aia-pcie-1g` with QEMU marker parity; endpoint MSI/MSI-X oracle parity is recorded as an exclusion in ADR 0053.
+- The IOMMU gate runs a shared guest on `virt-aia-pcie-iommu` and QEMU 11.2.0 `-M virt,aia=aplic-imsic,iommu-sys=on` with `intremap=false,ats=false,g-stage=false,hpm-counters=0` and `-device iommu-testdev,addr=2.0` (capability subset, queue setup, DDTP transitions, positive/negative DMA, TR debug, command/fault queues, overflow, IPSR, BARE), a simIR-only exact-CAP/exclusions guest (which traps on `virt-aia-pcie`), and mid-run checkpoint resume on the same board; QEMU capability superset bits and context/translation cache differences are recorded in ADR 0054.
+- The COV-12 opt-in gate boots the `distro` manifest entry on the full-config Linux 7.3 Image and pinned Debian trixie riscv64 rootfs (glibc 2.41, dash, busybox-static, zlib/zstd/lzma, dynamically linked [distro_probe.c](../../tests/linux/workloads/distro_probe.c)) through `virt-full`/virtio-blk, pins steps/traps and the probe checksum, and matches markers and checksum with the QEMU 11.2.0 oracle; the frozen base kernel/rootfs and default gate list stay unchanged.
 - The DV probes are env-gated and state their claim scope: the upstream riscv-tests adapter
   builds upstream ISA sources with clang/LLD against a patched env pass/fail writer and runs
   them on simIR (rv64ui/um/ua/uf/ud/uc/uzba/uzbb/uzbs, 150/150; it exposed the `slli.uw`

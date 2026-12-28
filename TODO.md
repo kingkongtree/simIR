@@ -19,13 +19,11 @@ surface.
 
 ## Open issues
 
-Open issues are the active work queue. `DV-06` re-pins the QEMU oracle to 11.2.0 with a
-parity re-baseline; `DV-02` adds Sail/Spike differential and RVVTS vector compliance on
-the DV-01 adapter.
+Open issues are the active work queue. `DV-02` adds Sail/Spike differential and RVVTS
+vector compliance on the DV-01 adapter.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---:|---:|---:|---:|---|---|
-| [DV-06](docs/ISSUES.md#dv-06) | DV | QEMU 11.2.0 oracle re-pin and parity re-baseline | DV-04 (covered) → DV-06 | yes | 3 | 3 | 3 | 3.00 | Open | [DV-06](docs/ISSUES.md#dv-06) |
 | [DV-02](docs/ISSUES.md#dv-02) | DV | Sail/Spike differential and RVVTS vector compliance | DV-01 (covered) → DV-02 | yes | 3 | 3 | 4 | 2.75 | Open | [DV-02](docs/ISSUES.md#dv-02) |
 
 ## Deferred issues

@@ -3,7 +3,7 @@
 
 //! PLAT-09 Linux enumeration gate: builds the `pcie` initramfs workload and boots it on
 //! `virt-aia-pcie-1g` with the `aia` profile (SIM_LINUX_FW/SIM_LINUX_KERNEL assets),
-//! comparing markers and BAR0 protocol output with the QEMU 11.1.3
+//! comparing markers and BAR0 protocol output with the QEMU 11.2.0
 //! `-M virt,aia=aplic-imsic -device pci-testdev,bus=pcie.0` oracle. Pinned simIR
 //! steps/traps/pc are deterministic; cache lives under `evidence/log/workloads/<digest>`.
 //!
@@ -79,7 +79,7 @@ fn boot_stats(stderr: &str) -> Option<(u64, u64, u64)> {
 }
 
 #[test]
-#[ignore = "needs SIM_LINUX_FW/SIM_LINUX_KERNEL assets, QEMU 11.1.3, and the pcie initrd"]
+#[ignore = "needs SIM_LINUX_FW/SIM_LINUX_KERNEL assets, QEMU 11.2.0, and the pcie initrd"]
 fn plat09_pcie_linux_gate_matches_qemu_pci_testdev() {
     let Some(fw) = asset_env("SIM_LINUX_FW") else {
         eprintln!("SKIP plat09_pcie_linux: SIM_LINUX_FW not set");
@@ -91,7 +91,7 @@ fn plat09_pcie_linux_gate_matches_qemu_pci_testdev() {
     };
     let root = repo_root();
     let qemu = asset_env("SIM_QEMU").unwrap_or_else(|| {
-        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64")
+        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.2.0/build/qemu-system-riscv64")
     });
     let simctl = PathBuf::from(env!("CARGO_BIN_EXE_simir"));
     let source = root.join("tests/linux/workloads/pcie.c");
@@ -219,7 +219,7 @@ fn plat09_pcie_linux_gate_matches_qemu_pci_testdev() {
                 "-device",
                 "pci-testdev,bus=pcie.0",
             ]);
-        let output = cmd.output().expect("spawn QEMU 11.1.3");
+        let output = cmd.output().expect("spawn QEMU 11.2.0");
         let text = format!(
             "{}{}",
             String::from_utf8_lossy(&output.stdout),
@@ -241,7 +241,7 @@ fn plat09_pcie_linux_gate_matches_qemu_pci_testdev() {
         );
         qemu_ok = true;
     } else {
-        eprintln!("SKIP QEMU oracle: QEMU 11.1.3 not at {}", qemu.display());
+        eprintln!("SKIP QEMU oracle: QEMU 11.2.0 not at {}", qemu.display());
     }
     println!(
         "PLAT09_PCIE_LINUX_GATE steps={steps} traps={traps} pc=0x{pc:x} qemu={}",

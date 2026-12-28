@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! PLAT-03 Zephyr RTOS workload gate: upstream Zephyr v4.4.3 `qemu_riscv64` images booted
-//! through `simir run --stop-marker` and compared with the pinned QEMU 11.1.3 oracle.
+//! through `simir run --stop-marker` and compared with the pinned QEMU 11.2.0 oracle.
 //!
 //! Assets are env-located (`SIM_ZEPHYR_ASSETS` directory built by
 //! `scripts/build-zephyr-workloads.sh`): `hello.elf` (samples/hello_world marker gate),
@@ -177,7 +177,7 @@ fn zephyr_workloads_boot_and_match_qemu() {
     let qemu = std::env::var_os("SIM_QEMU")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64")
+            root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.2.0/build/qemu-system-riscv64")
         });
     let simctl = PathBuf::from(env!("CARGO_BIN_EXE_simir"));
 
@@ -254,7 +254,7 @@ fn zephyr_workloads_boot_and_match_qemu() {
             }
         }
 
-        // QEMU 11.1.3 oracle: same upstream board command; compare marker presence.
+        // QEMU 11.2.0 oracle: same upstream board command; compare marker presence.
         let mut qemu_status = "skip";
         if qemu.is_file() {
             let mut cmd = qemu_command(&qemu, &elf, w);

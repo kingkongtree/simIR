@@ -26,17 +26,17 @@ the workload gate and pinned assets are documented in
 - `src/rust/simctl/tests/workloads_linux.rs` — ignored final gate: boots each manifest
   workload on OpenSBI v1.9 + Linux 7.3 + the freestanding ext4 rootfs (or deterministic
   initramfs for the initrd entries), pins steps/traps and workload checksums, and compares
-  the stop marker with QEMU 11.1.3; the KVM initrd entries also require paused+resumed
+  the stop marker with QEMU 11.2.0; the KVM initrd entries also require paused+resumed
   stdout equality and byte-identical final checkpoints for mid-runtime checkpoint/resume.
 - `src/rust/simctl/tests/cov12_distro_linux.rs` — ignored opt-in COV-12 gate: boots the
   `distro` entry on the full-config Linux 7.3 Image and pinned Debian trixie riscv64
-  rootfs, checks the glibc probe checksum and steps/traps, and matches QEMU 11.1.3 markers
+  rootfs, checks the glibc probe checksum and steps/traps, and matches QEMU 11.2.0 markers
   and checksum; it runs only with `SIM_DISTRO_KERNEL`/`SIM_DISTRO_ROOTFS` set.
 - `src/rust/simctl/tests/workloads_zephyr.rs` — ignored Zephyr RTOS gate: boots upstream
   v4.4.3 hello/shell and 2-core SMP Pi ELFs from `SIM_ZEPHYR_ASSETS` (built by
   `scripts/build-zephyr-workloads.sh`, env-located, never committed) through
   `run --stop-marker` on `virt-256m`, pins image digests, steps/traps/pc, and compares
-  console markers with QEMU 11.1.3.
+  console markers with QEMU 11.2.0.
 - Rust `#[test]` functions cover module invariants, the ISA/IR/board/device/timing model,
   accelerators and SIMT, checkpoints, GDB, trace rendering, and the dump log filters.
 - `src/rust/simctl/tests/{checkpoint_cli,config_doctor,gdb,mc_xcheck,perf,platform_cli,trace_golden}.rs`

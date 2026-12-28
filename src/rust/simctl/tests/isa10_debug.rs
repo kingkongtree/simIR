@@ -3,7 +3,7 @@
 
 //! ISA-10 debug gates: the opt-in `debug` profile (Sdtrig + Sdext) must execute the
 //! 8-trigger mcontrol6/icount subset with breakpoint exceptions and be invisible to the
-//! base profile. The shared mcontrol6 execute/store guest is also run on QEMU 11.1.3 as
+//! base profile. The shared mcontrol6 execute/store guest is also run on QEMU 11.2.0 as
 //! the oracle marker check.
 
 use std::collections::HashMap;
@@ -406,11 +406,11 @@ fn qemu_1113_trigger_marker_parity_on_shared_guest() {
     let qemu = std::env::var_os("SIM_QEMU")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64")
+            root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.2.0/build/qemu-system-riscv64")
         });
     if !qemu.is_file() {
         eprintln!(
-            "SKIP isa10_debug: QEMU 11.1.3 binary not found at {}",
+            "SKIP isa10_debug: QEMU 11.2.0 binary not found at {}",
             qemu.display()
         );
         return;
@@ -454,12 +454,12 @@ fn qemu_1113_trigger_marker_parity_on_shared_guest() {
             "-no-reboot",
         ])
         .output()
-        .expect("spawn QEMU 11.1.3");
+        .expect("spawn QEMU 11.2.0");
     let qemu_err = String::from_utf8_lossy(&qemu_out.stderr);
     assert_eq!(
         qemu_out.status.code(),
         Some(0),
-        "QEMU 11.1.3 trigger guest must PASS (exit 0): {qemu_err}"
+        "QEMU 11.2.0 trigger guest must PASS (exit 0): {qemu_err}"
     );
 
     fs::remove_dir_all(&dir).unwrap();

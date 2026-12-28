@@ -4,8 +4,9 @@
 
 """QEMU oracle delta probes (DV-04).
 
-Compares the pinned QEMU 11.1.3 oracle source against the staged reference source and
-runs a behaviour probe on the frozen oracle binary for the IMSIC layout delta. The output
+Compares the frozen QEMU 11.2.0 oracle source against the previous 11.1.3 source (or a
+configured reference) and runs a behaviour probe on the frozen oracle binary for the
+IMSIC layout. The output
 is deterministic probe rows; missing inputs skip cleanly so the probe never blocks the
 default gate.
 """
@@ -92,7 +93,7 @@ def source_probe(pin_src, ref_src):
         "delta": "imsic_stride",
         "source": "api_stride_refactor_overlap_assertions" if imsic_refactor and layout_same
         else ("refactor" if imsic_refactor else "none"),
-        "disposition": "keep_11_1_3",
+        "disposition": "pinned_11_2_0",
         "detail": "M stride IMSIC_HART_SIZE(0); S stride IMSIC_HART_SIZE(ceillog2(1+guests)); container mapping only",
     })
 
@@ -120,7 +121,7 @@ def source_probe(pin_src, ref_src):
         rows.append({
             "delta": delta,
             "source": "none" if same else "changed",
-            "disposition": "keep_11_1_3" if same else "re_pin_review",
+            "disposition": "pinned_11_2_0" if same else "re_pin_review",
             "detail": detail,
         })
 
@@ -130,7 +131,7 @@ def source_probe(pin_src, ref_src):
     rows.append({
         "delta": "svinval_vi",
         "source": "none" if svinval_same else "changed",
-        "disposition": "keep_11_1_3" if svinval_same else "re_pin_review",
+        "disposition": "pinned_11_2_0" if svinval_same else "re_pin_review",
         "detail": "trans_svinval.c.inc byte-identical between pinned and staged reference" if svinval_same
         else "svinval translation differs between pinned oracle and staged reference",
     })
@@ -156,7 +157,7 @@ def source_probe(pin_src, ref_src):
         rows.append({
             "delta": "lcofi",
             "source": "none" if lcofi_same else "changed",
-            "disposition": "keep_11_1_3",
+            "disposition": "pinned_11_2_0",
             "detail": ("no LCOFI/scountovf delta; PMU counter accounting differs" if accounting_changed
                        else "no LCOFI/scountovf delta"),
         })
@@ -245,7 +246,7 @@ def imsic_behaviour_probe(qemu, bios, guests, harts):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="QEMU oracle delta probes (DV-04)")
+    parser = argparse.ArgumentParser(description="QEMU oracle delta probes (DV-04/DV-06)")
     parser.add_argument("--pin-src", default=os.environ.get("SIM_QEMU_DELTA_PIN_SRC", ""))
     parser.add_argument("--ref-src", default=os.environ.get("SIM_QEMU_DELTA_REF_SRC", ""))
     parser.add_argument("--qemu", default=os.environ.get("SIM_QEMU", ""))

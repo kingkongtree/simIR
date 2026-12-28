@@ -17,7 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// QEMU 11.1.3 `h-virt` oracle CPU used by the KVM host gates.
+/// QEMU 11.2.0 `h-virt` oracle CPU used by the KVM host gates.
 const HVIRT_ORACLE_CPU: &str = "rv64,h=true,sstc=true,svadu=true,zicbom=false,zicboz=false,zicntr=true,\
 zihpm=true,zicbop=false,zihintntl=false,zihintpause=false,zawrs=false,zfa=false,zbc=false,\
 svvptc=false,sdtrig=false,zba=true,zbb=true,zbs=true,zicsr=true,zifencei=true,a=true,f=true,d=true,c=true,\
@@ -257,7 +257,7 @@ fn workloads_boot_on_unified_base_and_match_qemu() {
     let root = repo_root();
     let manifest = root.join("tests/linux/workloads.manifest");
     let qemu = asset_env("SIM_QEMU").unwrap_or_else(|| {
-        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64")
+        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.2.0/build/qemu-system-riscv64")
     });
     let simctl = PathBuf::from(env!("CARGO_BIN_EXE_simir"));
 
@@ -443,7 +443,7 @@ fn geilen7_kvm_guest_boot_matches_qemu() {
     let root = repo_root();
     let manifest = root.join("tests/linux/workloads.manifest");
     let qemu = asset_env("SIM_QEMU").unwrap_or_else(|| {
-        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64")
+        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.2.0/build/qemu-system-riscv64")
     });
     let simctl = PathBuf::from(env!("CARGO_BIN_EXE_simir"));
     let w = WORKLOADS
@@ -831,7 +831,7 @@ fn workloads_initrd_boot_and_match_qemu() {
     let root = repo_root();
     let manifest = root.join("tests/linux/workloads.manifest");
     let qemu = asset_env("SIM_QEMU").unwrap_or_else(|| {
-        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.1.3/build/qemu-system-riscv64")
+        root.join("../fvp/vendor-rem/upstream-qemu/qemu-11.2.0/build/qemu-system-riscv64")
     });
     let simctl = PathBuf::from(env!("CARGO_BIN_EXE_simir"));
     let initrd_dir = root.join("evidence/log/workloads/initrd");

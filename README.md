@@ -10,7 +10,7 @@ developers.
 - M/S/U privilege, Sv39/Sv48/Sv57, PMP, and deterministic SMP.
 - Profile-selected Sstc, Zicntr, Zihpm, Svadu, AIA, H, H+AIA virtual interrupts, the
   Zve64x integer vector subset (`rvv`), and full V vector floating point (`rvv-fp`).
-- Virt-compatible platform (golden-gated against QEMU 11.1.3), ACLINT, PLIC, IMSIC/APLIC,
+- Virt-compatible platform (golden-gated against QEMU 11.2.0), ACLINT, PLIC, IMSIC/APLIC,
   UART8250, RTC, fw_cfg, virtio-mmio, and virtio-blk.
 - Deterministic timing model, typed event/IR layer, checkpoints, GDB RSP leaf, RVFI-style
   trace export, optional filterable IR/dialect dump log (`--dump`), and an indexed
@@ -24,9 +24,9 @@ developers.
   typed events, and checkpoint split/resume.
 - Unified Linux workload gate: OpenSBI v1.9 + clang/LLD Linux 7.3 Image + freestanding
   ext4 rootfs or deterministic initramfs (SIMD/SMP/SIMT/crypto/real-data), pinned and
-  compared against the frozen QEMU 11.1.3 oracle.
+  compared against the frozen QEMU 11.2.0 oracle.
 - Zephyr RTOS gate: upstream v4.4.3 hello/shell and 2-core SMP images with pinned digests,
-  steps/traps, and marker parity against QEMU 11.1.3 (`run --stop-marker`).
+  steps/traps, and marker parity against QEMU 11.2.0 (`run --stop-marker`).
 - Extension seams for device IR, vhost-user-blk, co-simulation protocol, the accelerator
   domain, and host-backend work.
 
