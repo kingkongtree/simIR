@@ -40,6 +40,8 @@ echo "[check] QEMU oracle delta probe gate (optional)"
 "$ROOT/scripts/check-qemu-delta.sh"
 echo "[check] DV probes gate (optional)"
 "$ROOT/scripts/check-dv.sh"
+echo "[check] MSRV check (optional)"
+"$ROOT/scripts/check-msrv.sh"
 echo "[check] cargo test (Rust UTs + hermetic integration tests)"
 cargo test --workspace --release
 echo "[check] kb ingest"

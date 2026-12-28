@@ -15,9 +15,8 @@ One register plus [TODO.md](../TODO.md) is the only work-tracking surface.
 | Open (已规划) | A concrete acceptance criterion is defined and the item is in the global TODO list. |
 | Deferred / Rejected (延期/拒绝) | Deliberately postponed to a named trigger, or evaluated and rejected with the decision recorded. |
 
-Phase tags: `R1` performance/baseline, `R2` CPU vector/matrix/SIMD/NPU domains (complete),
-`R3` timing/pipeline, `R5` ISA/profile/runtime/platform expansion, `R4` co-simulation/RTL/DV,
-`Continuous` process/tooling. Score = `0.45 × P + 0.30 × (6 − R) + 0.25 × (6 − E)`;
+Phase tags: `R1` timing/pipeline, `R2` ISA/profile/runtime/platform expansion (complete),
+`R3` co-simulation/RTL/DV, `Continuous` process/tooling. Score = `0.45 × P + 0.30 × (6 − R) + 0.25 × (6 − E)`;
 `P` priority 1..5 (P0=5, P1=4, P2=3, P3=2), `R` risk 1..5, `E` effort 1..5.
 
 ## Coverage summary

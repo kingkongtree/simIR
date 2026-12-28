@@ -94,5 +94,161 @@
       "hybrid",
       "paraphrase"
     ]
+  },
+  {
+    "id": "hybrid-exp-doctor",
+    "question": "What configuration switches and flags does the doctor command probe and how are missing optional compilers reported",
+    "expect_paths": [
+      "docs/dev/cli-config-testing.md",
+      "src/rust/simctl/main.rs"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-snapshot",
+    "question": "How do checkpoint snapshots detect mismatched boards profiles and build artifacts on restore",
+    "expect_paths": [
+      "docs/dev/core-system-runtime.md",
+      "docs/dev/cli-config-testing.md"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-provenance",
+    "question": "What fields does a provenance record keep for offline calibration datasets and pinned score rows",
+    "expect_paths": [
+      "docs/performance/offline-calibration.md",
+      "tools/calib/calibration.py"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-dump",
+    "question": "How do dump observers filter decode memory and control events and sample long traces",
+    "expect_paths": [
+      "docs/dev/cli-config-testing.md",
+      "src/rust/simctl/dump.rs"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-tiers",
+    "question": "What dependency tiers and borrowing boundaries apply to external adapters and host backends",
+    "expect_paths": [
+      "docs/dev/extension-seams.md"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-sync",
+    "question": "How are upstream manuals and specification pins tracked with sync triggers in the source register",
+    "expect_paths": [
+      "docs/dev/upstream-sync.md",
+      "scripts/check-docs.sh"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-workload-listing",
+    "question": "Where are the freestanding static Linux workloads listed and how do the manifest entries configure boards profiles markers and initrd payloads",
+    "expect_paths": [
+      "tests/README.md",
+      "tests/linux/workloads.manifest"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-board-accel",
+    "question": "How are board presets registered and validated and which acceleration leaves does the accel list expose",
+    "expect_paths": [
+      "docs/dev/board-machine.md",
+      "src/rust/machine/platform/board.rs",
+      "src/rust/machine/platform/accel.rs"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-kb-hybrid",
+    "question": "How does the hybrid knowledge base fuse expanded queries and what paraphrase benchmark gate protects accuracy",
+    "expect_paths": [
+      "tools/kb/kb.py",
+      "tools/kb/README.md",
+      "scripts/check-kb-hybrid.sh"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-dse-profiles",
+    "question": "How do offline DSE timing profiles admit candidates and where are pinned O3 reference rows recorded",
+    "expect_paths": [
+      "docs/performance/dse-loop.md",
+      "docs/adr/0045-admitted-timing-profiles-and-offline-dse-loop.md"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-msi-interrupts",
+    "question": "How are interrupts wired between the IMSIC and APLIC devices and how are MSI deliveries claimed",
+    "expect_paths": [
+      "src/rust/devices/interrupt/imsic.rs",
+      "src/rust/devices/interrupt/aplic.rs"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-exp-config-resolve",
+    "question": "What switches and config keys resolve values for run boot and timing commands",
+    "expect_paths": [
+      "docs/dev/cli-config-testing.md"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
   }
 ]

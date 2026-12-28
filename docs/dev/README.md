@@ -52,7 +52,9 @@ The standard gate runs formatting, clippy with warnings denied, the docs gate an
 self-tests, performance tool tests, workspace tests, KB ingest/tests, and KB evaluation at
 100 percent. On x86-64 Linux, [src/rust/.cargo/config.toml](../../src/rust/.cargo/config.toml)
 selects `x86-64-v3` host codegen (no PGO/BOLT); other targets keep defaults. The workspace
-declares `rust-version = "1.88"` (edition 2024) and compiles on Rust 1.88 or newer. Targeted
+declares `rust-version = "1.88"` (edition 2024) and compiles on Rust 1.88 or newer;
+[scripts/check-msrv.sh](../../scripts/check-msrv.sh) re-verifies this with that toolchain
+when installed. Targeted
 commands and environment variables are listed in
 [cli-config-testing.md §2](cli-config-testing.md#2-scripts-and-quality-gates).
 Documentation rules live in [docs/DOCS.md](../DOCS.md); uncovered work is tracked in

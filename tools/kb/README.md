@@ -50,10 +50,11 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
   curated-synonym expanded query list by reciprocal rank (weights 1.0 and 0.70), keeping
   the same citations, filters, snippet, and JSON fields; the default lexical path is
   unchanged. No embedding model or external dependency is used.
-- Hybrid benchmark (K1/K3): tools/kb/eval/hybrid_questions.json holds paraphrase queries
-  whose wording uses synonym/stem variants; eval reports accuracy and MRR, and
-  scripts/check-kb-hybrid.sh requires hybrid accuracy and MRR to improve over the lexical
-  baseline with zero invalid citations while the main corpus stays 100% in both modes.
+- Hybrid benchmark (K1/K3): tools/kb/eval/hybrid_questions.json holds 19 paraphrase queries
+  whose wording uses synonym/stem variants across docs, code, oracle, and tooling; eval
+  reports accuracy and MRR, and scripts/check-kb-hybrid.sh requires hybrid accuracy and MRR
+  to improve over the lexical baseline with zero invalid citations while the main corpus
+  stays 100% in both modes.
 - Eval: tools/kb/eval/questions.json (or any --queries file, object or list form); pass if
   an expected path is in top-k, or if expect_empty is set and the query returns nothing
   (negative/no-hit check); JSON includes accuracy and MRR. Every hit's

@@ -175,8 +175,8 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
 - [scripts/check.sh](../../scripts/check.sh) runs formatting, clippy with warnings denied, the
   docs gate, docs-gate self-tests, performance, GEM5 harness, calibration, DSE, and
   bare-metal fuzzy/stress timing tests, the optional performance drift/FFI/GEM5/QEMU
-  delta probe and DV probe gates, workspace tests, KB ingest, KB tests, KB lexical and
-  hybrid evaluation gates at 100 percent, and the hybrid KB quality gate.
+  delta probe, DV probe, and MSRV gates, workspace tests, KB ingest, KB tests, KB lexical
+  and hybrid evaluation gates at 100 percent, and the hybrid KB quality gate.
 - [scripts/check-perf.sh](../../scripts/check-perf.sh) is the optional performance drift
   gate. It compares a candidate capture with the frozen baseline capture and skips cleanly
   when the candidate or baseline is absent.
@@ -197,6 +197,9 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
   (`SIM_QEMU_DELTA_PIN_SRC`, `SIM_QEMU_DELTA_REF_SRC`) and dumps the frozen oracle DTB
   for the IMSIC layout when `SIM_QEMU`/`SIM_LINUX_FW` are present; it skips cleanly when
   the source trees are not configured.
+- [scripts/check-msrv.sh](../../scripts/check-msrv.sh) compiles the workspace with the
+  declared `rust-version` toolchain in a scratch target directory, and skips cleanly when
+  that toolchain is not installed.
 - Acceleration is selected by `--accuracy`/`--speed` (`--accel`/`--no-accel` tune leaves)
   over the registry in [accel.rs](../../src/rust/machine/platform/accel.rs); `relaxed`
   adds the WFI/idle leaf in [fast.rs](../../src/rust/machine/runtime/fast.rs) and rejects
@@ -389,7 +392,8 @@ and [tools/kb/README.md](../../tools/kb/README.md).
   references so a query can point back to the source.
 - Evaluation questions live in [tools/kb/eval/questions.json](../../tools/kb/eval/questions.json)
   and [tools/kb/eval/hybrid_questions.json](../../tools/kb/eval/hybrid_questions.json) and
-  report accuracy and MRR; the main corpus requires 100 percent retrieval in both modes.
+  report accuracy and MRR; the main corpus requires 100 percent retrieval in both modes,
+  and the paraphrase benchmark spans 19 stem/synonym queries across docs, code, and tools.
 - The KB is a retrieval aid. The source documents and code remain the source of truth.
 - Default retrieval is lexical and metadata-based with a zero-hit stem/synonym fallback;
   the optional `--hybrid` mode fuses the lexical list with the stem/synonym-expanded query

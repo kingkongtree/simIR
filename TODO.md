@@ -17,9 +17,9 @@ no prior labels are carried in this file.
 |---:|---|---|---|
 | 0 | R0 | Baseline and pre-R1 closure | Completed |
 | 1 | R1 | Timing and pipeline simulation | Completed |
-| 2 | R2 | ISA, extension, profile, runtime, board, and device expansion | Active |
-| 3 | R3 | Co-simulation, RTL, and DV | Active |
-| — | Continuous | Process, tracking, and tooling | Runs across all phases |
+| 2 | R2 | ISA, extension, profile, runtime, board, and device expansion | Completed |
+| 3 | R3 | Co-simulation, RTL, and DV | Completed |
+| — | Continuous | Process, tracking, and tooling | Cross-phase |
 
 ## Fields and scoring
 
