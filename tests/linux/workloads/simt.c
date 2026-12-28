@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 simIR contributors */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* R2 real Linux SIMT workload: boots on virt-simt-1g with the rvv profile, runs an RVV
+/* Real Linux SIMT workload: boots on virt-simt-1g with the rvv profile, runs an RVV
  * Zve64x vadd SIMD checksum (QEMU SIMD-only oracle path) and, on simIR, drives the SIMT
  * mailbox at 0x0010_3000 through /dev/mem with pagemap-translated physical buffers for
  * the canonical simt_warp8 workload (x/y DMA in, VecMac + DotReduce, DMA out, fence).

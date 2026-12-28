@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 simIR contributors */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* R2 Linux CMO workload (ISA-01, ADR 0049): user-mode freestanding init running
+/* Linux CMO workload (ISA-01, ADR 0049): user-mode freestanding init running
  * under the `cmo` profile (base + Zicbom/Zicboz/Zicbop) on simIR and the QEMU
  * 11.1.3 oracle. It verifies cbo.zero's aligned-down 64-byte block zeroing,
  * cbo.clean/cbo.flush data preservation and prefetch.i/r/w hints, then runs one

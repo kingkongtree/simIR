@@ -8,7 +8,7 @@ the workload gate and pinned assets are documented in
 - `tests/linux/workloads/` — freestanding static Linux workloads (`init.c`, `runtime.c`,
   `llama2_int8.c`, `isp_conv.c`, `crypto.c`, `llm_ops.c`, `stack.c`), the KVM host init
   and flat VS guest (`kvm_init.c`, `kvm_guest.S`), the HOST-01 KVM guest OS runtime
-  (`kvm_rtos_init.c`, `kvm_rtos_guest.S`), and the R2 initrd workloads (`simd.c`, `smp.c`,
+  (`kvm_rtos_init.c`, `kvm_rtos_guest.S`), and the initrd workloads (`simd.c`, `smp.c`,
   `simt.c`, `crypto-zk.c`, `cmo.c`, `realdata.c`) built into `/init` initramfs by
   `tools/workloads/initrd.py`.
   `realdata.c` reads the pinned public-domain Project Gutenberg #11 text packed as
@@ -19,7 +19,7 @@ the workload gate and pinned assets are documented in
   COV-12 dynamic glibc probe `distro_probe.c` and Debian rootfs are separate env-located
   assets built by `scripts/build-distro-rootfs.sh`, not part of the freestanding rootfs.
 - `tests/linux/workloads.manifest` — unified gate entries (`base`, `llama2-int8`,
-  `isp-conv`, `crypto`, `kvm-guest`, `llm-ops`, `stack`, `kvm-smp`) plus the R2 initrd
+  `isp-conv`, `crypto`, `kvm-guest`, `llm-ops`, `stack`, `kvm-smp`) plus the initrd
   entries (`simd`, `smp`, `simt`, `crypto-zk`, `cmo`, `realdata`) plus the HOST-01 KVM initrd
   entries (`kvm-rtos`, `kvm-rtos-smp`) and the COV-12 opt-in `distro` entry
   with board/profile/append/markers settings.

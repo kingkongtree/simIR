@@ -20,7 +20,7 @@ make_fixture() {
   printf '# Readme\n\nSee [docs](docs/README.md).\n' > "$d/README.md"
   printf '# Docs\n\nSee [ISA](ISA.md).\n' > "$d/docs/README.md"
   printf '# Documentation standards\n\nWriting rules live here.\n' > "$d/docs/DOCS.md"
-  printf '# Issues\n\nTracked issue list.\n\n## Issue index\n\n| ID | Title | Stage | Category | Status | Priority | P | R | E | Score |\n|---|---|---|---|---|---|---:|---:|---:|---:|\n| [PROC-90](#proc-90) | Sample tracked item | Continuous | TOOLING | Open | P2 | 3 | 2 | 2 | 3.55 |\n\n## Issue details\n\n### PROC-90\n\n**Sample tracked item**\n\n- Stage/Category: Continuous / TOOLING | Status: Open | Priority: P2\n' > "$d/docs/ISSUES.md"
+  printf '# Issues\n\nTracked issue list.\n\n## Issue index\n\n| ID | Title | Category | Status | Priority | P | R | E | Score |\n|---|---|---|---|---:|---:|---:|---:|---:|\n| [PROC-90](#proc-90) | Sample tracked item | TOOLING | Open | P2 | 3 | 2 | 2 | 3.55 |\n\n## Issue details\n\n### PROC-90\n\n**Sample tracked item**\n\n- Category: TOOLING | Status: Open | Priority: P2\n' > "$d/docs/ISSUES.md"
   printf '# Audit record\n\nChecker and confirmation record.\n' > "$d/docs/audits/record.md"
   printf '# Baselines\n\nSee [ISA](ISA.md).\n' > "$d/docs/BASELINES.md"
   printf '# ISA\n\n## 1. Scope\n' > "$d/docs/ISA.md"
@@ -98,6 +98,10 @@ D="$TMP/r10c"; cp -a "$BASE" "$D"; echo "Tracking issue I-123." >> "$D/docs/dev/
 run_case "$D" fail "legacy phase/stage/feature/issue code" "R10 issue"
 D="$TMP/r10d"; cp -a "$BASE" "$D"; echo "Legacy x1 profile and qemu-virt board." >> "$D/docs/ISA.md"
 run_case "$D" fail "legacy phase/stage/feature/issue code" "R10 legacy names"
+D="$TMP/r10e"; cp -a "$BASE" "$D"; echo "Phase R2 begins." >> "$D/docs/ISA.md"
+run_case "$D" fail "phase label" "R10 phase label"
+D="$TMP/r10f"; cp -a "$BASE" "$D"; echo "Historical R2 record." >> "$D/docs/audits/record.md"
+run_case "$D" pass "" "R10 audit history exemption"
 
 # R11: raw HTML constructs and unbalanced markers in checked docs.
 D="$TMP/r11a"; cp -a "$BASE" "$D"; printf 'Line one<br>\nline two.\n' >> "$D/README.md"

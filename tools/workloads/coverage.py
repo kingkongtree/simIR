@@ -585,8 +585,8 @@ def render_issues_block(payload: dict) -> str:
     lines = [
         f"Latest workload coverage: `{real}` real / `{formal}` formal / `{none}` none cells.",
         "Full per-feature matrix, evidence metadata, and gap ranking live in",
-        "[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). R2 closed the Linux workload",
-        "coverage gaps; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02),",
+        "[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). Linux workload coverage",
+        "gaps are closed; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02),",
         "[ISA-06](#isa-06), [ISA-08](#isa-08), and [ISA-09](#isa-09).",
         "",
         "| Workload | Profile | Real cells | Formal cells | None cells |",

@@ -834,7 +834,7 @@
     },
     {
       "id": "q-docs-check-gate-selftest",
-      "question": "What rules R1-R9 does scripts/check-docs.sh enforce, and how does scripts/test-check-docs.sh build a fixture and assert one failure per rule?",
+      "question": "What rules does scripts/check-docs.sh enforce, and how does scripts/test-check-docs.sh build a fixture and assert one failure per rule?",
       "expect_paths": [
         "scripts/check-docs.sh",
         "scripts/test-check-docs.sh"
@@ -1179,7 +1179,7 @@
     },
     {
       "id": "q-planning-todo",
-      "question": "Where are future capabilities outside this release tracked with priority, risk and benefit, impact, and phased plans?",
+      "question": "Where are future capabilities outside this release tracked as issues with priority, risk and benefit, impact, effort, dependency order, and issue-level scoring?",
       "expect_paths": [
         "TODO.md"
       ],
@@ -1403,7 +1403,7 @@
     },
     {
       "id": "added-206",
-      "question": "What line budgets does the docs gate enforce per file and how does its self-test verify the R1-R10 rules?",
+      "question": "What line budgets does the docs gate enforce per file and how does its self-test verify each rule?",
       "expect_paths": [
         "scripts/check-docs.sh",
         "scripts/test-check-docs.sh"
@@ -1685,7 +1685,7 @@
     },
     {
       "id": "added-226",
-      "question": "How do the R2 real Linux SMP, SIMT, and SIMD initrd workloads boot and match the QEMU oracle without changing the frozen rootfs?",
+      "question": "How do the real Linux SMP, SIMT, and SIMD initrd workloads boot and match the QEMU oracle without changing the frozen rootfs?",
       "expect_paths": [
         "docs/dev/cli-config-testing.md",
         "src/rust/simctl/tests/workloads_linux.rs",
@@ -1701,17 +1701,15 @@
     },
     {
       "id": "added-227",
-      "question": "What is the R2 delivery scope after ADR 0046, including TIM-05 and TIM-08, and what boundaries remain offline?",
+      "question": "What delivery scope does ADR 0046 cover for TIM-05 and TIM-08, and what boundaries remain offline?",
       "expect_paths": [
         "docs/adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md",
-        "TODO.md",
         "docs/performance/vector-timing.md",
         "docs/performance/fuzz-stress.md"
       ],
       "top_k": 5,
       "tags": [
-        "planning",
-        "r2"
+        "planning"
       ]
     },
     {
@@ -1744,7 +1742,7 @@
       ]
     },
     {
-      "id": "q-register-open-r3",
+      "id": "q-register-open-issues",
       "question": "Which issues are open in the global issue register, and what are their status, priority, score, and dependencies in the TODO plan?",
       "expect_paths": [
         "docs/ISSUES.md",

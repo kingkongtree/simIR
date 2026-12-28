@@ -6,7 +6,8 @@
 # hashes outside docs/adr/, evidence/ and pinned-asset docs; R3 no metadata header; R4 budgets;
 # R5 current-state style (STYLE_RE); R6 links and `file.md §N` pointers resolve;
 # R7 dev fenced blocks carry a `Source:` line; R8 dev docs link into the code; R9 repo-file
-# paths in dev prose are relative links; R10 legacy stage/phase codes in maintained docs;
+# paths in dev prose are relative links; R10 legacy stage/phase codes and phase labels in
+# maintained docs (docs/audits history is exempt);
 # R11 renderer-safe Markdown (no raw HTML constructs outside code; balanced marker pairs);
 # R12 register sync (TODO issue tables mirror the ISSUES index and detail sections);
 # R13 upstream source register (required columns; every row carries stage/version, pin, trigger).
@@ -71,12 +72,20 @@ for f in "${CLASS3[@]}"; do
   [ -z "$hits" ] || err "$f: phasing/status wording (current-state style):\n$(echo "$hits" | sed 's/^/    /')"
 done
 
-# R10: legacy phase/stage codes, flat feature IDs, and issue IDs outside ADRs/history.
+# R10: legacy phase/stage codes, flat feature IDs, and issue IDs outside ADRs/history;
+# phase labels (R0-R5, Continuous) are banned from maintained docs while the append-only
+# docs/audits history keeps its original chronology.
 LEGACY_RE='\bC[1-6]\b|C[1-6]-[A-Z0-9]+|\bD0\b|X-TIME|X-SVADU|X-AIA|H-STAGE2|H-VIRT-IRQ|H-KVM-BOOT|A-CORAL|A-GPU|T-(VLITE|UART-PARITY|RVFI-TRACE|TIMING-TEXT|TRACE-GOLDEN|MC-XCHECK|CONFIG-DOCTOR|VERIFY-TOOLING|ISA-EDGE-FIDELITY|COSIM-BRIDGE|DEVICES-EXT|FFI|RTL-LOCKSTEP)|\bF-[A-Z0-9-]+\b|\bI-[0-9]+\b|V-lite|\bc5\b|\bx1\b|\bx2\b|\bh-virt\b|qemu-virt|qemu_virt|\bvlite\b'
+PHASE_RE='\bR[0-5]\b|\bContinuous\b'
 for f in "${CHECKED[@]}"; do
   [ -f "$f" ] || continue
   hits=$(grep -nE "$LEGACY_RE" "$f" || true)
   [ -z "$hits" ] || err "$f: legacy phase/stage/feature/issue code (naming rules):\n$(echo "$hits" | sed 's/^/    /')"
+  case "$f" in
+    docs/audits/*) ;;
+    *) hits=$(grep -nE "$PHASE_RE" "$f" || true)
+       [ -z "$hits" ] || err "$f: phase label in maintained doc (issue-driven tracking):\n$(echo "$hits" | sed 's/^/    /')" ;;
+  esac
 done
 
 # R6/R7/R8/R9: code-walk links resolve to real files; every fenced block in an architecture doc
@@ -187,7 +196,7 @@ for line in issues.splitlines():
     if re.match(r'^\| \[[A-Z]+-\d+\]\(#', line):
         f = line.split("|")
         iid = re.search(r'\[([A-Z]+-\d+)\]', f[1]).group(1)
-        idx[iid] = f[5].strip()
+        idx[iid] = f[4].strip()
 rows = {}
 for line in todo.splitlines():
     if re.match(r'^\| \[[A-Z]+-\d+\]\(docs/ISSUES\.md#', line):

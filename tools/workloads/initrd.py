@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 simIR contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Build deterministic initramfs payloads for R2 Linux workloads (SMP/SIMT/SIMD/crypto-zk),
+"""Build deterministic initramfs payloads for Linux workloads (SMP/SIMT/SIMD/crypto-zk),
 the COV-13 real-data workload, and the HOST-01 KVM rtos guest workload.
 
 Compiles `tests/linux/workloads/<name>.c` + `runtime.c` with clang/LLD into a static

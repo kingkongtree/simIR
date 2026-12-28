@@ -248,7 +248,7 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
   rootfs. The KVM host and flat VS guest are freestanding bare-metal ELFs in the same tree.
 - The manifest is the single entry list: `base`, `llama2-int8`, `isp-conv`, `crypto`,
   `kvm-guest`, `llm-ops`, `stack`, and `kvm-smp` with board/profile/append/markers/rootfs
-  settings, plus R2 initrd entries `simd` (rvv-fp), `smp` (2 harts), `simt`
+  settings, plus initrd entries `simd` (rvv-fp), `smp` (2 harts), `simt`
   (virt-simt-1g), `crypto-zk` (crypto profile), `cmo` (cmo profile), and `realdata`
   (base, pinned real text)
   and HOST-01 initrd entries `kvm-rtos` (harts=1) and `kvm-rtos-smp` (harts=2) on
@@ -260,7 +260,7 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
   frozen base Linux 7.3 Image + the base ext4 rootfs or deterministic initramfs, pins
   steps/traps/checksums, and compares the stop marker and checksum with the frozen
   QEMU 11.1.3 oracle. Results are cached under the content digest of the assets.
-- R2 initrd workloads leave the frozen ext4 rootfs untouched: [initrd.py](../../tools/workloads/initrd.py)
+- Initrd workloads leave the frozen ext4 rootfs untouched: [initrd.py](../../tools/workloads/initrd.py)
   compiles `tests/linux/workloads/<name>.c` into a static initramfs `/init` and a
   deterministic newc cpio; the gate boots with `--initrd`. `simd` executes RVV Zve64x and
   V vector FP, scalar F/D, atomics and bitmanip; `smp` runs a deterministic two-thread
@@ -291,8 +291,8 @@ Modules: [simctl/tests/workloads_linux.rs](../../src/rust/simctl/tests/workloads
 - The gate command is: [scripts/setup-toolchain.sh](../../scripts/setup-toolchain.sh), then
   source [scripts/env.sh](../../scripts/env.sh) and `.stage/workload-env.sh`, then
   run `cargo test --manifest-path` [src/rust/Cargo.toml](../../src/rust/Cargo.toml)
-  `-p simctl --test workloads_linux --release -- --ignored --nocapture` (R2 initrd subset:
-  `--test workloads_linux workloads_r2_initrd -- --ignored --nocapture`). The initrd gate
+  `-p simctl --test workloads_linux --release -- --ignored --nocapture` (initrd subset:
+  `--test workloads_linux workloads_initrd -- --ignored --nocapture`). The initrd gate
   requires `SIM_REALDATA_DATASET` (staged by
   [fetch-realdata-dataset.sh](../../scripts/fetch-realdata-dataset.sh) and checked by
   [scripts/setup-toolchain.sh](../../scripts/setup-toolchain.sh)). The gate runs in the
@@ -428,8 +428,8 @@ and `.stage/workload-env.sh` (see §2).
 | OpenSBI | v1.9 `fw_dynamic.bin`, sha256 `7a5a26027cf4f05a2320cf709067030a522a6a9407dc5324097e25106692ea55` | Boot layout, unified workload gate |
 | Linux kernel | 7.3 LTS, clang/LLD `LLVM=1` lean Image (defconfig minus drivers/debug/tracing; KVM, AIA, virtio-blk, ext4, PLIC built in; HZ=100; `RISCV_ISA_V` enabled for KVM), sha256 `9b5444d59a96803dde00f2e98da5ef639931af74ac2099e8ce6e4f7237dcc57e` | Unified workload gate |
 | Base rootfs | freestanding clang/LLD ext4 image (raw syscalls, local `memcpy`/`memset`, no libc), sha256 `baa83a4761c304a1c5591fae4c561cf9b7dab1f030827c09f9fcf46aa626f8ff`; rebuild via [build-workload-rootfs.sh](../../scripts/build-workload-rootfs.sh) | Unified workload gate |
-| QEMU | frozen oracle 11.1.3, used with `-snapshot` so the shared rootfs image stays clean and its digest stable; R2 SIMT uses the SIMD-only oracle path; the staged 11.2.0 reference stays reference-only per [ADR 0056](../adr/0056-qemu-11-2-oracle-delta-probe-and-keep-11-1-3.md) | Marker/checksum oracle in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
-| Initramfs workloads | deterministic newc cpio built from [tests/linux/workloads/](../../tests/linux/workloads/) by [initrd.py](../../tools/workloads/initrd.py); no frozen binary asset | R2 initrd gate (`simd`, `smp`, `simt`, `crypto-zk`, `cmo`, `realdata`) and PLAT-09 `pcie` Linux gate in [plat09_pcie_linux.rs](../../src/rust/simctl/tests/plat09_pcie_linux.rs) |
+| QEMU | frozen oracle 11.1.3, used with `-snapshot` so the shared rootfs image stays clean and its digest stable; the SIMT workload uses the SIMD-only oracle path; the staged 11.2.0 reference stays reference-only per [ADR 0056](../adr/0056-qemu-11-2-oracle-delta-probe-and-keep-11-1-3.md) | Marker/checksum oracle in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
+| Initramfs workloads | deterministic newc cpio built from [tests/linux/workloads/](../../tests/linux/workloads/) by [initrd.py](../../tools/workloads/initrd.py); no frozen binary asset | Initrd gate (`simd`, `smp`, `simt`, `crypto-zk`, `cmo`, `realdata`) and PLAT-09 `pcie` Linux gate in [plat09_pcie_linux.rs](../../src/rust/simctl/tests/plat09_pcie_linux.rs) |
 | Real-data dataset | Project Gutenberg eBook #11 (`Alice's Adventures in Wonderland`, public domain) text from `https://www.gutenberg.org/files/11/11-0.txt`, 151191 bytes, sha256 `a3a27f8edbf7fcd9b8ba8435494440e24952deaa3e2f2d65192d4cb7ca403754`; env-located via `SIM_REALDATA_DATASET`, fetched/verified by [fetch-realdata-dataset.sh](../../scripts/fetch-realdata-dataset.sh), packed as `/data/corpus.txt` by [initrd.py](../../tools/workloads/initrd.py) | COV-13 `realdata` manifest workload in [workloads_linux.rs](../../src/rust/simctl/tests/workloads_linux.rs) |
 | Distro kernel and rootfs (COV-12) | Full-config Linux 7.3 Image from riscv defconfig plus built-in virtio-mmio blk/net/console, virtio-pci/virtio-fs, NET/IPv6/9p, ext4/xattr/acl, overlayfs/squashfs/fuse/vfat/iso9660, initramfs, POSIX mqueue/audit/seccomp/BPF/io_uring/AIO, cgroups/namespaces, KALLSYMS/IKCONFIG and modules (1521 `=y`/194 `=m`; tracing/BPF-event infrastructure, kprobes/uprobes, and KALLSYMS_ALL disabled to keep the base boot budget; config sha256 `971552ca4eb5ab68a454d4ed495cb5911e347b7d3e2f90d0bb385c6f0193ab5a`, Image sha256 `12c61ae9de72fe92cc2edda90f3683d522e2cd36435c384676524bfe81cf47b2`, built by [build-distro-kernel.sh](../../scripts/build-distro-kernel.sh)); Debian trixie 13.8 riscv64 64 MiB rootfs with glibc 2.41, libgcc_s, base-files, dash, busybox-static 1.37.0, zlib 1.3.1, zstd 1.5.7, lzma 5.8.1 from 11 SHA-256-pinned packages (rootfs sha256 `edec23c3db09cd22cf154a3d38678837de8b9decbf6bf9897b610010f9433e8e`, built by [build-distro-rootfs.sh](../../scripts/build-distro-rootfs.sh) and [fetch-distro-rootfs.sh](../../scripts/fetch-distro-rootfs.sh)); env-located via `SIM_DISTRO_KERNEL`/`SIM_DISTRO_ROOTFS` | COV-12 opt-in `distro` Linux gate in [cov12_distro_linux.rs](../../src/rust/simctl/tests/cov12_distro_linux.rs) |
 | Zephyr source | upstream v4.4.3 checkout inside a west workspace, `samples/hello_world`, `samples/subsys/shell/shell_module`, `samples/arch/smp/pi` | Zephyr gate assets built by [build-zephyr-workloads.sh](../../scripts/build-zephyr-workloads.sh) |
@@ -468,7 +468,7 @@ External code is never copied into the repository; borrowing and dependency-tier
 - Hermetic CLI/integration tests guard parser/config/doctor, checkpoints, GDB, trace and
   dump rendering, platform selection, LLVM-MC cross-check, and performance rows.
 - The unified Linux workload gate is the real-Linux evidence: one base (OpenSBI v1.9 +
-  Linux 7.3 clang/LLD Image + freestanding ext4 rootfs or deterministic R2 initramfs)
+  Linux 7.3 clang/LLD Image + freestanding ext4 rootfs or deterministic initramfs)
   boots the manifest workloads and compares stop markers and workload checksums with the
   frozen QEMU 11.1.3 oracle (SIMT uses the SIMD-only oracle path plus pinned golden
   checksum).
@@ -509,7 +509,7 @@ External code is never copied into the repository; borrowing and dependency-tier
 | `platform-ir` / `devir` / `dialect` | 8 / 3 / 1 | — | — |
 | `accel` / `simt` / `hostsimd` | 20 / 9 / 4 | — | — |
 | `vhost` / `cosim-proto` / `ffi` | 11 / 13 / 0 | 1 / 1 / 2 | — |
-| `simctl` | 63 | 43 (`checkpoint_cli`, `config_doctor`, `gdb`, `isa10_debug`, `mc_xcheck`, `perf`, `plat09_pcie`, `plat10_iommu`, `platform_cli`, `r2_gates`, `trace_golden`) | 20 (`perf` 14 + `cov12_distro_linux` 1 + `plat09_pcie_linux` 1 + `workloads_linux` 3 + `workloads_zephyr` 1) |
+| `simctl` | 63 | 43 (`checkpoint_cli`, `config_doctor`, `counter_batch_gates`, `gdb`, `isa10_debug`, `mc_xcheck`, `perf`, `plat09_pcie`, `plat10_iommu`, `platform_cli`, `trace_golden`) | 20 (`perf` 14 + `cov12_distro_linux` 1 + `plat09_pcie_linux` 1 + `workloads_linux` 3 + `workloads_zephyr` 1) |
 | **Total** | **710** | **72** | **21** |
 
 Counts come from `cargo test --workspace --release` (excluding doc-tests; plus one `machine`
@@ -539,7 +539,7 @@ Coverage evidence by area:
   accuracy gating, and mutual exclusion with timing-model flags; GEM5 harness tests cover
   the trace adapter, pinned timing-simple/O3 presets, RVV vector benchmark/occupancy rows,
   delta report, provenance, and clean SKIP; bare-metal fuzz/stress tests cover deterministic
-  ELF generation, option-space invariants, and fail-closed nondeterminism; R2 gates cover
+  ELF generation, option-space invariants, and fail-closed nondeterminism; counter/batch gates cover
   counter-profile access and parallel-batch CLI exposure; DSE tool tests cover surrogate score/replay identity, staged parallel search
   archive/mapping/Pareto, measured-row admission denial, rejected cache dimensions, and
   plugin SKIP/failure; two-axis tests cover surface binding, fail-closed pairs, notices,

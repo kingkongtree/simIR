@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 simIR contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! R2 dedicated gates: Zicntr/Zihpm counter execution in M-mode under the `sstc` profile
+//! Dedicated gates: Zicntr/Zihpm counter execution in M-mode under the `sstc` profile
 //! (COV-05) and the `parallel-batch` acceleration leaf CLI exposure (COV-07).
 
 use std::fs;
@@ -9,7 +9,10 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 fn tmp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("simir-r2-gates-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "simir-counter-batch-gates-{tag}-{}",
+        std::process::id()
+    ));
     fs::create_dir_all(&dir).unwrap();
     dir
 }

@@ -59,7 +59,7 @@ append = console=ttyS0 root=/dev/vda rw init=/init simir.workload=kvm-smp
 stop_marker = SIMIR_KVM_HOST_DONE
 markers = SIMIR_KVM_GUEST_ENTRY_OK,SIMIR_KVM_HOST_DONE
 
-# R2 initrd workloads (ADR 0046): frozen rootfs untouched; gate builds /init initramfs
+# initrd workloads (ADR 0046): frozen rootfs untouched; gate builds /init initramfs
 # deterministically via tools/workloads/initrd.py and boots with --initrd.
 [simd]
 board = virt

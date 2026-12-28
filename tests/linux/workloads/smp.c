@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 simIR contributors */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* R2 real Linux SMP workload: two-hart Linux boot running a deterministic two-thread
+/* Real Linux SMP workload: two-hart Linux boot running a deterministic two-thread
  * shared-memory workload (sched_setaffinity pins one thread per CPU, clone thread,
  * atomic shared counter, sched_yield handshake). Freestanding raw-syscall initramfs
  * /init with a deterministic checksum independent of scheduling interleavings. */

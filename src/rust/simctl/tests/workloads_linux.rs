@@ -815,17 +815,17 @@ fn build_initrd(root: &Path, name: &str, out_dir: &Path) -> PathBuf {
 
 #[test]
 #[ignore = "needs SIM_LINUX_FW/SIM_LINUX_KERNEL assets and QEMU"]
-fn workloads_r2_initrd_boot_and_match_qemu() {
+fn workloads_initrd_boot_and_match_qemu() {
     let Some(fw) = asset_env("SIM_LINUX_FW") else {
-        eprintln!("SKIP workloads_r2_initrd: SIM_LINUX_FW not set");
+        eprintln!("SKIP workloads_initrd: SIM_LINUX_FW not set");
         return;
     };
     let Some(kernel) = asset_env("SIM_LINUX_KERNEL") else {
-        eprintln!("SKIP workloads_r2_initrd: SIM_LINUX_KERNEL not set");
+        eprintln!("SKIP workloads_initrd: SIM_LINUX_KERNEL not set");
         return;
     };
     if asset_env("SIM_REALDATA_DATASET").is_none() {
-        eprintln!("SKIP workloads_r2_initrd: SIM_REALDATA_DATASET not set");
+        eprintln!("SKIP workloads_initrd: SIM_REALDATA_DATASET not set");
         return;
     }
     let root = repo_root();
@@ -862,7 +862,7 @@ fn workloads_r2_initrd_boot_and_match_qemu() {
     for path in &initrds {
         fnv_file(path, &mut digest);
     }
-    for byte in b"workloads-r2-initrd-gate-v1" {
+    for byte in b"workloads-initrd-gate-v1" {
         digest ^= u64::from(*byte);
         digest = digest.wrapping_mul(0x100_0000_01b3);
     }
@@ -1127,7 +1127,7 @@ fn workloads_r2_initrd_boot_and_match_qemu() {
     }
     assert!(
         failures.is_empty(),
-        "R2 initrd workload gate failures:\n{}",
+        "initrd workload gate failures:\n{}",
         failures.join("\n")
     );
 }

@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 simIR contributors */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* R2 real Linux scalar-crypto workload (COV-09, ADR 0047): executes all 27 RV64
+/* Real Linux scalar-crypto workload (COV-09, ADR 0047): executes all 27 RV64
  * Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh instructions in user mode under the
  * `crypto` profile. A tight 29-instruction loop keeps every instruction position
  * sampled by the 25000-step dump; known-answer and software-reference checks cover

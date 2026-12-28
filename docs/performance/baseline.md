@@ -147,9 +147,9 @@ the same host/build (wall time is not a cross-host absolute claim).
 | stack | semantic-timing-no-ram-page-cache | 3 | 178.5903 | 0.6574 | 185279921 | 97359 | 0xf3342c6e178c02c6 |
 [//]: # (perf-baseline:end)
 
-## R2 workload and option additions (host walk time)
+## Initrd workload and option additions (host walk time)
 
-New R2 initrd workloads were captured with the same three configs and 3-rep protocol
+The initrd workloads were captured with the same three configs and 3-rep protocol
 (raw JSON in gitignored `evidence/log/perf/r2-baseline.json` and `r2-crypto-zk-baseline.json`);
 all 36 runs were consistent and matched the frozen QEMU 11.1.3 marker/checksum oracles
 (SIMT: SIMD-only oracle plus pinned golden `LINUX_SIMT_OK`).

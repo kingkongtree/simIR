@@ -245,7 +245,7 @@ evidenced.
   and [ISSUES.md](ISSUES.md). Controlled 3-rep option matrices are in
   [performance/option-matrix.md](performance/option-matrix.md); the workflow guide is
   [performance/README.md](performance/README.md).
-- Coverage limits: RVV (`Zve64x`/`V`) Linux coverage is the R2 `simd` initrd workload;
+- Coverage limits: RVV (`Zve64x`/`V`) Linux coverage is the `simd` initrd workload;
   `simir boot` rejects timing-model options and multi-hart dumps (runtime markers only);
   remaining uncovered specs are tracked in [ISSUES.md](ISSUES.md) and [ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items).
 - The workload gate is marker/checksum-level, not cycle-accurate against QEMU; timing
@@ -361,7 +361,7 @@ every performance run:
 
 `coverage.py --update-isa docs/ISA.md --update-issues docs/ISSUES.md --out evidence/log/perf/coverage.json`
 
-The generated block below replaces the former `performance/ISA.md §8` report. Gap ranking uses score = 0.45×impact + 0.35×priority + 0.20×(6−cost). R2 closed the workload/test gaps; remaining GAP-10..12 are out-of-release ISA breadth. Supplementary boot gap tests (SMP, all profiles, checkpoint split/resume, dump sampling) are in [performance/boot-baselines.md](performance/boot-baselines.md).
+The generated block below replaces the former `performance/ISA.md §8` report. Gap ranking uses score = 0.45×impact + 0.35×priority + 0.20×(6−cost). Workload and test gaps are closed; remaining GAP-10..12 are out-of-release ISA breadth. Supplementary boot gap tests (SMP, all profiles, checkpoint split/resume, dump sampling) are in [performance/boot-baselines.md](performance/boot-baselines.md).
 
 [//]: # (workload-coverage:start)
 Status legend: `R` = real effective coverage (sampled dump execution or runtime

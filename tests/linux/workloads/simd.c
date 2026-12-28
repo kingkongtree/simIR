@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 simIR contributors */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* R2 real Linux SIMD workload: RVV Zve64x integer, V vector FP, scalar F/D floating
+/* Real Linux SIMD workload: RVV Zve64x integer, V vector FP, scalar F/D floating
  * point, A atomics, and B bit-manipulation executed in user mode under the rvv-fp
  * profile. Freestanding raw-syscall initramfs /init, deterministic output/checksum.
  * Prints SIMIR_WORKLOAD_BEGIN/DONE simd plus LINUX_SIMD_OK and SIMIR_BOOT_OK. */

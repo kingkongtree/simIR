@@ -54,7 +54,7 @@
   },
   {
     "id": "hybrid-added-206",
-    "question": "What line limit does the docs gate enforce per file and how does its self-test verify the R1-R10 rules",
+    "question": "What line budget per file does scripts/check-docs.sh enforce and how does scripts/test-check-docs.sh build a fixture and assert one failure per rule",
     "expect_paths": [
       "scripts/check-docs.sh",
       "scripts/test-check-docs.sh"
