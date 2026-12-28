@@ -5,6 +5,16 @@ the published release commits and the GitHub release workflow packages each tag.
 separate archived branches are kept. Each entry records the commit reference, timestamp,
 scope, and lifecycle state for an iteration.
 
+## Final R2 release (v0.4.0)
+
+| Field | Value |
+|---|---|
+| Baseline | Final R2 release — platform, coverage, and ISA expansion closures |
+| Release | tag `v0.4.0`, workspace version `0.4.0`; GitHub release attaches the musl binary, source archive, CycloneDX SBOM, and `SHA256SUMS` |
+| Timestamp | 2026-12-28T23:59+08:00 |
+| Scope | Platform presets and devices (`PLAT-01` `virt-256m`, `PLAT-03` Zephyr RTOS gate, `PLAT-08` AIA GEILEN>=5 boards, `PLAT-09` PCIe minimal subsystem, `PLAT-10` RISC-V IOMMU subset), Linux workload coverage (`COV-09` scalar crypto Zk, `COV-12` full-kernel/distro rootfs, `COV-13` real-data), ISA breadth and profiles (`ISA-01` CMO, `ISA-03`/`ISA-04`/`ISA-05` unprivileged and supervisor breadth, `ISA-10` Sdtrig/Sdext debug profile), and `HOST-01` KVM host completeness; `ISA-07`, `ISA-11`, and `PLAT-02` closed by recorded exclusions; the ADR 0046 lane (TIM-05 vector timing, TIM-08 fuzzy/stress timing, real Linux SMP/SIMT/SIMD gates) delivered |
+| Lifecycle | Released tag baseline; the tagged commit is immutable |
+
 ## Final R1 release (v0.3.0)
 
 | Field | Value |
