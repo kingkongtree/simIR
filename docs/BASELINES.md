@@ -5,6 +5,16 @@ the published release commits and the GitHub release workflow packages each tag.
 separate archived branches are kept. Each entry records the commit reference, timestamp,
 scope, and lifecycle state for an iteration.
 
+## Release v0.5.0 — final main-development release
+
+| Field | Value |
+|---|---|
+| Baseline | Release v0.5.0 — final main-development release with issue-driven tracking |
+| Release | tag `v0.5.0`, workspace version `0.5.0`; GitHub release attaches the musl binary, source archive, CycloneDX SBOM, and `SHA256SUMS` |
+| Timestamp | 2026-12-29T07:15+08:00 |
+| Scope | Issue-driven tracking transition and phase-label removal, DV-06 QEMU 11.2.0 oracle re-pin and parity re-baseline (ADR 0057 supersedes ADR 0056), DV-02 Sail/Spike differential and RVVTS vector subset closure (Sail 2026-12-28-63268e3, Spike 1.1.1-dev, RVVTS f76bff12; 150-test differential 149 match plus 1 classified deviation; 10-test RVVTS subset 10/10 match), and the v0.4.1 tooling patch; Open issues 0, Deferred issues 14 with named triggers |
+| Lifecycle | Final main-development release; the tagged commit is immutable. After v0.5 there is no release-wide tracking; remaining work proceeds only as individual issues |
+
 ## Patch release (v0.4.1)
 
 | Field | Value |
