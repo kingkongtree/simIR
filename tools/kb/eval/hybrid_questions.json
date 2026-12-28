@@ -1,0 +1,98 @@
+[
+  {
+    "id": "hybrid-q-guest-tests",
+    "question": "How are the Linux workload used as final evidence and how do Rust unit tests differ",
+    "expect_paths": [
+      "tests/README.md",
+      "docs/dev/cli-config-testing.md"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-q-code-aia-imsic",
+    "question": "How do the IMSIC and APLIC devices models implement AIA register read-modify-write selectors MSI delivery topei claim and MSI forwarding",
+    "expect_paths": [
+      "src/rust/devices/interrupt/imsic.rs",
+      "src/rust/devices/interrupt/aplic.rs"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-q-code-h-kvm-boot-gate",
+    "question": "Where is the unified virtual host Linux workload gate implemented guest ELF to flat image extraction host init marker and the KVM_RUN / KVM_EXIT_MMIO loop",
+    "expect_paths": [
+      "src/rust/simctl/tests/workloads_linux.rs",
+      "tests/linux/workloads/kvm_init.c",
+      "tests/linux/workloads.manifest"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-q-code-rvc-amo-timing-guests",
+    "question": "Where are the timing microbenchmark rows and exact cycle tlb load-use and memory-busy assertions defined",
+    "expect_paths": [
+      "docs/performance/option-matrix.md",
+      "src/rust/timing/model/pipeline.rs"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-added-206",
+    "question": "What line limit does the docs gate enforce per file and how does its self-test verify the R1-R10 rules",
+    "expect_paths": [
+      "scripts/check-docs.sh",
+      "scripts/test-check-docs.sh"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-added-212",
+    "question": "Which boards and isa do the KVM workloads use and why do kvm-guest and kvm-smp choose harts 1 versus harts 2",
+    "expect_paths": [
+      "tests/linux/workloads.manifest",
+      "docs/dev/cli-config-testing.md",
+      "docs/ISSUES.md"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  },
+  {
+    "id": "hybrid-added-218",
+    "question": "What does the optional decoupled queue and ROB local cycle model summary and how is it enabled on the timing command",
+    "expect_paths": [
+      "src/rust/timing/schema/config.rs",
+      "src/rust/timing/schema/report.rs",
+      "docs/dev/data-structures.md",
+      "docs/dev/isa-ir.md",
+      "docs/performance/option-matrix.md"
+    ],
+    "top_k": 5,
+    "tags": [
+      "hybrid",
+      "paraphrase"
+    ]
+  }
+]

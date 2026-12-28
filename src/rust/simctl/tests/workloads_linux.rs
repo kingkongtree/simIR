@@ -144,9 +144,9 @@ const WORKLOADS: &[Workload] = &[
         steps: 361478762,
         traps: 12079,
         checksum: "",
-        // The host is SMP (manifest harts=2); the QEMU oracle keeps -smp 1 so the
-        // TCG oracle stays within the 25 s timeout (markers/checksum are the same).
-        smp: 1,
+        // The host is SMP (manifest harts=2) and the QEMU oracle matches it with -smp 2;
+        // both markers appear within the 25 s oracle timeout.
+        smp: 2,
     },
 ];
 

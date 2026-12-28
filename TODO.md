@@ -135,10 +135,7 @@ trigger-gated Deferred.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---|---:|---:|---:|---:|---|---|
-| [DV-05](docs/ISSUES.md#dv-05) | DV | `kvm-smp` QEMU oracle SMP flag parity (`-smp 2`) | none | yes | 2 | 2 | 2 | 3.10 | Open | [DV-05](docs/ISSUES.md#dv-05) |
-| [DV-04](docs/ISSUES.md#dv-04) | DV | Frozen QEMU oracle delta probe and re-pin decision | none (probe trigger) | yes | 3 | 3 | 3 | 3.00 | Open | [DV-04](docs/ISSUES.md#dv-04) |
-| [DV-01](docs/ISSUES.md#dv-01) | DV | Upstream compliance suites, random DV, bounded formal/Sail hooks | none (CI assets) | yes | 3 | 3 | 4 | 2.75 | Open | [DV-01](docs/ISSUES.md#dv-01) |
-| [DV-02](docs/ISSUES.md#dv-02) | DV | Sail/Spike differential and RVVTS vector compliance | DV-01 → DV-02 | yes | 3 | 3 | 4 | 2.75 | Deferred | [DV-02](docs/ISSUES.md#dv-02) |
+| [DV-02](docs/ISSUES.md#dv-02) | DV | Sail/Spike differential and RVVTS vector compliance | DV-01 (covered) → DV-02 | yes | 3 | 3 | 4 | 2.75 | Deferred | [DV-02](docs/ISSUES.md#dv-02) |
 | [COSIM-01](docs/ISSUES.md#cosim-01) | COSIM | External co-sim bridge runtime | TIM-01 (covered) → COSIM-01 | yes | 3 | 4 | 4 | 2.45 | Deferred | [COSIM-01](docs/ISSUES.md#cosim-01) |
 | [RTL-01](docs/ISSUES.md#rtl-01) | COSIM | RVFI trace and Verilator lockstep | TIM-01 (covered) → RTL-01 | yes | 3 | 4 | 4 | 2.45 | Deferred | [RTL-01](docs/ISSUES.md#rtl-01) |
 | [DV-03](docs/ISSUES.md#dv-03) | DV | E-Trace 2.0 trace output conformance | RTL-01 → DV-03 | yes | 2 | 3 | 4 | 2.30 | Deferred | [DV-03](docs/ISSUES.md#dv-03) |
@@ -150,7 +147,6 @@ Cross-cutting; runs across all phases.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---|---:|---:|---:|---:|---|---|
-| [TOOL-01](docs/ISSUES.md#tool-01) | TOOLING | Hybrid knowledge-base retrieval (trigger-gated) | none | yes | 2 | 3 | 3 | 2.55 | Open | [TOOL-01](docs/ISSUES.md#tool-01) |
 
 ## Execution order
 
@@ -187,13 +183,14 @@ and [ADR 0055](docs/adr/0055-accelerator-isa-domain-boundary-exclusion.md) with 
 exclusion for CPU-executed NPU `Zve`/`Zvt` and Coral NPU matrix/tensor.
 Owner decision 2026-12-28 approved starting every decision-only dependency-free row except
 `PLAT-06`: `PLAT-08`, `ISA-10`, `ISA-11`, `PLAT-09`, `PLAT-10`, `COV-12`, and `ISA-07`
-are closed, so R2 has no Open rows; R3 has Open `DV-05`, `DV-04`, and `DV-01`;
-Continuous has Open `TOOL-01`; `PLAT-06` stays trigger-gated Deferred pending a licensed
+are closed, so R2 has no Open rows; `DV-05`, `DV-04`, `DV-01`, and `TOOL-01` are closed by
+the [R3 DV and KB closures](docs/audits/2026-12-29-r3-dv-and-kb-closures.md), so R3 and
+Continuous have no Open rows; `PLAT-06` stays trigger-gated Deferred pending a licensed
 BSP/image, and the remaining ISA/runtime/platform rows wait on their named triggers or
 open predecessors. R2 is complete with all rows closed or recorded as exclusions.
 `PROC-01`, `TOOL-02`, and `PROC-02` are covered by the
 [Continuous tooling closures](docs/audits/2026-12-29-continuous-tooling-closures.md);
-`TOOL-01` runs across all phases.
+`TOOL-01` is covered by the [R3 DV and KB closures](docs/audits/2026-12-29-r3-dv-and-kb-closures.md).
 
 ## Covered capabilities
 

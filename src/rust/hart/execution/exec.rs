@@ -1990,5 +1990,24 @@ mod tests {
         assert_eq!(exec_b(Op::CzeroEqz, 0x1234, 7, None), 0x1234);
         assert_eq!(exec_b(Op::CzeroNez, 0x1234, 0, None), 0x1234);
         assert_eq!(exec_b(Op::CzeroNez, 0x1234, 7, None), 0);
+        // slli.uw zero-extends the low 32 bits and shifts by the 6-bit shamt.
+        for (sh, expected) in [
+            (0u32, 0x0000_0000_ffff_ffffu64),
+            (31, 0x7fff_ffff_8000_0000),
+            (32, 0xffff_ffff_0000_0000),
+            (39, 0xffff_ff80_0000_0000),
+            (43, 0xffff_f800_0000_0000),
+            (63, 0x8000_0000_0000_0000),
+        ] {
+            assert_eq!(
+                exec_b(Op::SlliUw, u64::MAX, 0, Some(Imm::Shamt(sh))),
+                expected,
+                "slli.uw shamt {sh}"
+            );
+        }
+        assert_eq!(
+            exec_b(Op::SlliUw, 0x2121_2121, 0, Some(Imm::Shamt(43))),
+            0x0909_0800_0000_0000
+        );
     }
 }

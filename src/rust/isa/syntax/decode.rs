@@ -608,7 +608,9 @@ fn decode_op_imm_32(f: &Fields) -> Result<Instruction, DecodeError> {
                 };
                 Ok(f.i(op, Imm::I(0)))
             }
-            0x04 => Ok(f.i(Op::SlliUw, Imm::Shamt(shamt6))),
+            // slli.uw: funct6=000010, imm[5:0] is the 6-bit shamt, so shamt[5]
+            // sits in funct7 bit 0 (funct7 is 0x04 for shamt<32 and 0x05 otherwise).
+            0x04 | 0x05 => Ok(f.i(Op::SlliUw, Imm::Shamt(shamt6))),
             _ => Err(DecodeError::new(f.word, "op-imm-32 funct3=1 reserved bits")),
         },
         5 => {
@@ -1392,6 +1394,24 @@ mod tests {
         assert!(crate::encode(&bad).is_err());
         bad.imm = Some(Imm::I(2048));
         assert!(crate::encode(&bad).is_err());
+    }
+
+    #[test]
+    fn slli_uw_decodes_6_bit_shamt_with_bit5_in_funct7() {
+        for sh in [0u32, 1, 31, 32, 39, 43, 63] {
+            let word = (0x02u32 << 26) | (sh << 20) | (13 << 15) | (1 << 12) | (14 << 7) | 0x1b;
+            let i = ins(word);
+            assert_eq!(i.op, Op::SlliUw, "shamt {sh}");
+            assert_eq!(i.imm, Some(Imm::Shamt(sh)), "shamt {sh}");
+            assert_eq!(crate::encode(&i).unwrap(), word, "shamt {sh}");
+            assert_eq!(
+                crate::format_instruction(&i),
+                format!("slli.uw a4, a3, {sh}")
+            );
+        }
+        // funct6=000011 is reserved: 0x06/0x07 stay rejected.
+        let bad = (0x03u32 << 26) | (1 << 12) | 0x1b;
+        assert_eq!(decode(bad).unwrap_err().bits, bad);
     }
 
     #[test]

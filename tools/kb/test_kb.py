@@ -152,6 +152,28 @@ class KbTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("[kb] tag", r.stdout)
 
+    def test_hybrid_query_and_metric(self):
+        self.run_kb("ingest")
+        r = self.run_kb("query", "typed decoder", "--hybrid", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        hits = json.loads(r.stdout)
+        self.assertTrue(hits)
+        self.assertTrue(all("#" in h["citation"] for h in hits))
+        r = self.run_kb("eval", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertIn("mrr", data)
+        self.assertFalse(data["hybrid"])
+        r = self.run_kb("eval", "--hybrid", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(json.loads(r.stdout)["hybrid"])
+        # List-format query files are accepted by eval.
+        qfile = self.root / "tools/kb/eval/hybrid_questions.json"
+        qfile.write_text(json.dumps([{"id": "h1", "question": "own decoder oracle", "expect_paths": ["docs/dev/isa-ir.md"], "top_k": 3}]))
+        r = self.run_kb("eval", "--queries", str(qfile), "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["accuracy"], 1.0)
+
     def test_path_inferred_kind(self):
         self.run_kb("ingest")
         r = self.run_kb("list")

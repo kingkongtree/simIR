@@ -26,6 +26,7 @@ classified into one disposition; release contracts only accept Ratified specific
 | Zephyr RTOS and SDK | OS and toolchain assets | Zephyr v4.4.3; SDK 1.0.1 | [Zephyr gate closure](../audits/2026-12-28-plat03-zephyr-gate.md) | Upstream release |
 | Debian riscv64 rootfs | OS asset | trixie 13.8 | 11 package sha256 pins in [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references) | Point release or archive update |
 | Project Gutenberg #11 | Data asset | static public-domain text | 151191-byte sha256 pin in [cli-config-testing.md §6](cli-config-testing.md#6-pinned-upstream-assets-and-references) | Dataset content change |
+| RISC-V upstream suite sources (riscv-tests) | DV suite source | upstream riscv-tests checkout: ISA suites rv64ui/um/ua/uf/ud/uc/uzba/uzbb/uzbs | env-located SIM_RISCV_TESTS_SRC checkout, reference-only, not a release pin | Upstream riscv-tests update |
 | Platform and OS direction lists | Non-ISA platform list | Zephyr v4.4.3 evaluated; OpenHarmony, AOSP Android, QNX 8, and vendor directions on watch | [platform workload assessment](../audits/2026-12-27-platform-workload-ambition-assessment.md) | Platform review and watchlist trigger |
 
 ## Sync checklist

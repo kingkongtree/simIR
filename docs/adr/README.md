@@ -69,6 +69,8 @@ consequences; one page each; add only when a decision is actually made.
 
 - [0055 — Accelerator ISA domain boundary and exclusion (Zve/Zvt, Coral NPU matrix/tensor)](0055-accelerator-isa-domain-boundary-exclusion.md) (accepted 2026-12-28: closes ISA-07 with a candidate-by-candidate boundary audit and explicit exclusion — no CPU-executed NPU Zve/Zvt or Coral NPU matrix/tensor instruction/CSR/profile/board/DTB/workload claim; CPU vector remains `rvv`/`rvv-fp`, accelerator stays `virt-accel`/`virt-simt`; LLVM 21/QEMU 11.1.3 reject experimental Zvt, no pinned manual revision; frozen profiles/boards/DTB/pins unchanged)
 
+- [0056 — QEMU 11.2.0 oracle delta probe and keep the frozen 11.1.3 oracle](0056-qemu-11-2-oracle-delta-probe-and-keep-11-1-3.md) (accepted 2026-12-29: closes DV-04 with source and behaviour probes for the IMSIC stride refactor, G-stage A/D write permission, Svnapot/PBMT PTE checks, svinval virtual-instruction handling, and LCOFI, plus a frozen-oracle DTB probe; frozen 11.1.3 oracle, pins, DTBs, profiles, boards, and assets unchanged)
+
 Developer guides live in [docs/dev/](../dev/README.md). Host acceleration is tracked as
 tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029), the O3b two-stage
 TLB/permission cache is formally closed (ADR 0041), and native DBT/intra-machine threading

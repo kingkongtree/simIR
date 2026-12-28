@@ -22,9 +22,13 @@ scripts/kb.sh query "how to add a guest test" --kind architecture
 scripts/kb.sh query "load-use forwarding pipeline" --kind code --crate timing
 scripts/kb.sh query "effects CFG event schema" --kind code --crate ir
 scripts/kb.sh query "PMP" --json --full
+scripts/kb.sh query "How is the emulator oracle compared?" --hybrid --limit 5
 scripts/kb.sh stats
 scripts/kb.sh list
 scripts/kb.sh eval --min 1.0
+scripts/kb.sh eval --hybrid --min 1.0
+python3 tools/kb/kb.py eval --queries tools/kb/eval/hybrid_questions.json --hybrid --json
+bash scripts/check-kb-hybrid.sh
 python3 tools/kb/test_kb.py
 python3 tools/kb/test_codeindex.py
 ~~~
@@ -42,8 +46,17 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
 - Query: sanitized OR-of-quoted-terms MATCH; BM25 body=1, heading=4, title=6; filters
   kind/audience/track/status/tag/path/lang/crate; snippet(); stable output. Code citations
   keep line anchors; --full prints the chunk body.
-- Eval: tools/kb/eval/questions.json; pass if an expected path is in top-k, or if
-  expect_empty is set and the query returns nothing (negative/no-hit check). Every hit's
+- Hybrid mode (--hybrid, optional): fuses the lexical BM25 list with the plural-stem and
+  curated-synonym expanded query list by reciprocal rank (weights 1.0 and 0.70), keeping
+  the same citations, filters, snippet, and JSON fields; the default lexical path is
+  unchanged. No embedding model or external dependency is used.
+- Hybrid benchmark (K1/K3): tools/kb/eval/hybrid_questions.json holds paraphrase queries
+  whose wording uses synonym/stem variants; eval reports accuracy and MRR, and
+  scripts/check-kb-hybrid.sh requires hybrid accuracy and MRR to improve over the lexical
+  baseline with zero invalid citations while the main corpus stays 100% in both modes.
+- Eval: tools/kb/eval/questions.json (or any --queries file, object or list form); pass if
+  an expected path is in top-k, or if expect_empty is set and the query returns nothing
+  (negative/no-hit check); JSON includes accuracy and MRR. Every hit's
   citation is validated (code: path#Lstart-Lend within file; docs: non-empty anchor); invalid
   hits are reported and ignored. Duplicate citations are collapsed. --min 1.0 is the gate in
   check.sh; small/curated, not a leaderboard. Run after content changes.
@@ -64,13 +77,14 @@ path (`docs/dev/` and `docs/performance/` are `architecture`; `docs/adr/` is `ad
 `docs/ISA.md` is `isa` via title/path heuristics; code is `code`).
 
 ## Limitations / deliberate scope
-- Lexical retrieval only: synonyms/paraphrase need query terms or front-matter tags; the
-  corpus is small enough for BM25 to work well. Underscore is tokenized; query both
+- Default retrieval is lexical: paraphrases need query terms, front-matter tags, or the
+  optional --hybrid expansion (covered synonym/stem list, not open-vocabulary semantics);
+  the corpus is small enough for BM25 to work well. Underscore is tokenized; query both
   decode_system and "decode system" if needed. Long sections split into parts share a
   heading (anchors -2, -3) and can crowd top-k; use --path/--crate/--kind to narrow.
 - Code is chunked text, not a semantic index: no call graph/type resolution/rustdoc HTML;
   exact line citations let readers open the source. Not a compiler/IDE replacement.
 - No incremental ingest (full rebuild; fast at current size); no LLM calls in the tool.
-- Not included: embeddings, hybrid reranking, incremental hashing, rustdoc HTML or symbol
-  indexes, and network services. The lexical index and stable citations are the release
-  contract.
+- Not included: embedding models, incremental hashing, rustdoc HTML or symbol indexes,
+  and network services. The lexical index, the optional deterministic hybrid mode, and
+  stable citations are the release contract.

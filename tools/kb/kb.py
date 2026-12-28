@@ -369,7 +369,7 @@ def fts_query_expanded(q: str) -> str:
         stem = plural_stem(tl)
         if stem != tl:
             variants.append(stem)
-        variants.extend(SYNONYMS.get(tl, ()))
+        variants.extend(SYNONYMS.get(tl) or SYNONYMS.get(plural_stem(tl), ()))
         for v in dict.fromkeys(variants):
             if v in seen:
                 continue
@@ -427,6 +427,44 @@ SYNONYMS = {
     "budget": ("budget", "limit", "line"),
     "markdown": ("markdown", "docs", "documentation"),
     "anchor": ("anchor", "link", "heading"),
+    "documentation": ("docs", "documentation", "markdown", "doc"),
+    "docs": ("docs", "documentation", "markdown"),
+    "emulator": ("qemu", "oracle", "emulator"),
+    "emulation": ("qemu", "emulation"),
+    "snapshot": ("checkpoint", "snapshot"),
+    "checkpoint": ("checkpoint", "snapshot", "checkpointing"),
+    "checkpointing": ("checkpoint", "snapshot"),
+    "firmware": ("opensbi", "firmware", "bios"),
+    "profiler": ("perf", "performance", "profiler"),
+    "profiling": ("perf", "performance", "profiling"),
+    "tracing": ("trace", "tracing"),
+    "processor": ("hart", "cpu", "processor"),
+    "compiler": ("llvm", "clang", "compiler"),
+    "configuration": ("config", "configuration"),
+    "config": ("config", "configuration"),
+    "configured": ("config", "configured"),
+    "checker": ("check", "gate", "checker"),
+    "option": ("option", "options"),
+    "instruction": ("instruction", "opcode", "insn"),
+    "opcode": ("opcode", "instruction"),
+    "encoding": ("encode", "encoding", "decoder"),
+    "decoding": ("decode", "decoding", "decoder"),
+    "decode": ("decode", "decoding"),
+    "encode": ("encode", "encoding"),
+    "cpu": ("hart", "cpu", "core"),
+    "core": ("hart", "core", "cpu"),
+    "guest": ("guest", "vm", "virtual"),
+    "vm": ("guest", "vm", "virtual"),
+    "trace": ("trace", "tracing", "log"),
+    "counter": ("counter", "counters"),
+    "metric": ("metric", "metrics"),
+    "metrics": ("metric", "metrics"),
+    "report": ("report", "summary"),
+    "summary": ("summary", "report"),
+    "loader": ("loader", "load", "boot"),
+    "booting": ("boot", "booting"),
+    "flags": ("option", "flags"),
+    "switches": ("option", "switches"),
 }
 
 
@@ -435,9 +473,85 @@ def like_pattern(value: str) -> str:
     return "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
 
 
+def _filter_clauses(args):
+    """Build the shared metadata filter clause list for lexical and hybrid queries."""
+    where, params = [], []
+    if getattr(args, "kind", None):
+        where.append("kind = ?"); params.append(args.kind)
+    if getattr(args, "audience", None):
+        where.append("audience LIKE ? ESCAPE '!'"); params.append(like_pattern(args.audience))
+    if getattr(args, "track", None):
+        where.append("tracks LIKE ? ESCAPE '!'"); params.append(like_pattern(args.track))
+    if getattr(args, "status", None):
+        where.append("status = ?"); params.append(args.status)
+    if getattr(args, "tag", None):
+        where.append("tags LIKE ? ESCAPE '!'"); params.append(like_pattern(args.tag))
+    if getattr(args, "path", None):
+        where.append("doc_path LIKE ? ESCAPE '!'"); params.append(args.path.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
+    if getattr(args, "lang", None):
+        where.append("lang = ?"); params.append(args.lang)
+    if getattr(args, "crate", None):
+        where.append("crate = ?"); params.append(args.crate)
+    return where, params
+
+
+def _hybrid_rows(con, match, args, limit):
+    where, params = _filter_clauses(args)
+    sql = ("SELECT chunk_id, doc_path, title, heading, anchor, kind, tracks, audience, tags, lang, crate, "
+           "snippet(chunks_fts, 0, '[', ']', '...', 16) AS snip, "
+           "bm25(chunks_fts, 1.0, 4.0, 6.0) AS score "
+           "FROM chunks_fts WHERE " + " AND ".join(["chunks_fts MATCH ?"] + where) +
+           " ORDER BY score LIMIT ?")
+    return con.execute(sql, [match] + params + [limit]).fetchall()
+
+
+def hybrid_query(db: Path, q: str, args):
+    """Optional hybrid retrieval: fuse lexical BM25 with the expanded synonym/stem list
+    by reciprocal rank. Citations keep the same path#anchor format."""
+    con = connect(db)
+    try:
+        limit = max(1, min(int(getattr(args, "limit", 8)), 50))
+        pool = min(50, max(limit, limit * 4))
+        base = _hybrid_rows(con, fts_query(q), args, pool)
+        expanded = _hybrid_rows(con, fts_query_expanded(q), args, pool)
+        # Expanded-list weight 0.70 keeps the lexical ranking dominant while letting the
+        # synonym/stem expansion lift paraphrase queries; the main corpus stays at 100%
+        # accuracy in both modes and citations keep the same path#anchor form.
+        fused = {}
+        for rows, weight in ((base, 1.0), (expanded, 0.70)):
+            for rank, r in enumerate(rows, 1):
+                key = r["chunk_id"]
+                if key not in fused:
+                    fused[key] = {"row": r, "score": 0.0}
+                fused[key]["score"] += weight / (60 + rank)
+        ranked = sorted(fused.values(), key=lambda item: (-item["score"], item["row"]["chunk_id"]))[:limit]
+        out = []
+        for item in ranked:
+            r = item["row"]
+            entry = {
+                "score": round(item["score"], 4),
+                "path": r["doc_path"], "anchor": r["anchor"],
+                "citation": f"{r['doc_path']}#{r['anchor']}",
+                "title": r["title"], "heading": r["heading"],
+                "kind": r["kind"], "tracks": r["tracks"],
+                "audience": r["audience"], "tags": r["tags"],
+                "lang": r["lang"], "crate": r["crate"],
+                "snippet": re.sub(r"\s+", " ", r["snip"]).strip(),
+            }
+            if getattr(args, "full", False):
+                row = con.execute("SELECT body FROM chunks WHERE id = ?", (r["chunk_id"],)).fetchone()
+                entry["text"] = row["body"] if row else ""
+            out.append(entry)
+        return out
+    finally:
+        con.close()
+
+
 def run_query(db: Path, q: str, args):
     if not db.exists():
         die("index missing; run: scripts/kb.sh ingest")
+    if getattr(args, "hybrid", False):
+        return hybrid_query(db, q, args)
     con = connect(db)
     match = fts_query(q)
     where, params = ["chunks_fts MATCH ?"], [match]
@@ -596,18 +710,20 @@ def valid_citation(root: Path, row, line_cache: dict) -> str:
 
 
 def cmd_eval(args, root: Path, db: Path):
-    qfile = root / "tools/kb/eval/questions.json"
+    qfile = Path(args.queries) if getattr(args, "queries", None) else root / "tools/kb/eval/questions.json"
     if not qfile.exists():
         die(f"missing {qfile}")
     data = json.loads(qfile.read_text(encoding="utf-8"))
-    items = data.get("questions", data if isinstance(data, list) else [])
+    items = data if isinstance(data, list) else data.get("questions", [])
     total = hits = 0
+    mrr_sum = 0.0
     results = []
     line_cache = {}
     for item in items:
         q = item.get("question", "")
         ns = argparse.Namespace(limit=item.get("top_k", 5), kind=None, audience=None, track=None,
-                                status=None, tag=None, path=None, lang=None, crate=None, full=False)
+                                status=None, tag=None, path=None, lang=None, crate=None, full=False,
+                                hybrid=bool(getattr(args, "hybrid", False)))
         for k, v in (item.get("filters") or {}).items():
             setattr(ns, k, v)
         rows = run_query(db, q, ns)
@@ -629,10 +745,13 @@ def cmd_eval(args, root: Path, db: Path):
             ok = any(p in got for p in expect)
         else:
             ok = bool(valid)
+        rank = next((i for i, p in enumerate(got, 1) if p in expect), None)
+        if rank:
+            mrr_sum += 1.0 / rank
         total += 1
         hits += 1 if ok else 0
         results.append({"id": item.get("id"), "ok": ok, "got": got, "expect": expect,
-                        "invalid": invalid, "tags": item.get("tags", [])})
+                        "invalid": invalid, "rank": rank, "tags": item.get("tags", [])})
         if not args.json:
             print(("PASS" if ok else "FAIL") + f" {item.get('id', '?')}: {q}")
             print("   got: " + (", ".join(got[:5]) if got else "(no hits)"))
@@ -644,10 +763,13 @@ def cmd_eval(args, root: Path, db: Path):
                 else:
                     print("   expected one of: " + ", ".join(expect))
     acc = hits / total if total else 0.0
+    mrr = mrr_sum / total if total else 0.0
     if args.json:
-        print(json.dumps({"hits": hits, "total": total, "accuracy": round(acc, 3), "results": results}, ensure_ascii=False, indent=2))
+        print(json.dumps({"hits": hits, "total": total, "accuracy": round(acc, 3),
+                          "mrr": round(mrr, 3), "hybrid": bool(getattr(args, "hybrid", False)),
+                          "results": results}, ensure_ascii=False, indent=2))
     else:
-        print(f"[kb] eval: {hits}/{total} = {acc:.0%}")
+        print(f"[kb] eval: {hits}/{total} = {acc:.0%} metric=mrr={mrr:.3f} hybrid={bool(getattr(args, 'hybrid', False))}")
         if results:
             tag_stats: dict[str, tuple[int, int]] = {}
             for r in results:
@@ -675,11 +797,14 @@ def main(argv=None):
     q.add_argument("--status"); q.add_argument("--tag"); q.add_argument("--path")
     q.add_argument("--lang"); q.add_argument("--crate")
     q.add_argument("--json", action="store_true"); q.add_argument("--full", action="store_true")
+    q.add_argument("--hybrid", action="store_true")
     sub.add_parser("stats")
     sub.add_parser("list")
     ev = sub.add_parser("eval")
     ev.add_argument("--min", type=float, default=None)
     ev.add_argument("--json", action="store_true")
+    ev.add_argument("--queries", default=None)
+    ev.add_argument("--hybrid", action="store_true")
     args = ap.parse_args(argv)
     root = Path(args.root).resolve() if args.root else ROOT_DEFAULT
     db = Path(args.db).resolve() if args.db else root / "tools/kb/index.sqlite"

@@ -60,18 +60,14 @@ coverage gaps; remaining ISA breadth and server gaps are tracked by [ISA-02](#is
 | [COSIM-01](#cosim-01) | External co-sim bridge runtime | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [COSIM-02](#cosim-02) | TLM, Fast Models, and LISA adapters | R4 | COSIM | Deferred | P3 | 2 | 4 | 4 | 2.00 |
 | [RTL-01](#rtl-01) | RVFI trace and Verilator lockstep | R4 | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
-| [DV-01](#dv-01) | Compliance, random DV, and formal hooks | R4 | DV | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [DV-02](#dv-02) | Sail/Spike differential and RVVTS vector compliance | R4 | DV | Deferred | P2 | 3 | 3 | 4 | 2.75 |
 | [DV-03](#dv-03) | E-Trace 2.0 trace output conformance | R4 | DV | Deferred | P3 | 2 | 3 | 4 | 2.30 |
-| [DV-04](#dv-04) | Frozen QEMU oracle delta probe and re-pin decision | R4 | DV | Open | P2 | 3 | 3 | 3 | 3.00 |
-| [DV-05](#dv-05) | `kvm-smp` QEMU oracle SMP flag parity | R4 | DV | Open | P3 | 2 | 2 | 2 | 3.10 |
 | [HOST-02](#host-02) | Linux 7.5 KVM RISC-V host delta adoption | R5 | RUNTIME | Deferred | P2 | 3 | 3 | 3 | 3.00 |
 | [HOST-03](#host-03) | KVM guest second-vCPU preemption gap | R5 | RUNTIME | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [PLAT-04](#plat-04) | OpenHarmony RISC-V platform entry | R5 | PLATFORM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [PLAT-05](#plat-05) | AOSP Android RVA23 target study | R5 | PLATFORM | Deferred | P2 | 3 | 5 | 5 | 1.90 |
 | [PLAT-06](#plat-06) | QNX 8 RISC-V evaluation watch | R5 | PLATFORM | Deferred | P3 | 2 | 5 | 4 | 1.70 |
 | [PLAT-07](#plat-07) | Community and vendor platform direction watchlist | R5 | PLATFORM | Deferred | P3 | 2 | 3 | 2 | 2.80 |
-| [TOOL-01](#tool-01) | Hybrid knowledge-base retrieval | Continuous | TOOLING | Open | P3 | 2 | 3 | 3 | 2.55 |
 
 Covered capabilities (已覆盖) are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
@@ -167,17 +163,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Phases: R1 RVFI schema/export (available) → R2 target pin/harness → R3 lockstep evidence.
 - Acceptance: first-difference reporting on pinned workloads; missing toolchain skips cleanly.
 
-### DV-01
-
-**Compliance, random DV, and formal hooks**
-
-- Stage/Category: R4 / DV | Status: Open | Priority: P2 | Risk: 3 | Effort: 4
-- Goal: upstream suite adapters, controlled random differential growth, bounded formal/Sail hooks.
-- Dependency: CI assets; owner approved suite/CI asset selection on 2026-12-28; can run in
-  parallel with TIM-01 and RTL-01.
-- Phases: D1 upstream suite adapter → D2 random differential growth → D3 formal/Sail hooks → D4 coverage integration.
-- Acceptance: env-gated summaries with explicit claim scope; no unqualified formal claim.
-
 ### DV-02
 
 **Sail/Spike differential and RVVTS vector compliance**
@@ -186,7 +171,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Trigger: DV-01 D1 adapter accepted; upstream Sail reference model pinned.
 - Goal: add Sail-RISC-V reference comparison (default for ACT4, Spike fallback) and RVVTS
   vector compliance coverage, targeting the reported RVV negative-test deviations.
-- Dependency: DV-01 (sequential); can run in parallel with RTL-01.
+- Dependency: DV-01 (covered) (sequential); can run in parallel with RTL-01.
 - Phases: Sail reference pin → RVVTS adapter → deviation triage with Spike fallback.
 - Acceptance: pinned pass/fail summary with every deviation classified and attributed.
 
@@ -200,38 +185,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Dependency: RTL-01 (sequential).
 - Phases: scope decision → encoder → decoder round-trip evidence.
 - Acceptance: round-trip against a pinned decoder; no default dependency.
-
-### DV-04
-
-**Frozen QEMU oracle delta probe and re-pin decision**
-
-- Stage/Category: R4 / DV | Status: Open | Priority: P2 | Risk: 3 | Effort: 3
-- Trigger (met): owner approved starting the QEMU 11.2.0 oracle delta probe and
-  oracle-release ADR path on 2026-12-28. The staged QEMU 11.2.0 tarball is reference only;
-  a 2026-12-28 source check against 11.1.3 found no required delta yet.
-- Goal: probe QEMU 11.2.0/master deltas (IMSIC stride, G-stage A/D write permission,
-  Svnapot/PBMT PTE checks, virtual-instruction on svinval, LCOFI) against the frozen
-  11.1.3 oracle and record the decision (keep 11.1.3, re-pin, or add a reference-only
-  fork) without silent drift.
-- Dependency: none active; can run alongside R3 once triggered.
-- Phases: delta inventory → behavioural probes → ADR decision.
-- Acceptance: each delta has a probe and a row in
-  [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references);
-  the frozen oracle stays unchanged unless an ADR supersedes it.
-
-### DV-05
-
-**`kvm-smp` QEMU oracle SMP flag parity**
-
-- Stage/Category: R4 / DV | Status: Open | Priority: P3 | Risk: 2 | Effort: 2
-- Trigger (met): owner approved raising the oracle timeout budget (or shortening the QEMU
-  boot window) on 2026-12-28.
-- Goal: run the `kvm-smp` QEMU oracle with `-smp 2` so it matches simIR's 2-hart host
-  instead of `-smp 1`.
-- Dependency: none active; parallel with DV-04.
-- Phases: timeout/boot-window measurement → `-smp 2` oracle run → pin update if matched.
-- Acceptance: oracle with `-smp 2` runs within budget and markers/checksum match simIR;
-  otherwise the documented `-smp 1` parity note stays in `workloads_linux.rs`.
 
 ### HOST-02
 
@@ -332,18 +285,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
   trigger decision is recorded.
 - Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
 
-### TOOL-01
-
-**Hybrid knowledge-base retrieval**
-
-- Stage/Category: Continuous / TOOLING | Status: Open | Priority: P3 | Risk: 3 | Effort: 3
-- Trigger (met): owner-directed start on 2026-12-28 while lexical KB eval stays 150/150;
-  hybrid retrieval remains optional and must not break citation accuracy.
-- Goal: optional semantic retrieval over the deterministic lexical KB path.
-- Dependency: none internal; can run in parallel when triggered.
-- Phases: K1 evaluation extension → K2 optional index backend → K3 retrieval quality gate.
-- Acceptance: hybrid mode improves declared metrics without breaking citation accuracy.
-
 ## Covered capabilities
 
 Capabilities below are covered (已覆盖): delivered, evidenced in the release documents,
@@ -387,6 +328,10 @@ and removed from tracking. This section is a summary index only.
 | Renderer-safe Markdown gate (TOOL-02 closure): `scripts/check-docs.sh` R11 rejects raw HTML constructs (`<br>`, `<a id>`, HTML comments, block/media/text tags) outside code fences and inline code, and requires balanced `[//]: # (...:start)` / `:end` marker pairs in maintained documents; `docs/DOCS.md` writing rule 6 and the format-gate list document the rule; self-test R11 covers br/anchor/comment/code exemption/marker balance; KB eval question `q-docs-renderer-safe` covers the rule | [docs/DOCS.md](DOCS.md), [scripts/check-docs.sh](../scripts/check-docs.sh), [scripts/test-check-docs.sh](../scripts/test-check-docs.sh), [closure record](audits/2026-12-29-continuous-tooling-closures.md) |
 | Documentation drift gate and developer walkthrough (PROC-02 closure): `scripts/check-docs.sh` R12 keeps TODO issue tables, ISSUES index rows, statuses, detail sections, and required TODO columns in sync; `docs/dev/README.md` gains the interface change checklist and fresh-reader walkthrough; KB eval adds register and audit-record questions (`RECT-07`/`RECT-08` closed) | [docs/DOCS.md](DOCS.md), [docs/dev/README.md](dev/README.md), [scripts/check-docs.sh](../scripts/check-docs.sh), [closure record](audits/2026-12-29-continuous-tooling-closures.md), [tools/kb/eval/questions.json](../tools/kb/eval/questions.json) |
 | Upstream source register and sync loop (PROC-01 closure): `docs/dev/upstream-sync.md` registers every pinned specification, platform list, tool, asset, and dataset with official stage or version, pin or snapshot, and sync trigger, plus the sync checklist and no-action/matrix/ADR/evidence disposition loop; `scripts/check-docs.sh` R13 validates the register table; `ISA.md §7`, `cli-config-testing.md §6`, `GLOSSARY.md`, and `dev/README.md` link the register | [docs/dev/upstream-sync.md](dev/upstream-sync.md), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [docs/dev/cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references), [scripts/check-docs.sh](../scripts/check-docs.sh), [closure record](audits/2026-12-29-continuous-tooling-closures.md) |
+| kvm-smp QEMU oracle SMP flag parity (DV-05 closure): the unified workload gate runs the kvm-smp oracle with `-smp 2` to match the manifest 2-hart SMP host; frozen QEMU 11.1.3 markers match within the 25 s budget and the full ignored workload gate reports kvm-smp `qemu=match` | [workloads_linux.rs](../src/rust/simctl/tests/workloads_linux.rs), [cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture), [closure record](audits/2026-12-29-r3-dv-and-kb-closures.md) |
+| QEMU 11.2.0 oracle delta probe and keep 11.1.3 (DV-04 closure): five delta rows (IMSIC stride, G-stage A/D write permission, Svnapot/PBMT PTE checks, svinval virtual-instruction, LCOFI) probed by source comparison plus QEMU 11.1.3 DTB layout probes; disposition keeps the frozen 11.1.3 oracle with a reference-only 11.2.0 tree | [ADR 0056](adr/0056-qemu-11-2-oracle-delta-probe-and-keep-11-1-3.md), [qemu_delta_probe.py](../tools/dv/qemu_delta_probe.py), [cli-config-testing.md §6](dev/cli-config-testing.md#6-pinned-upstream-assets-and-references), [closure record](audits/2026-12-29-r3-dv-and-kb-closures.md) |
+| Upstream compliance suites, random differential, and bounded formal/Sail hooks (DV-01 closure): env-gated riscv-tests adapter (150/150 with patched pass/fail writer), seeded random differential vs QEMU 11.1.3 (16/16 byte-exact), bounded exhaustive grid hook (1668 cases) plus Sail hook; fixed the `slli.uw` 6-bit shamt decode exposed by rv64uzba/slli_uw with decode/exec regression tests | [upstream_suite.py](../tools/dv/upstream_suite.py), [random_diff.py](../tools/dv/random_diff.py), [formal_hooks.py](../tools/dv/formal_hooks.py), [decode.rs](../src/rust/isa/syntax/decode.rs), [cli-config-testing.md §7](dev/cli-config-testing.md#7-evidence-rules-test-inventory-and-coverage-evidence), [closure record](audits/2026-12-29-r3-dv-and-kb-closures.md) |
+| Hybrid knowledge-base retrieval (TOOL-01 closure): optional `--hybrid` mode fuses lexical BM25 with plural-stem/synonym-expanded query lists by reciprocal rank (1.0/0.70) with identical citations; eval `--queries`/`--hybrid` reports accuracy and MRR; paraphrase benchmark hybrid 100%/0.252 vs lexical 14%/0.029, main corpus 100% both modes, zero invalid citations; K1-K3 gate in check.sh | [tools/kb/README.md](../tools/kb/README.md), [hybrid_questions.json](../tools/kb/eval/hybrid_questions.json), [check-kb-hybrid.sh](../scripts/check-kb-hybrid.sh), [cli-config-testing.md §4](dev/cli-config-testing.md#4-knowledge-base-architecture), [closure record](audits/2026-12-29-r3-dv-and-kb-closures.md) |
 
 ## Maintenance rule
 
