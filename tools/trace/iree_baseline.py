@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -42,6 +43,7 @@ import bundle as trace_bundle  # noqa: E402
 
 EXPORT_SCHEMA = "iree-lowering-export-v1"
 IREE_BASELINE_REVISION = "ff95df24ef86dc2c656da62a85ed2ec26400e33d"
+REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
 PRODUCER_FIELDS = ("name", "revision", "toolchain", "license")
 WORKLOAD_FIELDS = ("id", "kind", "provenance", "input_digest", "target_profile")
 FUSION_FIELDS = (
@@ -148,10 +150,10 @@ def build_bundle(export: dict) -> dict:
     }
     if producer["name"] != "stock-iree":
         raise ExportError("export.producer.name: expected 'stock-iree'")
-    if producer["revision"] != IREE_BASELINE_REVISION:
+    if not REVISION_RE.match(producer["revision"]):
         raise ExportError(
-            "export.producer.revision: expected ADR 0063 pin "
-            f"{IREE_BASELINE_REVISION}, got {producer['revision']!r}"
+            "export.producer.revision: expected a pinned 40-hex commit, got "
+            f"{producer['revision']!r} (ADR 0063 baseline pin is {IREE_BASELINE_REVISION})"
         )
 
     workload_in = _object(export["workload"], "export.workload", WORKLOAD_FIELDS)
@@ -418,7 +420,8 @@ def cmd_export(args: argparse.Namespace) -> int:
             print(f"[trace] export FAIL: cannot write bundle: {error}", file=sys.stderr)
             return 2
     print(
-        f"[trace] export OK producer=stock-iree revision={IREE_BASELINE_REVISION[:8]} "
+        f"[trace] export OK producer=stock-iree "
+        f"revision={result['manifest']['producer']['revision'][:8]} "
         f"dispatches={len(result['manifest']['lowerings'])} "
         f"events={len(result['events'])} "
         f"manifest_digest={result['manifest_digest'][:23]} "

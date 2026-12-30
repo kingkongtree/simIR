@@ -1,0 +1,121 @@
+{
+  "schema": "simir.cov14-workloads/0.1",
+  "target": {
+    "triple": "riscv64-unknown-linux-gnu",
+    "cpu_features": "+m,+a,+f,+d,+c,+v,+zvl128b",
+    "pipeline_flags": ["--iree-opt-data-tiling"]
+  },
+  "workloads": [
+    {
+      "id": "gemm_epilogue_small",
+      "kind": "gemm",
+      "tier": "dev",
+      "provenance": "stock-iree-rvv-data-tiling",
+      "source": "gemm_epilogue.mlir",
+      "target_profile": "ame.ztt.v06",
+      "golden_policy": "integer-exact",
+      "functions": [
+        {
+          "name": "gemm_epilogue",
+          "inputs": [
+            {"dtype": "i8", "shape": [16, 16], "pattern": "mod3plus1"},
+            {"dtype": "i8", "shape": [16, 16], "pattern": "mod5plus1"},
+            {"dtype": "i32", "shape": [16, 16], "pattern": "seq_mod17"}
+          ],
+          "output": {"dtype": "i8", "shape": [16, 16]}
+        }
+      ]
+    },
+    {
+      "id": "conv_layout_pack_small",
+      "kind": "conv",
+      "tier": "debug",
+      "provenance": "stock-iree-rvv-conv-layout-pack",
+      "source": "conv_layout_pack.mlir",
+      "target_profile": "ame.ztt.v06",
+      "golden_policy": "integer-exact",
+      "functions": [
+        {
+          "name": "conv_layout_pack",
+          "inputs": [
+            {"dtype": "i8", "shape": [1, 8, 8, 4], "pattern": "mod3plus1"},
+            {"dtype": "i8", "shape": [3, 3, 4, 8], "pattern": "mod5plus1"},
+            {"dtype": "i32", "shape": [1, 6, 6, 8], "pattern": "seq_mod17"}
+          ],
+          "output": {"dtype": "i8", "shape": [1, 6, 6, 8]}
+        }
+      ]
+    },
+    {
+      "id": "transformer_mlp_attention_slice",
+      "kind": "transformer",
+      "tier": "dev",
+      "provenance": "stock-iree-rvv-linalg-fusion",
+      "source": "transformer_mlp_attention.mlir",
+      "target_profile": "ame.ztt.v06",
+      "golden_policy": "fp32-tolerance-rtol-1e-4",
+      "functions": [
+        {
+          "name": "attention_slice",
+          "inputs": [
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_quarter"},
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_quarter"},
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_causal_mask"}
+          ],
+          "output": {"dtype": "f32", "shape": [16, 16]}
+        },
+        {
+          "name": "mlp_slice",
+          "inputs": [
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_quarter"},
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_quarter"},
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_causal_mask"},
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_quarter"}
+          ],
+          "output": {"dtype": "f32", "shape": [16, 16]}
+        }
+      ]
+    },
+    {
+      "id": "rl_policy_value_mlp_small",
+      "kind": "rl",
+      "tier": "demo",
+      "provenance": "stock-iree-rvv-linalg-fusion",
+      "source": "rl_policy_value_mlp.mlir",
+      "target_profile": "ame.ztt.v06",
+      "golden_policy": "fp32-tolerance-rtol-1e-4",
+      "functions": [
+        {
+          "name": "rl_policy_value_mlp",
+          "inputs": [
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_quarter"},
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_quarter"},
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_causal_mask"},
+            {"dtype": "f32", "shape": [16, 16], "pattern": "f32_quarter"}
+          ],
+          "output": {"dtype": "f32", "shape": [16, 16]}
+        }
+      ]
+    },
+    {
+      "id": "ame_gemm_epilogue_pilot",
+      "kind": "gemm",
+      "tier": "demo",
+      "provenance": "ame-ztt-v06-pilot-candidate-from-stock-iree-lowering",
+      "source": "gemm_epilogue.mlir",
+      "target_profile": "ame.ztt.v06",
+      "golden_policy": "integer-exact",
+      "functions": [
+        {
+          "name": "gemm_epilogue",
+          "inputs": [
+            {"dtype": "i8", "shape": [16, 16], "pattern": "mod3plus1"},
+            {"dtype": "i8", "shape": [16, 16], "pattern": "mod5plus1"},
+            {"dtype": "i32", "shape": [16, 16], "pattern": "seq_mod17"}
+          ],
+          "output": {"dtype": "i8", "shape": [16, 16]}
+        }
+      ]
+    }
+  ]
+}
