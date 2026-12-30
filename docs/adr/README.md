@@ -73,6 +73,9 @@ consequences; one page each; add only when a decision is actually made.
 
 - [0057 — QEMU 11.2.0 oracle re-pin and parity re-baseline](0057-qemu-11-2-oracle-re-pin-and-parity-rebaseline.md) (accepted 2026-12-29: closes DV-06 and supersedes ADR 0056 — QEMU 11.2.0 built from the pinned source tarball becomes the frozen oracle; delta source/DTB probes green for the five tracked rows, test fallback paths/toolchain checks/current docs re-pinned, parity gates re-baselined, no simIR architecture change)
 - [0058 — QEMU 11.2.0 performance gap, hot-path profile, and staged speed plan](0058-qemu-11-2-performance-gap-hot-path-profile-and-staged-speed-plan.md) (accepted 2026-12-29 as assessment and direction: same-host advisory measurements, perf hot-path evidence, root causes, and staged PERF-11..PERF-15 direction)
+- [0059 — Safe-Rust native lowered-block leaf](0059-native-lowered-block-leaf.md) (accepted 2026-12-29: gated `dbt` leaf under `--speed native`, lazy lowered integer/branch/load-store execution through canonical helpers, state-only accuracy, 65536-entry block cache and validated fetch/data page slots; bare 1.24x, `kvm-guest` 31.996 s vs 33.493 s reference, `base` 31.182 s vs 33.735 s; refreshed 16-workload baseline)
+- [0060 — Intra-machine parallel harts rejected](0060-parallel-hart-intramachine-rejection.md) (accepted 2026-12-29 as rejection: pinned multi-hart makespan and deterministic equivalence evidence; cooperative round-robin and `parallel-batch` unchanged; deterministic parked-slot idle skip retained)
+- [0061 — IREE-aligned XuanTie/AME matrix, fusion, and NPU co-design exploration](0061-iree-matrix-fusion-npu-codesign.md) (accepted 2026-12-30 as direction and planning record only: XuanTie C950 enhanced MME baseline looking toward community AME (no VME/Zvt RVV patches), NEMU AME backend as functional reference; priority ISA-12 research → TOOL-04 IREE AME ecosystem/fork decision → ACCEL-01 device/trace API contract, then TOOL-03 decoupled flow, COV-14 workloads, and PERF-16 host x86 kernel; no frozen pins or code changes)
 
 Developer guides live in [docs/dev/](../dev/README.md). Host acceleration is tracked as
 tiered leaves (ADR 0027/0028/0031-0034); JIT is killed (ADR 0029), the O3b two-stage
@@ -88,4 +91,5 @@ minimal debug subset and `debug` profile are ADR 0052; the minimal PCIe ECAM/MMI
 subsystem and opt-in `virt-aia-pcie` boards are ADR 0053; the RISC-V IOMMU minimal
 host-bridge subset and opt-in `virt-aia-pcie-iommu` board are ADR 0054; the accelerator
 ISA domain boundary and recorded exclusion are ADR 0055; the QEMU 11.2.0 oracle re-pin
-and parity re-baseline are ADR 0057.
+and parity re-baseline are ADR 0057; native lowered-block and intra-machine rejection are
+ADR 0059/0060; IREE-aligned Matrix/fusion/NPU co-design exploration is ADR 0061.

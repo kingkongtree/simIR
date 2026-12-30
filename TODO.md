@@ -24,6 +24,12 @@ trigger fires or a new issue is opened.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---:|---:|---:|---:|---|---|
+| [ISA-12](docs/ISSUES.md#isa-12) | ISA | XuanTie C950 enhanced MME baseline and community AME feasibility | PROC-01 (covered) → ISA-12; ADR 0055 | yes | 4 | 4 | 4 | 2.90 | Open | [ISA-12](docs/ISSUES.md#isa-12) |
+| [TOOL-04](docs/ISSUES.md#tool-04) | TOOL | IREE AME ecosystem audit and separate-project fork/upstream decision | PROC-01 (covered) → TOOL-04 | yes | 4 | 4 | 4 | 2.90 | Open | [TOOL-04](docs/ISSUES.md#tool-04) |
+| [ACCEL-01](docs/ISSUES.md#accel-01) | ACCEL | Programmable NPU/tensor accelerator, heterogeneous contract, and trace API | ISA-12 → TOOL-04 → ACCEL-01 | yes | 4 | 5 | 5 | 2.35 | Open | [ACCEL-01](docs/ISSUES.md#accel-01) |
+| [TOOL-03](docs/ISSUES.md#tool-03) | TOOL | IREE offline lowering/fusion trace contract, decoupled API, and feedback | ISA-12 → TOOL-04 → ACCEL-01 → TOOL-03 | yes | 2 | 3 | 4 | 2.30 | Open | [TOOL-03](docs/ISSUES.md#tool-03) |
+| [COV-14](docs/ISSUES.md#cov-14) | COV | IREE/AME-derived AI/NN/RL workload and trace-driven validation | TOOL-03 → COV-14 | yes | 2 | 3 | 4 | 2.30 | Open | [COV-14](docs/ISSUES.md#cov-14) |
+| [PERF-16](docs/ISSUES.md#perf-16) | PERF | Host x86 auto-vectorized/tensorized AME/MME kernel leaf (NEMU-referenced) | ISA-12 → TOOL-04 → PERF-16 | yes | 2 | 4 | 4 | 2.00 | Open | [PERF-16](docs/ISSUES.md#perf-16) |
 ## Deferred issues
 
 Deferred issues start only when their named trigger fires in [docs/ISSUES.md](docs/ISSUES.md)
