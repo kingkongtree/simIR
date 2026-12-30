@@ -56,7 +56,6 @@ gaps are closed; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02)
 
 | ID | Title | Category | Status | Priority | P | R | E | Score |
 |---|---|---|---|---:|---:|---:|---:|---:|
-| [COV-14](#cov-14) | IREE/AME-derived AI/NN/RL workload and trace-driven validation | COV | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [PERF-16](#perf-16) | Host x86 auto-vectorized/tensorized AME/MME kernel leaf (NEMU-referenced) | PERF | Open | P2 | 3 | 4 | 4 | 2.45 |
 | [TOOL-05](#tool-05) | Separate-project `iree-ame` fork and conforming trace-bundle exporter | TOOL | Open | P2 | 3 | 4 | 5 | 2.20 |
 | [ISA-13](#isa-13) | AME (Ztt) v0.6 / C950 MME pilot profile, ISA, and oracle | ISA | Open | P2 | 3 | 5 | 5 | 1.90 |
@@ -80,17 +79,6 @@ Covered capabilities are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
 
 ## Issue details
-
-### COV-14
-
-**IREE/AME-derived AI/NN/RL workload and trace-driven validation**
-
-- Category: COV | Status: Open | Priority: P2
-- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [ADR 0058](adr/0058-qemu-11-2-performance-gap-hot-path-profile-and-staged-speed-plan.md)
-- Goal: pin the dev/debug/demo workload set and validate lowering/fusion/routing/mapping plus AME backend selection through the decoupled trace feedback path.
-- Dependency: TOOL-03 → COV-14; TOOL-05 for AME-lowering rows; ISA-13/PERF-16 provide AME execution backends; parallel yes.
-- Steps: pin stock-IREE RVV rows (GEMM+epilogue, conv layout/pack, transformer MLP/attention slice, RL policy/value MLP) → add NEMU-style AME functional seeds recreated independently (no `nexus-am-ame` copy until license is resolved) and MIT `AME-operator` cases where applicable → run offline trace feedback comparisons of fusion/routing/mapping candidates → record provenance, flags, manifests, tolerance/integer-exact policy, QEMU/golden marker/checksum and checkpoint split/resume.
-- Acceptance: each workload records provenance, flags, ADR 0064 bundle/manifest, oracle/golden marker or tolerance match and deterministic repeated-run/checkpoint; at least one stock-IREE and one AME-target feedback iteration yields deterministic `feedback.json`; dev/debug/demo targets documented; new workloads opt-in and frozen pins unchanged.
 
 ### PERF-16
 
@@ -393,6 +381,7 @@ and removed from tracking. This section is a summary index only.
 | Trace/feedback backend, flow, interface consolidation (ADR 0065 refinement): backend candidates/capabilities keep AME draft and fork churn in manifest data; file-only producer→bundle→offline replay→feedback flow with additive legacy opgraph projection; SHA-256 artifact vs FNV-1a-64 buffer digest algebra; canonical compact JSON; v0.1 device command mapping to existing ACCEL ABI v1 tags; closed `ir` event enum and ABIs held; stdlib offline tooling, no new crate/dependency/unsafe/pin change | [ADR 0065](adr/0065-trace-backend-flow-interface-consolidation.md) |
 | Neutral matrix IR dialect, Linalg-subset offline importer, and shared golden sequence (TOOL-06 closure): `matrix-ir` 0.1 leaf schema with closed load/store/mma/transpose/fence ops, static shapes, dtype/accumulator/rounding/layout pairing, abstract tile/accumulator/memory resources, deterministic render, fail-closed verification, and shared INT8 GEMM golden ops; zero-dependency Rust canonical JSON Linalg-subset importer rejects generic/dynamic/unknown/raw-MLIR inputs without MLIR/LLVM/IREE linkage; 11 unit tests | [matrix-ir/lib.rs](../src/rust/matrix-ir/lib.rs), [matrix-ir/schema.rs](../src/rust/matrix-ir/schema.rs), [matrix-ir/linalg.rs](../src/rust/matrix-ir/linalg.rs), [ADR 0066](adr/0066-neutral-matrix-ir-linalg-subset-and-backend-dialects.md), [ir-dialects.md](dev/ir-dialects.md) |
 | Offline trace bundle contract, stock-IREE baseline exporter, replay/feedback adapter (TOOL-03 closure): stdlib-only `tools/trace` validator with canonical JSON, SHA-256 artifact and FNV-1a-64 buffer digest algebra, six fail-closed contract cases, env-gated stock-IREE baseline exporter emitting manifest/trace bundles, deterministic replay/feedback with fusion attribution and capability quarantine, v0.1 device command map, and additive opgraph `from-bundle` projection keeping `iree-dispatch-export-v1` green; repeated-run digests byte-identical, no IREE runtime/dependency/pin change | [tools/trace/bundle.py](../tools/trace/bundle.py), [tools/trace/iree_baseline.py](../tools/trace/iree_baseline.py), [tools/trace/test_bundle.py](../tools/trace/test_bundle.py), [tools/trace/test_iree_baseline.py](../tools/trace/test_iree_baseline.py), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [ADR 0065](adr/0065-trace-backend-flow-interface-consolidation.md), [offline-calibration.md](performance/offline-calibration.md) |
+| Stock-IREE AI/NN/RL workload pipeline and AME reference backend (COV-14 closure): five pinned stock-IREE workloads across dev/debug/demo tiers (GEMM/epilogue, conv layout/pack, transformer MLP/attention slice, RL policy/value MLP, AME-pilot GEMM/epilogue) compile on host and RISC-V RVV, capture host golden digests, derive `iree-lowering-export-v1` snapshots from real executable dumps, emit deterministic ADR 0064 bundles/feedback, and the pilot matches a recreated hand-encoded NEMU AME seed byte-for-byte with repeated-run digests identical; hermetic tests cover clean SKIP, fail-closed paths, encodings, and fake-shim determinism; no runtime/dependency or frozen pin change | [cov14.py](../tools/trace/cov14.py), [ame_reference.py](../tools/trace/ame_reference.py), [test_cov14.py](../tools/trace/test_cov14.py), [test_ame_reference.py](../tools/trace/test_ame_reference.py), [workloads.json](../tools/trace/workloads/workloads.json), [closure record](audits/2026-12-30-cov14-stock-iree-workload-pipeline.md), [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [offline-calibration.md](performance/offline-calibration.md) |
 
 ## Maintenance rule
 

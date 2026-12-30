@@ -130,3 +130,22 @@ exports fail closed with exit 2 and write nothing. The pinned baseline snapshot 
 [stock-iree-export.json](../../tools/trace/fixtures/stock-iree-export.json) with
 hermetic tests in [test_iree_baseline.py](../../tools/trace/test_iree_baseline.py);
 repeated runs yield byte-identical manifest/trace digests and `feedback.json`.
+
+## COV-14 stock-IREE workload pipeline
+
+`cov14.py run --out DIR` is the optional real-tool pipeline runner for the pinned
+[workloads.json](../../tools/trace/workloads/workloads.json) AI/NN/RL set (dev/debug/demo
+tiers): host compile and `iree-run-module` golden capture, RISC-V RVV compile with
+executable dumps, export derivation, ADR 0064 bundle build/replay, and deterministic
+`suite.json`/`record.json`/`feedback.json` emission. It is env-gated
+(`SIM_IREE_COMPILE`/`SIM_IREE_RUN_MODULE` or PATH), SKIPs cleanly when absent, and fails
+closed before writing on any compile/run/validation error.
+
+`ame_reference.py --out DIR` re-runs the `ame_gemm_epilogue_pilot` GEMM/epilogue through a
+recreated hand-encoded AME seed on an external NEMU AME checkout (`SIM_NEMU_BIN`,
+`SIM_RISCV_CC`, `SIM_RISCV_LD`, `SIM_RISCV_OBJCOPY`, `SIM_COV14_GOLDEN`) and records the
+byte-exact golden match. Hermetic tests live in
+[test_cov14.py](../../tools/trace/test_cov14.py) and
+[test_ame_reference.py](../../tools/trace/test_ame_reference.py); pins, digests, and the
+repeated-run evidence are in the
+[COV-14 closure record](../audits/2026-12-30-cov14-stock-iree-workload-pipeline.md).

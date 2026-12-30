@@ -24,7 +24,6 @@ trigger fires or a new issue is opened.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---:|---:|---:|---:|---|---|
-| [COV-14](docs/ISSUES.md#cov-14) | COV | IREE/AME-derived AI/NN/RL workload and trace-driven validation | TOOL-03 → COV-14 | yes | 3 | 3 | 4 | 2.75 | Open | [COV-14](docs/ISSUES.md#cov-14) |
 | [PERF-16](docs/ISSUES.md#perf-16) | PERF | Host x86 auto-vectorized/tensorized AME/MME kernel leaf (NEMU-referenced) | ADR 0062 feasibility (covered) → PERF-16 | yes | 3 | 4 | 4 | 2.45 | Open | [PERF-16](docs/ISSUES.md#perf-16) |
 | [TOOL-05](docs/ISSUES.md#tool-05) | TOOL | Separate-project `iree-ame` fork and conforming trace-bundle exporter | TOOL-04 decision (covered) → TOOL-05 | yes | 3 | 4 | 5 | 2.20 | Open | [TOOL-05](docs/ISSUES.md#tool-05) |
 | [ISA-13](docs/ISSUES.md#isa-13) | ISA | AME (Ztt) v0.6 / C950 MME pilot profile, ISA, and oracle | ISA-12 research (covered) → ISA-13 | yes | 3 | 5 | 5 | 1.90 | Open | [ISA-13](docs/ISSUES.md#isa-13) |
