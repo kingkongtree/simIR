@@ -56,18 +56,18 @@ gaps are closed; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02)
 
 | ID | Title | Category | Status | Priority | P | R | E | Score |
 |---|---|---|---|---:|---:|---:|---:|---:|
-| [COV-15](#cov-15) | Qwen/DeepSeek MCU complete-model and compiler/feedback infra watch | COVERAGE | Deferred | P3 | 2 | 5 | 5 | 1.45 |
-| [ISA-02](#isa-02) | Security and isolation extensions (Smmtt/CoVE/AP-TEE/IOPMP) | ISA | Deferred | P3 | 2 | 5 | 5 | 1.45 |
-| [ISA-06](#isa-06) | Remaining unprivileged ISA breadth | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
-| [ISA-08](#isa-08) | Remaining privileged and system ISA breadth | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
-| [ISA-09](#isa-09) | RVA23.1/RVB23.1 optional extensions and Zibi follow-up | ISA | Deferred | P2 | 3 | 3 | 3 | 3.00 |
+| [COV-15](#cov-15) | Qwen/DeepSeek MCU-style tiny-model and compiler/feedback infrastructure | COVERAGE | Open | P2 | 3 | 4 | 4 | 2.45 |
+| [ISA-02](#isa-02) | Security and isolation extensions (Smmtt/CoVE/AP-TEE/IOPMP) | ISA | Open | P3 | 2 | 5 | 5 | 1.45 |
+| [ISA-06](#isa-06) | Remaining unprivileged ISA breadth | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
+| [ISA-08](#isa-08) | Remaining privileged and system ISA breadth | ISA | Open | P2 | 3 | 3 | 4 | 2.75 |
+| [ISA-09](#isa-09) | RVA23.1/RVB23.1 optional extensions and Zibi follow-up | ISA | Open | P2 | 3 | 3 | 3 | 3.00 |
 | [COSIM-01](#cosim-01) | External co-sim bridge runtime | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [COSIM-02](#cosim-02) | TLM, Fast Models, and LISA adapters | COSIM | Deferred | P3 | 2 | 4 | 4 | 2.00 |
 | [RTL-01](#rtl-01) | RVFI trace and Verilator lockstep | COSIM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
 | [DV-03](#dv-03) | E-Trace 2.0 trace output conformance | DV | Deferred | P3 | 2 | 3 | 4 | 2.30 |
-| [HOST-02](#host-02) | Linux 7.5 KVM RISC-V host delta adoption | RUNTIME | Deferred | P2 | 3 | 3 | 3 | 3.00 |
-| [HOST-03](#host-03) | KVM guest second-vCPU preemption gap | RUNTIME | Deferred | P2 | 3 | 4 | 4 | 2.45 |
-| [PLAT-04](#plat-04) | OpenHarmony RISC-V platform entry | PLATFORM | Deferred | P2 | 3 | 4 | 4 | 2.45 |
+| [HOST-02](#host-02) | Linux 7.5 KVM RISC-V host delta adoption | RUNTIME | Open | P2 | 3 | 3 | 3 | 3.00 |
+| [HOST-03](#host-03) | KVM guest second-vCPU preemption gap | RUNTIME | Open | P2 | 3 | 4 | 4 | 2.45 |
+| [PLAT-04](#plat-04) | OpenHarmony RISC-V platform entry | PLATFORM | Open | P2 | 3 | 4 | 4 | 2.45 |
 | [PLAT-05](#plat-05) | AOSP Android RVA23 target study | PLATFORM | Deferred | P2 | 3 | 5 | 5 | 1.90 |
 | [PLAT-06](#plat-06) | QNX 8 RISC-V evaluation watch | PLATFORM | Deferred | P3 | 2 | 5 | 4 | 1.70 |
 | [PLAT-07](#plat-07) | Community and vendor platform direction watchlist | PLATFORM | Deferred | P3 | 2 | 3 | 2 | 2.80 |
@@ -79,19 +79,19 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 ### COV-15
 
-**Qwen/DeepSeek MCU-class complete-model and compiler/feedback infrastructure watch**
+**Qwen/DeepSeek MCU-style tiny-model and compiler/feedback infrastructure**
 
-- Category: COVERAGE | Status: Deferred (ecosystem, reference, and weight-asset trigger) | Priority: P3 | Risk: 5 | Effort: 5
+- Category: COVERAGE | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
 - Source: [ADR 0072](adr/0072-qwen-deepseek-mcu-model-workloads-and-compiler-feedback-deferral.md), [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md), [ADR 0063](adr/0063-tool04-iree-ame-ecosystem-and-fork.md), [ADR 0071](adr/0071-v06-ame-rvv-model-workloads-and-host-fp-kernels.md)
-- Trigger: an official stable AME (Ztt/MME) specification with a maintained compiler and simulator ecosystem exists, a licensed complete MCU-scale Qwen/DeepSeek-style tokenizer and weight asset or owner-approved reproducible training recipe with golden is available, and community simulation/compiler practice is mature enough to bound scope; owner reopens this issue.
-- TODO: Evaluate and, if triggered, deliver a complete tokenizer/config/weights asset with license and SHA pin; INT8/FP32 tile packing and loader; compiler/IR lowering plus `simir.feedback/0.1` tuning loop; bare-metal MCU guest with AME INT8/FP32 + RVV + hostsimd and AME INT8 host AVX2 kernel; optional embedded-Linux official small Qwen weights tier; IREE/PyTorch golden; counters and checkpoint split/resume for hour-scale simulation.
-- Acceptance: no action until triggered; when reopened, complete tokenizer and weight asset produces deterministic end-to-end generation matching golden within pinned tolerance, with AME/RVV counters and checkpointed long run, without frozen profile, oracle, binary-parity, or license violations.
+- Trigger: reopened by owner decision 2026-12-31; accepts a self-trained or distilled Qwen/DeepSeek-style MCU-scale tiny model with complete tokenizer and complete weights plus llama2.c-like weights and complete inference/infrastructure assets. Official large Qwen/DeepSeek weights, AME compiler/simulator ecosystem maturity, and full Qwen4 simulation remain deferred triggers.
+- TODO: Deliver a complete MCU-scale Qwen/DeepSeek-style tiny model with complete tokenizer/config/weights and SHA-deterministic generated assets, plus a llama2.c-style reference weight/tokenizer path; INT8/FP32 tile packing and loader; compiler/IR lowering and `simir.feedback/0.1` tuning loop; bare-metal MCU guest with AME INT8/FP32 + RVV + hostsimd and AME INT8 host AVX2 kernel; IREE/PyTorch golden; counters, full generation, and checkpoint split/resume for hour-scale simulation.
+- Acceptance: complete tokenizer and complete weight assets produce deterministic end-to-end MCU-scale generation matching pinned golden within tolerance, with AME/RVV counters and checkpointed long run, without frozen profile/oracle/license violations; no full Qwen4 or C950 binary-parity claim.
 
 ### ISA-02
 
 **Security and isolation extensions (Smmtt, CoVE/AP-TEE, IOPMP)**
 
-- Category: ISA | Status: Deferred (concrete scenario required) | Priority: P3
+- Category: ISA | Status: Open | Priority: P3
 - Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages)
 - Trigger: a concrete threat model and first ADR selecting an implementable subset.
 - TODO: Gap GAP-11 — Smmtt, CoVE/AP-TEE, and IOPMP after a threat model and first ADR;
@@ -103,7 +103,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **Remaining unprivileged ISA breadth**
 
-- Category: ISA | Status: Deferred (concrete consumer required) | Priority: P2
+- Category: ISA | Status: Open | Priority: P2
 - Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md)
 - Trigger: a concrete RV64 guest or workload needs a remaining ratified unprivileged group;
   RV32I/RV32E/RV64E also require an architecture-width ADR before intake.
@@ -117,7 +117,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **Remaining privileged and system ISA breadth**
 
-- Category: ISA | Status: Deferred (concrete consumer required) | Priority: P2
+- Category: ISA | Status: Open | Priority: P2
 - Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md)
 - Trigger: a concrete guest, OS, or threat model needs a remaining ratified privileged group.
 - TODO: Gap GAP-12 — Smstateen/Ssstateen, Smcsrind/Sscsrind, Smepmp, Smcntrpmf, Smrnmi,
@@ -131,7 +131,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **RVA23.1/RVB23.1 optional extensions and Zibi follow-up**
 
-- Category: ISA | Status: Deferred (toolchain and oracle required) | Priority: P2
+- Category: ISA | Status: Open | Priority: P2
 - Source: [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md)
 - Trigger: a consumer needs an RVA23.1/RVB23.1 optional extension or Zibi, and the pinned
   LLVM MC/QEMU oracle accepts its encodings (LLVM 21 and the staged QEMU 11.2.0 reference
@@ -191,7 +191,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **Linux 7.5 KVM RISC-V host delta adoption**
 
-- Category: RUNTIME | Status: Deferred | Priority: P2 | Risk: 3 | Effort: 3
+- Category: RUNTIME | Status: Open | Priority: P2 | Risk: 3 | Effort: 3
 - Trigger: the Linux 7.5 KVM RISC-V change set pinned (current mainline is Linux 7.3 LTS;
   `HOST-01` is covered; 7.4 tarball staged).
 - Goal: cover Linux 7.5 KVM RISC-V deltas: G-stage PTE age, XArray hart-vCPU MSI
@@ -205,7 +205,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **KVM guest second-vCPU preemption gap**
 
-- Category: RUNTIME | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
+- Category: RUNTIME | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
 - Trigger: Linux 7.5 KVM delta adoption or a kvm-riscv guest preemption fix is pinned.
 - Goal: root-cause the observed `KVM_CREATE_VCPU` id 1 `KVM_RUN` non-return in the
   `kvm-smp` experiment (missing guest preemption/interrupt path in Linux kvm-riscv on
@@ -219,7 +219,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 **OpenHarmony RISC-V platform entry**
 
-- Category: PLATFORM | Status: Deferred | Priority: P2 | Risk: 4 | Effort: 4
+- Category: PLATFORM | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
 - Trigger: a concrete device or consumer target with a pinned image or build recipe.
 - Goal: assess the lightweight MCU-class entry separately from the Linux-based standard
   system and publish the device and rootfs gap set.

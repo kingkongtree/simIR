@@ -20,10 +20,19 @@ surface.
 ## Open issues
 
 Open issues are the active work queue. Deferred issues start only when their named
-trigger fires or a new issue is opened.
+trigger fires or a new issue is opened. The open rows below were reopened by owner
+decision on 2026-12-31; closing them does not reclassify deferred work.
 
-No open issues remain. The next scheduled items are the Deferred rows below; closing
-all open rows does not reclassify deferred work.
+| ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
+|---|---|---|---|---:|---:|---:|---:|---|---|
+| [HOST-02](docs/ISSUES.md#host-02) | RUNTIME | Linux 7.5 KVM RISC-V host delta adoption | HOST-01 (covered) → HOST-02 | no | 3 | 3 | 3 | 3.00 | Open | [HOST-02](docs/ISSUES.md#host-02) |
+| [ISA-09](docs/ISSUES.md#isa-09) | ISA | RVA23.1/RVB23.1 optional extensions and Zibi follow-up | PROC-01 (covered) → ISA-09 | yes | 3 | 3 | 3 | 3.00 | Open | [ISA-09](docs/ISSUES.md#isa-09) |
+| [ISA-06](docs/ISSUES.md#isa-06) | ISA | Remaining unprivileged ISA breadth groups | PROC-01 (covered) → ISA-06 | yes | 3 | 3 | 4 | 2.75 | Open | [ISA-06](docs/ISSUES.md#isa-06) |
+| [ISA-08](docs/ISSUES.md#isa-08) | ISA | Remaining privileged and system ISA breadth groups | PROC-01 (covered) → ISA-08 | yes | 3 | 3 | 4 | 2.75 | Open | [ISA-08](docs/ISSUES.md#isa-08) |
+| [HOST-03](docs/ISSUES.md#host-03) | RUNTIME | KVM guest second-vCPU preemption gap | HOST-02 → HOST-03 | no | 3 | 4 | 4 | 2.45 | Open | [HOST-03](docs/ISSUES.md#host-03) |
+| [PLAT-04](docs/ISSUES.md#plat-04) | PLATFORM | OpenHarmony RISC-V platform entry | PLAT-01 (covered) → PLAT-04; COV-12 (covered, standard system) | yes | 3 | 4 | 4 | 2.45 | Open | [PLAT-04](docs/ISSUES.md#plat-04) |
+| [COV-15](docs/ISSUES.md#cov-15) | COVERAGE | Qwen/DeepSeek MCU-style tiny-model and compiler/feedback infrastructure | owner reopened; self-trained/distilled tiny model + llama2.c-like weights | yes | 3 | 4 | 4 | 2.45 | Open | [COV-15](docs/ISSUES.md#cov-15) |
+| [ISA-02](docs/ISSUES.md#isa-02) | ISA | Security and isolation subset after ADR (Smmtt/CoVE/AP-TEE/IOPMP) | ISA-08 → ISA-02 | no | 2 | 5 | 5 | 1.45 | Open | [ISA-02](docs/ISSUES.md#isa-02) |
 
 
 ## Deferred issues
@@ -33,21 +42,13 @@ or an open predecessor closes.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---:|---:|---:|---:|---|---|
-| [HOST-02](docs/ISSUES.md#host-02) | RUNTIME | Linux 7.5 KVM RISC-V host delta adoption | HOST-01 (covered) → HOST-02 | no | 3 | 3 | 3 | 3.00 | Deferred | [HOST-02](docs/ISSUES.md#host-02) |
-| [ISA-09](docs/ISSUES.md#isa-09) | ISA | RVA23.1/RVB23.1 optional extensions and Zibi follow-up | PROC-01 (covered) → ISA-09 | yes | 3 | 3 | 3 | 3.00 | Deferred | [ISA-09](docs/ISSUES.md#isa-09) |
 | [PLAT-07](docs/ISSUES.md#plat-07) | PLATFORM | Community and vendor platform direction watchlist | PROC-01 (covered) scan; PLAT-02 (assessed), ISA-09 | yes | 2 | 3 | 2 | 2.80 | Deferred | [PLAT-07](docs/ISSUES.md#plat-07) |
-| [ISA-06](docs/ISSUES.md#isa-06) | ISA | Remaining unprivileged ISA breadth groups | PROC-01 (covered) → ISA-06 | yes | 3 | 3 | 4 | 2.75 | Deferred | [ISA-06](docs/ISSUES.md#isa-06) |
-| [ISA-08](docs/ISSUES.md#isa-08) | ISA | Remaining privileged and system ISA breadth groups | PROC-01 (covered) → ISA-08 | yes | 3 | 3 | 4 | 2.75 | Deferred | [ISA-08](docs/ISSUES.md#isa-08) |
 | [COSIM-01](docs/ISSUES.md#cosim-01) | COSIM | External co-sim bridge runtime | TIM-01 (covered) → COSIM-01 | yes | 3 | 4 | 4 | 2.45 | Deferred | [COSIM-01](docs/ISSUES.md#cosim-01) |
-| [HOST-03](docs/ISSUES.md#host-03) | RUNTIME | KVM guest second-vCPU preemption gap | HOST-02 → HOST-03 | no | 3 | 4 | 4 | 2.45 | Deferred | [HOST-03](docs/ISSUES.md#host-03) |
-| [PLAT-04](docs/ISSUES.md#plat-04) | PLATFORM | OpenHarmony RISC-V platform entry | PLAT-01 (covered) → PLAT-04; COV-12 (covered, standard system) | yes | 3 | 4 | 4 | 2.45 | Deferred | [PLAT-04](docs/ISSUES.md#plat-04) |
 | [RTL-01](docs/ISSUES.md#rtl-01) | COSIM | RVFI trace and Verilator lockstep | TIM-01 (covered) → RTL-01 | yes | 3 | 4 | 4 | 2.45 | Deferred | [RTL-01](docs/ISSUES.md#rtl-01) |
 | [DV-03](docs/ISSUES.md#dv-03) | DV | E-Trace 2.0 trace output conformance | RTL-01 → DV-03 | yes | 2 | 3 | 4 | 2.30 | Deferred | [DV-03](docs/ISSUES.md#dv-03) |
 | [COSIM-02](docs/ISSUES.md#cosim-02) | COSIM | TLM, Fast Models, LISA adapters | COSIM-01 → COSIM-02 | no | 2 | 4 | 4 | 2.00 | Deferred | [COSIM-02](docs/ISSUES.md#cosim-02) |
 | [PLAT-05](docs/ISSUES.md#plat-05) | PLATFORM | AOSP Android RVA23 target study | ISA-01 (covered), ISA-06, ISA-08, ISA-09 → PLAT-05; PLAT-01 (covered), COV-12 (covered) | yes | 3 | 5 | 5 | 1.90 | Deferred | [PLAT-05](docs/ISSUES.md#plat-05) |
 | [PLAT-06](docs/ISSUES.md#plat-06) | PLATFORM | QNX 8 RISC-V evaluation watch | vendor BSP trigger | yes | 2 | 5 | 4 | 1.70 | Deferred | [PLAT-06](docs/ISSUES.md#plat-06) |
-| [COV-15](docs/ISSUES.md#cov-15) | COVERAGE | Qwen/DeepSeek MCU complete-model and compiler/feedback infrastructure watch | ecosystem/reference/weight trigger | yes | 2 | 5 | 5 | 1.45 | Deferred | [COV-15](docs/ISSUES.md#cov-15) |
-| [ISA-02](docs/ISSUES.md#isa-02) | ISA | Security and isolation subset after ADR (Smmtt/CoVE/AP-TEE/IOPMP) | ISA-08 → ISA-02 | no | 2 | 5 | 5 | 1.45 | Deferred | [ISA-02](docs/ISSUES.md#isa-02) |
 
 ## Execution order
 

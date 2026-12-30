@@ -132,3 +132,14 @@ deferring the work until the external ecosystem and simulation references mature
   (`COV-14`, `ISA-13`, `PERF-16`, `ACCEL-02`, `TOOL-05`) stays covered and unchanged.
 - Any future Qwen/DeepSeek MCU workload or AME compiler/feedback proposal must start from
   the `COV-15` trigger and this ADR's five-layer infrastructure boundary.
+
+
+## Amendment — 2026-12-31
+
+The owner reopened the direction and accepted a self-trained or distilled
+Qwen/DeepSeek-style MCU-scale tiny model with llama2.c-like weights and complete
+tokenizer/weight assets. The original deferral remains the record for official large
+Qwen/DeepSeek weights, official stable AME compiler/simulator practice, and any full
+Qwen4 claim; COV-15 is now Open for the self-trained/distilled MCU tier. The owner also
+reopened PLAT-04, HOST-02, HOST-03, ISA-02, ISA-06, ISA-08, and ISA-09 in the same issue
+register update.
