@@ -430,8 +430,16 @@ fn two_axis_words_leaf_controls_and_relaxed_surface_rules() {
         assert!(text.contains(leaf), "missing leaf {leaf}: {text}");
     }
     assert!(text.contains("available=no"));
-    // Unavailable native leaves fail closed.
-    let out = simctl(&["run", elf_path, "--accel", "dbt"]);
+    // Available native lowered-block leaf runs at state accuracy; unavailable
+    // intra-machine threading fails closed.
+    let out = simctl(&["run", elf_path, "--accel", "dbt", "--max-steps", "16"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = simctl(&["run", elf_path, "--accel", "intra-machine-mt"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("spike-gated"));
 

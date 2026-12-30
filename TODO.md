@@ -24,12 +24,6 @@ trigger fires or a new issue is opened.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---:|---:|---:|---:|---|---|
-| [PERF-11](docs/ISSUES.md#perf-11) | PERF | Interpreter step-harness hot-path removal | none | yes | 4 | 2 | 3 | 3.75 | Open | [PERF-11](docs/ISSUES.md#perf-11) |
-| [PERF-12](docs/ISSUES.md#perf-12) | PERF | Semantic acceleration leaf effectiveness | none | yes | 3 | 2 | 2 | 3.55 | Open | [PERF-12](docs/ISSUES.md#perf-12) |
-| [PERF-13](docs/ISSUES.md#perf-13) | PERF | Block-level interpreted execution engine | PERF-11 → PERF-13 | no | 3 | 3 | 4 | 2.75 | Open | [PERF-13](docs/ISSUES.md#perf-13) |
-| [PERF-14](docs/ISSUES.md#perf-14) | PERF | Native DBT/JIT re-evaluation for QEMU-class throughput | PERF-11 → PERF-13 → PERF-14 | yes | 3 | 4 | 5 | 2.20 | Open | [PERF-14](docs/ISSUES.md#perf-14) |
-| [PERF-15](docs/ISSUES.md#perf-15) | PERF | Deterministic multi-hart non-cooperative parallelism | PERF-13 → PERF-15 | yes | 2 | 5 | 5 | 1.45 | Open | [PERF-15](docs/ISSUES.md#perf-15) |
-
 ## Deferred issues
 
 Deferred issues start only when their named trigger fires in [docs/ISSUES.md](docs/ISSUES.md)

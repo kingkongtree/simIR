@@ -114,6 +114,15 @@ impl DeviceModel {
         }
     }
 
+    #[inline]
+    fn next_clock_deadline_ticks(&self) -> Option<u64> {
+        match self {
+            Self::Native(device) => device.next_clock_deadline_ticks(),
+            Self::Ir(_) => None,
+        }
+    }
+
+    #[inline]
     fn tick_irq_changed(&mut self, ticks: u64) -> bool {
         match self {
             Self::Native(device) => device.tick_irq_changed(ticks),
@@ -293,6 +302,10 @@ pub struct Memory {
     clocked_devices: Vec<usize>,
     /// Slot index of the test-exit device, if any; avoids scanning every slot per step.
     test_exit_device: Option<usize>,
+    /// Slot index of the goldfish RTC clocked device, if any.
+    rtc: Option<usize>,
+    /// Cached "recognized guest exit word currently latched" flag for the block loop.
+    test_exit_ready: bool,
     /// Host-backed virtio frontends; empty unless a HostPlan was explicitly injected.
     hosts: Vec<HostSlot>,
     irq_routes: Vec<IrqRoute>,
@@ -305,16 +318,32 @@ pub struct Memory {
     aplic_s: Option<usize>,
     /// Optional L2 derived RAM page cache; `None` on the L1 default path.
     ram_cache: Option<accel::RamPageCache>,
-    /// Optional L2 per-hart cached interrupt lines; `None` on the L1 default path.
-    irq_cache: Option<accel::IrqCache>,
+    /// Baked-in deterministic per-hart interrupt-line cache (always installed; the
+    /// `IRQ_CACHE` leaf is a visibility knob, not a requirement for correctness).
+    irq_cache: accel::IrqCache,
+    /// True when no device window overlaps RAM, so RAM-first fetch/read/write ordering is
+    /// exactly equivalent to device-first probing. Computed once at construction.
+    ram_first: bool,
+    /// True when a bounded DMA pump hit its transfer cap and left deferred work for the
+    /// next tick. Boards without pending work skip the per-step DMA scan entirely.
+    dma_deferred: bool,
+    /// Bitmask of harts holding a live LR reservation; skips the overlap scan when empty.
+    reservations_active: u64,
     /// Selected host acceleration tier (host configuration, not checkpointed).
     perf_tier: crate::PerfTier,
     /// Enabled acceleration leaves (host configuration, not checkpointed).
     leaves: crate::AccelLeaves,
+    /// True only when the `DIRECT_MEMORY` leaf is enabled and the backing store is shared
+    /// contiguous RAM, so sparse boards pay no shared-slice probe on every RAM access.
+    direct_memory: bool,
     /// Cached ACLINT `mtime`, advanced by [`Memory::tick`] and refreshed on guest writes and
     /// checkpoint restore.
     time: u64,
     clock_ticks: u64,
+    /// Raw ticks elapsed since the clocked devices were last advanced (lazy timer path).
+    clocked_pending_ticks: u64,
+    /// Raw ticks until the earliest possible clocked interrupt transition; `u64::MAX` none.
+    clocked_deadline_ticks: u64,
     harts: usize,
     stats: KernelStats,
     /// Per-hart LR reservation `(physical address, width)`; writes to an overlapping range
@@ -324,8 +353,20 @@ pub struct Memory {
     /// of them bumps `tlb_epoch`, which is what keeps the cache architecturally invisible
     /// even when software rewrites a page table without executing a fence.
     tlb_watch: Vec<u64>,
+    /// Low-bit Bloom filter of `tlb_watch` pages for a one-test store fast path.
+    tlb_watch_bloom: u64,
     /// Translation-cache generation; a hart reuses a cached leaf only while it matches.
     tlb_epoch: u64,
+    /// Sorted set of physical code pages a hart's instruction cache depends on; a store to
+    /// any of them bumps `code_epoch` so cached decoded instructions stay SMC-exact.
+    code_watch: Vec<u64>,
+    /// Low-bit Bloom filter of `code_watch` pages.
+    code_watch_bloom: u64,
+    /// Code-write generation; monotonic, cleared nowhere.
+    code_epoch: u64,
+    /// Set when a guest write touches the console UART so the block loop yields to the
+    /// outer marker-scanning loop at the exact step output can grow.
+    uart_event: bool,
     /// Set while the translator itself writes a PTE (hardware A/D update) so that store does
     /// not invalidate the cache that produced it.
     tlb_suppress: bool,
@@ -600,6 +641,7 @@ impl Memory {
             })
             .map(|(index, _)| index)
             .collect();
+        let rtc = index_of(DeviceKind::GoldfishRtc);
         let imsic_m = slots
             .iter()
             .position(|slot| matches!(slot.spec, DeviceSpec::Imsic { mmode: true, .. }));
@@ -707,6 +749,8 @@ impl Memory {
             dma_devices,
             clocked_devices,
             test_exit_device,
+            rtc,
+            test_exit_ready: false,
             hosts: host_slots,
             irq_routes,
             aclint,
@@ -717,18 +761,34 @@ impl Memory {
             aplic_m,
             aplic_s,
             ram_cache: None,
-            irq_cache: None,
+            irq_cache: accel::IrqCache::new(),
+            ram_first: true,
+            dma_deferred: false,
+            reservations_active: 0,
             perf_tier: crate::PerfTier::Default,
             leaves: crate::AccelLeaves::NONE,
+            direct_memory: false,
             time: 0,
             clock_ticks: 1,
+            clocked_pending_ticks: 0,
+            clocked_deadline_ticks: u64::MAX,
             harts,
             stats: KernelStats::default(),
             reservations: [None; MAX_HARTS],
             tlb_watch: Vec::new(),
+            tlb_watch_bloom: 0,
             tlb_epoch: 0,
+            code_watch: Vec::new(),
+            code_watch_bloom: 0,
+            code_epoch: 0,
+            uart_event: false,
             tlb_suppress: false,
         };
+        mem.ram_first = !board
+            .ram
+            .iter()
+            .any(|region| mem.devices_overlap(region.base, region.end().unwrap_or(u64::MAX)));
+        mem.refresh_clocked_deadline();
         mem.sync_plic();
         Ok(mem)
     }
@@ -762,6 +822,7 @@ impl Memory {
         if let Some(index) = self.test_exit_device {
             self.slots[index].device.clear_test_exit();
         }
+        self.test_exit_ready = false;
     }
 
     /// Select the legacy acceleration tier; sugar over [`Memory::set_accel_leaves`].
@@ -775,6 +836,8 @@ impl Memory {
     /// `HOST_SIMD` enables runtime-probed host-SIMD device kernels.
     pub fn set_accel_leaves(&mut self, leaves: crate::AccelLeaves) {
         self.leaves = leaves;
+        self.direct_memory =
+            self.store.is_shared() && leaves.contains(crate::AccelLeaves::DIRECT_MEMORY);
         self.perf_tier = if leaves.contains(crate::AccelLeaves::WFI_IDLE)
             || leaves.contains(crate::AccelLeaves::PARALLEL_BATCH)
         {
@@ -789,11 +852,7 @@ impl Memory {
         } else {
             None
         };
-        self.irq_cache = if leaves.contains(crate::AccelLeaves::IRQ_CACHE) {
-            Some(accel::IrqCache::new())
-        } else {
-            None
-        };
+        self.irq_cache.invalidate();
         if let Some(slot) = &mut self.accel {
             slot.device
                 .set_simd_enabled(leaves.contains(crate::AccelLeaves::HOST_SIMD));
@@ -816,10 +875,9 @@ impl Memory {
         }
     }
 
+    #[inline]
     fn invalidate_irq_cache(&self) {
-        if let Some(cache) = &self.irq_cache {
-            cache.invalidate();
-        }
+        self.irq_cache.invalidate();
     }
 
     /// Board RAM regions (useful for tests/diagnostics).
@@ -869,6 +927,7 @@ impl Memory {
         if let Some(index) = self.uart {
             self.slots[index].device.push_uart_input(bytes);
             self.sync_plic();
+            self.invalidate_irq_cache();
         }
     }
 
@@ -888,6 +947,27 @@ impl Memory {
         self.tick_dispatches_observed(1, sink);
     }
 
+    /// Raw ticks until the earliest clocked interrupt deadline can change, or `None` when
+    /// no clocked event is pending.
+    #[inline]
+    pub fn raw_ticks_until_clock_event(&self) -> Option<u64> {
+        if self.clocked_deadline_ticks == u64::MAX {
+            None
+        } else {
+            Some(
+                self.clocked_deadline_ticks
+                    .saturating_sub(self.clocked_pending_ticks),
+            )
+        }
+    }
+
+    /// True when no host/accelerator source can wake an idle hart asynchronously, so a
+    /// relaxed idle fast-forward may jump directly to the next clocked/timer deadline.
+    #[inline]
+    pub fn idle_batch_safe(&self) -> bool {
+        self.hosts.is_empty() && self.accel.is_none() && self.simt.is_none() && !self.dma_deferred
+    }
+
     /// Advance the platform clock by `dispatches` normal step ticks in one batched call.
     ///
     /// Equivalent to calling [`Memory::tick`] `dispatches` times for device clock math and
@@ -898,13 +978,35 @@ impl Memory {
         self.tick_dispatches_observed(dispatches, None);
     }
 
+    #[inline]
     fn tick_dispatches_observed(&mut self, dispatches: u64, mut sink: Option<&mut dyn EventSink>) {
+        if sink.is_none()
+            && dispatches == 1
+            && self.hosts.is_empty()
+            && self.accel.is_none()
+            && self.simt.is_none()
+            && !self.dma_deferred
+        {
+            if self.clock_ticks != 0 && self.tick_one_common() {
+                self.invalidate_irq_cache();
+                self.sync_plic();
+            }
+            return;
+        }
+        // Any deferred clocked ticks must be materialized before generic host/accelerator/
+        // multi-dispatch work samples device state.
+        if self.clocked_pending_ticks != 0 && self.flush_clocked_ticks() {
+            self.invalidate_irq_cache();
+            self.sync_plic();
+        }
         // Host completions are sampled once per step attempt, even when the platform clock
         // is frozen; boards without host bindings skip this entirely (no syscalls).
         if !self.hosts.is_empty() {
-            self.poll_hosts();
-            self.sync_plic();
-            self.invalidate_irq_cache();
+            let changed = self.poll_hosts();
+            if changed {
+                self.sync_plic();
+                self.invalidate_irq_cache();
+            }
         }
         if dispatches == 0 {
             return;
@@ -945,46 +1047,87 @@ impl Memory {
         }
         let ticks = self.clock_ticks.saturating_mul(dispatches);
         self.stats.clock_ticks = self.stats.clock_ticks.saturating_add(dispatches);
-        if self.irq_cache.is_some() {
-            let mut irq_changed = false;
-            for i in 0..self.clocked_devices.len() {
-                let index = self.clocked_devices[i];
-                irq_changed |= self.slots[index].device.tick_irq_changed(ticks);
-                self.stats.device_ticks = self.stats.device_ticks.saturating_add(dispatches);
-            }
-            if self.aclint.is_some() {
-                self.time = self.time.wrapping_add(ticks);
-            }
-            if !self.dma_devices.is_empty() {
-                self.pump_dma();
-                irq_changed = true;
-            }
-            if irq_changed {
-                self.invalidate_irq_cache();
-                self.sync_plic();
-            }
-            return;
-        }
+        let mut irq_changed = false;
         for i in 0..self.clocked_devices.len() {
             let index = self.clocked_devices[i];
-            self.slots[index].device.tick(ticks);
+            irq_changed |= self.slots[index].device.tick_irq_changed(ticks);
             self.stats.device_ticks = self.stats.device_ticks.saturating_add(dispatches);
         }
+        self.refresh_clocked_deadline();
         if self.aclint.is_some() {
             self.time = self.time.wrapping_add(ticks);
         }
-        self.pump_dma();
-        self.sync_plic();
+        // Device accesses pump DMA synchronously; only a cap-limited pump leaves deferred
+        // work that the next tick must finish.
+        if self.dma_deferred && self.pump_dma() {
+            irq_changed = true;
+        }
+        if irq_changed {
+            self.invalidate_irq_cache();
+            self.sync_plic();
+        }
+    }
+
+    fn refresh_clocked_deadline(&mut self) {
+        let mut best = u64::MAX;
+        if let Some(aclint) = self.aclint
+            && let Some(delta) = self.slots[aclint].device.next_clock_deadline_ticks()
+        {
+            best = best.min(delta);
+        }
+        if let Some(rtc) = self.rtc
+            && let Some(delta) = self.slots[rtc].device.next_clock_deadline_ticks()
+        {
+            best = best.min(delta);
+        }
+        self.clocked_deadline_ticks = best;
+    }
+
+    /// Advance every clocked device by the accumulated raw ticks and report whether any
+    /// interrupt line changed. Also refreshes the next-transition deadline.
+    fn flush_clocked_ticks(&mut self) -> bool {
+        let ticks = std::mem::take(&mut self.clocked_pending_ticks);
+        let mut irq_changed = false;
+        if ticks != 0 {
+            for i in 0..self.clocked_devices.len() {
+                let index = self.clocked_devices[i];
+                irq_changed |= self.slots[index].device.tick_irq_changed(ticks);
+            }
+        }
+        self.refresh_clocked_deadline();
+        irq_changed
+    }
+
+    #[inline]
+    fn tick_one_common(&mut self) -> bool {
+        let ticks = self.clock_ticks;
+        self.stats.clock_ticks = self.stats.clock_ticks.saturating_add(1);
+        self.stats.device_ticks = self
+            .stats
+            .device_ticks
+            .saturating_add(self.clocked_devices.len() as u64);
+        if self.aclint.is_some() {
+            self.time = self.time.wrapping_add(ticks);
+        }
+        self.clocked_pending_ticks = self.clocked_pending_ticks.wrapping_add(ticks);
+        if self.clocked_pending_ticks >= self.clocked_deadline_ticks {
+            return self.flush_clocked_ticks();
+        }
+        false
     }
 
     /// Drain pending two-phase DMA requests. Bounded per call; boards without DMA-capable
     /// frontends return immediately. Completion errors are dropped: the device has already
-    /// failed closed on a short transfer.
-    fn pump_dma(&mut self) {
+    /// failed closed on a short transfer. Returns whether any request progressed and sets
+    /// `dma_deferred` when the cap was hit with remaining potential work.
+    fn pump_dma(&mut self) -> bool {
         const MAX_DMA_TRANSFERS: usize = 4096;
         if self.dma_devices.is_empty() && self.accel.is_none() && self.simt.is_none() {
-            return;
+            self.dma_deferred = false;
+            return false;
         }
+        self.dma_deferred = false;
+        let mut any = false;
         for _ in 0..MAX_DMA_TRANSFERS {
             let mut progressed = false;
             for i in 0..self.dma_devices.len() {
@@ -1010,9 +1153,12 @@ impl Memory {
                 progressed = true;
             }
             if !progressed {
-                return;
+                return any;
             }
+            any = true;
         }
+        self.dma_deferred = true;
+        any
     }
 
     /// Service one DMA request against board RAM. A returned vector shorter than the
@@ -1030,6 +1176,7 @@ impl Memory {
             if self.store.load(request.addr, &request.bytes).is_err() {
                 return Vec::new();
             }
+            self.note_code_write(request.addr, len as u64);
             self.invalidate_ram_cache();
             self.invalidate_reservations(request.addr, len.min(u32::MAX as usize) as u32);
             request.bytes.clone()
@@ -1069,7 +1216,8 @@ impl Memory {
     /// Sample host completions once per tick: a reported completion raises the frontend's
     /// vring interrupt; an error fails the frontend closed. The backend itself decides
     /// whether a syscall is needed (idle backends with no in-flight request do none).
-    fn poll_hosts(&mut self) {
+    fn poll_hosts(&mut self) -> bool {
+        let mut changed = false;
         for i in 0..self.hosts.len() {
             let device = self.hosts[i].device;
             let polled = self.hosts[i].backend.poll();
@@ -1078,15 +1226,18 @@ impl Memory {
                     if let Some(mmio) = self.host_mmio(device) {
                         mmio.host_interrupt();
                     }
+                    changed = true;
                 }
                 Ok(false) => {}
                 Err(_) => {
                     if let Some(mmio) = self.host_mmio(device) {
                         mmio.fail_host();
                     }
+                    changed = true;
                 }
             }
         }
+        changed
     }
 
     fn host_mmio(&mut self, device: usize) -> Option<&mut devices::VirtioMmio> {
@@ -1160,6 +1311,7 @@ impl Memory {
                 return devices::pcie::DMA_ERR_TX_FAIL;
             }
             self.invalidate_reservations(translated.addr, chunk.min(u64::from(u32::MAX)) as u32);
+            self.note_code_write(translated.addr, chunk);
             offset += chunk;
         }
         self.invalidate_ram_cache();
@@ -1305,21 +1457,30 @@ impl Memory {
         }
     }
 
+    #[inline]
     fn invalidate_reservations(&mut self, addr: u64, width: u32) {
+        if self.reservations_active == 0 {
+            return;
+        }
         let end = addr.saturating_add(u64::from(width));
-        for slot in &mut self.reservations {
+        let mut active = 0u64;
+        for (hart, slot) in self.reservations.iter_mut().enumerate() {
             if let Some((pa, pw)) = *slot {
                 let pa_end = pa.saturating_add(u64::from(pw));
                 if addr < pa_end && pa < end {
                     *slot = None;
+                } else {
+                    active |= 1u64 << hart;
                 }
             }
         }
+        self.reservations_active = active;
     }
 
     /// A store landed on `[addr, addr + width)`. If it touches a page some hart's translation
     /// cache read a PTE from, bump the epoch so those cached leaves stop being trusted.
     /// Writes wider than a few pages are handled conservatively: one bump covers them all.
+    #[inline]
     fn note_pte_write(&mut self, addr: u64, width: u64) {
         if self.tlb_suppress || self.tlb_watch.is_empty() || width == 0 {
             return;
@@ -1327,9 +1488,29 @@ impl Memory {
         let first = addr >> TLB_PAGE_SHIFT;
         let last = addr.saturating_add(width - 1) >> TLB_PAGE_SHIFT;
         let bump = last.saturating_sub(first) > TLB_WATCH_SPAN
-            || (first..=last).any(|page| self.tlb_watch.binary_search(&page).is_ok());
+            || (first..=last).any(|page| {
+                self.tlb_watch_bloom & (1u64 << (page & 63)) != 0
+                    && self.tlb_watch.binary_search(&page).is_ok()
+            });
         if bump {
             self.tlb_epoch = self.tlb_epoch.wrapping_add(1);
+        }
+    }
+
+    #[inline]
+    fn note_code_write(&mut self, addr: u64, width: u64) {
+        if self.code_watch.is_empty() || width == 0 {
+            return;
+        }
+        let first = addr >> TLB_PAGE_SHIFT;
+        let last = addr.saturating_add(width - 1) >> TLB_PAGE_SHIFT;
+        let bump = last.saturating_sub(first) > TLB_WATCH_SPAN
+            || (first..=last).any(|page| {
+                self.code_watch_bloom & (1u64 << (page & 63)) != 0
+                    && self.code_watch.binary_search(&page).is_ok()
+            });
+        if bump {
+            self.code_epoch = self.code_epoch.wrapping_add(1);
         }
     }
 
@@ -1338,6 +1519,11 @@ impl Memory {
         candidate
             .checked_sub(1)
             .filter(|&index| addr < self.slots[index].end)
+    }
+
+    #[inline]
+    fn is_dma_device(&self, index: usize) -> bool {
+        self.dma_devices.binary_search(&index).is_ok()
     }
 
     fn devices_overlap(&self, addr: u64, end: u64) -> bool {
@@ -1411,8 +1597,9 @@ impl Memory {
     }
 
     /// One backing-store lookup for an in-page RAM read; unallocated pages read as zero.
+    #[inline]
     fn read_ram_in_page(&mut self, addr: u64, width: u32) -> u64 {
-        if self.leaves.contains(crate::AccelLeaves::DIRECT_MEMORY)
+        if self.direct_memory
             && let Some(value) = super::direct::read_le_shared(&self.store, addr, width)
         {
             return value;
@@ -1450,7 +1637,7 @@ impl Memory {
         if output.is_empty() {
             return Ok(());
         }
-        if self.leaves.contains(crate::AccelLeaves::DIRECT_MEMORY)
+        if self.direct_memory
             && let Some(bytes) = super::direct::shared_slice_at(&self.store, addr, output.len())
         {
             output.copy_from_slice(bytes);
@@ -1469,7 +1656,7 @@ impl Memory {
         if input.is_empty() {
             return Ok(());
         }
-        if self.leaves.contains(crate::AccelLeaves::DIRECT_MEMORY)
+        if self.direct_memory
             && let Some(bytes) =
                 super::direct::shared_slice_at_mut(&mut self.store, addr, input.len())
         {
@@ -1482,6 +1669,7 @@ impl Memory {
                 offset += u64::from(chunk);
             }
             self.note_pte_write(addr, len);
+            self.note_code_write(addr, len);
             self.invalidate_ram_cache();
             return Ok(());
         }
@@ -1506,9 +1694,10 @@ impl Memory {
         Ok(value)
     }
 
+    #[inline]
     fn write_ram_path(&mut self, addr: u64, width: u32, value: u64) -> Result<(), BusError> {
         if Self::in_one_page(addr, width) {
-            if self.leaves.contains(crate::AccelLeaves::DIRECT_MEMORY)
+            if self.direct_memory
                 && let Some(result) =
                     super::direct::write_le_shared(&mut self.store, addr, width, value)
             {
@@ -1522,6 +1711,7 @@ impl Memory {
             }
             self.invalidate_reservations(addr, width);
             self.note_pte_write(addr, u64::from(width));
+            self.note_code_write(addr, u64::from(width));
             return Ok(());
         }
         for i in 0..u64::from(width) {
@@ -1529,6 +1719,7 @@ impl Memory {
         }
         self.invalidate_reservations(addr, width);
         self.note_pte_write(addr, u64::from(width));
+        self.note_code_write(addr, u64::from(width));
         Ok(())
     }
 
@@ -1584,6 +1775,7 @@ impl Memory {
         self.store
             .load(addr, data)
             .map_err(|error| ram_error(error, addr))?;
+        self.note_code_write(addr, len);
         self.invalidate_ram_cache();
         Ok(())
     }
@@ -1608,6 +1800,7 @@ impl Memory {
         self.store
             .zero(addr, end - addr)
             .map_err(|error| ram_error(error, addr))?;
+        self.note_code_write(addr, end - addr);
         self.invalidate_ram_cache();
         Ok(())
     }
@@ -1822,9 +2015,26 @@ impl Memory {
                 ));
             };
             let mut payload = Vec::new();
-            device
-                .encode_state(&mut payload)
-                .map_err(|error| CheckpointError::DeviceState { index, error })?;
+            let encoded = if self.clocked_pending_ticks != 0
+                && (Some(index) == self.aclint || Some(index) == self.rtc)
+            {
+                match device {
+                    NativeDevice::Aclint(acl) => {
+                        let mut materialized = acl.clone();
+                        materialized.tick(self.clocked_pending_ticks);
+                        NativeDevice::Aclint(materialized).encode_state(&mut payload)
+                    }
+                    NativeDevice::GoldfishRtc(rtc) => {
+                        let mut materialized = rtc.clone();
+                        materialized.tick_ticks(self.clocked_pending_ticks);
+                        NativeDevice::GoldfishRtc(materialized).encode_state(&mut payload)
+                    }
+                    _ => device.encode_state(&mut payload),
+                }
+            } else {
+                device.encode_state(&mut payload)
+            };
+            encoded.map_err(|error| CheckpointError::DeviceState { index, error })?;
             let len = u32::try_from(payload.len())
                 .map_err(|_| CheckpointError::Unsupported("device state exceeds u32"))?;
             out.extend_from_slice(&len.to_le_bytes());
@@ -2237,6 +2447,9 @@ impl Memory {
         self.store = prepared.store;
         self.invalidate_ram_cache();
         self.invalidate_irq_cache();
+        self.code_epoch = self.code_epoch.wrapping_add(1);
+        self.code_watch.clear();
+        self.code_watch_bloom = 0;
         for (slot, device) in self.slots.iter_mut().zip(prepared.devices) {
             slot.device = DeviceModel::Native(device);
         }
@@ -2258,8 +2471,24 @@ impl Memory {
             self.time = self.slots[index].device.mtime().unwrap_or(0);
         }
         self.clock_ticks = prepared.clock_ticks;
+        self.clocked_pending_ticks = 0;
+        self.refresh_clocked_deadline();
+        self.test_exit_ready = self.test_exit().is_some_and(crate::is_test_exit);
         self.stats = prepared.stats;
+        self.dma_deferred =
+            !self.dma_devices.is_empty() || self.accel.is_some() || self.simt.is_some();
         self.reservations = prepared.reservations;
+        self.reservations_active =
+            self.reservations
+                .iter()
+                .enumerate()
+                .fold(0u64, |mask, (hart, slot)| {
+                    if slot.is_some() {
+                        mask | (1u64 << hart)
+                    } else {
+                        mask
+                    }
+                });
         for route in &mut self.irq_routes {
             let level = self.slots[route.device].device.irq_level().unwrap_or(false);
             route.level = level;
@@ -2363,6 +2592,7 @@ impl Memory {
 }
 
 impl Bus for Memory {
+    #[inline]
     fn fetch_half(&mut self, pc: u64) -> Result<u16, BusError> {
         if !pc.is_multiple_of(2) {
             return Err(BusError::BadAccess {
@@ -2370,6 +2600,17 @@ impl Bus for Memory {
                 width: 2,
                 write: false,
             });
+        }
+        if self.ram_first && self.ram_contains(pc, 2) {
+            if Self::in_one_page(pc, 2) {
+                return Ok(self.read_ram_in_page(pc, 2) as u16);
+            }
+            let mut half = 0u16;
+            for i in 0..2u64 {
+                let b = self.read_u8(pc.wrapping_add(i))?;
+                half |= u16::from(b) << (8 * i);
+            }
+            return Ok(half);
         }
         if self.ram_cache.is_some() {
             if self.ram_contains(pc, 2) {
@@ -2422,7 +2663,8 @@ impl Bus for Memory {
                 write: false,
             });
         }
-        if self.ram_cache.is_some() && self.ram_contains(addr, u64::from(width)) {
+        if (self.ram_first || self.ram_cache.is_some()) && self.ram_contains(addr, u64::from(width))
+        {
             return self.read_ram_path(addr, width);
         }
         let accel_read = match self.accel.as_mut() {
@@ -2476,6 +2718,9 @@ impl Bus for Memory {
             return result;
         }
         if let Some(index) = self.device_slot_at(addr) {
+            if Some(index) == self.aclint || Some(index) == self.rtc {
+                let _ = self.flush_clocked_ticks();
+            }
             let slot = &self.slots[index];
             let offset = addr - slot.base;
             let stubbed = matches!(
@@ -2491,7 +2736,9 @@ impl Bus for Memory {
                     .map_err(fabric_error)
             };
             self.pump_hosts();
-            self.pump_dma();
+            if self.is_dma_device(index) {
+                self.pump_dma();
+            }
             self.sync_plic();
             self.invalidate_irq_cache();
             return result;
@@ -2520,7 +2767,8 @@ impl Bus for Memory {
                 write: true,
             });
         }
-        if self.ram_cache.is_some() && self.ram_contains(addr, u64::from(width)) {
+        if (self.ram_first || self.ram_cache.is_some()) && self.ram_contains(addr, u64::from(width))
+        {
             return self.write_ram_path(addr, width, value);
         }
         let accel_write = match self.accel.as_mut() {
@@ -2588,6 +2836,9 @@ impl Bus for Memory {
             return result;
         }
         if let Some(index) = self.device_slot_at(addr) {
+            if Some(index) == self.aclint || Some(index) == self.rtc {
+                let _ = self.flush_clocked_ticks();
+            }
             let slot = &self.slots[index];
             let offset = addr - slot.base;
             let stubbed = matches!(
@@ -2607,9 +2858,23 @@ impl Bus for Memory {
                 if Some(index) == self.aclint {
                     self.time = self.slots[index].device.mtime().unwrap_or(self.time);
                 }
+                if Some(index) == self.aclint || Some(index) == self.rtc {
+                    self.refresh_clocked_deadline();
+                }
+                if Some(index) == self.uart {
+                    self.uart_event = true;
+                }
+                if Some(index) == self.test_exit_device {
+                    self.test_exit_ready = self.slots[index]
+                        .device
+                        .test_exit()
+                        .is_some_and(crate::is_test_exit);
+                }
             }
             self.pump_hosts();
-            self.pump_dma();
+            if self.is_dma_device(index) {
+                self.pump_dma();
+            }
             self.sync_plic();
             self.invalidate_irq_cache();
             return result;
@@ -2639,21 +2904,20 @@ impl Bus for Memory {
         }
     }
 
+    #[inline]
     fn time(&self) -> u64 {
         self.time
     }
 
+    #[inline]
     fn irq_lines(&self, hart: u32) -> IrqLines {
         let h = hart as usize;
-        if let Some(cache) = &self.irq_cache {
-            if let Some(lines) = cache.get(h) {
-                return lines;
-            }
-            let lines = self.compute_irq_lines(h);
-            cache.set(h, lines);
+        if let Some(lines) = self.irq_cache.get(h) {
             return lines;
         }
-        self.compute_irq_lines(h)
+        let lines = self.compute_irq_lines(h);
+        self.irq_cache.set(h, lines);
+        lines
     }
 
     fn imsic_rmw(
@@ -2675,17 +2939,23 @@ impl Bus for Memory {
             return Err(BusError::Unmapped(0));
         };
         match &mut self.slots[index].device {
-            DeviceModel::Native(NativeDevice::Imsic(imsic)) => imsic
-                .rmw_with(
-                    hart as usize,
-                    privilege.bits(),
-                    virt,
-                    vgein,
-                    isel,
-                    new_val,
-                    wr_mask,
-                )
-                .map_err(fabric_error),
+            DeviceModel::Native(NativeDevice::Imsic(imsic)) => {
+                let result = imsic
+                    .rmw_with(
+                        hart as usize,
+                        privilege.bits(),
+                        virt,
+                        vgein,
+                        isel,
+                        new_val,
+                        wr_mask,
+                    )
+                    .map_err(fabric_error);
+                if result.is_ok() {
+                    self.irq_cache.invalidate();
+                }
+                result
+            }
             _ => Err(BusError::Unmapped(0)),
         }
     }
@@ -2693,12 +2963,14 @@ impl Bus for Memory {
     fn set_reservation(&mut self, hart: u32, pa: u64, width: u32) {
         if let Some(slot) = self.reservations.get_mut(hart as usize) {
             *slot = Some((pa, width));
+            self.reservations_active |= 1u64 << hart;
         }
     }
 
     fn clear_reservation(&mut self, hart: u32) {
         if let Some(slot) = self.reservations.get_mut(hart as usize) {
             *slot = None;
+            self.reservations_active &= !(1u64 << hart);
         }
     }
 
@@ -2711,9 +2983,59 @@ impl Bus for Memory {
     fn watch_pte_page(&mut self, page: u64) {
         if let Err(index) = self.tlb_watch.binary_search(&page) {
             self.tlb_watch.insert(index, page);
+            self.tlb_watch_bloom |= 1u64 << (page & 63);
         }
     }
 
+    fn watch_code_page(&mut self, page: u64) {
+        if let Err(index) = self.code_watch.binary_search(&page) {
+            self.code_watch.insert(index, page);
+            self.code_watch_bloom |= 1u64 << (page & 63);
+        }
+    }
+
+    #[inline]
+    fn code_epoch(&self) -> u64 {
+        self.code_epoch
+    }
+
+    #[inline]
+    fn caches_instructions(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn tick_step(&mut self) {
+        if self.hosts.is_empty()
+            && self.accel.is_none()
+            && self.simt.is_none()
+            && !self.dma_deferred
+        {
+            if self.clock_ticks != 0 && self.tick_one_common() {
+                self.invalidate_irq_cache();
+                self.sync_plic();
+            }
+            return;
+        }
+        self.tick_dispatches_observed(1, None);
+    }
+
+    #[inline]
+    fn block_stop_pending(&self) -> bool {
+        self.uart_event || self.test_exit_ready
+    }
+
+    #[inline]
+    fn irq_generation(&self) -> Option<u64> {
+        Some(self.irq_cache.epoch())
+    }
+
+    #[inline]
+    fn clear_block_stop(&mut self) {
+        self.uart_event = false;
+    }
+
+    #[inline]
     fn tlb_epoch(&self) -> u64 {
         self.tlb_epoch
     }

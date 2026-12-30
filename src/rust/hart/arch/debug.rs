@@ -462,6 +462,7 @@ impl State {
 
     /// Match mcontrol6 address/data triggers for a load or store. `value` is None for the
     /// pre-access address pass of a load; data triggers skip until the value is known.
+    #[inline]
     pub(crate) fn trigger_memory(
         &mut self,
         kind: TriggerMemoryKind,
@@ -470,8 +471,23 @@ impl State {
         value: Option<u64>,
         pc: u64,
     ) -> Option<u64> {
+        if !self.profile.contains(Extension::Sdtrig) {
+            return None;
+        }
         let mode = self.mode;
         if !self.triggers_allowed(mode) {
+            return None;
+        }
+        let access_mask = match kind {
+            TriggerMemoryKind::Load => MCONTROL6_LOAD,
+            TriggerMemoryKind::Store => MCONTROL6_STORE,
+        };
+        if self
+            .debug
+            .triggers
+            .iter()
+            .all(|trigger| trigger.kind() != TYPE_MCONTROL6 || trigger.tdata1 & access_mask == 0)
+        {
             return None;
         }
         let access_bit = match kind {
@@ -669,10 +685,12 @@ impl State {
         true
     }
 
+    #[inline]
     pub(crate) fn debug_mode(&self) -> bool {
         self.debug.debug_mode
     }
 
+    #[inline]
     pub(crate) fn dcsr_step(&self) -> bool {
         self.profile.contains(Extension::Sdext) && self.debug.dcsr & DCSR_STEP != 0
     }

@@ -12,7 +12,7 @@
 use std::fmt;
 
 use fabric::{BackendPlan, SharedBacking};
-use hart::{Hart, StepOutcome as HartStep};
+use hart::{Bus, Hart, StepOutcome as HartStep};
 use ir::event::EventSink;
 use isa::Profile;
 
@@ -228,6 +228,10 @@ impl Machine {
             .set_effects_fusion(leaves.contains(crate::AccelLeaves::EFFECTS_FUSION));
         self.hart
             .set_simd_kernels(leaves.contains(crate::AccelLeaves::HOST_SIMD));
+        self.hart
+            .set_irq_cache_leaf(leaves.contains(crate::AccelLeaves::IRQ_CACHE));
+        self.hart
+            .set_native_dbt(leaves.contains(crate::AccelLeaves::NATIVE_DBT));
     }
 
     /// Currently enabled acceleration leaves (host configuration).
@@ -355,6 +359,40 @@ impl Machine {
         self.step_with_observer_budget(None, remaining)
     }
 
+    /// Run up to `remaining` steps through the block-level canonical interpreter loop,
+    /// accounting steps/traps exactly and reporting exit/halt at the same step the per-step
+    /// loop would. Console and test-exit events stop the block so outer marker scanning sees
+    /// them at the exact step.
+    pub fn run_block_budget(&mut self, remaining: u64) -> StepOutcome {
+        let run = self.hart.run_block(&mut self.memory, remaining);
+        self.steps = self.steps.saturating_add(run.steps);
+        self.traps = self.traps.saturating_add(run.traps);
+        Bus::clear_block_stop(&mut self.memory);
+        if self
+            .memory
+            .accel_leaves()
+            .contains(crate::AccelLeaves::WFI_IDLE)
+            && self.hart.take_idle_wfi_loop().is_some()
+        {
+            let skipped = fast::fast_forward_single(
+                &mut self.memory,
+                &self.hart,
+                remaining.saturating_sub(run.steps),
+            );
+            self.steps = self.steps.saturating_add(skipped);
+        }
+        if let Some(value) = self.memory.test_exit()
+            && let Some(code) = test_exit_code(value)
+        {
+            return StepOutcome::Exited(code);
+        }
+        if run.halted {
+            StepOutcome::Halted
+        } else {
+            StepOutcome::Retired
+        }
+    }
+
     fn step_with_observer_budget(
         &mut self,
         sink: Option<&mut dyn EventSink>,
@@ -422,7 +460,12 @@ impl Machine {
             let remaining = max_steps - self.steps;
             let outcome = match sink.as_deref_mut() {
                 Some(sink) => self.step_observed(sink),
-                None => self.step_budget(remaining),
+                None => {
+                    // Unobserved canonical loop: the block engine advances the tick and
+                    // reports exact step/trap counts; with the relaxed idle leaf on it yields
+                    // on a detected tight WFI loop and fast-forwards here.
+                    self.run_block_budget(remaining)
+                }
             };
             match outcome {
                 StepOutcome::Retired | StepOutcome::Trapped => {}
@@ -799,6 +842,8 @@ impl SmpMachine {
             hart.set_idle_detect(leaves.contains(crate::AccelLeaves::WFI_IDLE));
             hart.set_effects_fusion(leaves.contains(crate::AccelLeaves::EFFECTS_FUSION));
             hart.set_simd_kernels(leaves.contains(crate::AccelLeaves::HOST_SIMD));
+            hart.set_irq_cache_leaf(leaves.contains(crate::AccelLeaves::IRQ_CACHE));
+            hart.set_native_dbt(leaves.contains(crate::AccelLeaves::NATIVE_DBT));
         }
     }
 
@@ -949,6 +994,32 @@ impl SmpMachine {
         self.steps += 1;
         // One platform clock tick per dispatch, before the dispatched hart samples IRQ lines.
         self.memory.tick();
+        if self
+            .memory
+            .accel_leaves()
+            .contains(crate::AccelLeaves::WFI_IDLE)
+        {
+            let parked = |hart: &Hart| hart.idle_wfi_resume_pc().is_some();
+            let all_parked = self.harts.iter().all(parked);
+            if remaining > 1
+                && !all_parked
+                && parked(&self.harts[hartid])
+                && !self.harts[hartid].pending_interrupt_with(
+                    self.memory.irq_lines(hartid as u32),
+                    self.memory.time(),
+                )
+            {
+                // A parked hart's tight idle loop is architectural state-neutral: keep the
+                // cooperative tick/step slot but skip executing its jump/WFI pair so a
+                // busy peer hart makes progress sooner under the relaxed cadence leaf.
+                if let Some(value) = self.memory.test_exit()
+                    && let Some(code) = test_exit_code(value)
+                {
+                    return StepOutcome::Exited(code);
+                }
+                return StepOutcome::Retired;
+            }
+        }
         let hart_outcome = self.harts[hartid].step(&mut self.memory);
         let outcome = match hart_outcome {
             HartStep::Retired => StepOutcome::Retired,

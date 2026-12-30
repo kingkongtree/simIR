@@ -83,6 +83,7 @@ ACCEL_CONFIGS = [
     ("semantic+events", ["--accuracy", "events", "--speed", "semantic"]),
     ("semantic+state", ["--accuracy", "state", "--speed", "semantic"]),
     ("relaxed+state", ["--accuracy", "state", "--speed", "relaxed"]),
+    ("native+state", ["--accuracy", "state", "--speed", "native"]),
     (
         "semantic-timing-no-ram-page-cache",
         ["--accuracy", "timing", "--speed", "semantic", "--no-accel", "ram-page-cache"],
@@ -831,7 +832,7 @@ def main(argv: list[str] | None = None) -> int:
         names = (
             [n.strip() for n in args.workloads.split(",") if n.strip()]
             if args.workloads
-            else list(entries)
+            else [n for n in entries if n != "distro"]
         )
         needs_rootfs = any(entries[name].get("initrd") != "required" for name in names)
         if needs_rootfs and not args.rootfs:
@@ -841,14 +842,16 @@ def main(argv: list[str] | None = None) -> int:
         for name in names:
             if entries[name].get("initrd") == "required":
                 initrd_dir.mkdir(parents=True, exist_ok=True)
+                # kvm-rtos-smp intentionally shares the kvm-rtos guest initrd (manifest).
+                build_name = "kvm-rtos" if name == "kvm-rtos-smp" else name
                 proc = subprocess.run(
-                    [sys.executable, str(root / "tools/workloads/initrd.py"), "build", "--name", name, "--out-dir", str(initrd_dir), "--root", str(root)],
+                    [sys.executable, str(root / "tools/workloads/initrd.py"), "build", "--name", build_name, "--out-dir", str(initrd_dir), "--root", str(root)],
                     text=True,
                     capture_output=True,
                 )
                 if proc.returncode != 0:
                     raise SystemExit(f"initrd build failed for {name}: {proc.stderr.strip()}")
-                args.initrd_paths[name] = str(initrd_dir / f"{name}.cpio")
+                args.initrd_paths[name] = str(initrd_dir / f"{build_name}.cpio")
         selected = set(args.configs.split(",")) if args.configs else None
         configs = [(n, f) for n, f in ACCEL_CONFIGS if selected is None or n in selected]
         tasks = [

@@ -196,10 +196,6 @@ impl Surface {
     }
 }
 
-fn native_speed_error() -> String {
-    "speed 'native' is unavailable: native leaves (dbt, intra-machine-mt) are spike-gated by ADR 0029".into()
-}
-
 fn max_accuracy_for_speed(speed: Speed) -> Accuracy {
     match speed {
         Speed::Reference | Speed::Semantic => Accuracy::Timing,
@@ -208,13 +204,16 @@ fn max_accuracy_for_speed(speed: Speed) -> Accuracy {
 }
 
 fn check_accuracy_speed(accuracy: Accuracy, speed: Speed) -> Result<(), String> {
-    if speed == Speed::Native {
-        return Err(native_speed_error());
-    }
-    if speed == Speed::Relaxed && accuracy > Accuracy::State {
+    if matches!(speed, Speed::Relaxed | Speed::Native) && accuracy > Accuracy::State {
+        let cadence = if speed == Speed::Relaxed {
+            "relaxed"
+        } else {
+            "native"
+        };
         return Err(format!(
-            "accuracy '{}' is incompatible with speed 'relaxed': relaxed cadence is state-only (use reference or semantic)",
-            accuracy.name()
+            "accuracy '{}' is incompatible with speed '{}': {cadence} cadence is state-only (use reference or semantic)",
+            accuracy.name(),
+            speed.name()
         ));
     }
     Ok(())
@@ -305,8 +304,7 @@ impl AccelParser {
             (None, Some(speed)) => {
                 let accuracy = match speed {
                     Speed::Reference | Speed::Semantic => Accuracy::Timing,
-                    Speed::Relaxed => Accuracy::State,
-                    Speed::Native => return Err(native_speed_error()),
+                    Speed::Relaxed | Speed::Native => Accuracy::State,
                 };
                 (accuracy, speed)
             }
@@ -2869,8 +2867,8 @@ Acceleration (two axes, ADR 0040; applies to run, timing, boot and debug gdb):
                                     state (architectural state + final output)
   --speed reference|semantic|relaxed|native  host acceleration: reference interpreter,
                                     semantic (bit-exact leaves), relaxed (idle/tick
-                                    fast-forward; state accuracy only), native (unavailable:
-                                    spike-gated by ADR 0029)
+                                    fast-forward; state accuracy only), native (relaxed
+                                    cadence plus gated native lowered-block leaf)
   --accel LEAF / --no-accel LEAF    tune one leaf (repeatable; see --accel-list); a leaf whose
                                     minimum speed exceeds the choice raises speed (and lowers
                                     accuracy when required) with a notice
@@ -4601,6 +4599,7 @@ mod tests {
             ("reference", Accuracy::Timing, AccelLeaves::NONE),
             ("semantic", Accuracy::Timing, AccelLeaves::SEMANTIC),
             ("relaxed", Accuracy::State, AccelLeaves::RELAXED),
+            ("native", Accuracy::State, AccelLeaves::NATIVE),
         ] {
             let parsed = parse(&args(&["run", "guest.elf", "--speed", word])).unwrap();
             let accel = accel_of(&parsed);
@@ -4633,7 +4632,6 @@ mod tests {
                 "--speed",
                 "native",
             ],
-            vec!["run", "guest.elf", "--speed", "native"],
             vec![
                 "run",
                 "guest.elf",
@@ -4687,11 +4685,16 @@ mod tests {
             vec!["run", "guest.elf", "--accuracy", "fast"],
             vec!["run", "guest.elf", "--speed", "fast"],
             vec!["run", "guest.elf", "--accel", "nope"],
-            vec!["run", "guest.elf", "--accel", "dbt"],
+            vec!["run", "guest.elf", "--accel", "intra-machine-mt"],
             vec!["run", "guest.elf", "--no-accel", "nope"],
         ] {
             assert!(parse(&args(&argv)).is_err(), "{argv:?}");
         }
+        let parsed = parse(&args(&["run", "guest.elf", "--accel", "dbt"])).unwrap();
+        let accel = accel_of(&parsed);
+        assert_eq!(accel.speed, Speed::Native);
+        assert_eq!(accel.accuracy, Accuracy::State);
+        assert!(accel.leaves.contains(AccelLeaves::NATIVE_DBT));
     }
 
     #[test]

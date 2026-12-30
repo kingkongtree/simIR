@@ -5,6 +5,16 @@ the published release commits and the GitHub release workflow packages each tag.
 separate archived branches are kept. Each entry records the commit reference, timestamp,
 scope, and lifecycle state for an iteration.
 
+## Release v0.5.1 — performance closure patch release
+
+| Field | Value |
+|---|---|
+| Baseline | Release v0.5.1 — PERF-14/15 closure, native lowered-block leaf, idle/deadline fast-forward, refreshed Linux baseline and checkpoint evidence |
+| Release | tag `v0.5.1`, workspace version `0.5.1`; GitHub release attaches the musl binary, source archive, CycloneDX SBOM, and `SHA256SUMS` |
+| Timestamp | 2026-12-30T08:10+08:00 |
+| Scope | PERF-14 gated safe-Rust `dbt` leaf under `--speed native` (ADR 0059), generalized WFI/ACLINT/RTC/Sstc idle-deadline fast-forward and parked SMP slot skip, PERF-15 intra-machine thread rejection with pinned makespan/equivalence evidence (ADR 0060); refreshed 3-rep 16-workload × 4-config baseline (native fastest on 13 non-SMP rows at 1.031–1.088x; `kvm-guest` 31.996 s), frozen perf capture baseline, and Linux `base` checkpoint evidence (150M save 0.636 s, 7.28 s resume including final save); tooling native config/initrd alias/early-CSR rc fixes; Open issues 0, Deferred issues 14 |
+| Lifecycle | Released tag baseline; the tagged commit is immutable |
+
 ## Release v0.5.0 — final main-development release
 
 | Field | Value |

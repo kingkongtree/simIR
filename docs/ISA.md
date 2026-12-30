@@ -389,38 +389,39 @@ captured sequence range and decoded sample counts below.
 | realdata | base | 21198 | 7027 | 0..175700000 | 2 | 0 | m,s,u | 513 | Marker("SIMIR_BOOT_OK") steps=175713234 traps=94293 |
 | kvm-rtos | hypervisor-aia | 0 | 0 | - | - | 0 | - | 512 | - |
 | kvm-rtos-smp | hypervisor-aia | 0 | 0 | - | - | 0 | - | 0 | - |
+| distro | base | 0 | 0 | - | - | 0 | - | 3942 | - |
 
 ### Coverage matrix
 
-| Feature | base | llama2-int8 | isp-conv | crypto | kvm-guest | llm-ops | stack | kvm-smp | simd | smp | simt | crypto-zk | cmo | realdata | kvm-rtos | kvm-rtos-smp |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| RV64I base integer (`rv64i`) | R | R | R | R | R | R | R | R | R | R | R | R | R | R | F | F |
-| M multiply/divide (`m`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F |
-| A atomics (`a`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F |
-| F single FP (`f`) | F | F | F | F | F | F | F | F | R | F | F | F | F | F | F | F |
-| D double FP (`d`) | F | F | F | F | F | R | F | F | R | F | F | F | F | F | F | F |
-| C compressed (`c`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F |
-| Zba address generation (`zba`) | F | F | R | R | F | R | R | F | F | F | F | F | F | F | F | F |
-| Zbb bit manipulation (`zbb`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F |
-| Zbs single-bit (`zbs`) | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F |
-| Zicsr CSR instructions (`zicsr`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F |
-| Zifencei fence.i (`zifencei`) | F | F | F | F | F | R | F | F | F | F | F | F | F | F | F | F |
-| Zicntr counters (`zicntr`) | - | - | - | - | R | - | - | F | R | - | R | - | - | - | F | F |
-| Zihpm HPM counters (`zihpm`) | - | - | - | - | R | - | - | F | F | - | F | - | - | - | F | F |
-| Sstc supervisor timer (`sstc`) | - | - | - | - | R | - | - | F | F | - | F | - | - | - | F | F |
-| Svadu hardware A/D (`svadu`) | - | - | - | - | R | - | - | F | F | - | F | - | - | - | F | F |
-| Smaia/Ssaia AIA (`aia`) | - | - | - | - | R | - | - | R | - | - | - | - | - | - | F | F |
-| H hypervisor (`h`) | - | - | - | - | R | - | - | R | - | - | - | - | - | - | F | F |
-| Zve64x integer vector (`zve64x`) | - | - | - | - | - | - | - | - | R | - | R | - | - | - | - | - |
-| V vector FP (`v`) | - | - | - | - | - | - | - | - | R | - | - | - | - | - | - | - |
-| Scalar crypto (Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh) (`crypto`) | - | - | - | - | - | - | - | - | - | - | - | R | - | - | - | - |
-| Cache management (Zicbom/Zicboz/Zicbop) (`cmo`) | - | - | - | - | - | - | - | - | - | - | - | - | R | - | - | - |
-| M/S/U privilege modes (`priv`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F |
-| Sv39/Sv48/Sv57 MMU (`mmu`) | R | R | R | R | R | R | R | R | R | R | R | R | R | R | F | F |
-| PMP (`pmp`) | F | F | F | F | R | F | F | F | F | F | F | F | F | F | F | F |
-| Platform devices (UART/CLINT/PLIC/virtio/fw_cfg) (`devices`) | R | R | R | R | R | R | R | R | R | R | R | R | R | R | F | F |
-| KVM host/VS guest (`kvm`) | - | - | - | - | R | - | - | R | - | - | - | - | - | - | - | - |
-| Accelerator domains (NPU/matrix/SIMT/hostsimd) (`accel`) | - | - | - | - | - | - | - | - | - | - | R | - | - | - | - | - |
+| Feature | base | llama2-int8 | isp-conv | crypto | kvm-guest | llm-ops | stack | kvm-smp | simd | smp | simt | crypto-zk | cmo | realdata | kvm-rtos | kvm-rtos-smp | distro |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| RV64I base integer (`rv64i`) | R | R | R | R | R | R | R | R | R | R | R | R | R | R | F | F | F |
+| M multiply/divide (`m`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F | F |
+| A atomics (`a`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F | F |
+| F single FP (`f`) | F | F | F | F | F | F | F | F | R | F | F | F | F | F | F | F | F |
+| D double FP (`d`) | F | F | F | F | F | R | F | F | R | F | F | F | F | F | F | F | F |
+| C compressed (`c`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F | F |
+| Zba address generation (`zba`) | F | F | R | R | F | R | R | F | F | F | F | F | F | F | F | F | F |
+| Zbb bit manipulation (`zbb`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F | F |
+| Zbs single-bit (`zbs`) | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F |
+| Zicsr CSR instructions (`zicsr`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F | F |
+| Zifencei fence.i (`zifencei`) | F | F | F | F | F | R | F | F | F | F | F | F | F | F | F | F | F |
+| Zicntr counters (`zicntr`) | - | - | - | - | R | - | - | F | R | - | R | - | - | - | F | F | - |
+| Zihpm HPM counters (`zihpm`) | - | - | - | - | R | - | - | F | F | - | F | - | - | - | F | F | - |
+| Sstc supervisor timer (`sstc`) | - | - | - | - | R | - | - | F | F | - | F | - | - | - | F | F | - |
+| Svadu hardware A/D (`svadu`) | - | - | - | - | R | - | - | F | F | - | F | - | - | - | F | F | - |
+| Smaia/Ssaia AIA (`aia`) | - | - | - | - | R | - | - | R | - | - | - | - | - | - | F | F | - |
+| H hypervisor (`h`) | - | - | - | - | R | - | - | R | - | - | - | - | - | - | F | F | - |
+| Zve64x integer vector (`zve64x`) | - | - | - | - | - | - | - | - | R | - | R | - | - | - | - | - | - |
+| V vector FP (`v`) | - | - | - | - | - | - | - | - | R | - | - | - | - | - | - | - | - |
+| Scalar crypto (Zbkb/Zbkc/Zbkx/Zknd/Zkne/Zknh/Zksed/Zksh) (`crypto`) | - | - | - | - | - | - | - | - | - | - | - | R | - | - | - | - | - |
+| Cache management (Zicbom/Zicboz/Zicbop) (`cmo`) | - | - | - | - | - | - | - | - | - | - | - | - | R | - | - | - | - |
+| M/S/U privilege modes (`priv`) | R | R | R | R | R | R | R | F | R | F | R | R | R | R | F | F | F |
+| Sv39/Sv48/Sv57 MMU (`mmu`) | R | R | R | R | R | R | R | R | R | R | R | R | R | R | F | F | F |
+| PMP (`pmp`) | F | F | F | F | R | F | F | F | F | F | F | F | F | F | F | F | F |
+| Platform devices (UART/CLINT/PLIC/virtio/fw_cfg) (`devices`) | R | R | R | R | R | R | R | R | R | R | R | R | R | R | F | F | F |
+| KVM host/VS guest (`kvm`) | - | - | - | - | R | - | - | R | - | - | - | - | - | - | - | - | - |
+| Accelerator domains (NPU/matrix/SIMT/hostsimd) (`accel`) | - | - | - | - | - | - | - | - | - | - | R | - | - | - | - | - | - |
 
 ### Gap priority ranking
 
@@ -430,7 +431,7 @@ Score = 0.45×impact + 0.35×priority + 0.20×(6−cost), each dimension 1..5.
 |---:|---|---|---:|---:|---:|---:|---|
 | 1 | GAP-10 | Remaining unprivileged extensions | 2 | 2 | 3 | 2.2 | [ISA-06](ISSUES.md#isa-06) |
 | 2 | GAP-12 | Privileged/system breadth | 2 | 2 | 4 | 2.0 | [ISA-08](ISSUES.md#isa-08) |
-| 3 | GAP-11 | Security extensions (Smmtt/CoVE/AP-TEE/IOPMP) | 2 | 2 | 5 | 1.8 | [ISA-02](ISSUES.md#isa-02) |
+| 3 | GAP-11 | Security/IOMMU extensions | 2 | 2 | 5 | 1.8 | [ISA-02](ISSUES.md#isa-02) |
 [//]: # (workload-coverage:end)
 
 Every uncovered workload gap is tracked by an issue; there are no free-floating TODOs.

@@ -77,7 +77,8 @@ fn leaf_registry_metadata_matches_two_axis_model() {
         "hostsimd",
     ];
     let relaxed = ["wfi-idle-fast-forward", "parallel-batch"];
-    let native = ["dbt", "intra-machine-mt"];
+    let native_available = ["dbt"];
+    let native_unavailable = ["intra-machine-mt"];
     for spec in LEAF_SPECS {
         if semantic.contains(&spec.name) {
             assert_eq!(spec.min_speed, Speed::Semantic, "{}", spec.name);
@@ -85,8 +86,11 @@ fn leaf_registry_metadata_matches_two_axis_model() {
         } else if relaxed.contains(&spec.name) {
             assert_eq!(spec.min_speed, Speed::Relaxed, "{}", spec.name);
             assert!(spec.available);
+        } else if native_available.contains(&spec.name) {
+            assert_eq!(spec.min_speed, Speed::Native, "{}", spec.name);
+            assert!(spec.available);
         } else {
-            assert!(native.contains(&spec.name), "{}", spec.name);
+            assert!(native_unavailable.contains(&spec.name), "{}", spec.name);
             assert_eq!(spec.min_speed, Speed::Native, "{}", spec.name);
             assert!(!spec.available, "{}", spec.name);
         }
@@ -97,6 +101,7 @@ fn leaf_registry_metadata_matches_two_axis_model() {
         AccelLeaves::SEMANTIC
     );
     assert_eq!(AccelLeaves::for_speed(Speed::Relaxed), AccelLeaves::RELAXED);
+    assert_eq!(AccelLeaves::for_speed(Speed::Native), AccelLeaves::NATIVE);
     assert_eq!(PerfTier::Default.leaves(), AccelLeaves::NONE);
     assert_eq!(PerfTier::Semantic.leaves(), AccelLeaves::SEMANTIC);
     assert_eq!(PerfTier::Fast.leaves(), AccelLeaves::RELAXED);
@@ -124,6 +129,7 @@ fn semantic_and_relaxed_leaves_keep_checkpoint_bytes_identical() {
     // Whole semantic and relaxed sets on a non-idle workload are byte-identical to reference.
     assert_eq!(run(AccelLeaves::SEMANTIC), reference);
     assert_eq!(run(AccelLeaves::RELAXED), reference);
+    assert_eq!(run(AccelLeaves::NATIVE), reference);
     // Every individual leaf is accuracy-neutral on its own.
     for leaf in [
         AccelLeaves::RAM_PAGE_CACHE,

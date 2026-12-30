@@ -7,7 +7,7 @@
 Dimensions:
   most_accurate   base workload, reference+timing (full timing + trace)
   sweet_spot      base workload, semantic+timing (bit-exact leaves, timing preserved)
-  most_aggressive base workload, relaxed+state (fastest available, state-only)
+  most_aggressive base workload, native+state (fastest available lowered-block leaf, state-only)
   most_complex    kvm-guest workload, reference+timing (hypervisor-aia + KVM host/VS)
 
 Each dimension is written as an independent standardized record with its pass criteria so
@@ -22,7 +22,7 @@ from pathlib import Path
 DIMENSIONS = [
     ("most_accurate", "base", "reference+timing", "full timing model + full trace"),
     ("sweet_spot", "base", "semantic+timing", "bit-exact semantic leaves with timing preserved"),
-    ("most_aggressive", "base", "relaxed+state", "fastest available speed, state-only accuracy"),
+    ("most_aggressive", "base", "native+state", "fastest available lowered-block leaf, state-only accuracy"),
     ("most_complex", "kvm-guest", "reference+timing", "hypervisor-aia + KVM host/VS guest"),
 ]
 

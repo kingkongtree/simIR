@@ -127,7 +127,9 @@ for w in "${WL[@]}"; do
                         --dump "$OUT_DIR/$w.early-csr.log" --dump-layer ir \
                         --dump-category csr --dump-from 0 --dump-to 2000000 \
                         --dump-sample 1 > /dev/null 2>&1 || rc_extra=$?
-                    if [ "$rc_extra" -ne 0 ]; then
+                    # The early range intentionally stops at max-steps (documented rc=2);
+                    # only unexpected failures propagate.
+                    if [ "$rc_extra" -ne 0 ] && [ "$rc_extra" -ne 2 ]; then
                         if [ "$rc" -eq 0 ]; then
                             rc=$rc_extra
                         fi

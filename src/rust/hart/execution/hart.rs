@@ -9,12 +9,15 @@
 //! faults; no memory or test-exit policy lives here (machine owns that).
 
 use ir::event::{AccessKind, EventSink};
-use isa::{Extension, Op, Profile, RawInsn, Reg, decode, decode_compressed};
+use isa::{
+    Extension, Instruction, Op, Privilege, Profile, RawInsn, Reg, decode, decode_compressed,
+};
 
 use crate::bus::{Bus, IrqLines};
-use crate::exec::Exec;
+use crate::exec::{Exec, LoweredInsn, lower_insn};
 use crate::mmu::{self, MmuError};
 use crate::observe::{CommitRegs, Observation};
+use crate::pmp::PmpAccess;
 use crate::state::State;
 use crate::tlb::{Tlb, TlbStats};
 use crate::trap::{Trap, TrapCause, mmu_fault_cause};
@@ -26,6 +29,156 @@ pub enum StepOutcome {
     Trapped,
     /// Hart is halted in architectural Debug Mode (Sdext DM seam, ADR 0052).
     Halted,
+}
+
+/// Result of one block-loop call: exact step attempts, trap entries, and halt state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BlockRun {
+    pub steps: u64,
+    pub traps: u64,
+    pub halted: bool,
+}
+
+/// Direct-mapped predecoded block-cache entry. Keyed by virtual pc and valid only while the
+/// fetch-translation, TLB and code-write epochs still match the values at decode time.
+#[derive(Clone)]
+struct CachedInsn {
+    pc: u64,
+    ins: Instruction,
+    required: Extension,
+    lowered: Option<LoweredInsn>,
+    lowering_checked: bool,
+    mode: Privilege,
+    virt: bool,
+    fetch_epoch: u64,
+    tlb_epoch: u64,
+    code_epoch: u64,
+    changes_fetch: bool,
+}
+
+enum CachedHit {
+    Full {
+        ins: Instruction,
+        required: Extension,
+        changes_fetch: bool,
+    },
+    Lowered {
+        low: LoweredInsn,
+        changes_fetch: bool,
+        raw: RawInsn,
+    },
+}
+
+/// Derived one-page fetch translation cache used on block-cache misses: for the same
+/// virtual page and unchanged fetch/TLB epochs (and mode/virtualization) the translated
+/// physical page and uniform PMP result are reused.
+#[derive(Clone, Copy)]
+struct FetchPage {
+    va_page: u64,
+    pa_page: u64,
+    pmp_ok: bool,
+    mode: Privilege,
+    virt: bool,
+    fetch_epoch: u64,
+    tlb_epoch: u64,
+}
+
+const BLOCK_CACHE_SIZE: usize = 65536;
+const BLOCK_CACHE_LOG: u32 = 16;
+const DECODE_CACHE_SIZE: usize = 256;
+type DecodeCache = Box<[Option<(u64, Instruction)>; DECODE_CACHE_SIZE]>;
+
+struct BlockCache {
+    entries: Vec<Option<CachedInsn>>,
+}
+
+impl BlockCache {
+    fn new() -> Self {
+        Self {
+            entries: vec![None; BLOCK_CACHE_SIZE],
+        }
+    }
+
+    #[inline]
+    fn slot(pc: u64) -> usize {
+        let mixed = (pc >> 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed >> (64 - BLOCK_CACHE_LOG)) as usize & (BLOCK_CACHE_SIZE - 1)
+    }
+}
+
+/// CSRs whose writes can alter instruction-fetch translation or PMP/config rules. Other
+/// CSR writes (status/interrupt/counter/handler registers) are handled live and must not
+/// invalidate cached fetch results.
+const FETCH_FETCHING_CSRS: &[u16] = &[
+    0x180, // satp
+    0x280, // vsatp
+    0x680, // hgatp
+    0x30a, // menvcfg
+    0x60a, // henvcfg
+    0x3a0, // pmpcfg0
+    0x3a2, // pmpcfg2
+];
+
+#[inline]
+fn csr_changes_fetch(ins: &Instruction) -> bool {
+    let Some(addr) = ins.csr else {
+        return false;
+    };
+    let bits = addr.bits();
+    FETCH_FETCHING_CSRS.contains(&bits) || (0x3b0..=0x3ef).contains(&bits)
+}
+
+/// Instructions that may change the fetch environment: privilege/translation/PMP/fence
+/// state or a fetched-state CSR. Only these bump `fetch_epoch` and invalidate the block
+/// cache; ordinary status/counter CSR traffic leaves cached instructions valid.
+#[inline]
+fn instruction_changes_fetch_state(ins: &Instruction) -> bool {
+    match ins.op {
+        Op::SfenceVma
+        | Op::HfenceVvma
+        | Op::HfenceGvma
+        | Op::SinvalVma
+        | Op::SfenceWInval
+        | Op::SfenceInvalIr
+        | Op::FenceI => true,
+        Op::Csrrw | Op::Csrrs | Op::Csrrc | Op::Csrrwi | Op::Csrrsi | Op::Csrrci => {
+            csr_changes_fetch(ins)
+        }
+        _ => false,
+    }
+}
+
+/// Instructions that can alter interrupt enable/pending/mode state, so the semantic
+/// `IRQ_CACHE` leaf's derived pending selection must be recomputed after them.
+#[inline]
+fn instruction_resets_irq_state(ins: &Instruction) -> bool {
+    matches!(
+        ins.op,
+        Op::Csrrw
+            | Op::Csrrs
+            | Op::Csrrc
+            | Op::Csrrwi
+            | Op::Csrrsi
+            | Op::Csrrci
+            | Op::Mret
+            | Op::Sret
+    )
+}
+
+/// One validated host first-stage data page translation for the native leaf. A hit reuses
+/// the already permission/A-D/PMP-resolved physical page only while every input that can
+/// change the translation or its checks is identical; any environment change clears the pair.
+#[derive(Clone, Copy)]
+pub(super) struct PageTranslationEntry {
+    pub(super) va_page: u64,
+    pub(super) va_offset: u16,
+    pub(super) width: u8,
+    pub(super) satp: u64,
+    pub(super) mode: Privilege,
+    pub(super) mstatus_flags: u64,
+    pub(super) menvcfg: u64,
+    pub(super) tlb_epoch: u64,
+    pub(super) pa_page: u64,
 }
 
 pub struct Hart {
@@ -49,6 +202,43 @@ pub struct Hart {
     /// Derived L2 host-SIMD backend for selected integer vector ops; never serialized.
     /// Defaults to scalar so L1 and hosts without SIMD keep the canonical path.
     pub(crate) simd: hostsimd::Backend,
+    /// Immutable profile capability bits hoisted out of the hot loop.
+    has_sdtrig: bool,
+    has_sdext: bool,
+    has_c: bool,
+    has_h: bool,
+    /// Derived fetch-state generation: bumped on traps, mode/translation/PMP/CSR/fence
+    /// changes, debug transitions, and restores. Never serialized.
+    fetch_epoch: u64,
+    /// Derived raw-encoding decode cache (decode depends only on bits and length).
+    decode_cache: Option<DecodeCache>,
+    /// Derived block-level instruction cache used by [`Hart::run_block`].
+    block_cache: Option<Box<BlockCache>>,
+    /// True while `run_block` is executing so canonical misses populate the block cache.
+    block_fill: bool,
+    /// True when the caller already sampled the step boundary (tick/interrupt lines) before
+    /// falling back to `step_inner`, so the fallback skips duplicate sampling.
+    boundary_done: bool,
+    /// Derived fetch-page translation cache; never serialized.
+    fetch_pages: [Option<FetchPage>; 8],
+    /// True only when the semantic `IRQ_CACHE` leaf is enabled; permits skipping the
+    /// per-step line sync when the sampled lines and hardware state are unchanged.
+    irq_cache_leaf: bool,
+    last_irq_lines: Option<IrqLines>,
+    last_irq_gen: Option<u64>,
+    /// Semantic `IRQ_CACHE` leaf derived pending-interrupt selection cache. Valid only
+    /// while the sampled lines, interrupt-relevant CSRs and mode are unchanged.
+    can_cache_pending: bool,
+    pending_cache_valid: bool,
+    cached_pending: Option<u64>,
+    /// Ring of recently watched physical code pages, skipping redundant bus registrations
+    /// on sequential cache fills within the same page.
+    watched_code_pages: [u64; 4],
+    /// Gated native lowered-block leaf (ADR 0059); derives per-instruction lowered forms.
+    pub(super) native_dbt: bool,
+    /// Gated native leaf data-page translation fast slots (load/store), cleared on every
+    /// fetch-epoch invalidation, restore, and satp/status/PMP change.
+    pub(super) data_page_cache: [Option<PageTranslationEntry>; 512],
 }
 
 impl Hart {
@@ -70,6 +260,25 @@ impl Hart {
             idle_detect: false,
             effects_fusion: None,
             simd: hostsimd::Backend::Scalar,
+            has_sdtrig: profile.contains(Extension::Sdtrig),
+            has_sdext: profile.contains(Extension::Sdext),
+            has_c: profile.contains(Extension::C),
+            has_h: profile.contains(Extension::H),
+            fetch_epoch: 0,
+            decode_cache: None,
+            block_cache: None,
+            block_fill: false,
+            boundary_done: false,
+            fetch_pages: [None; 8],
+            irq_cache_leaf: false,
+            last_irq_lines: None,
+            last_irq_gen: None,
+            can_cache_pending: false,
+            pending_cache_valid: false,
+            cached_pending: None,
+            watched_code_pages: [u64::MAX; 4],
+            native_dbt: false,
+            data_page_cache: [None; 512],
         }
     }
 
@@ -97,6 +306,25 @@ impl Hart {
             self.wfi_this_step = false;
             self.wfi_loop_hit = false;
         }
+    }
+
+    /// Enable/disable the gated native lowered-block leaf (ADR 0059). Changing the leaf
+    /// drops derived block entries so lowering is recomputed consistently.
+    pub fn set_native_dbt(&mut self, enabled: bool) {
+        if self.native_dbt != enabled {
+            self.native_dbt = enabled;
+            self.block_cache = None;
+        }
+    }
+
+    /// Enable/disable the semantic `IRQ_CACHE` leaf fast path (skips per-step line sync
+    /// when the sampled platform lines and hart hardware fields are unchanged).
+    pub fn set_irq_cache_leaf(&mut self, enabled: bool) {
+        self.irq_cache_leaf = enabled;
+        self.can_cache_pending = enabled && !self.has_h && !self.profile.contains(Extension::Sstc);
+        self.last_irq_lines = None;
+        self.last_irq_gen = None;
+        self.pending_cache_valid = false;
     }
 
     /// Enable/disable the derived L2 IR/dialect fusion cache used by observed commits.
@@ -138,6 +366,59 @@ impl Hart {
         self.state.pc = pc;
     }
 
+    /// Invalidate every derived fetch/instruction cache after an environment change.
+    #[inline]
+    fn bump_fetch_epoch(&mut self) {
+        self.fetch_epoch = self.fetch_epoch.wrapping_add(1);
+        self.data_page_cache = [None; 512];
+    }
+
+    /// Decode `bits`/`len` through the canonical decoder with a derived raw-encoding cache.
+    /// The decoded instruction is a pure function of the encoding and profile-independent,
+    /// so cached entries never need invalidation.
+    fn decode_cached(&mut self, bits: u32, len: u8) -> Result<Instruction, ()> {
+        let key = u64::from(bits) | (u64::from(len) << 32);
+        if self.decode_cache.is_none() {
+            self.decode_cache = Some(Box::new(std::array::from_fn(|_| None)));
+        }
+        let cache = self.decode_cache.as_mut().expect("decode cache");
+        let index =
+            (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56) as usize & (DECODE_CACHE_SIZE - 1);
+        if let Some((cached_key, ins)) = &cache[index]
+            && *cached_key == key
+        {
+            return Ok(ins.clone());
+        }
+        let ins = if len == 2 {
+            decode_compressed(bits as u16).map_err(|_| ())?
+        } else {
+            decode(bits).map_err(|_| ())?
+        };
+        cache[index] = Some((key, ins.clone()));
+        Ok(ins)
+    }
+
+    #[inline]
+    fn bump_for_insn(&mut self, ins: &Instruction) {
+        if instruction_changes_fetch_state(ins) {
+            self.bump_fetch_epoch();
+        }
+    }
+
+    #[inline]
+    fn watch_code_page_once(&mut self, bus: &mut impl Bus, page: u64) {
+        if self.watched_code_pages.contains(&page) {
+            return;
+        }
+        self.watched_code_pages = [
+            self.watched_code_pages[1],
+            self.watched_code_pages[2],
+            self.watched_code_pages[3],
+            page,
+        ];
+        bus.watch_code_page(page);
+    }
+
     /// Pre-validate a checkpoint state against this hart's immutable identity (hartid and
     /// profile-derived fields) without mutating anything; used by transactional restore.
     pub fn validate_restore(&self, state: &State) -> Result<(), crate::state::StateError> {
@@ -169,6 +450,14 @@ impl Hart {
         self.wfi_loop = None;
         self.wfi_this_step = false;
         self.wfi_loop_hit = false;
+        self.block_cache = None;
+        self.fetch_pages = [None; 8];
+        self.last_irq_lines = None;
+        self.last_irq_gen = None;
+        self.pending_cache_valid = false;
+        self.watched_code_pages = [u64::MAX; 4];
+        self.data_page_cache = [None; 512];
+        self.bump_fetch_epoch();
         Ok(())
     }
 
@@ -193,6 +482,12 @@ impl Hart {
         self.wfi_loop
             .map(|(_, resume)| resume)
             .filter(|resume| self.state.pc == *resume)
+    }
+
+    /// Raw platform ticks until the earliest Sstc timer wake candidate for idle
+    /// fast-forward clamping; derived from current architectural timer registers.
+    pub fn raw_ticks_until_timer_event(&self) -> Option<u64> {
+        self.state.raw_ticks_until_timer_event()
     }
 
     /// True when the hart would take an interrupt for the supplied platform lines/time.
@@ -238,6 +533,7 @@ impl Hart {
     /// and a hit skips those reads, so every entry must go (QEMU also flushes on rule updates).
     pub(crate) fn flush_tlb(&mut self) {
         self.tlb.flush();
+        self.bump_fetch_epoch();
     }
 
     /// Debugger CSR read: bypasses privilege/FP-enable/TVM legality, keeps unknown checks.
@@ -255,6 +551,10 @@ impl Hart {
         if result.is_ok() && (crate::csr::is_pmp_csr(addr) || crate::csr::is_xatp_csr(addr)) {
             self.flush_tlb();
         }
+        if result.is_ok() {
+            self.pending_cache_valid = false;
+            self.bump_fetch_epoch();
+        }
         result
     }
 
@@ -262,12 +562,17 @@ impl Hart {
     /// (3 haltreq, 6 group, 7 other; pass 1 for ebreak only via the retired EBREAK path).
     pub fn debug_halt(&mut self, cause: u64) {
         self.state.debug_halt(cause);
+        self.pending_cache_valid = false;
+        self.bump_fetch_epoch();
     }
 
     /// External Debug Module seam: resume from Debug Mode to dpc/dcsr.prv; when
     /// `dcsr.step` is set the next step re-enters Debug Mode with cause 4.
     pub fn debug_resume(&mut self) -> bool {
-        self.state.debug_resume()
+        let resumed = self.state.debug_resume();
+        self.pending_cache_valid = false;
+        self.bump_fetch_epoch();
+        resumed
     }
 
     /// True while the hart is halted in Debug Mode.
@@ -306,11 +611,317 @@ impl Hart {
         self.step_inner(bus, Some(sink))
     }
 
-    fn step_inner(&mut self, bus: &mut impl Bus, sink: Option<&mut dyn EventSink>) -> StepOutcome {
-        if self.state.debug_mode() {
-            return StepOutcome::Halted;
+    /// Run up to `max_steps` step attempts through the block-level interpreted loop.
+    ///
+    /// Each iteration advances the platform tick first (matching the machine's per-step
+    /// order), samples interrupt lines at the step boundary, and reuses a predecoded
+    /// canonical `isa::decode` instruction while the fetch/TLB/code-write epochs are
+    /// unchanged. Every miss, interrupt, trap or environment change falls back to the
+    /// canonical [`Hart::step_inner`] path, so execution semantics stay single-path.
+    /// Observers, Sdtrig/Sdext profiles, idle detection and buses without code-write
+    /// tracking run the canonical per-step loop without caching.
+    pub fn run_block(&mut self, bus: &mut impl Bus, max_steps: u64) -> BlockRun {
+        let mut run = BlockRun::default();
+        if max_steps == 0 {
+            return run;
         }
-        self.state.debug.icount_write_suppressed = false;
+        let can_cache = !self.has_sdtrig && !self.has_sdext && bus.caches_instructions();
+        if !can_cache {
+            return self.run_block_canonical(bus, max_steps);
+        }
+        if self.block_cache.is_none() {
+            self.block_cache = Some(Box::new(BlockCache::new()));
+        }
+        self.block_fill = true;
+        while run.steps < max_steps {
+            bus.tick_step();
+            run.steps += 1;
+            if self.state.debug_mode() {
+                run.halted = true;
+                break;
+            }
+            self.state.debug.icount_write_suppressed = false;
+            self.state.time = bus.time();
+            let mut lines_unchanged = false;
+            if self.irq_cache_leaf
+                && let Some(irq_gen) = bus.irq_generation()
+                && self.last_irq_gen == Some(irq_gen)
+                && let Some(lines) = self.last_irq_lines
+                && self.state.mip_hw == lines.mip_bits()
+                && self.state.hgeip == lines.hgeip
+            {
+                lines_unchanged = true;
+            }
+            if !lines_unchanged {
+                let lines = bus.irq_lines(self.state.hartid);
+                self.state.sync_irq_lines(lines);
+                if self.irq_cache_leaf {
+                    self.last_irq_lines = Some(lines);
+                    self.last_irq_gen = bus.irq_generation();
+                }
+                self.pending_cache_valid = false;
+            }
+            let pending_code = if self.can_cache_pending && self.pending_cache_valid {
+                self.cached_pending
+            } else {
+                let pending = if self.state.mie == 0 && !self.has_h {
+                    None
+                } else {
+                    self.state.pending_interrupt()
+                };
+                if self.can_cache_pending {
+                    self.cached_pending = pending;
+                    self.pending_cache_valid = true;
+                }
+                pending
+            };
+            if pending_code.is_some() {
+                self.pending_cache_valid = false;
+                match self.step_inner(bus, None) {
+                    StepOutcome::Retired => {}
+                    StepOutcome::Trapped => {
+                        run.traps += 1;
+                        break;
+                    }
+                    StepOutcome::Halted => {
+                        run.halted = true;
+                        break;
+                    }
+                }
+                if bus.block_stop_pending() {
+                    break;
+                }
+                continue;
+            }
+            let pc = self.state.pc;
+            let hit = self.lookup_cached(pc, bus);
+            let outcome = match hit {
+                Some(CachedHit::Full {
+                    ins,
+                    required,
+                    changes_fetch,
+                }) => self.fast_step_hit(&ins, required, changes_fetch, pc, bus),
+                Some(CachedHit::Lowered {
+                    low,
+                    changes_fetch,
+                    raw,
+                }) => self.fast_step_lowered(&low, changes_fetch, raw, pc, bus),
+                None => {
+                    self.boundary_done = true;
+                    self.step_inner(bus, None)
+                }
+            };
+            match outcome {
+                StepOutcome::Retired => {
+                    if bus.block_stop_pending() || self.wfi_loop_hit {
+                        break;
+                    }
+                }
+                StepOutcome::Trapped => {
+                    run.traps += 1;
+                    break;
+                }
+                StepOutcome::Halted => {
+                    run.halted = true;
+                    break;
+                }
+            }
+        }
+        self.block_fill = false;
+        run
+    }
+
+    fn run_block_canonical(&mut self, bus: &mut impl Bus, max_steps: u64) -> BlockRun {
+        let mut run = BlockRun::default();
+        while run.steps < max_steps {
+            bus.tick_step();
+            run.steps += 1;
+            match self.step_inner(bus, None) {
+                StepOutcome::Retired => {
+                    if bus.block_stop_pending() || self.wfi_loop_hit {
+                        break;
+                    }
+                }
+                StepOutcome::Trapped => {
+                    run.traps += 1;
+                    break;
+                }
+                StepOutcome::Halted => {
+                    run.halted = true;
+                    break;
+                }
+            }
+        }
+        run
+    }
+
+    #[inline]
+    fn lookup_cached(&mut self, pc: u64, bus: &impl Bus) -> Option<CachedHit> {
+        let slot = BlockCache::slot(pc);
+        let entry = self.block_cache.as_ref()?.entries[slot].as_ref()?;
+        if entry.pc != pc
+            || entry.mode != self.state.mode
+            || entry.virt != self.state.virtual_enabled
+            || entry.fetch_epoch != self.fetch_epoch
+            || entry.tlb_epoch != bus.tlb_epoch()
+            || entry.code_epoch != bus.code_epoch()
+        {
+            return None;
+        }
+        if self.native_dbt {
+            if let Some(low) = entry.lowered {
+                return Some(CachedHit::Lowered {
+                    low,
+                    changes_fetch: entry.changes_fetch,
+                    raw: entry.ins.raw,
+                });
+            }
+            let (ins, required, changes_fetch, raw, checked) = (
+                entry.ins.clone(),
+                entry.required,
+                entry.changes_fetch,
+                entry.ins.raw,
+                entry.lowering_checked,
+            );
+            if !checked {
+                // Lower lazily on the first hit: straight-line boot code executes most cached
+                // instructions once, so lowering at fill would be pure overhead.
+                let low = lower_insn(&ins);
+                if let Some(cache) = self.block_cache.as_mut()
+                    && let Some(slot_entry) = cache.entries[slot].as_mut()
+                {
+                    slot_entry.lowered = low;
+                    slot_entry.lowering_checked = true;
+                }
+                if let Some(low) = low {
+                    return Some(CachedHit::Lowered {
+                        low,
+                        changes_fetch,
+                        raw,
+                    });
+                }
+            }
+            return Some(CachedHit::Full {
+                ins,
+                required,
+                changes_fetch,
+            });
+        }
+        Some(CachedHit::Full {
+            ins: entry.ins.clone(),
+            required: entry.required,
+            changes_fetch: entry.changes_fetch,
+        })
+    }
+
+    /// Update the derived tight `wfi; j wfi` idle detector after a cached retire. Mirrors
+    /// the canonical post-execute update in `step_inner` without mutating architectural state.
+    fn track_idle_retire(&mut self, jal_zero: bool, pc: u64, next: u64) {
+        if !self.idle_detect {
+            return;
+        }
+        if self.wfi_this_step {
+            self.wfi_this_step = false;
+            self.wfi_last_pc = Some(pc);
+            if self.wfi_loop == Some((pc, next)) {
+                self.wfi_loop_hit = true;
+            }
+        } else if self.wfi_last_pc.is_some() && jal_zero && self.wfi_last_pc == Some(next) {
+            self.wfi_loop = Some((next, pc));
+        } else if self.wfi_last_pc.is_some() || self.wfi_loop.is_some() {
+            self.wfi_last_pc = None;
+            self.wfi_loop = None;
+        }
+    }
+
+    fn fast_step_lowered(
+        &mut self,
+        low: &LoweredInsn,
+        changes_fetch: bool,
+        raw: RawInsn,
+        pc: u64,
+        bus: &mut impl Bus,
+    ) -> StepOutcome {
+        let mut obs = Observation::inactive();
+        self.state.bins = u64::from(raw.bits);
+        self.state.guest_phys_fault_addr = 0;
+        self.state.two_stage_lookup = self.state.virtual_enabled;
+        self.state.two_stage_indirect_lookup = false;
+        let stepping = self.state.dcsr_step();
+        let next = pc.wrapping_add(u64::from(raw.len));
+        match self.execute_lowered(low, pc, next, bus, &mut obs) {
+            Exec::Next(next) => {
+                self.state.pc = next;
+                self.state.tick(true);
+                if changes_fetch {
+                    self.bump_fetch_epoch();
+                }
+                let jal_zero = matches!(low, LoweredInsn::Jal { rd, .. } if *rd == Reg::ZERO);
+                self.track_idle_retire(jal_zero, pc, next);
+                if stepping {
+                    self.state.enter_debug_step(next);
+                }
+                StepOutcome::Retired
+            }
+            Exec::Trap(trap) => self.take_trap(trap, Some(raw), &mut obs),
+        }
+    }
+
+    fn fast_step_hit(
+        &mut self,
+        ins: &Instruction,
+        required: Extension,
+        changes_fetch: bool,
+        pc: u64,
+        bus: &mut impl Bus,
+    ) -> StepOutcome {
+        if (matches!(required, Extension::F | Extension::D | Extension::V)
+            && !self.state.fp_enabled())
+            || (matches!(required, Extension::Zve64x | Extension::V)
+                && !self.state.vector_enabled())
+        {
+            self.boundary_done = true;
+            return self.step_inner(bus, None);
+        }
+        let mut obs = Observation::inactive();
+        self.state.bins = u64::from(ins.raw.bits);
+        // A successful canonical fetch resets these fault-reporting fields; keep the cached
+        // path state-identical.
+        self.state.guest_phys_fault_addr = 0;
+        self.state.two_stage_lookup = self.state.virtual_enabled;
+        self.state.two_stage_indirect_lookup = false;
+        let stepping = self.state.dcsr_step();
+        let raw = ins.raw;
+        match self.execute(ins, pc, bus, &mut obs) {
+            Exec::Next(next) => {
+                self.state.pc = next;
+                self.state.tick(true);
+                if changes_fetch {
+                    self.bump_fetch_epoch();
+                }
+                if instruction_resets_irq_state(ins) {
+                    self.pending_cache_valid = false;
+                }
+                let jal_zero =
+                    matches!(ins.op, Op::Jal) && ins.rd.unwrap_or(Reg::ZERO) == Reg::ZERO;
+                self.track_idle_retire(jal_zero, pc, next);
+                if stepping {
+                    self.state.enter_debug_step(next);
+                }
+                StepOutcome::Retired
+            }
+            Exec::Trap(trap) => self.take_trap(trap, Some(raw), &mut obs),
+        }
+    }
+
+    fn step_inner(&mut self, bus: &mut impl Bus, sink: Option<&mut dyn EventSink>) -> StepOutcome {
+        let skip_boundary = std::mem::take(&mut self.boundary_done);
+        if !skip_boundary {
+            if self.state.debug_mode() {
+                return StepOutcome::Halted;
+            }
+            self.state.debug.icount_write_suppressed = false;
+        }
         let pc = self.state.pc;
         if self.idle_detect {
             self.wfi_this_step = false;
@@ -324,55 +935,63 @@ impl Hart {
             }
             None => Observation::inactive(),
         };
-        // Asynchronous interrupts: sample ACLINT/PLIC lines at the step boundary and take
-        // the highest-priority enabled pending interrupt before fetching. Delegated S-level
-        // interrupts target S, M-level interrupts target M (virtual interrupts follow
-        // hideleg); vectored tvec uses BASE + 4*cause. A taken interrupt records a trap
-        // event with no fetch event.
-        // Sstc/Zicntr time source: sample platform time at the step boundary before
-        // interrupt lines are evaluated so `time`/`mip.STIP` see the same instant.
-        self.state.time = bus.time();
-        self.state.sync_irq_lines(bus.irq_lines(self.state.hartid));
-        if let Some(code) = self.state.pending_interrupt() {
-            if self.idle_detect {
-                self.wfi_last_pc = None;
-                self.wfi_loop = None;
+        if !skip_boundary {
+            // Asynchronous interrupts: sample ACLINT/PLIC lines at the step boundary and take
+            // the highest-priority enabled pending interrupt before fetching. Delegated S-level
+            // interrupts target S, M-level interrupts target M (virtual interrupts follow
+            // hideleg); vectored tvec uses BASE + 4*cause. A taken interrupt records a trap
+            // event with no fetch event.
+            // Sstc/Zicntr time source: sample platform time at the step boundary before
+            // interrupt lines are evaluated so `time`/`mip.STIP` see the same instant.
+            self.state.time = bus.time();
+            self.state.sync_irq_lines(bus.irq_lines(self.state.hartid));
+            if let Some(code) = self.state.pending_interrupt() {
+                self.pending_cache_valid = false;
+                if self.idle_detect {
+                    self.wfi_last_pc = None;
+                    self.wfi_loop = None;
+                }
+                let source_mode = self.state.mode;
+                let stepping = self.state.dcsr_step();
+                if self.has_sdtrig {
+                    self.state.trigger_icount_event(source_mode);
+                }
+                let target_mode = self.state.enter_interrupt(code);
+                let handler_pc = self.state.pc;
+                let mut trap_pc = pc;
+                let mut trap_epc = pc;
+                let mut trap_cause = (1u64 << 63) | code;
+                let trap_tval = 0;
+                if self.has_sdtrig
+                    && self
+                        .state
+                        .trigger_trap(source_mode, target_mode, code, true)
+                {
+                    self.state
+                        .enter_trap(TrapCause::Breakpoint.code(), 0, handler_pc);
+                    trap_pc = handler_pc;
+                    trap_epc = handler_pc;
+                    trap_cause = TrapCause::Breakpoint.code();
+                }
+                let next_pc = self.state.pc;
+                obs.trap(trap_pc, trap_cause, trap_tval, trap_epc, next_pc, None);
+                self.state.tick(false);
+                if stepping {
+                    self.state.enter_debug_step(next_pc);
+                }
+                return StepOutcome::Trapped;
             }
-            let source_mode = self.state.mode;
-            let stepping = self.state.dcsr_step();
-            self.state.trigger_icount_event(source_mode);
-            let target_mode = self.state.enter_interrupt(code);
-            let handler_pc = self.state.pc;
-            let mut trap_pc = pc;
-            let mut trap_epc = pc;
-            let mut trap_cause = (1u64 << 63) | code;
-            let trap_tval = 0;
-            if self
-                .state
-                .trigger_trap(source_mode, target_mode, code, true)
-            {
-                self.state
-                    .enter_trap(TrapCause::Breakpoint.code(), 0, handler_pc);
-                trap_pc = handler_pc;
-                trap_epc = handler_pc;
-                trap_cause = TrapCause::Breakpoint.code();
-            }
-            let next_pc = self.state.pc;
-            obs.trap(trap_pc, trap_cause, trap_tval, trap_epc, next_pc, None);
-            self.state.tick(false);
-            if stepping {
-                self.state.enter_debug_step(next_pc);
-            }
-            return StepOutcome::Trapped;
         }
         // Icount `pending` fires just before the next instruction in an enabled mode.
-        if let Some(tval) = self.state.trigger_pending_icount(pc) {
+        if self.has_sdtrig
+            && let Some(tval) = self.state.trigger_pending_icount(pc)
+        {
             return self.take_trap(Trap::new(TrapCause::Breakpoint, tval, pc), None, &mut obs);
         }
         // IALIGN is 16 with C and 32 without it. Fetch parcels are 16-bit; a 32-bit
         // instruction may straddle a page boundary when pc % 4 == 2 (QEMU does the same
         // two-parcel fetch), and a fault on the upper parcel reports that parcel's address.
-        let c_enabled = self.profile.contains(Extension::C);
+        let c_enabled = self.has_c;
         let align_mask = if c_enabled { 1 } else { 3 };
         if pc & align_mask != 0 {
             return self.take_trap(
@@ -385,17 +1004,46 @@ impl Hart {
             Ok(v) => v,
             Err(trap) => return self.take_trap(trap, None, &mut obs),
         };
-        let (bits, len) = if c_enabled && (lo & 0x3) != 0x3 {
-            (u32::from(lo), 2u8)
+        let (bits, len, code_pages) = if c_enabled && (lo & 0x3) != 0x3 {
+            (u32::from(lo), 2u8, [Some(lo_pa >> 12), None])
         } else {
             let hi_pc = pc.wrapping_add(2);
-            let (hi, _) = match self.fetch_parcel(bus, hi_pc, pc) {
-                Ok(v) => v,
-                Err(trap) => return self.take_trap(trap, None, &mut obs),
+            // Same physical page for both parcels (pc offset leaves room for 2 more bytes):
+            // translation and page permissions are already resolved, so the upper parcel
+            // needs only the per-parcel PMP fetch check and one bus parcel fetch.
+            let same_page = !self.state.virtual_enabled && (pc & 0xfff) <= 0xffc;
+            let (hi, hi_pa) = if same_page {
+                let hi_pa = lo_pa.wrapping_add(2);
+                if !self.fetch_pmp_ok(hi_pa, bus) {
+                    return self.take_trap(
+                        Trap::new(TrapCause::InstructionAccess, hi_pc, pc),
+                        None,
+                        &mut obs,
+                    );
+                }
+                match bus.fetch_half(hi_pa) {
+                    Ok(v) => (v, hi_pa),
+                    Err(_) => {
+                        return self.take_trap(
+                            Trap::new(TrapCause::InstructionAccess, hi_pc, pc),
+                            None,
+                            &mut obs,
+                        );
+                    }
+                }
+            } else {
+                match self.fetch_parcel(bus, hi_pc, pc) {
+                    Ok(v) => v,
+                    Err(trap) => return self.take_trap(trap, None, &mut obs),
+                }
             };
-            (u32::from(lo) | (u32::from(hi) << 16), 4u8)
+            (
+                u32::from(lo) | (u32::from(hi) << 16),
+                4u8,
+                [Some(lo_pa >> 12), Some(hi_pa >> 12)],
+            )
         };
-        // QEMU saves the raw instruction bits in env->bins at insn_start for htinst/mtinst
+        // QEMU saves the raw instruction bits in env::bins at insn_start for htinst/mtinst
         // transformation and for illegal/virtual-instruction tval.
         self.state.bins = u64::from(bits);
         if obs.is_active() {
@@ -410,20 +1058,17 @@ impl Hart {
                 attrs,
             );
         }
-        let decoded = if len == 2 {
-            decode_compressed(bits as u16).map_err(|_| ())
-        } else {
-            decode(bits).map_err(|_| ())
-        };
         let raw = RawInsn { bits, len };
-        if let Some(tval) = self.state.trigger_exec(pc, bits, len) {
+        if self.has_sdtrig
+            && let Some(tval) = self.state.trigger_exec(pc, bits, len)
+        {
             return self.take_trap(
                 Trap::new(TrapCause::Breakpoint, tval, pc),
                 Some(raw),
                 &mut obs,
             );
         }
-        let ins = match decoded {
+        let ins = match self.decode_cached(bits, len) {
             Ok(ins) => ins,
             Err(()) => {
                 return self.take_trap(
@@ -433,14 +1078,14 @@ impl Hart {
                 );
             }
         };
-        if !self.profile.allows(&ins) {
+        let required = Profile::required_extension(ins.op);
+        if !self.profile.allows_required(&ins, required) {
             return self.take_trap(
                 Trap::new(TrapCause::IllegalInstruction, u64::from(bits), pc),
                 Some(raw),
                 &mut obs,
             );
         }
-        let required = Profile::required_extension(ins.op);
         // FP instructions require mstatus.FS != Off (QEMU REQUIRE_FPU); FP CSR accesses are
         // checked inside State::csr_read/csr_write. Full-V vector FP instructions require
         // both FP and vector state enabled.
@@ -461,14 +1106,36 @@ impl Hart {
                 &mut obs,
             );
         }
-        // Source operands are sampled before execution so the commit record carries the
-        // pre-state values even when rd aliases rs1/rs2. The plain path has no observer and
-        // skips these reads.
         // Sdext: EBREAK in a mode whose dcsr.ebreakX bit is set enters Debug Mode directly
         // (cause 1 beats step cause 4). Debug Mode itself is halted and never executes here.
-        if ins.op == Op::Ebreak && self.state.debug_ebreak_enabled(self.state.mode) {
+        if ins.op == Op::Ebreak
+            && self.has_sdext
+            && self.state.debug_ebreak_enabled(self.state.mode)
+        {
             self.state.enter_debug_ebreak(pc, ins.raw.len);
+            self.bump_fetch_epoch();
             return StepOutcome::Halted;
+        }
+        if self.block_fill && self.block_cache.is_some() {
+            for page in code_pages.into_iter().flatten() {
+                self.watch_code_page_once(bus, page);
+            }
+            let entry = CachedInsn {
+                pc,
+                ins: ins.clone(),
+                required,
+                lowered: None,
+                lowering_checked: false,
+                mode: self.state.mode,
+                virt: self.state.virtual_enabled,
+                fetch_epoch: self.fetch_epoch,
+                tlb_epoch: bus.tlb_epoch(),
+                code_epoch: bus.code_epoch(),
+                changes_fetch: instruction_changes_fetch_state(&ins),
+            };
+            if let Some(cache) = self.block_cache.as_mut() {
+                cache.entries[BlockCache::slot(pc)] = Some(entry);
+            }
         }
         let stepping = self.state.dcsr_step();
         let source_mode = self.state.mode;
@@ -489,7 +1156,13 @@ impl Hart {
             Exec::Next(next) => {
                 self.state.pc = next;
                 self.state.tick(true);
-                self.state.trigger_icount_event(source_mode);
+                if self.has_sdtrig {
+                    self.state.trigger_icount_event(source_mode);
+                }
+                self.bump_for_insn(&ins);
+                if instruction_resets_irq_state(&ins) {
+                    self.pending_cache_valid = false;
+                }
                 if self.idle_detect {
                     if self.wfi_this_step {
                         self.wfi_this_step = false;
@@ -541,13 +1214,34 @@ impl Hart {
         epc: u64,
     ) -> Result<(u16, u64), Trap> {
         let virt = self.state.virtual_enabled;
-        let ctx = self.state.translation_context(self.state.mode, virt);
+        let mode = self.state.mode;
         // QEMU tlb_fill clears guest_phys_fault_addr on entry; a successful translation
         // followed by a bus fetch failure reports two_stage from the mmu index and no
         // indirect guest-physical address.
         self.state.guest_phys_fault_addr = 0;
         self.state.two_stage_lookup = virt;
         self.state.two_stage_indirect_lookup = false;
+        let va_page = addr & !0xfff;
+        let fetch_slot = ((va_page >> 12) as usize) & 7;
+        if self.block_fill
+            && !virt
+            && let Some(page) = self.fetch_pages[fetch_slot]
+            && page.va_page == va_page
+            && page.mode == mode
+            && page.virt == virt
+            && page.fetch_epoch == self.fetch_epoch
+            && page.tlb_epoch == bus.tlb_epoch()
+        {
+            let pa = page.pa_page | (addr & 0xfff);
+            if !page.pmp_ok && !self.state.pmp.check(pa, 2, PmpAccess::Fetch, mode) {
+                return Err(Trap::new(TrapCause::InstructionAccess, addr, epc));
+            }
+            return match bus.fetch_half(pa) {
+                Ok(v) => Ok((v, pa)),
+                Err(_) => Err(Trap::new(TrapCause::InstructionAccess, addr, epc)),
+            };
+        }
+        let ctx = self.state.translation_context(mode, virt);
         let pa = match mmu::translate_cached_fault(
             &self.state,
             &mut self.tlb,
@@ -569,10 +1263,43 @@ impl Hart {
                 ));
             }
         };
+        if self.block_fill && !virt {
+            let pa_page = pa & !0xfff;
+            self.fetch_pages[fetch_slot] = Some(FetchPage {
+                va_page,
+                pa_page,
+                pmp_ok: self.state.pmp.check(pa_page, 4096, PmpAccess::Fetch, mode),
+                mode,
+                virt,
+                fetch_epoch: self.fetch_epoch,
+                tlb_epoch: bus.tlb_epoch(),
+            });
+        }
         match bus.fetch_half(pa) {
             Ok(v) => Ok((v, pa)),
             Err(_) => Err(Trap::new(TrapCause::InstructionAccess, addr, epc)),
         }
+    }
+
+    #[inline]
+    fn fetch_pmp_ok(&self, pa: u64, bus: &impl Bus) -> bool {
+        if self.block_fill && !self.state.virtual_enabled {
+            let pa_page = pa & !0xfff;
+            let epoch = bus.tlb_epoch();
+            if self.fetch_pages.iter().flatten().any(|page| {
+                page.pa_page == pa_page
+                    && page.pmp_ok
+                    && page.mode == self.state.mode
+                    && page.virt == self.state.virtual_enabled
+                    && page.fetch_epoch == self.fetch_epoch
+                    && page.tlb_epoch == epoch
+            }) {
+                return true;
+            }
+        }
+        self.state
+            .pmp
+            .check(pa, 2, PmpAccess::Fetch, self.state.mode)
     }
 
     fn take_trap(
@@ -581,6 +1308,7 @@ impl Hart {
         insn: Option<RawInsn>,
         obs: &mut Observation<'_>,
     ) -> StepOutcome {
+        self.pending_cache_valid = false;
         if self.idle_detect {
             self.wfi_last_pc = None;
             self.wfi_loop = None;
@@ -591,7 +1319,11 @@ impl Hart {
         // set (or stays in VS when hedeleg delegates a guest trap); M never delegates.
         // Asynchronous delivery goes through `enter_interrupt`, following mideleg/hideleg.
         let source_mode = self.state.mode;
-        self.state.trigger_icount_event(source_mode);
+        if self.has_sdtrig {
+            self.state.trigger_icount_event(source_mode);
+        }
+        // Mode/virtualization changes are validated per cached block entry, so trap entry
+        // does not globally invalidate translated/decoded instructions.
         let cause = trap.cause.code();
         let target_mode = self.state.enter_trap(cause, trap.tval, trap.epc);
         let handler_pc = self.state.pc;
@@ -599,9 +1331,10 @@ impl Hart {
         let mut trap_epc = trap.epc;
         let mut trap_cause = cause;
         let mut trap_tval = trap.tval;
-        if self
-            .state
-            .trigger_trap(source_mode, target_mode, cause, false)
+        if self.has_sdtrig
+            && self
+                .state
+                .trigger_trap(source_mode, target_mode, cause, false)
         {
             self.state
                 .enter_trap(TrapCause::Breakpoint.code(), 0, handler_pc);
@@ -1274,6 +2007,8 @@ mod tests {
     struct RamBus {
         mem: Vec<u8>,
         writes: Vec<(u64, u32, u64)>,
+        watched: Vec<u64>,
+        code_epoch: u64,
     }
 
     impl RamBus {
@@ -1281,6 +2016,8 @@ mod tests {
             Self {
                 mem: vec![0u8; 0x4000],
                 writes: Vec::new(),
+                watched: Vec::new(),
+                code_epoch: 0,
             }
         }
         fn set_word(&mut self, word: u32) {
@@ -1329,6 +2066,15 @@ mod tests {
             let bytes = value.to_le_bytes();
             self.mem[o..o + width as usize].copy_from_slice(&bytes[..width as usize]);
             self.writes.push((addr, width, value));
+            let first = addr >> 12;
+            let last = addr.saturating_add(u64::from(width) - 1) >> 12;
+            if self
+                .watched
+                .iter()
+                .any(|page| *page >= first && *page <= last)
+            {
+                self.code_epoch = self.code_epoch.wrapping_add(1);
+            }
             Ok(())
         }
         fn memory_attrs(&self, _addr: u64) -> MemoryAttrs {
@@ -1336,6 +2082,17 @@ mod tests {
         }
         fn irq_lines(&self, _hart: u32) -> crate::bus::IrqLines {
             crate::bus::IrqLines::default()
+        }
+        fn watch_code_page(&mut self, page: u64) {
+            if let Err(index) = self.watched.binary_search(&page) {
+                self.watched.insert(index, page);
+            }
+        }
+        fn code_epoch(&self) -> u64 {
+            self.code_epoch
+        }
+        fn caches_instructions(&self) -> bool {
+            true
         }
     }
 
@@ -1814,5 +2571,100 @@ mod tests {
             CBO_ZERO,
         );
         assert_eq!(out, StepOutcome::Retired, "VU enabled cbo.zero");
+    }
+
+    #[test]
+    fn block_engine_self_modifying_code_and_traps_match_canonical() {
+        // 0x00: addi a2,x0,1       (cached and executed once)
+        // 0x04: auipc t0,0         (t0 = 0x80000004)
+        // 0x08: addi t0,t0,-4      (t0 = 0x80000000)
+        // 0x0c: lui  a1,0x00700
+        // 0x10: addi a1,a1,0x613   (a1 = 0x00700613 = addi a2,x0,7)
+        // 0x14: sw   a1,0(t0)      (overwrite 0x00 while its page is code-watched)
+        // 0x18: jalr x0,0(t0)      (jump back to 0x00; must execute the new word)
+        let words = [
+            0x0010_0613u32,
+            0x0000_0297,
+            0xffc2_8293,
+            0x0070_05b7,
+            0x6135_8593,
+            0x00b2_a023,
+            0x0002_8067,
+        ];
+        let init = |bus: &mut RamBus| {
+            for (index, word) in words.iter().enumerate() {
+                bus.put(RAM_BASE + (index * 4) as u64, 4, u64::from(*word));
+            }
+        };
+        let mut canonical_bus = RamBus::new();
+        init(&mut canonical_bus);
+        let mut canonical = Hart::new(RAM_BASE, profile());
+        for _ in 0..8 {
+            assert_eq!(canonical.step(&mut canonical_bus), StepOutcome::Retired);
+        }
+        let mut block_bus = RamBus::new();
+        init(&mut block_bus);
+        let mut block = Hart::new(RAM_BASE, profile());
+        let run = block.run_block(&mut block_bus, 8);
+        assert_eq!(run.steps, 8);
+        assert_eq!(run.traps, 0);
+        assert!(!run.halted);
+        let a2 = isa::Reg::new(12).unwrap();
+        assert_eq!(
+            block.state.read_x(a2),
+            7,
+            "self-modified instruction must be re-fetched"
+        );
+        assert_eq!(block.state.read_x(a2), canonical.state.read_x(a2));
+        assert_eq!(block.state.pc, canonical.state.pc);
+        assert!(block_bus.code_epoch > 0, "store must bump the code epoch");
+        assert!(
+            block_bus.watched.contains(&(RAM_BASE >> 12)),
+            "cached code page must be watched"
+        );
+
+        // Same guest with the gated native lowered leaf enabled must match the canonical
+        // engine and re-fetch the self-modified instruction through its store path.
+        let mut native_bus = RamBus::new();
+        init(&mut native_bus);
+        let mut native = Hart::new(RAM_BASE, profile());
+        native.set_native_dbt(true);
+        let run = native.run_block(&mut native_bus, 8);
+        assert_eq!(run.steps, 8);
+        assert_eq!(run.traps, 0);
+        assert!(!run.halted);
+        assert_eq!(native.state.read_x(a2), 7);
+        assert_eq!(native.state.pc, canonical.state.pc);
+
+        // Trap path parity: ECALL at entry ends the block with one trapped step.
+        let mut trap_bus = RamBus::new();
+        trap_bus.put(RAM_BASE, 4, 0x0000_0073);
+        let mut trap_block = Hart::new(RAM_BASE, profile());
+        let run = trap_block.run_block(&mut trap_bus, 4);
+        assert_eq!(run.steps, 1);
+        assert_eq!(run.traps, 1);
+        assert!(!run.halted);
+        let mut trap_canonical_bus = RamBus::new();
+        trap_canonical_bus.put(RAM_BASE, 4, 0x0000_0073);
+        let mut trap_canonical = Hart::new(RAM_BASE, profile());
+        assert_eq!(
+            trap_canonical.step(&mut trap_canonical_bus),
+            StepOutcome::Trapped
+        );
+        assert_eq!(trap_block.state.pc, trap_canonical.state.pc);
+
+        // Odd pc with C enabled is an instruction-misaligned trap in both engines.
+        let mut misaligned_bus = RamBus::new();
+        let mut misaligned = Hart::new(RAM_BASE + 1, profile());
+        let run = misaligned.run_block(&mut misaligned_bus, 4);
+        assert_eq!(run.steps, 1);
+        assert_eq!(run.traps, 1);
+        let mut misaligned_canonical_bus = RamBus::new();
+        let mut misaligned_canonical = Hart::new(RAM_BASE + 1, profile());
+        assert_eq!(
+            misaligned_canonical.step(&mut misaligned_canonical_bus),
+            StepOutcome::Trapped
+        );
+        assert_eq!(misaligned.state.pc, misaligned_canonical.state.pc);
     }
 }

@@ -76,7 +76,7 @@ Profile 是通过 `--profile` 选择的 ISA 组合，并绑定到 checkpoint 身
 |---|---|---|
 | 计算型裸机客户机（2M dispatches） | `--accuracy timing --speed semantic` 对比 `reference+timing` | `spin`、`mem_loop`、`working_set`、`wfi_idle` 提速 1.22×–1.38× |
 | 空闲较多客户机 | `--accuracy state --speed relaxed` | `wfi_idle` 快进最高 25.4×（0.936 s → 0.037 s）；非空闲客户机 1.25×–1.31× |
-| 真实 Linux 启动（8 个工作负载，176M–361M steps） | `reference+timing`、`semantic+timing`、`relaxed+state` | 八个工作负载上 `reference+timing` 最快；`semantic`/`relaxed` 为 0.892×–0.996× 墙钟时间，steps/traps/checksums 保持一致 |
+| 真实 Linux 启动（16 个默认工作负载，4 配置 × 3 次） | `reference+timing`、`semantic+timing`、`native+state` | 13 个非 SMP 负载上 `native+state` 最快（1.031×–1.088× reference；`base` 33.735 s → 31.182 s，`kvm-guest` 33.493 s → 31.996 s）；SMP 负载仍以 reference 最快；steps/traps/checksums 一致 |
 | 选项一致性 | 168 次 `run` + 252 次 `timing` + 210 次 `boot` | 配置一致性 100%，客户机计数器零漂移 |
 | 时序模型敏感度 | `--branch-resolve id`、`--l1-latency 2` | 分支密集的 `spin` 建模周期降低 25.0% 或翻倍 |
 

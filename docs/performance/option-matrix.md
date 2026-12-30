@@ -64,7 +64,13 @@ Neutral on these guests (cycles equal to default): `l1i-8k`, `l1d-8k`, `l2-64k`,
 The six `queue-*` configs keep the 5-stage columns byte-identical to `default` and add the
 decoupled sub-model rows below; the 60 pre-queue rows match the previous capture exactly.
 
-### Decoupled queue matrix (`simir timing --queue`, 200k dispatches)
+The optional decoupled queue and ROB local cycle model summary is enabled on the timing
+command with `--queue`; its report/config fields live in
+[report.rs](../../src/rust/timing/schema/report.rs) and
+[config.rs](../../src/rust/timing/schema/config.rs), with
+[ISA/IR](../dev/isa-ir.md) and [data structures](../dev/data-structures.md) notes.
+
+### Optional decoupled queue and ROB local cycle model summary (`simir timing --queue`, 200k dispatches)
 
 Modeled queue cycles; commands/instructions stayed identical to `default` on every config:
 
@@ -87,6 +93,11 @@ loops are dominated by the trace-sequential redirect rule (a taken `jal` holds f
 retire), so queue depth and issue width do not change their rows.
 
 ## Linux boot matrix (`simir boot`, 8 workloads, 3 reps per group)
+
+Refreshed 2026-12-30 baselines for all 16 default manifest workloads and four core
+configs (including `native+state`) are in [baseline.md](baseline.md) and
+[boot-baselines.md](boot-baselines.md); the eight-workload table below is the earlier
+capture.
 
 Wall time in seconds (mean ± stdev) and speedup vs `reference+timing`:
 

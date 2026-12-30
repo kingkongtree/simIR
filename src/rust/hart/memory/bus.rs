@@ -112,6 +112,42 @@ pub trait Bus {
     fn tlb_epoch(&self) -> u64 {
         0
     }
+    /// Advance the deterministic platform by one step attempt inside a block loop.
+    /// Implementations mirror the machine's per-step tick; default no-op for bare buses.
+    #[inline]
+    fn tick_step(&mut self) {}
+    /// Monotonic generation bumped whenever sampled interrupt lines may have changed.
+    /// `None` means the bus does not track it (always resample).
+    #[inline]
+    fn irq_generation(&self) -> Option<u64> {
+        None
+    }
+    /// True when the block loop must yield after the current step (a recognizable guest
+    /// exit request or new console output the outer loop may need to scan), so the outer
+    /// loop observes the event at the same step the canonical per-step loop would.
+    #[inline]
+    fn block_stop_pending(&self) -> bool {
+        false
+    }
+    /// Clear one-shot block stop conditions (console output flag) after the outer loop
+    /// observed them; exit state stays guest-visible.
+    #[inline]
+    fn clear_block_stop(&mut self) {}
+    /// Register `page` (physical page number) as holding code that a hart's instruction
+    /// cache depends on. A bus that tracks the set bumps [`Bus::code_epoch`] when any of
+    /// those pages is written, keeping cached blocks self-modifying-code exact.
+    fn watch_code_page(&mut self, page: u64) {
+        let _ = page;
+    }
+    /// Generation counter bumped by a store to a watched code page. Default: constant 0.
+    fn code_epoch(&self) -> u64 {
+        0
+    }
+    /// Whether this bus implements the write-tracking hooks required to reuse a cached
+    /// decoded instruction without re-fetching it. Default: false (canonical fetch only).
+    fn caches_instructions(&self) -> bool {
+        false
+    }
     /// Page-table store performed by the translator itself (the hardware A/D write-back).
     /// Must not bump [`Bus::tlb_epoch`]: the value is derived from the cached PTE and only
     /// sets A/D, which no cached translation fact depends on. Default: a plain write.

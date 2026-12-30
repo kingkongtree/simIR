@@ -653,6 +653,7 @@ impl State {
 
     /// True when mstatus.FS is Initial/Clean/Dirty (FP instructions and FP CSRs legal).
     /// While V=1 the saved HS mstatus.FS must also be enabled (QEMU fp_enabled).
+    #[inline]
     pub fn fp_enabled(&self) -> bool {
         self.mstatus & MSTATUS_FS_MASK != 0
             && (!self.virtual_enabled || self.mstatus_hs & MSTATUS_FS_MASK != 0)
@@ -661,6 +662,7 @@ impl State {
     /// True when the `rvv` profile is active and mstatus.VS is not Off: vector
     /// instructions and vector CSRs are legal only in this state. While V=1 the saved
     /// HS mstatus.VS must also be enabled (QEMU `riscv_cpu_vector_enabled`).
+    #[inline]
     pub(crate) fn vector_enabled(&self) -> bool {
         self.profile.contains(Extension::Zve64x)
             && self.mstatus & MSTATUS_VS != 0
@@ -1277,6 +1279,7 @@ impl State {
     }
 
     /// Advance counters for one step attempt (retired=false for trap entry).
+    #[inline]
     pub(crate) fn tick(&mut self, retired: bool) {
         if self.mcountinhibit & 0b001 == 0 {
             self.cycle = self.cycle.wrapping_add(1);

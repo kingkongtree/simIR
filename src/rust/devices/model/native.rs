@@ -350,6 +350,16 @@ impl NativeDevice {
         }
     }
 
+    /// Raw ticks until the next clocked interrupt transition, if any.
+    #[inline]
+    pub fn next_clock_deadline_ticks(&self) -> Option<u64> {
+        match self {
+            Self::Aclint(device) => device.next_mtip_change_ticks(),
+            Self::GoldfishRtc(device) => device.next_alarm_change_ticks(),
+            _ => None,
+        }
+    }
+
     /// Advance clocked device state and report whether an interrupt line may have changed.
     #[inline]
     pub fn tick_irq_changed(&mut self, ticks: u64) -> bool {

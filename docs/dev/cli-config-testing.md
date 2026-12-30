@@ -103,7 +103,7 @@ interrupt wiring, DTB generation, and validation rules live in [board-machine.md
 | Axis | Words | Meaning |
 |---|---|---|
 | `--accuracy` | `timing`, `events`, `state` | Observation floor: `timing` = model + full trace; `events` = event order, trace and checkpoint identity; `state` = architectural state + final output. |
-| `--speed` | `reference`, `semantic`, `relaxed`, `native` | Host speed: `reference` none; `semantic` bit-exact leaves; `relaxed` adds WFI fast-forward + batch; `native` unavailable (ADR 0029). |
+| `--speed` | `reference`, `semantic`, `relaxed`, `native` | Host speed: `reference` none; `semantic` bit-exact leaves; `relaxed` adds WFI fast-forward + batch; `native` adds the gated safe-Rust lowered-block leaf (ADR 0059; state accuracy only). |
 
 - Omitted flags default to `reference` + `timing`. Accuracy alone selects the fastest
   speed preserving it (`timing`/`events` → `semantic`, `state` → `relaxed`); speed alone

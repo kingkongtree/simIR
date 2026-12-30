@@ -180,6 +180,21 @@ impl Aclint {
         }
     }
 
+    /// Number of raw ticks until any hart's `mtip` comparison can next change, or `None`
+    /// when no comparison is pending within representable time (all harts already true at
+    /// the exact compare value and only a 2^64 wrap would clear it).
+    #[inline]
+    pub fn next_mtip_change_ticks(&self) -> Option<u64> {
+        let mut best: Option<u64> = None;
+        for hart in 0..self.harts {
+            let delta = self.mtimecmp[hart].wrapping_sub(self.mtime);
+            if delta != 0 {
+                best = Some(best.map_or(delta, |current| current.min(delta)));
+            }
+        }
+        best
+    }
+
     /// Advance `mtime` by `ticks` timebase ticks (wrapping at 64 bits, like the hardware
     /// counter). Every hart's `mtip` reflects the new comparison immediately.
     pub fn tick(&mut self, ticks: u64) {
@@ -187,6 +202,7 @@ impl Aclint {
     }
 
     /// Advance `mtime` and report whether any hart's `mtip` comparison changed.
+    #[inline]
     pub fn tick_reports_mtip(&mut self, ticks: u64) -> bool {
         let before = self.mtime;
         let after = before.wrapping_add(ticks);

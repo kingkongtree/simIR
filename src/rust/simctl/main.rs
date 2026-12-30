@@ -132,6 +132,7 @@ fn run_steps_single(
         };
     }
     let mut scanned = machine.memory().uart_output_len();
+    let use_block = checkpoint_at.is_none();
     loop {
         if checkpoint_at.is_some_and(|at| machine.steps() >= at) {
             return StepsOutcome {
@@ -147,7 +148,11 @@ fn run_steps_single(
                 marker: None,
             };
         }
-        let outcome = machine.step();
+        let outcome = if use_block {
+            machine.run_block_budget(max_steps - machine.steps())
+        } else {
+            machine.step()
+        };
         if let Some(marker) = stop_marker
             && let Some(hit) =
                 scan_stop_marker(machine.memory().uart_output(), &mut scanned, marker)

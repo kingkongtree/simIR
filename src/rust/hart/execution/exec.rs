@@ -14,11 +14,12 @@ use isa::{Extension, Imm, Instruction, Op, Privilege, Reg, fp};
 
 use crate::bus::Bus;
 use crate::csr::{
-    AiaOutcome, CsrError, HSTATUS_VTSR, HSTATUS_VTVM, ISELECT_IMSIC_TOPEI, MSTATUS_TSR,
-    MSTATUS_TVM, is_aia_csr, is_pmp_csr, is_xatp_csr, wfi_legal, wfi_trap_h,
+    AiaOutcome, CsrError, HSTATUS_VTSR, HSTATUS_VTVM, ISELECT_IMSIC_TOPEI, MSTATUS_MXR,
+    MSTATUS_SUM, MSTATUS_TSR, MSTATUS_TVM, is_aia_csr, is_pmp_csr, is_xatp_csr, wfi_legal,
+    wfi_trap_h,
 };
 use crate::debug::TriggerMemoryKind;
-use crate::hart::Hart;
+use crate::hart::{Hart, PageTranslationEntry};
 use crate::mmu;
 use crate::observe::Observation;
 use crate::trap::{Trap, TrapCause, mmu_fault_cause};
@@ -26,6 +27,405 @@ use crate::trap::{Trap, TrapCause, mmu_fault_cause};
 pub(crate) enum Exec {
     Next(u64),
     Trap(Trap),
+}
+
+/// Pre-resolved operands for the gated native lowered block leaf (ADR 0059). Lowering only
+/// selects handlers whose semantics are shared with the canonical executor; unsupported
+/// instructions fall back to `execute` on the same step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoweredInsn {
+    Lui {
+        rd: Reg,
+        imm: i64,
+    },
+    Auipc {
+        rd: Reg,
+        imm: i64,
+    },
+    Jal {
+        rd: Reg,
+        imm: i64,
+    },
+    Jalr {
+        rd: Reg,
+        rs1: Reg,
+        imm: i64,
+    },
+    Branch {
+        cond: BranchCond,
+        rs1: Reg,
+        rs2: Reg,
+        imm: i64,
+    },
+    Imm {
+        kind: ImmOp,
+        rd: Reg,
+        rs1: Reg,
+        imm: i64,
+    },
+    ShiftImm {
+        kind: ShiftOp,
+        rd: Reg,
+        rs1: Reg,
+        shamt: u32,
+        word: bool,
+    },
+    Reg {
+        kind: RegOp,
+        rd: Reg,
+        rs1: Reg,
+        rs2: Reg,
+    },
+    Load {
+        kind: LoadKind,
+        rd: Reg,
+        rs1: Reg,
+        imm: i64,
+    },
+    Store {
+        width: u32,
+        rs1: Reg,
+        rs2: Reg,
+        imm: i64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BranchCond {
+    Eq,
+    Ne,
+    Lt,
+    Ge,
+    Ltu,
+    Geu,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ImmOp {
+    Addi,
+    Slti,
+    Sltiu,
+    Xori,
+    Ori,
+    Andi,
+    Addiw,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShiftOp {
+    Sll,
+    Srl,
+    Sra,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RegOp {
+    Add,
+    Sub,
+    Sll,
+    Slt,
+    Sltu,
+    Xor,
+    Srl,
+    Sra,
+    Or,
+    And,
+    Addw,
+    Subw,
+    Sllw,
+    Srlw,
+    Sraw,
+}
+
+pub(super) fn lower_insn(ins: &Instruction) -> Option<LoweredInsn> {
+    let rd = ins.rd.unwrap_or(Reg::ZERO);
+    let rs1 = ins.rs1.unwrap_or(Reg::ZERO);
+    let rs2 = ins.rs2.unwrap_or(Reg::ZERO);
+    let imm = ins.imm.and_then(Imm::as_i64).unwrap_or(0);
+    let sh = ins.imm.and_then(Imm::shamt).unwrap_or(0);
+    Some(match ins.op {
+        Op::Lui => LoweredInsn::Lui { rd, imm },
+        Op::Auipc => LoweredInsn::Auipc { rd, imm },
+        Op::Jal => LoweredInsn::Jal { rd, imm },
+        Op::Jalr => LoweredInsn::Jalr { rd, rs1, imm },
+        Op::Beq => LoweredInsn::Branch {
+            cond: BranchCond::Eq,
+            rs1,
+            rs2,
+            imm,
+        },
+        Op::Bne => LoweredInsn::Branch {
+            cond: BranchCond::Ne,
+            rs1,
+            rs2,
+            imm,
+        },
+        Op::Blt => LoweredInsn::Branch {
+            cond: BranchCond::Lt,
+            rs1,
+            rs2,
+            imm,
+        },
+        Op::Bge => LoweredInsn::Branch {
+            cond: BranchCond::Ge,
+            rs1,
+            rs2,
+            imm,
+        },
+        Op::Bltu => LoweredInsn::Branch {
+            cond: BranchCond::Ltu,
+            rs1,
+            rs2,
+            imm,
+        },
+        Op::Bgeu => LoweredInsn::Branch {
+            cond: BranchCond::Geu,
+            rs1,
+            rs2,
+            imm,
+        },
+        Op::Addi => LoweredInsn::Imm {
+            kind: ImmOp::Addi,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Slti => LoweredInsn::Imm {
+            kind: ImmOp::Slti,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Sltiu => LoweredInsn::Imm {
+            kind: ImmOp::Sltiu,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Xori => LoweredInsn::Imm {
+            kind: ImmOp::Xori,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Ori => LoweredInsn::Imm {
+            kind: ImmOp::Ori,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Andi => LoweredInsn::Imm {
+            kind: ImmOp::Andi,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Addiw => LoweredInsn::Imm {
+            kind: ImmOp::Addiw,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Slli => LoweredInsn::ShiftImm {
+            kind: ShiftOp::Sll,
+            rd,
+            rs1,
+            shamt: sh & 63,
+            word: false,
+        },
+        Op::Srli => LoweredInsn::ShiftImm {
+            kind: ShiftOp::Srl,
+            rd,
+            rs1,
+            shamt: sh & 63,
+            word: false,
+        },
+        Op::Srai => LoweredInsn::ShiftImm {
+            kind: ShiftOp::Sra,
+            rd,
+            rs1,
+            shamt: sh & 63,
+            word: false,
+        },
+        Op::Slliw => LoweredInsn::ShiftImm {
+            kind: ShiftOp::Sll,
+            rd,
+            rs1,
+            shamt: sh & 31,
+            word: true,
+        },
+        Op::Srliw => LoweredInsn::ShiftImm {
+            kind: ShiftOp::Srl,
+            rd,
+            rs1,
+            shamt: sh & 31,
+            word: true,
+        },
+        Op::Sraiw => LoweredInsn::ShiftImm {
+            kind: ShiftOp::Sra,
+            rd,
+            rs1,
+            shamt: sh & 31,
+            word: true,
+        },
+        Op::Add => LoweredInsn::Reg {
+            kind: RegOp::Add,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Sub => LoweredInsn::Reg {
+            kind: RegOp::Sub,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Sll => LoweredInsn::Reg {
+            kind: RegOp::Sll,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Slt => LoweredInsn::Reg {
+            kind: RegOp::Slt,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Sltu => LoweredInsn::Reg {
+            kind: RegOp::Sltu,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Xor => LoweredInsn::Reg {
+            kind: RegOp::Xor,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Srl => LoweredInsn::Reg {
+            kind: RegOp::Srl,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Sra => LoweredInsn::Reg {
+            kind: RegOp::Sra,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Or => LoweredInsn::Reg {
+            kind: RegOp::Or,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::And => LoweredInsn::Reg {
+            kind: RegOp::And,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Addw => LoweredInsn::Reg {
+            kind: RegOp::Addw,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Subw => LoweredInsn::Reg {
+            kind: RegOp::Subw,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Sllw => LoweredInsn::Reg {
+            kind: RegOp::Sllw,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Srlw => LoweredInsn::Reg {
+            kind: RegOp::Srlw,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Sraw => LoweredInsn::Reg {
+            kind: RegOp::Sraw,
+            rd,
+            rs1,
+            rs2,
+        },
+        Op::Lb => LoweredInsn::Load {
+            kind: LoadKind::Lb,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Lh => LoweredInsn::Load {
+            kind: LoadKind::Lh,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Lw => LoweredInsn::Load {
+            kind: LoadKind::Lw,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Ld => LoweredInsn::Load {
+            kind: LoadKind::Ld,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Lbu => LoweredInsn::Load {
+            kind: LoadKind::Lbu,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Lhu => LoweredInsn::Load {
+            kind: LoadKind::Lhu,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Lwu => LoweredInsn::Load {
+            kind: LoadKind::Lwu,
+            rd,
+            rs1,
+            imm,
+        },
+        Op::Sb => LoweredInsn::Store {
+            width: 1,
+            rs1,
+            rs2,
+            imm,
+        },
+        Op::Sh => LoweredInsn::Store {
+            width: 2,
+            rs1,
+            rs2,
+            imm,
+        },
+        Op::Sw => LoweredInsn::Store {
+            width: 4,
+            rs1,
+            rs2,
+            imm,
+        },
+        Op::Sd => LoweredInsn::Store {
+            width: 8,
+            rs1,
+            rs2,
+            imm,
+        },
+        _ => return None,
+    })
 }
 
 impl Hart {
@@ -620,6 +1020,137 @@ impl Hart {
         }
     }
 
+    /// Gated native lowered-block execution path (ADR 0059). Constructor/lowering and
+    /// operand formulas mirror the canonical `execute` arms; memory operations call the
+    /// same `load`/`store` helpers until the next canonical fallback step.
+    pub(super) fn execute_lowered(
+        &mut self,
+        low: &LoweredInsn,
+        pc: u64,
+        next: u64,
+        bus: &mut impl Bus,
+        obs: &mut Observation<'_>,
+    ) -> Exec {
+        match *low {
+            LoweredInsn::Lui { rd, imm } => {
+                self.state.write_x(rd, imm as u64);
+                Exec::Next(next)
+            }
+            LoweredInsn::Auipc { rd, imm } => {
+                self.state.write_x(rd, pc.wrapping_add(imm as u64));
+                Exec::Next(next)
+            }
+            LoweredInsn::Jal { rd, imm } => {
+                let target = pc.wrapping_add(imm as u64);
+                self.state.write_x(rd, next);
+                Exec::Next(target)
+            }
+            LoweredInsn::Jalr { rd, rs1, imm } => {
+                let target = self.state.read_x(rs1).wrapping_add(imm as u64) & !1;
+                self.state.write_x(rd, next);
+                Exec::Next(target)
+            }
+            LoweredInsn::Branch {
+                cond,
+                rs1,
+                rs2,
+                imm,
+            } => {
+                let a = self.state.read_x(rs1);
+                let b = self.state.read_x(rs2);
+                let taken = match cond {
+                    BranchCond::Eq => a == b,
+                    BranchCond::Ne => a != b,
+                    BranchCond::Lt => (a as i64) < (b as i64),
+                    BranchCond::Ge => (a as i64) >= (b as i64),
+                    BranchCond::Ltu => a < b,
+                    BranchCond::Geu => a >= b,
+                };
+                Exec::Next(if taken {
+                    pc.wrapping_add(imm as u64)
+                } else {
+                    next
+                })
+            }
+            LoweredInsn::Imm { kind, rd, rs1, imm } => {
+                let a = self.state.read_x(rs1);
+                let value = match kind {
+                    ImmOp::Addi => a.wrapping_add(imm as u64),
+                    ImmOp::Slti => u64::from((a as i64) < imm),
+                    ImmOp::Sltiu => u64::from(a < imm as u64),
+                    ImmOp::Xori => a ^ imm as u64,
+                    ImmOp::Ori => a | imm as u64,
+                    ImmOp::Andi => a & imm as u64,
+                    ImmOp::Addiw => sext32(a.wrapping_add(imm as u64)),
+                };
+                self.state.write_x(rd, value);
+                Exec::Next(next)
+            }
+            LoweredInsn::ShiftImm {
+                kind,
+                rd,
+                rs1,
+                shamt,
+                word,
+            } => {
+                let a = self.state.read_x(rs1);
+                let value = if word {
+                    let sh = shamt & 31;
+                    let v = match kind {
+                        ShiftOp::Sll => (a as u32) << sh,
+                        ShiftOp::Srl => (a as u32) >> sh,
+                        ShiftOp::Sra => ((a as i32) >> sh) as u32,
+                    };
+                    sext32(u64::from(v))
+                } else {
+                    let sh = shamt & 63;
+                    match kind {
+                        ShiftOp::Sll => a << sh,
+                        ShiftOp::Srl => a >> sh,
+                        ShiftOp::Sra => ((a as i64) >> sh) as u64,
+                    }
+                };
+                self.state.write_x(rd, value);
+                Exec::Next(next)
+            }
+            LoweredInsn::Reg { kind, rd, rs1, rs2 } => {
+                let a = self.state.read_x(rs1);
+                let b = self.state.read_x(rs2);
+                let value = match kind {
+                    RegOp::Add => a.wrapping_add(b),
+                    RegOp::Sub => a.wrapping_sub(b),
+                    RegOp::Sll => a << ((b & 63) as u32),
+                    RegOp::Slt => u64::from((a as i64) < (b as i64)),
+                    RegOp::Sltu => u64::from(a < b),
+                    RegOp::Xor => a ^ b,
+                    RegOp::Srl => a >> ((b & 63) as u32),
+                    RegOp::Sra => ((a as i64) >> ((b & 63) as u32)) as u64,
+                    RegOp::Or => a | b,
+                    RegOp::And => a & b,
+                    RegOp::Addw => sext32(a.wrapping_add(b)),
+                    RegOp::Subw => sext32(a.wrapping_sub(b)),
+                    RegOp::Sllw => sext32(u64::from((a as u32) << ((b & 31) as u32))),
+                    RegOp::Srlw => sext32(u64::from((a as u32) >> ((b & 31) as u32))),
+                    RegOp::Sraw => {
+                        let v = ((a as i32) >> ((b & 31) as u32)) as u32;
+                        sext32(u64::from(v))
+                    }
+                };
+                self.state.write_x(rd, value);
+                Exec::Next(next)
+            }
+            LoweredInsn::Load { kind, rd, rs1, imm } => {
+                self.load(rd, rs1, imm, kind, pc, next, bus, obs)
+            }
+            LoweredInsn::Store {
+                width,
+                rs1,
+                rs2,
+                imm,
+            } => self.store(rs1, rs2, imm, width, pc, next, bus, obs),
+        }
+    }
+
     /// Zacas compare-and-swap (`amocas.w/d/q`): read the current value, compare with `rs2`
     /// (even register pair for q), swap in `rs2` on equality, and return the old value in
     /// `rd` (even register pair for q).
@@ -841,6 +1372,44 @@ impl Hart {
     ) -> Result<u64, Trap> {
         let (mode, virt) = self.state.effective_data_priv();
         let ctx = self.state.translation_context(mode, virt);
+        let slot_base = match access {
+            AccessKind::Load => Some(0usize),
+            AccessKind::Store => Some(256usize),
+            _ => None,
+        };
+        let cache_key = if self.native_dbt && !virt && mode != Privilege::Machine {
+            slot_base.map(|base| {
+                let mixed = (va >> 12).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                let index = base + ((mixed >> 56) as usize & 255);
+                let key = PageTranslationEntry {
+                    va_page: va >> 12,
+                    va_offset: (va & 0xfff) as u16,
+                    width: size.min(8) as u8,
+                    satp: self.state.satp,
+                    mode,
+                    mstatus_flags: self.state.mstatus & (MSTATUS_SUM | MSTATUS_MXR),
+                    menvcfg: self.state.menvcfg,
+                    tlb_epoch: bus.tlb_epoch(),
+                    pa_page: 0,
+                };
+                (index, key)
+            })
+        } else {
+            None
+        };
+        if let Some((index, key)) = cache_key
+            && let Some(entry) = self.data_page_cache[index]
+            && entry.va_page == key.va_page
+            && entry.va_offset == key.va_offset
+            && entry.width == key.width
+            && entry.satp == key.satp
+            && entry.mode == key.mode
+            && entry.mstatus_flags == key.mstatus_flags
+            && entry.menvcfg == key.menvcfg
+            && entry.tlb_epoch == key.tlb_epoch
+        {
+            return Ok(entry.pa_page | (va & 0xfff));
+        }
         // QEMU tlb_fill clears guest_phys_fault_addr on entry; a successful translation
         // followed by a bus failure reports two_stage from the mmu index and no indirect
         // guest-physical address.
@@ -848,7 +1417,14 @@ impl Hart {
         self.state.two_stage_lookup = virt;
         self.state.two_stage_indirect_lookup = false;
         match mmu::translate_cached_fault(&self.state, &mut self.tlb, va, size, access, ctx, bus) {
-            Ok(pa) => Ok(pa),
+            Ok(pa) => {
+                if let Some((index, mut key)) = cache_key {
+                    key.tlb_epoch = bus.tlb_epoch();
+                    key.pa_page = pa & !0xfff;
+                    self.data_page_cache[index] = Some(key);
+                }
+                Ok(pa)
+            }
             Err(fault) => {
                 self.state.two_stage_lookup = fault.two_stage;
                 self.state.two_stage_indirect_lookup = fault.indirect;
@@ -995,7 +1571,7 @@ impl Hart {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn load(
+    pub(super) fn load(
         &mut self,
         rd: Reg,
         rs1: Reg,
@@ -1017,7 +1593,7 @@ impl Hart {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn store(
+    pub(super) fn store(
         &mut self,
         rs1: Reg,
         rs2: Reg,
@@ -1811,7 +2387,7 @@ fn unbox_f32(raw: u64) -> u32 {
 
 /// Load width and sign-extension policy; keeps load dispatch readable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LoadKind {
+pub(super) enum LoadKind {
     Lb,
     Lh,
     Lw,

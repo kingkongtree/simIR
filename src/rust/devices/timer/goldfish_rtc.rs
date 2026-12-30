@@ -153,6 +153,7 @@ impl GoldfishRtc {
     }
 
     /// Advance the counter by `ticks` board-timebase ticks, then fire a due alarm.
+    #[inline]
     pub fn tick_ticks(&mut self, ticks: u64) {
         let ns = match self.ns_per_tick {
             Some(scale) => ticks.wrapping_mul(scale),
@@ -162,10 +163,28 @@ impl GoldfishRtc {
     }
 
     /// Advance the counter and report whether the alarm interrupt level changed.
+    #[inline]
     pub fn tick_ticks_reports_irq(&mut self, ticks: u64) -> bool {
-        let before = self.irq_level();
+        let before = self.irq();
         self.tick_ticks(ticks);
-        before != self.irq_level()
+        before != self.irq()
+    }
+
+    /// Raw ticks until an armed alarm can fire (or `Some(0)` when it is already due / the
+    /// timebase cannot express exact ticks), or `None` while no alarm is armed.
+    #[inline]
+    pub fn next_alarm_change_ticks(&self) -> Option<u64> {
+        if !self.alarm_running {
+            return None;
+        }
+        if self.time_ns >= self.alarm_ns {
+            return Some(0);
+        }
+        let Some(scale) = self.ns_per_tick else {
+            return Some(0);
+        };
+        let remaining = self.alarm_ns - self.time_ns;
+        Some(remaining.div_ceil(scale).max(1))
     }
 
     /// Restore reset state: counter 0, alarm 0, disarmed, no pending interrupt, IRQ disabled,

@@ -249,6 +249,7 @@ impl Pmp {
     /// - a partial overlap with any entry fails immediately;
     /// - the first fully-matching entry decides (M bypasses unlocked entries);
     /// - no matching entry: M succeeds, S/U fail.
+    #[inline]
     pub fn check(&self, addr: u64, size: u64, access: PmpAccess, mode: Privilege) -> bool {
         if self.active_mask == 0 {
             return mode == Privilege::Machine;

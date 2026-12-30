@@ -762,6 +762,12 @@ impl Profile {
     }
 
     pub const fn allows(self, ins: &Instruction) -> bool {
+        self.allows_required(ins, Self::required_extension(ins.op))
+    }
+
+    /// [`Profile::allows`] with the operation's required extension already resolved, so the
+    /// hot decode/execute path computes the large `required_extension` match only once.
+    pub const fn allows_required(self, ins: &Instruction, required: Extension) -> bool {
         match ins.op {
             // The AES key-schedule helpers are defined for both Zknd and Zkne.
             Op::Aes64Ks1i | Op::Aes64Ks2 => {
@@ -777,7 +783,7 @@ impl Profile {
             // Zicbop prefetch encodings alias ORI with rd=x0, a legal HINT/NOP in every
             // profile; Zicbop only names/decodes them as prefetch hints.
             Op::PrefetchI | Op::PrefetchR | Op::PrefetchW => true,
-            _ => self.extensions.contains(Self::required_extension(ins.op)),
+            _ => self.extensions.contains(required),
         }
     }
 }

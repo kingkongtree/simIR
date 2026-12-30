@@ -8,9 +8,9 @@
 //! hit mirrors bytes already committed to the backing `RamStore`, and every non-cached write
 //! invalidates the cached page.
 
-use std::cell::RefCell;
+use std::cell::Cell;
 
-use fabric::{MAX_HARTS, RAM_PAGE_SIZE, RAM_PAGE_USIZE, RamError, RamStore};
+use fabric::{MAX_HARTS, RAM_PAGE_SIZE, RamError, RamStore};
 use hart::IrqLines;
 
 /// Typed acceleration tier. `Default` is L1 (baked-in deterministic fast path); `Semantic`
@@ -112,6 +112,8 @@ impl AccelLeaves {
     pub const HOST_SIMD: Self = Self(1 << 4);
     pub const WFI_IDLE: Self = Self(1 << 5);
     pub const PARALLEL_BATCH: Self = Self(1 << 6);
+    /// Gated native lowered-block leaf (safe-Rust DBT-lite, ADR 0059).
+    pub const NATIVE_DBT: Self = Self(1 << 7);
     /// Semantic-equivalent leaves (accuracy-neutral, bit-exact).
     pub const SEMANTIC: Self = Self(
         Self::RAM_PAGE_CACHE.0
@@ -122,6 +124,8 @@ impl AccelLeaves {
     );
     /// Relaxed-cadence leaves.
     pub const RELAXED: Self = Self(Self::SEMANTIC.0 | Self::WFI_IDLE.0 | Self::PARALLEL_BATCH.0);
+    /// Native-speed leaves (relaxed cadence plus the gated lowered-block DBT leaf).
+    pub const NATIVE: Self = Self(Self::RELAXED.0 | Self::NATIVE_DBT.0);
 
     #[inline]
     pub const fn contains(self, other: Self) -> bool {
@@ -149,7 +153,8 @@ impl AccelLeaves {
         match speed {
             Speed::Reference => Self::NONE,
             Speed::Semantic => Self::SEMANTIC,
-            Speed::Relaxed | Speed::Native => Self::RELAXED,
+            Speed::Relaxed => Self::RELAXED,
+            Speed::Native => Self::NATIVE,
         }
     }
 }
@@ -221,16 +226,16 @@ pub const LEAF_SPECS: &[LeafSpec] = &[
     LeafSpec {
         name: "dbt",
         min_speed: Speed::Native,
-        flag: AccelLeaves::NONE,
-        available: false,
-        detail: "native DBT (spike-gated, ADR 0029)",
+        flag: AccelLeaves::NATIVE_DBT,
+        available: true,
+        detail: "safe-Rust native lowered-block DBT leaf (ADR 0059)",
     },
     LeafSpec {
         name: "intra-machine-mt",
         min_speed: Speed::Native,
         flag: AccelLeaves::NONE,
         available: false,
-        detail: "native intra-machine hart threading (spike-gated, ADR 0029)",
+        detail: "native intra-machine hart threading (spike-gated; ADR 0060)",
     },
 ];
 
@@ -239,42 +244,58 @@ pub fn leaf_by_name(name: &str) -> Option<&'static LeafSpec> {
     LEAF_SPECS.iter().find(|spec| spec.name == name)
 }
 
-struct CachedPage {
+const CACHE_LINE_SIZE: u64 = 64;
+
+struct CachedLine {
     base: u64,
-    bytes: Box<[u8; RAM_PAGE_USIZE]>,
+    bytes: [u8; CACHE_LINE_SIZE as usize],
 }
 
-/// Single-page cache for in-page RAM reads/writes.
+/// Derived LRM-hot line cache for in-page RAM reads/writes. A 64-byte line is promoted
+/// lazily: the first access is served directly from the backing store (no copy), and only
+/// a repeat access to the same line promotes it, so one-touch sequential data pays no
+/// copy cost while hot stack/code/data lines amortize a tiny copy across hits.
 #[derive(Default)]
 pub(crate) struct RamPageCache {
-    page: Option<CachedPage>,
+    line: Option<CachedLine>,
+    candidate: Option<u64>,
 }
 
 impl RamPageCache {
     #[inline]
     pub(crate) fn read_le(&mut self, store: &RamStore, addr: u64, width: u32) -> u64 {
-        let base = addr & !(RAM_PAGE_SIZE - 1);
-        let offset = (addr & (RAM_PAGE_SIZE - 1)) as usize;
-        if let Some(page) = self.page.as_ref()
-            && page.base == base
-        {
-            return read_bytes(&page.bytes[offset..offset + width as usize], width);
+        let base = addr & !(CACHE_LINE_SIZE - 1);
+        let offset = (addr & (CACHE_LINE_SIZE - 1)) as usize;
+        let width = width as usize;
+        if offset + width > CACHE_LINE_SIZE as usize {
+            self.candidate = None;
+            return store.read_le(addr, width as u32);
         }
-        let Some(source) = store.page(addr) else {
-            self.page = None;
+        if let Some(line) = self.line.as_ref()
+            && line.base == base
+        {
+            return read_bytes(&line.bytes[offset..offset + width], width as u32);
+        }
+        let Some(page) = store.page(addr) else {
+            self.line = None;
+            self.candidate = None;
             return 0;
         };
-        let bytes = match self.page.take() {
-            Some(mut cached) => {
-                cached.base = base;
-                cached.bytes.copy_from_slice(source.as_slice());
-                cached.bytes
-            }
-            None => Box::new(*source),
-        };
-        self.page = Some(CachedPage { base, bytes });
-        let page = self.page.as_ref().expect("page cached");
-        read_bytes(&page.bytes[offset..offset + width as usize], width)
+        let page_offset = (base & (RAM_PAGE_SIZE - 1)) as usize;
+        if self.candidate == Some(base) {
+            let mut bytes = [0u8; CACHE_LINE_SIZE as usize];
+            bytes.copy_from_slice(
+                &page.as_slice()[page_offset..page_offset + CACHE_LINE_SIZE as usize],
+            );
+            self.line = Some(CachedLine { base, bytes });
+            let line = self.line.as_ref().expect("line cached");
+            return read_bytes(&line.bytes[offset..offset + width], width as u32);
+        }
+        self.candidate = Some(base);
+        read_bytes(
+            &page.as_slice()[page_offset + offset..page_offset + offset + width],
+            width as u32,
+        )
     }
 
     #[inline]
@@ -286,20 +307,22 @@ impl RamPageCache {
         value: u64,
     ) -> Result<(), RamError> {
         store.write_le(addr, width, value)?;
-        let base = addr & !(RAM_PAGE_SIZE - 1);
-        let offset = (addr & (RAM_PAGE_SIZE - 1)) as usize;
-        if let Some(page) = self.page.as_mut()
-            && page.base == base
-        {
-            let bytes = value.to_le_bytes();
-            page.bytes[offset..offset + width as usize].copy_from_slice(&bytes[..width as usize]);
+        let bytes = value.to_le_bytes();
+        if let Some(line) = self.line.as_mut() {
+            for (index, byte) in bytes.iter().take(width as usize).enumerate() {
+                let at = addr.wrapping_add(index as u64);
+                if at >= line.base && at < line.base.saturating_add(CACHE_LINE_SIZE) {
+                    line.bytes[(at - line.base) as usize] = *byte;
+                }
+            }
         }
         Ok(())
     }
 
     #[inline]
     pub(crate) fn invalidate(&mut self) {
-        self.page = None;
+        self.line = None;
+        self.candidate = None;
     }
 }
 
@@ -307,30 +330,42 @@ impl RamPageCache {
 /// clock tick that changes a routed interrupt level.
 #[derive(Default)]
 pub(crate) struct IrqCache {
-    lines: RefCell<Vec<Option<IrqLines>>>,
+    lines: [Cell<IrqLines>; MAX_HARTS],
+    valid: Cell<u64>,
+    epoch: Cell<u64>,
 }
 
 impl IrqCache {
     pub(crate) fn new() -> Self {
-        Self {
-            lines: RefCell::new(vec![None; MAX_HARTS]),
-        }
+        Self::default()
     }
 
     #[inline]
     pub(crate) fn get(&self, hart: usize) -> Option<IrqLines> {
-        self.lines.borrow().get(hart).copied().flatten()
+        if hart < MAX_HARTS && self.valid.get() & (1u64 << hart) != 0 {
+            Some(self.lines[hart].get())
+        } else {
+            None
+        }
     }
 
     #[inline]
     pub(crate) fn set(&self, hart: usize, lines: IrqLines) {
-        if let Some(slot) = self.lines.borrow_mut().get_mut(hart) {
-            *slot = Some(lines);
+        if hart < MAX_HARTS {
+            self.lines[hart].set(lines);
+            self.valid.set(self.valid.get() | (1u64 << hart));
         }
     }
 
+    #[inline]
     pub(crate) fn invalidate(&self) {
-        self.lines.borrow_mut().fill(None);
+        self.valid.set(0);
+        self.epoch.set(self.epoch.get().wrapping_add(1));
+    }
+
+    #[inline]
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch.get()
     }
 }
 

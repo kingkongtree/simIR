@@ -819,6 +819,16 @@ impl BootMachine {
         }
     }
 
+    /// Unobserved run-loop budget: use the single-hart block engine (which also yields to
+    /// the relaxed WFI idle fast-forward). Console/test-exit stop the block so the caller's
+    /// marker scan runs at the exact step output can grow.
+    fn block_step_budget(&mut self, remaining: u64) -> StepOutcome {
+        if let BootEngine::Up(machine) = &mut self.engine {
+            return machine.run_block_budget(remaining);
+        }
+        self.step_budget(remaining)
+    }
+
     /// Steps attempted so far (for SmpMachine: dispatches, one hart step each).
     pub fn steps(&self) -> u64 {
         match &self.engine {
@@ -894,7 +904,7 @@ impl BootMachine {
         while self.steps() < max_steps {
             let remaining = max_steps - self.steps();
             let before_len = self.memory().uart_output_len();
-            let outcome = self.step_budget(remaining);
+            let outcome = self.block_step_budget(remaining);
             let after_len = self.memory().uart_output_len();
             // Scan only when the console grew or the cursor was reset by an external
             // drain; steady-state steps avoid touching the UART output slice.

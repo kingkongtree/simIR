@@ -3,7 +3,6 @@
 
 //! Deterministic RAM stores. `Shared` is contiguous and page-aligned; `Sparse` allocates pages.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 pub const RAM_PAGE_SIZE: u64 = 4096;
@@ -65,32 +64,115 @@ impl fmt::Display for RamError {
 
 impl std::error::Error for RamError {}
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Pages per second-level table: a two-level directory keyed by absolute page number keeps
+/// lookup O(1) while preserving sparse allocation and arbitrary region gaps/alignment.
+const PAGE_DIR_WIDTH: usize = 512;
+type PageDir = Box<[Option<Box<[u8; RAM_PAGE_USIZE]>>; PAGE_DIR_WIDTH]>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SparseRam {
     regions: Vec<RamRegion>,
-    pages: BTreeMap<u64, Box<[u8; RAM_PAGE_USIZE]>>,
+    first_page: u64,
+    table: Vec<Option<PageDir>>,
+    allocated: usize,
+}
+
+impl Default for SparseRam {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
 }
 
 impl SparseRam {
     pub fn new(regions: Vec<RamRegion>) -> Self {
+        let mut first_page = u64::MAX;
+        let mut last_page = 0u64;
+        for region in &regions {
+            let start = region.base >> 12;
+            let end = region
+                .end()
+                .map(|end| end.saturating_sub(1) >> 12)
+                .unwrap_or(start);
+            first_page = first_page.min(start);
+            last_page = last_page.max(end);
+        }
+        let (first_page, table_len) = if regions.is_empty() {
+            (0, 0)
+        } else {
+            (
+                first_page,
+                ((last_page - first_page) / PAGE_DIR_WIDTH as u64 + 1) as usize,
+            )
+        };
         Self {
             regions,
-            pages: BTreeMap::new(),
+            first_page,
+            table: vec![None; table_len],
+            allocated: 0,
         }
     }
 
     pub fn allocated_pages(&self) -> usize {
-        self.pages.len()
+        self.allocated
     }
 
+    #[inline]
+    fn locate(&self, base: u64) -> Option<(usize, usize)> {
+        let rel = (base >> 12).checked_sub(self.first_page)?;
+        let top = usize::try_from(rel / PAGE_DIR_WIDTH as u64).ok()?;
+        if top >= self.table.len() {
+            return None;
+        }
+        Some((top, rel as usize % PAGE_DIR_WIDTH))
+    }
+
+    #[inline]
     fn page(&self, base: u64) -> Option<&[u8; RAM_PAGE_USIZE]> {
-        self.pages.get(&base).map(Box::as_ref)
+        let (top, leaf) = self.locate(base)?;
+        self.table[top]
+            .as_ref()?
+            .get(leaf)?
+            .as_ref()
+            .map(Box::as_ref)
     }
 
     fn page_mut(&mut self, base: u64) -> &mut [u8; RAM_PAGE_USIZE] {
-        self.pages
-            .entry(base)
-            .or_insert_with(|| Box::new([0; RAM_PAGE_USIZE]))
+        let (top, leaf) = self.locate(base).expect("validated RAM page");
+        let dir = self.table[top].get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
+        if dir[leaf].is_none() {
+            dir[leaf] = Some(Box::new([0; RAM_PAGE_USIZE]));
+            self.allocated += 1;
+        }
+        dir[leaf].as_mut().expect("page allocated")
+    }
+
+    fn page_base(&self, top: usize, leaf: usize) -> u64 {
+        (self.first_page + (top * PAGE_DIR_WIDTH + leaf) as u64) << 12
+    }
+
+    fn replace_pages(&mut self, pages: Vec<(u64, Box<[u8; RAM_PAGE_USIZE]>)>) {
+        let mut next = Self::new(self.regions.clone());
+        for (base, page) in pages {
+            let (top, leaf) = next.locate(base).expect("validated RAM page");
+            let dir =
+                next.table[top].get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
+            dir[leaf] = Some(page);
+            next.allocated += 1;
+        }
+        *self = next;
+    }
+
+    fn snapshot(&self) -> Vec<(u64, &[u8; RAM_PAGE_USIZE])> {
+        let mut out = Vec::with_capacity(self.allocated);
+        for (top, dir) in self.table.iter().enumerate() {
+            let Some(dir) = dir else { continue };
+            for (leaf, page) in dir.iter().enumerate() {
+                if let Some(page) = page {
+                    out.push((self.page_base(top, leaf), page.as_ref()));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -284,6 +366,7 @@ impl RamStore {
         }
     }
 
+    #[inline]
     pub fn contains(&self, addr: u64, len: u64) -> bool {
         let Some(end) = addr.checked_add(len) else {
             return false;
@@ -322,6 +405,7 @@ impl RamStore {
         }
     }
 
+    #[inline]
     pub fn page(&self, addr: u64) -> Option<&[u8; RAM_PAGE_USIZE]> {
         let base = addr & !(RAM_PAGE_SIZE - 1);
         match self {
@@ -345,12 +429,7 @@ impl RamStore {
     /// are contiguous external backings and not checkpointable by the sparse page contract.
     pub fn sparse_pages(&self) -> Option<Vec<(u64, &[u8; RAM_PAGE_USIZE])>> {
         match self {
-            Self::Sparse(ram) => Some(
-                ram.pages
-                    .iter()
-                    .map(|(base, page)| (*base, page.as_ref()))
-                    .collect(),
-            ),
+            Self::Sparse(ram) => Some(ram.snapshot()),
             Self::Shared(_) => None,
         }
     }
@@ -364,7 +443,7 @@ impl RamStore {
         let Self::Sparse(ram) = self else {
             return Err(RamError::SharedNotCheckpointable);
         };
-        let mut next = BTreeMap::new();
+        let mut next = Vec::new();
         let mut previous: Option<u64> = None;
         for (base, page) in pages {
             if !base.is_multiple_of(RAM_PAGE_SIZE) {
@@ -386,9 +465,9 @@ impl RamStore {
                 return Err(RamError::Unmapped(base));
             }
             previous = Some(base);
-            next.insert(base, page);
+            next.push((base, page));
         }
-        ram.pages = next;
+        ram.replace_pages(next);
         Ok(())
     }
 
@@ -402,6 +481,7 @@ impl RamStore {
     }
 
     /// Little-endian in-page integer read (1/2/4/8 bytes); unallocated sparse pages read zero.
+    #[inline]
     pub fn read_le(&self, addr: u64, width: u32) -> u64 {
         let offset = (addr & (RAM_PAGE_SIZE - 1)) as usize;
         let Some(page) = self.page(addr) else {
@@ -418,6 +498,7 @@ impl RamStore {
     }
 
     /// Little-endian in-page integer write (1/2/4/8 bytes).
+    #[inline]
     pub fn write_le(&mut self, addr: u64, width: u32, value: u64) -> Result<(), RamError> {
         let offset = (addr & (RAM_PAGE_SIZE - 1)) as usize;
         let page = self.page_mut(addr)?;

@@ -24,10 +24,10 @@ Tracking is issue-driven only; there are no phase lanes or phase labels. Score =
 ## Coverage summary
 
 [//]: # (coverage-summary:start)
-Latest workload coverage: `141` real / `139` formal / `152` none cells.
+Latest workload coverage: `141` real / `154` formal / `164` none cells.
 Full per-feature matrix, evidence metadata, and gap ranking live in
-[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). Linux workload
-coverage gaps are closed; remaining ISA breadth and server gaps are tracked by [ISA-02](#isa-02),
+[ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items). Linux workload coverage
+gaps are closed; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02),
 [ISA-06](#isa-06), [ISA-08](#isa-08), and [ISA-09](#isa-09).
 
 | Workload | Profile | Real cells | Formal cells | None cells |
@@ -48,6 +48,7 @@ coverage gaps are closed; remaining ISA breadth and server gaps are tracked by [
 | realdata | base | 9 | 6 | 12 |
 | kvm-rtos | hypervisor-aia | 0 | 21 | 6 |
 | kvm-rtos-smp | hypervisor-aia | 0 | 21 | 6 |
+| distro | base | 0 | 15 | 12 |
 [//]: # (coverage-summary:end)
 
 ## Issue index
@@ -68,11 +69,6 @@ coverage gaps are closed; remaining ISA breadth and server gaps are tracked by [
 | [PLAT-05](#plat-05) | AOSP Android RVA23 target study | PLATFORM | Deferred | P2 | 3 | 5 | 5 | 1.90 |
 | [PLAT-06](#plat-06) | QNX 8 RISC-V evaluation watch | PLATFORM | Deferred | P3 | 2 | 5 | 4 | 1.70 |
 | [PLAT-07](#plat-07) | Community and vendor platform direction watchlist | PLATFORM | Deferred | P3 | 2 | 3 | 2 | 2.80 |
-| [PERF-11](#perf-11) | Interpreter step-harness hot-path removal | PERF | Open | P1 | 4 | 2 | 3 | 3.75 |
-| [PERF-12](#perf-12) | Semantic acceleration leaf effectiveness | PERF | Open | P2 | 3 | 2 | 2 | 3.55 |
-| [PERF-13](#perf-13) | Block-level interpreted execution engine | PERF | Open | P2 | 3 | 3 | 4 | 2.75 |
-| [PERF-14](#perf-14) | Native DBT/JIT re-evaluation for QEMU-class throughput | PERF | Open | P2 | 3 | 4 | 5 | 2.20 |
-| [PERF-15](#perf-15) | Deterministic multi-hart non-cooperative parallelism | PERF | Open | P3 | 2 | 5 | 5 | 1.45 |
 
 Covered capabilities are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
@@ -278,62 +274,6 @@ largest completed groups are summarized in the [covered section](#covered-capabi
   trigger decision is recorded.
 - Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
 
-### PERF-11
-
-**Interpreter step-harness hot-path removal**
-
-- Category: PERF | Status: Open | Priority: P1 | Risk: 2 | Effort: 3
-- Source: [ADR 0058](adr/0058-qemu-11-2-performance-gap-hot-path-profile-and-staged-speed-plan.md), [baseline.md](performance/baseline.md), [selection-guide.md](performance/selection-guide.md)
-- Goal: remove the dominant per-step harness overhead from the default interpreter without changing guest-visible results.
-- Dependency: none; independent of PERF-12.
-- Steps: event-driven and pending-aware DMA pumping with conditional IRQ-cache invalidation → lazy timer/tick deadline path → single-translation 4-byte fetch with RAM-first and TLB-hit fast paths → gate debug trigger and profile checks and simplify pending-interrupt handling → re-profile the same-host rows.
-- Acceptance: on the pinned Linux `base` and bare-metal `spin`/`mem_loop` rows, per-step harness symbols drop materially and wall time improves while steps, traps, checksums, markers, and event ordering remain unchanged; `scripts/check.sh` and the pinned differential gates stay green.
-
-### PERF-12
-
-**Semantic acceleration leaf effectiveness**
-
-- Category: PERF | Status: Open | Priority: P2 | Risk: 2 | Effort: 2
-- Source: [ADR 0058](adr/0058-qemu-11-2-performance-gap-hot-path-profile-and-staged-speed-plan.md), [ADR 0040](adr/0040-two-axis-accuracy-speed-acceleration-model.md), [selection-guide.md](performance/selection-guide.md)
-- Goal: make the semantic acceleration leaves net-positive on real Linux workloads while keeping reference and semantic results bit-exact.
-- Dependency: none; can run in parallel with PERF-11 and shares the IRQ-cache invalidation diagnosis.
-- Steps: repair IRQ-cache invalidation and effectiveness → re-evaluate `ram-page-cache`, `effects-fusion`, `direct-memory`, and `hostsimd` on Linux and bare-metal rows → fix leaf gating or installation regressions → refresh the selection guide.
-- Acceptance: at least one semantic configuration improves wall time over `reference+timing` on the Linux workload set without changing steps/traps/checksums or event order, and no semantic row regresses beyond the established noise bound.
-
-### PERF-13
-
-**Block-level interpreted execution engine**
-
-- Category: PERF | Status: Open | Priority: P2 | Risk: 3 | Effort: 4
-- Source: [ADR 0058](adr/0058-qemu-11-2-performance-gap-hot-path-profile-and-staged-speed-plan.md), [hart.rs](../src/rust/hart/execution/hart.rs), [memory.rs](../src/rust/machine/platform/memory.rs)
-- Goal: add a safe-Rust block-level interpreted engine with lower dispatch cost and no second ISA semantics path.
-- Dependency: PERF-11 → PERF-13 (sequential); PERF-12 can proceed in parallel.
-- Steps: predecoded block cache over the canonical `isa::decode` → block-to-block control flow and lowered/threaded dispatch → move harness observations to block boundaries only where equivalent → misaligned, exception, trap, and self-modifying page invalidation tests.
-- Acceptance: a measured multi-x speedup on Linux and bare-metal workloads over the PERF-11 result; all default differential, random differential, Sail/Spike, RVVTS, checkpoint, and event-order evidence remains green.
-
-### PERF-14
-
-**Native DBT/JIT re-evaluation for QEMU-class throughput**
-
-- Category: PERF | Status: Open | Priority: P2 | Risk: 4 | Effort: 5
-- Entry condition: PERF-11 and PERF-13 close and a fresh same-host profile shows ISA decode+execute is a material share of wall time (for example at least 25% of Linux boot cycles); a fresh ADR proposal with makespan and equivalence evidence is required.
-- Goal: evaluate and, only if the evidence passes, adopt a native DBT/JIT path for QEMU-class hot-loop throughput under new ADR control.
-- Dependency: PERF-11 → PERF-13 → PERF-14 (sequential).
-- Steps: fresh profile evidence and ADR → safe-core/unsafe boundary decision → spike outside the default path → equivalence, self-modifying-code, TLB, and flush evidence → real-workload makespan gate.
-- Acceptance: either a fresh ADR adopts a gated leaf with real-workload makespan and full differential evidence, or a fresh ADR records why native DBT/JIT remains rejected; ADR 0029 and ADR 0042 stay in force until then.
-
-### PERF-15
-
-**Deterministic multi-hart non-cooperative parallelism**
-
-- Category: PERF | Status: Open | Priority: P3 | Risk: 5 | Effort: 5
-- Entry condition: PERF-13 closes or a concrete deterministic multi-hart consumer requires parallel speedup beyond cooperative round-robin; a fresh ADR and determinism evidence are required.
-- Goal: deterministic multi-hart execution with parallel host threads for selected accuracy tiers, with near-linear scaling on multi-hart workloads without breaking determinism contracts.
-- Dependency: PERF-13 → PERF-15 (sequential).
-- Steps: accuracy-tier scoping → deterministic synchronization or record-replay design → thread-per-hart prototype → SMP workload and differential evidence → gate and admission decision.
-- Acceptance: a fresh ADR admits or rejects parallel harts with pinned multi-hart makespan and deterministic equivalence evidence; cooperative scheduling and timing surfaces remain unchanged.
-
-
 ## Covered capabilities
 
 Capabilities below are covered: delivered, evidenced in the release documents,
@@ -367,6 +307,8 @@ and removed from tracking. This section is a summary index only.
 | Bare-metal fuzzy/stress timing suite and option-space invariants (closure of TIM-08) | [docs/performance/fuzz-stress.md](performance/fuzz-stress.md), [ADR 0046](adr/0046-r2-scope-vector-timing-exploratory-tests-and-linux-gates.md), [docs/audits/2026-12-27-r2-closure.md](audits/2026-12-27-r2-closure.md) |
 | Linux workload baseline, option matrix, selection guide, boot baselines, coverage evidence | [docs/performance/README.md](performance/README.md), [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/performance/boot-baselines.md](performance/boot-baselines.md), [docs/ISA.md §8](ISA.md#8-workload-coverage-and-uncovered-items) |
 | Refreshed eight-workload Linux perf matrix and semantic boot-cost analysis (closure of PERF-09/PERF-10) | [docs/performance/baseline.md](performance/baseline.md), [docs/performance/option-matrix.md](performance/option-matrix.md), [docs/performance/selection-guide.md](performance/selection-guide.md), [docs/dev/cli-config-testing.md §3](dev/cli-config-testing.md#3-workload-gate-architecture) |
+| Interpreter harness removal, semantic leaf effectiveness, and safe-Rust block engine (closure of PERF-11/PERF-12/PERF-13): event-driven DMA, always-on IRQ cache with generation invalidation, lazy ACLINT/RTC deadline ticks, single-translation parcel fetch/RAM-first/PMP-page shortcut, O(1) sparse RAM pages, RTC/IMSIC/UART IRQ fixes, leaf gating, and an 8192-entry predecoded canonical-instruction block loop with SMC/TLB/code epochs; bare loop 7.23x over the prior session and 3.68x over PERF-11-only; Linux `base` 4.53x over the documented baseline and 2.09x over PERF-11-only with semantic+timing 1.1% faster than reference and identical steps/traps/pc; Batch 2 profile evidence recorded | [docs/audits/2026-12-29-perf11-13-closure.md](audits/2026-12-29-perf11-13-closure.md), [docs/performance/selection-guide.md](performance/selection-guide.md) |
+| Native lowered-block leaf, idle/deadline jump, and intra-machine parallel-hart rejection (closure of PERF-14/PERF-15): gated safe-Rust `dbt` leaf under `--speed native` with lazy lowered integer/branch/load-store execution, 65536-entry predecoded block cache, 8-entry fetch-page cache, 512-slot validated data-page cache, fetch-hook idle detection, ACLINT/RTC/Sstc deadline-clamped single/SMP fast-forward, deterministic parked-slot skip, and parked-slot debugger guard; bare loop 1.24x and refreshed Linux `base` 31.182 s vs 33.735 s reference (1.082x) with identical pinned steps/traps/pc; `kvm-guest` 31.996 s vs 33.493 s reference (1.047x); WFI idle 2M steps 1.501 ms to 0.128 ms, 4-hart 0.018 ms to 0.008 ms; ADR 0060 rejects intra-machine threads with pinned multi-hart makespan and deterministic equivalence evidence | [ADR 0059](adr/0059-native-lowered-block-leaf.md), [ADR 0060](adr/0060-parallel-hart-intramachine-rejection.md), [selection guide](performance/selection-guide.md) |
 | Decoupled queue/ROB local timing model (closure of TIM-01) | [docs/dev/isa-ir.md §7](dev/isa-ir.md#7-timing-model-timing), [docs/performance/option-matrix.md](performance/option-matrix.md), [ADR 0026](adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md) |
 | Pinned GEM5 pipeline reference harness (closure of TIM-02) | [docs/performance/gem5-reference.md](performance/gem5-reference.md), [docs/performance/README.md](performance/README.md), [docs/dev/cli-config-testing.md §2](dev/cli-config-testing.md#2-scripts-and-quality-gates) |
 | Memory-system hazards, TLB/page-walk, and multi-hart contention timing (closure of TIM-03) | [docs/performance/memory-timing.md](performance/memory-timing.md), [docs/dev/isa-ir.md §7](dev/isa-ir.md#7-timing-model-timing), [docs/audits/2026-12-27-r1-dse-closure.md](audits/2026-12-27-r1-dse-closure.md) |

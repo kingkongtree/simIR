@@ -14,8 +14,9 @@
 #   docs/performance/generate-baseline.sh [--reps N] [--jobs N] [--full]
 #                                         [--no-build] [--no-setup]
 #                                         [--out-dir DIR] [--raw-dir DIR]
-# Defaults: --reps 3 --jobs 8, core configs reference+timing/semantic+timing/relaxed+state,
-# captures in evidence/log/perf/. --full runs every acceleration config.
+# Defaults: --reps 3 --jobs 8, core configs reference+timing/semantic+timing/relaxed+state/native+state,
+# captures in evidence/log/perf/ (default manifest workloads, excluding opt-in distro).
+# --full runs every acceleration config.
 #
 # Environment (no host-specific paths are hardcoded):
 #   SIM_CC, SIM_LLD, SIM_OBJCOPY, SIM_OBJDUMP, SIM_LLVM_MC, SIM_QEMU
@@ -91,7 +92,7 @@ ARGS=(
     --markdown "$OUT_DIR/baseline.md"
 )
 if [ "$FULL" -eq 0 ]; then
-    ARGS+=(--configs "reference+timing,semantic+timing,relaxed+state")
+    ARGS+=(--configs "reference+timing,semantic+timing,relaxed+state,native+state")
 fi
 python3 "$ROOT/tools/perf/option_matrix.py" "${ARGS[@]}"
 python3 - "$OUT_DIR/baseline.json" <<'PY'

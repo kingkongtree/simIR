@@ -9,27 +9,37 @@ individual leaves.
 
 ## Scenario 1 — Real Linux boot and workload runs
 
-Observed on all eight Linux workloads (base, crypto, isp-conv, kvm-guest, kvm-smp,
-llama2-int8, llm-ops, stack) in the refreshed baseline and option matrix.
-`reference+timing` was the fastest configuration on every workload; `semantic+timing` and
-`relaxed+state` measured 0.892–0.996x of reference wall time (0.5–12.1% slower; `kvm-smp`
-dominates at 1.121x/1.139x), and steps/traps/checksums were identical across configs.
-Disabling `irq-cache` was 2.3–4.1% faster than the full semantic row and faster than
-reference on 7/8 workloads; disabling `ram-page-cache` was 0.4–1.4% slower on 7/8.
+Observed on all 16 default Linux manifest workloads in the refreshed 2026-12-30
+3-repetition baseline (`baseline.md`; opt-in `distro` excluded). On `base` (185,464,406
+steps, 98,611 traps, same marker), `reference+timing` dropped from the 173.06 s documented
+baseline to 33.735 s, `semantic+timing` measured 33.311 s, and gated `native+state`
+measured 31.182 s (1.082x faster than reference, 1.068x faster than semantic). Across
+the 13 non-SMP rows `native+state` was fastest at 1.031–1.088x reference; the most complex
+`kvm-guest` row was 31.996 s native versus 33.493 s reference (1.047x). The three SMP rows
+(`smp`, `kvm-smp`, `kvm-rtos-smp`) keep reference fastest: the cooperative SMP path stays
+canonical and native measures 0.942–0.947x of reference. Steps/traps/checksums matched
+where present. Earlier eight-workload leaf ablations predate the harness refresh;
+`irq-cache` now caches stable pending selection, `ram-page-cache` is a lazy-derived line
+cache, and `direct-memory` is gated to shared-RAM boards.
 Choose by accuracy need:
 
 | Need | Recommended flags | Why / pitfall |
 |---|---|---|
-| Bit-exact timing, trace, or dump evidence; default real-Linux boot | `--accuracy timing --speed reference` | Fastest measured Linux boot row and full timing model; `--dump` requires events accuracy (or higher) and single-hart boot. |
-| Deterministic event order / checkpoint identity | `--accuracy events --speed semantic` | Semantic leaves are bit-exact and preserve event order; on this Linux boot baseline they cost 0.5–12.1% wall time vs reference. `--dump`/`--events-out` need events. |
-| Fastest state-only batch/checkpoint runs | `--accuracy state --speed relaxed` | Relaxed rejects timing/trace/dump; Linux boot measured 0.878–0.996x vs reference because no WFI idle loop is reached before the stop marker. |
-| Most complex KVM/hypervisor-aia boot | `--accuracy timing --speed reference` | `kvm-guest` uses `hypervisor-aia`; keep reference timing for the standardized baseline. |
+| Bit-exact timing, trace, or dump evidence; default real-Linux boot | `--accuracy timing --speed reference` | Fastest or tied Linux boot row and full timing model; `--dump` requires events accuracy (or higher) and single-hart boot. |
+| Deterministic event order / checkpoint identity | `--accuracy events --speed semantic` | Semantic leaves are bit-exact and preserve event order; refreshed `base` measured 1.011x faster than reference, while the earlier eight-workload matrix showed 0.5–12.1% slower; measure before switching on other workloads. `--dump`/`--events-out` need events. |
+| Fastest state-only batch/checkpoint runs | `--accuracy state --speed native` | Relaxed/native reject timing/trace/dump; `native+state` measured 31.182 s on Linux `base` (1.082x reference) in the refreshed baseline; avoid it on SMP rows where reference is 1.056–1.062x faster. |
+| Most complex KVM/hypervisor-aia boot | `--accuracy state --speed native` for fastest; `reference+timing` for the standardized timing baseline | `kvm-guest` uses `hypervisor-aia`; refreshed `kvm-guest` was 31.996 s native versus 33.493 s reference (1.047x), with identical steps/traps/pc. |
 
-Pitfalls: `--accuracy timing`/`events` with `--speed relaxed` fails closed; `native` is
-unavailable (spike-gated); `--dump` is single-hart only; relaxed cadence can change step
-counts on WFI-idle loops, so compare guest checksums/markers, not steps, when relaxed is
-used on an idle workload; do not assume semantic leaves speed up Linux boot—measure on the
-same host and workload first.
+Pitfalls: `--accuracy timing`/`events` with `--speed relaxed`/`native` fails closed;
+`native` is available as a gated state-only lowered-block leaf (ADR 0059), while
+`intra-machine-mt` remains unavailable (ADR 0060); `--dump` is single-hart only; relaxed
+cadence can change step counts on WFI-idle loops, so compare guest
+checksums/markers, not steps, when relaxed is used on an idle workload; do not assume
+semantic leaves speed up Linux boot—measure on the same host and workload first; the
+2026-12-30 refreshed capture covers all 16 default manifest workloads and four configs,
+while SMP rows favor reference; WFI idle/deadline fast-forward clamps to ACLINT/RTC/Sstc
+deadlines and skips parked cooperative SMP slots, improving idle rows (`wfi_idle` 2M steps
+1.501 ms to 0.128 ms; 4-hart 0.018 ms to 0.008 ms).
 
 ## Scenario 2 — Compute-bound bare-metal / unit workloads
 
@@ -88,6 +98,11 @@ cycles while keeping instructions/traps identical:
   runs keep the plain fast path.
 - Checkpoint/resume and GDB require state accuracy (`--accuracy state`); relaxed is
   accepted after the cadence-independence audit but rejects timing/trace/dump.
+- Refreshed Linux `base` checkpoint evidence (native+state, 2026-12-30): cold full boot
+  31.10 s; 150M-step checkpoint saves 83,553,603 bytes in 0.631 s; resume restores
+  83,553,603 bytes in 0.527 s and reaches `SIMIR_BOOT_OK` in 7.28 s including a final
+  84,852,083-byte save, with steps/traps/pc identical to uninterrupted cold boot
+  (`evidence/log/d0-linux-ckpt/run.log`).
 - `parallel-batch` is only used by the independent-machine API (`machine::run_parallel`),
   not by single-machine CLI commands; do not expect a CLI speedup from enabling it.
 - For regression tracking, compare same-host baseline captures from

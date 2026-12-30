@@ -106,7 +106,7 @@ traps, and checksums stay identical across compatible configurations.
 |---|---|---|
 | Compute-bound bare-metal guests (2M dispatches) | `--accuracy timing --speed semantic` vs `reference+timing` | 1.22×–1.38× faster on `spin`, `mem_loop`, `working_set`, and `wfi_idle` |
 | Idle-heavy guest | `--accuracy state --speed relaxed` | `wfi_idle` fast-forward up to 25.4× (0.936 s → 0.037 s); non-idle guests 1.25×–1.31× |
-| Real Linux boot (8 workloads, 176M–361M steps) | `reference+timing`, `semantic+timing`, `relaxed+state` | `reference+timing` is fastest on all eight; `semantic`/`relaxed` measure 0.892×–0.996× wall time with identical steps/traps/checksums |
+| Real Linux boot (16 default workloads, 4 configs × 3 reps) | `reference+timing`, `semantic+timing`, `native+state` | `native+state` is fastest on all 13 non-SMP rows (1.031×–1.088× reference; `base` 33.735 s → 31.182 s, `kvm-guest` 33.493 s → 31.996 s); SMP rows keep reference fastest; steps/traps/checksums match |
 | Option consistency | 168 `run` + 252 `timing` + 210 `boot` runs | 100% configuration consistency; zero guest-counter drift |
 | Timing model sensitivity | `--branch-resolve id`, `--l1-latency 2` | Modeled cycles drop 25.0% or double on the branch-heavy `spin` loop |
 

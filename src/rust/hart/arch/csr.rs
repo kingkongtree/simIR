@@ -915,6 +915,7 @@ impl State {
 
     /// Current mip value: writable software bits OR platform hardware lines, plus the
     /// Sstc STIP level (STCE=1 and time >= stimecmp).
+    #[inline]
     pub(crate) fn mip_value(&self) -> u64 {
         let mut v = (self.mip_sw & MIP_SW_MASK) | self.mip_hw;
         if self.profile.contains(Extension::Sstc)
@@ -926,7 +927,31 @@ impl State {
         v
     }
 
+    /// Raw platform ticks until an Sstc timer line can next change, or `None` when Sstc is
+    /// absent/disabled or no future comparison is pending. Used only to clamp relaxed idle
+    /// fast-forward to the next possible wakeup; never mutates or serializes state.
+    pub(crate) fn raw_ticks_until_timer_event(&self) -> Option<u64> {
+        if !self.profile.contains(Extension::Sstc) || self.menvcfg & MENVCFG_STCE == 0 {
+            return None;
+        }
+        let mut best: Option<u64> = None;
+        let mut note = |delta: u64| {
+            if delta != 0 {
+                best = Some(best.map_or(delta, |current| current.min(delta)));
+            }
+        };
+        note(self.stimecmp.wrapping_sub(self.time));
+        if self.henvcfg & HENVCFG_STCE != 0 {
+            note(
+                self.vstimecmp
+                    .wrapping_sub(self.time.wrapping_add(self.htimedelta)),
+            );
+        }
+        best
+    }
+
     /// Sample platform interrupt lines at a step boundary (ACLINT/PLIC).
+    #[inline]
     pub(crate) fn sync_irq_lines(&mut self, lines: IrqLines) {
         // M-mode firmware (OpenSBI) read-modify-writes `mip`, latching the external SEIP
         // line into the software-writable bit. Like QEMU's PLIC `set_irq(EXT, 0)`, a
@@ -2352,6 +2377,7 @@ impl State {
     /// interrupt: enabled below S or in S with sstatus.SIE=1, and never taken in M. An
     /// undelegated bit (including S-capable bits 1/5/9 when mideleg is clear) is an M-level
     /// interrupt: enabled below M or in M with mstatus.MIE=1, including while in S/U.
+    #[inline]
     pub(crate) fn pending_interrupt(&self) -> Option<u64> {
         if self.profile.contains(Extension::H) {
             return self.h_pending_interrupt();
@@ -2360,6 +2386,9 @@ impl State {
             return None;
         }
         let pending = self.mip_value() & self.mie;
+        if pending == 0 {
+            return None;
+        }
         let m_enabled = self.mode < Privilege::Machine
             || (self.mode == Privilege::Machine && self.mstatus & MSTATUS_MIE != 0);
         let s_enabled = self.mode < Privilege::Supervisor
@@ -2372,10 +2401,9 @@ impl State {
                     return if irq != 0 { Some(irq) } else { None };
                 }
             } else {
-                for code in [1u64, 3, 5, 7, 9, 11] {
-                    if m & (1 << code) != 0 {
-                        return Some(code);
-                    }
+                let m = m & 0xAAA; // causes 1, 3, 5, 7, 9, 11
+                if m != 0 {
+                    return Some(u64::from(m.trailing_zeros()));
                 }
             }
         }
@@ -2388,10 +2416,8 @@ impl State {
                 }
             } else {
                 let s = pending & self.mideleg & S_INTERRUPT_MASK;
-                for code in [1u64, 5, 9] {
-                    if s & (1 << code) != 0 {
-                        return Some(code);
-                    }
+                if s != 0 {
+                    return Some(u64::from(s.trailing_zeros()));
                 }
             }
         }
