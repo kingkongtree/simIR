@@ -24,7 +24,6 @@ trigger fires or a new issue is opened.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---:|---:|---:|---:|---|---|
-| [TOOL-03](docs/ISSUES.md#tool-03) | TOOL | IREE offline lowering/fusion trace contract, decoupled API, and feedback | ACCEL-01 contract (covered) → TOOL-03 | yes | 3 | 3 | 4 | 2.75 | Open | [TOOL-03](docs/ISSUES.md#tool-03) |
 | [COV-14](docs/ISSUES.md#cov-14) | COV | IREE/AME-derived AI/NN/RL workload and trace-driven validation | TOOL-03 → COV-14 | yes | 3 | 3 | 4 | 2.75 | Open | [COV-14](docs/ISSUES.md#cov-14) |
 | [PERF-16](docs/ISSUES.md#perf-16) | PERF | Host x86 auto-vectorized/tensorized AME/MME kernel leaf (NEMU-referenced) | ADR 0062 feasibility (covered) → PERF-16 | yes | 3 | 4 | 4 | 2.45 | Open | [PERF-16](docs/ISSUES.md#perf-16) |
 | [TOOL-05](docs/ISSUES.md#tool-05) | TOOL | Separate-project `iree-ame` fork and conforming trace-bundle exporter | TOOL-04 decision (covered) → TOOL-05 | yes | 3 | 4 | 5 | 2.20 | Open | [TOOL-05](docs/ISSUES.md#tool-05) |

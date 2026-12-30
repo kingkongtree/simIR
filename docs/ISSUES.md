@@ -56,7 +56,6 @@ gaps are closed; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02)
 
 | ID | Title | Category | Status | Priority | P | R | E | Score |
 |---|---|---|---|---:|---:|---:|---:|---:|
-| [TOOL-03](#tool-03) | IREE offline lowering/fusion trace contract, decoupled API, and feedback | TOOL | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [COV-14](#cov-14) | IREE/AME-derived AI/NN/RL workload and trace-driven validation | COV | Open | P2 | 3 | 3 | 4 | 2.75 |
 | [PERF-16](#perf-16) | Host x86 auto-vectorized/tensorized AME/MME kernel leaf (NEMU-referenced) | PERF | Open | P2 | 3 | 4 | 4 | 2.45 |
 | [TOOL-05](#tool-05) | Separate-project `iree-ame` fork and conforming trace-bundle exporter | TOOL | Open | P2 | 3 | 4 | 5 | 2.20 |
@@ -81,17 +80,6 @@ Covered capabilities are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
 
 ## Issue details
-
-### TOOL-03
-
-**IREE offline lowering/fusion trace contract, decoupled API, and feedback**
-
-- Category: TOOL | Status: Open | Priority: P2
-- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [ADR 0065](adr/0065-trace-backend-flow-interface-consolidation.md), [ADR 0026](adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md), [ADR 0043](adr/0043-offline-o3-dse-surrogate-feedback-plugin.md)
-- Goal: implement the ADR 0064/0065 offline bundle (`simir.trace.manifest/0.1`, `simir.trace.events/0.1`, `simir.feedback/0.1`), a stock-IREE exporter baseline, and the decoupled replay/feedback adapter so COV-14 can run trace-driven optimization without any IREE runtime.
-- Dependency: ACCEL-01 contract (covered, ADR 0064) → TOOL-03; contract consolidation (ADR 0065); stock IREE pin from TOOL-04 (ADR 0063); parallel yes with TOOL-05.
-- Steps: add stdlib offline schema/validator/fixtures with canonical JSON, SHA-256 artifact digests (`manifest_digest`/`trace_digest`/payload/`report_digest`), FNV-1a-64 buffer `result_digest`, and the six fail-closed contract cases → stock-IREE exporter baseline from RVV data-tiling/linalg-fusion output, plus additive `manifest.lowerings` projection into the existing `timing-opgraph` schema via `opgraph.py` (legacy export path unchanged) → offline replay adapter and deterministic `feedback.json` with fusion attribution/backend ranking, capability negotiation, version window, optional quarantine, and the v0.1 device command mapping to existing ABI v1 tags → repeated-run digest identity.
-- Acceptance: schema fixtures pass valid/missing-required/unknown-optional/digest-mismatch/`seq`-gap/major-mismatch cases; stock IREE baseline pin from ADR 0063 produces a bundle that replays deterministically with identical repeated-run state/event digests and `feedback.json`; legacy `iree-dispatch-export-v1` projection stays green; tooling is stdlib-only with no IREE runtime/header/dynamic plugin dependency, no new crate/dependency/unsafe, and no frozen profile/board/DTB change.
 
 ### COV-14
 
@@ -404,6 +392,7 @@ and removed from tracking. This section is a summary index only.
 | Decoupled IREE trace/API and accelerator device contract (ACCEL-01 closure): offline `simir.trace.manifest/0.1`, `simir.trace.events/0.1`, `simir.feedback/0.1`, `simir.device/0.1`, canonical bytes/digest rules, capability/versioning/fail-closed/quarantine rules, backend routing (`ame.ztt.v06`/`c950-mme.v06` vs `virt-accel.matrix`), queue/DMA/event/status/checkpoint identity; contract only, no ABI/code/profile change; digest/command/envelope details refined by ADR 0065 | [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md) |
 | Trace/feedback backend, flow, interface consolidation (ADR 0065 refinement): backend candidates/capabilities keep AME draft and fork churn in manifest data; file-only producer→bundle→offline replay→feedback flow with additive legacy opgraph projection; SHA-256 artifact vs FNV-1a-64 buffer digest algebra; canonical compact JSON; v0.1 device command mapping to existing ACCEL ABI v1 tags; closed `ir` event enum and ABIs held; stdlib offline tooling, no new crate/dependency/unsafe/pin change | [ADR 0065](adr/0065-trace-backend-flow-interface-consolidation.md) |
 | Neutral matrix IR dialect, Linalg-subset offline importer, and shared golden sequence (TOOL-06 closure): `matrix-ir` 0.1 leaf schema with closed load/store/mma/transpose/fence ops, static shapes, dtype/accumulator/rounding/layout pairing, abstract tile/accumulator/memory resources, deterministic render, fail-closed verification, and shared INT8 GEMM golden ops; zero-dependency Rust canonical JSON Linalg-subset importer rejects generic/dynamic/unknown/raw-MLIR inputs without MLIR/LLVM/IREE linkage; 11 unit tests | [matrix-ir/lib.rs](../src/rust/matrix-ir/lib.rs), [matrix-ir/schema.rs](../src/rust/matrix-ir/schema.rs), [matrix-ir/linalg.rs](../src/rust/matrix-ir/linalg.rs), [ADR 0066](adr/0066-neutral-matrix-ir-linalg-subset-and-backend-dialects.md), [ir-dialects.md](dev/ir-dialects.md) |
+| Offline trace bundle contract, stock-IREE baseline exporter, replay/feedback adapter (TOOL-03 closure): stdlib-only `tools/trace` validator with canonical JSON, SHA-256 artifact and FNV-1a-64 buffer digest algebra, six fail-closed contract cases, env-gated stock-IREE baseline exporter emitting manifest/trace bundles, deterministic replay/feedback with fusion attribution and capability quarantine, v0.1 device command map, and additive opgraph `from-bundle` projection keeping `iree-dispatch-export-v1` green; repeated-run digests byte-identical, no IREE runtime/dependency/pin change | [tools/trace/bundle.py](../tools/trace/bundle.py), [tools/trace/iree_baseline.py](../tools/trace/iree_baseline.py), [tools/trace/test_bundle.py](../tools/trace/test_bundle.py), [tools/trace/test_iree_baseline.py](../tools/trace/test_iree_baseline.py), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [ADR 0065](adr/0065-trace-backend-flow-interface-consolidation.md), [offline-calibration.md](performance/offline-calibration.md) |
 
 ## Maintenance rule
 

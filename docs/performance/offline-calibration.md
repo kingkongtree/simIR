@@ -118,3 +118,15 @@ carrying the manifest sha256, and `runtime_inference: false`. The legacy
 `iree-dispatch-export-v1` path above is unchanged; invalid or missing bundles fail closed
 with exit 2. Hermetic projection tests live in
 [test_calibration.py](../../tools/calib/test_calibration.py).
+
+
+`iree_baseline.py export --iree-json FILE --out DIR` is the optional stock-IREE
+baseline producer pinned by ADR 0063: it reads an `iree-lowering-export-v1` snapshot and
+writes canonical `manifest.json`/`trace.jsonl` (fusion decisions plus
+`mma.issue`/`mma.complete` events) for the validator/replay adapter above. Stdlib only
+and env-gated like the adapter below (`--iree-json` or `SIM_IREE_EXPORT`); absent
+argument, missing file prints `[trace] export SKIP` and exits 0, malformed existing
+exports fail closed with exit 2 and write nothing. The pinned baseline snapshot lives in
+[stock-iree-export.json](../../tools/trace/fixtures/stock-iree-export.json) with
+hermetic tests in [test_iree_baseline.py](../../tools/trace/test_iree_baseline.py);
+repeated runs yield byte-identical manifest/trace digests and `feedback.json`.

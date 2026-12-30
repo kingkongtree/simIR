@@ -1,0 +1,77 @@
+{
+  "schema": "iree-lowering-export-v1",
+  "producer": {
+    "name": "stock-iree",
+    "revision": "ff95df24ef86dc2c656da62a85ed2ec26400e33d",
+    "toolchain": "llvm-21",
+    "license": "Apache-2.0"
+  },
+  "workload": {
+    "id": "gemm_epilogue_small",
+    "kind": "gemm",
+    "provenance": "stock-iree-rvv-data-tiling",
+    "input_digest": "sha256:2062f9d2371b190c840d6cd7f6aa6a81b91a9bb168210c95b28eb0ddccabd69a",
+    "target_profile": "ame.ztt.v06",
+    "payloads": []
+  },
+  "lowerings": [
+    {
+      "dispatch_id": 0,
+      "op_set": "linalg.generic",
+      "source_dialect": "linalg",
+      "lowering_pipeline": "iree-riscv-rvv-data-tiling",
+      "fusion": [
+        {
+          "fusion_id": 0,
+          "group": "gemm_epilogue",
+          "ops": ["matmul", "bias_add"],
+          "inputs": ["lhs", "rhs", "bias"],
+          "outputs": ["out"],
+          "decision": "accepted",
+          "target_ops": ["mma", "bias_add"],
+          "reason_codes": ["shape-ok"]
+        },
+        {
+          "fusion_id": 1,
+          "group": "elementwise_relu",
+          "ops": ["relu"],
+          "inputs": ["out"],
+          "outputs": ["out2"],
+          "decision": "rejected",
+          "target_ops": ["relu"],
+          "reason_codes": ["epilogue-only"]
+        }
+      ],
+      "routing": [
+        {"dispatch_id": 0, "route": "cpu"}
+      ],
+      "mapping": [
+        {
+          "dispatch_id": 0,
+          "target": "cpu",
+          "tile": "16x16",
+          "vector": "v128",
+          "backend_candidate": "ame.ztt.v06"
+        },
+        {
+          "dispatch_id": 0,
+          "target": "accel",
+          "tile": "16x16",
+          "vector": "none",
+          "backend_candidate": "virt-accel.matrix"
+        }
+      ],
+      "mma": [
+        {
+          "backend": "ame.ztt.v06",
+          "dtype": "int8",
+          "shape": {"m": 16, "n": 16, "k": 16},
+          "acc_shape": "int32",
+          "rounding": "rne",
+          "capability_bits": 3,
+          "result_digest": "fnv1a64:6ccdd99519dfc92d"
+        }
+      ]
+    }
+  ]
+}
