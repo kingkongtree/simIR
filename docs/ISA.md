@@ -202,6 +202,7 @@ and is bound into checkpoint identity. Profiles are not a sequence of developmen
 | `sv` | `base` + Svpbmt/Svinval/Svade/Svvptc | Supervisor system breadth (ADR 0048) |
 | `cmo` | `base` + Zicbom/Zicboz/Zicbop | Cache management and prefetch (ADR 0049) |
 | `debug` | `base` + Sdtrig + Sdext | Trigger module and single-step (ADR 0052) |
+| `ame` | `base` + AME (Ztt) v0.6 pilot subset | Opt-in attached-matrix pilot: INT8→INT32/FP32 matmul+elementwise, typed moves/load-store, AME CSRs/ownership; VME/Zvt and unsupported types excluded (ADR 0069) |
 
 The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, Zve64x, V, the scalar cryptography set, Sdtrig, Sdext, and all other extensions not listed in the table. Profiles append extensions to the frozen base; a profile that is not listed is not available in this release.
 

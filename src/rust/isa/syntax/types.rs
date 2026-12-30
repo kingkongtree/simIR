@@ -1082,6 +1082,26 @@ pub enum Op {
     FcvtDS,
     // Zve64x integer vector instructions (payload carries all vector operands).
     Vector(VectorInsn),
+    // AME (Ztt) v0.6 opt-in pilot subset (ADR 0069).
+    AmeAcquire,
+    AmeRelease,
+    Agettyp,
+    Asettyp,
+    Mgettyp,
+    Msettyp,
+    MzeroAcc,
+    MzeroM,
+    MmovMA,
+    MmovAM,
+    MmovMM,
+    Mmulacc2d,
+    MmulaccEw,
+    MlsRm,
+    MlsCm,
+    Mls1r,
+    MssRm,
+    MssCm,
+    Mss1r,
 }
 
 impl Op {
@@ -1337,6 +1357,25 @@ impl Op {
             Op::FcvtSD => "fcvt.s.d",
             Op::FcvtDS => "fcvt.d.s",
             Op::Vector(_) => "vector",
+            Op::AmeAcquire => "ame.acquire",
+            Op::AmeRelease => "ame.release",
+            Op::Agettyp => "agettyp",
+            Op::Asettyp => "asettyp",
+            Op::Mgettyp => "mgettyp",
+            Op::Msettyp => "msettyp",
+            Op::MzeroAcc => "mzero.2d.acc",
+            Op::MzeroM => "mzero.2d.m",
+            Op::MmovMA => "mmov.m.a",
+            Op::MmovAM => "mmov.a.m",
+            Op::MmovMM => "mmov.m.m",
+            Op::Mmulacc2d => "mmulacc.2d",
+            Op::MmulaccEw => "mmulacc.ew",
+            Op::MlsRm => "mls.rm",
+            Op::MlsCm => "mls.cm",
+            Op::Mls1r => "mls.1r",
+            Op::MssRm => "mss.rm",
+            Op::MssCm => "mss.cm",
+            Op::Mss1r => "mss.1r",
         }
     }
 }

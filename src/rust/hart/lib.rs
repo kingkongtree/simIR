@@ -17,7 +17,7 @@ mod execution;
 mod ext;
 mod memory;
 
-pub(crate) use arch::{csr, debug, state, trap};
+pub(crate) use arch::{ame, csr, debug, state, trap};
 pub(crate) use execution::{exec, hart, observe};
 pub(crate) use ext::hooks;
 pub use memory::bus;

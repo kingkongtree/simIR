@@ -17,6 +17,7 @@ use isa::Extension;
 use isa::Reg;
 use isa::csr::{self, Privilege};
 
+use crate::ame::is_ame_csr;
 use crate::bus::IrqLines;
 use crate::state::{State, VLENB, VSTART_MAX};
 use crate::trap::TrapCause;
@@ -106,6 +107,8 @@ pub(crate) const MSTATUS_SUM: u64 = 1 << 18;
 pub(crate) const MSTATUS_MXR: u64 = 1 << 19;
 const MSTATUS_SDT: u64 = 1 << 24;
 pub(crate) const MSTATUS_VS: u64 = 0x600;
+pub(crate) const MSTATUS_MS_SHIFT: u32 = 25;
+pub(crate) const MSTATUS_MS_MASK: u64 = 0x3 << MSTATUS_MS_SHIFT;
 pub(crate) const MSTATUS_TVM: u64 = 1 << 20;
 pub(crate) const MSTATUS_TW: u64 = 1 << 21;
 pub(crate) const MSTATUS_TSR: u64 = 1 << 22;
@@ -510,6 +513,9 @@ impl State {
         if is_vector_csr(addr) && !self.vector_enabled() {
             return Err(CsrError::Illegal(addr));
         }
+        if is_ame_csr(addr) && !self.ame_csr_legality(addr, false) {
+            return Err(CsrError::Illegal(addr));
+        }
         if matches!(addr, csr::FFLAGS | csr::FRM | csr::FCSR) && !self.fp_enabled() {
             return Err(CsrError::FpDisabled(addr));
         }
@@ -550,15 +556,26 @@ impl State {
 
     fn read_csr_value(&self, addr: CsrAddr) -> Result<u64, CsrError> {
         let value = match addr {
-            csr::MSTATUS => with_sd(self.mstatus, self.profile.contains(Extension::Zve64x)),
+            csr::MSTATUS => {
+                let mut v = with_sd(self.mstatus, self.profile.contains(Extension::Zve64x));
+                if self.profile.contains(Extension::Ame) && self.ame_ms() == 3 {
+                    v |= MSTATUS_SD;
+                }
+                v
+            }
             csr::SSTATUS => {
                 let mut v = self.mstatus & self.sstatus_read_mask();
                 let vs_dirty = self.profile.contains(Extension::Zve64x)
                     && self.mstatus & MSTATUS_VS == MSTATUS_VS;
-                if self.mstatus & MSTATUS_FS_MASK == MSTATUS_FS_MASK || vs_dirty {
+                let ame_dirty = self.profile.contains(Extension::Ame) && self.ame_ms() == 3;
+                if self.mstatus & MSTATUS_FS_MASK == MSTATUS_FS_MASK || vs_dirty || ame_dirty {
                     v |= MSTATUS_SD;
                 }
                 v
+            }
+            csr::AMENLEN | csr::AMEUDSZ | csr::AMESTYPE | csr::AMEOWN | csr::AMEFFLAGS
+            | csr::AMEXSAT | csr::AMESTATUS => {
+                self.ame_csr_read_value(addr).ok_or(CsrError::Unknown(addr))?
             }
             csr::VSTART => self.vstart,
             csr::VXSAT => u64::from(self.vxsat),
@@ -653,6 +670,16 @@ impl State {
             return Err(CsrError::ReadOnly(addr));
         }
         if is_vector_csr(addr) && !self.vector_enabled() {
+            return Err(CsrError::Illegal(addr));
+        }
+        if is_ame_csr(addr) && !self.ame_csr_legality(addr, true) {
+            return Err(CsrError::Illegal(addr));
+        }
+        if self.profile.contains(Extension::Ame)
+            && self.ame_owned()
+            && matches!(addr, csr::MSTATUS | csr::SSTATUS | csr::VSSTATUS)
+            && ((value >> MSTATUS_MS_SHIFT) & 0x3) == 0
+        {
             return Err(CsrError::Illegal(addr));
         }
         if matches!(addr, csr::FFLAGS | csr::FRM | csr::FCSR) && !self.fp_enabled() {
@@ -871,6 +898,11 @@ impl State {
             csr::MTOPI | csr::STOPI => return Err(CsrError::ReadOnly(addr)),
             csr::MIREG | csr::SIREG => self.aia_reg_write(addr, value)?,
             csr::MTOPEI | csr::STOPEI => return Err(CsrError::Illegal(addr)),
+            csr::AMESTYPE | csr::AMEFFLAGS | csr::AMEXSAT | csr::AMESTATUS => {
+                if !self.ame_csr_write_value(addr, value) {
+                    return Err(CsrError::Illegal(addr));
+                }
+            }
             _ => return Err(CsrError::Unknown(addr)),
         }
         Ok(())
@@ -880,11 +912,14 @@ impl State {
     /// write mask: MPP is WARL over {U,S,M}; SXL/UXL are legalized to 2 (RV64) when written
     /// non-zero; SD is derived on read and never stored; FS=3 sets SD on reads.
     fn sstatus_read_mask(&self) -> u64 {
+        let mut mask = SSTATUS_READ_MASK;
         if self.profile.contains(Extension::Zve64x) {
-            SSTATUS_READ_MASK | MSTATUS_VS
-        } else {
-            SSTATUS_READ_MASK
+            mask |= MSTATUS_VS;
         }
+        if self.profile.contains(Extension::Ame) {
+            mask |= MSTATUS_MS_MASK;
+        }
+        mask
     }
 
     fn write_mstatus_value(&mut self, value: u64) {
@@ -898,6 +933,9 @@ impl State {
         let mut mask = MSTATUS_WRITE_MASK;
         if self.profile.contains(Extension::Zve64x) {
             mask |= MSTATUS_VS;
+        }
+        if self.profile.contains(Extension::Ame) {
+            mask |= MSTATUS_MS_MASK;
         }
         // SXL/UXL: QEMU includes the field in the write mask only when written non-zero.
         if val & MSTATUS_UXL_MASK != 0 {

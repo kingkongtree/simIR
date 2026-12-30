@@ -29,6 +29,18 @@ pub(crate) fn reg_name(r: Reg) -> &'static str {
     }
 }
 
+fn reg_idx(r: Option<Reg>) -> u32 {
+    r.map(|reg| reg.bits()).unwrap_or(0)
+}
+
+fn mname(r: Option<Reg>) -> String {
+    format!("m{}", reg_idx(r))
+}
+
+fn aname(r: Option<Reg>) -> String {
+    format!("a{}", reg_idx(r))
+}
+
 fn rm_name(rm: u8) -> &'static str {
     match rm {
         0 => "rne",
@@ -411,6 +423,26 @@ pub fn format_instruction(ins: &Instruction) -> String {
                 csr_name(ins.csr.unwrap_or(CsrAddr(0))),
                 imm_operand(ins.imm)
             )
+        }
+        Op::AmeAcquire => format!("{m} {}, {}", rd(ins), rs1(ins)),
+        Op::AmeRelease => m,
+        Op::Agettyp => format!("{m} {}, {}", rd(ins), aname(ins.rs1)),
+        Op::Asettyp => format!("{m} {}, {}", aname(ins.rd), rs1(ins)),
+        Op::Mgettyp => format!("{m} {}, {}", rd(ins), mname(ins.rs1)),
+        Op::Msettyp => format!("{m} {}, {}", mname(ins.rd), rs1(ins)),
+        Op::MzeroAcc => format!("{m} {}", aname(ins.rd)),
+        Op::MzeroM => format!("{m} {}", mname(ins.rd)),
+        Op::MmovMA => format!("{m} {}, {}", mname(ins.rd), aname(ins.rs1)),
+        Op::MmovAM => format!("{m} {}, {}", aname(ins.rd), mname(ins.rs1)),
+        Op::MmovMM => format!("{m} {}, {}", mname(ins.rd), mname(ins.rs1)),
+        Op::Mmulacc2d | Op::MmulaccEw => format!(
+            "{m} {}, {}, {}",
+            aname(ins.rd),
+            mname(ins.rs1),
+            mname(ins.rs2)
+        ),
+        Op::MlsRm | Op::MlsCm | Op::Mls1r | Op::MssRm | Op::MssCm | Op::Mss1r => {
+            format!("{m} {}, {}", mname(ins.rd), rs1(ins))
         }
         Op::Vector(_) => unreachable!("vector instructions format through the vector path"),
     }

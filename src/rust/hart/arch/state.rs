@@ -13,6 +13,7 @@ use crate::csr::{
     LOCAL_INTERRUPTS, MENVCFG_ADUE, MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_MPV,
     MSTATUS_RESET, MSTATUS_VS, SENVCFG_MASK, default_hviprio, default_iprio_m, default_iprio_s,
 };
+use crate::ame::{AME_ACC_BYTES, AME_FFLAGS_MASK, AME_MREG_BYTES, AME_STATUS_UN, AmeState};
 use crate::debug::{DebugState, NUM_TRIGGERS, Trigger, valid_dcsr, valid_trigger};
 use crate::hooks::TranslationContext;
 use crate::mmu;
@@ -62,6 +63,7 @@ pub enum StateError {
     InvalidXatp(&'static str),
     InvalidDebugState(&'static str),
     InvalidDebugModeTag(u8),
+    InvalidAmeState(&'static str),
     VirtualInMachineMode,
     HartIdMismatch { expected: u32, found: u32 },
     ProfileMismatch,
@@ -95,6 +97,7 @@ impl std::fmt::Display for StateError {
             Self::InvalidXatp(name) => write!(f, "invalid {name} mode"),
             Self::InvalidDebugState(name) => write!(f, "invalid debug state {name}"),
             Self::InvalidDebugModeTag(tag) => write!(f, "invalid debug_mode tag {tag}"),
+            Self::InvalidAmeState(name) => write!(f, "invalid AME state {name}"),
             Self::VirtualInMachineMode => {
                 write!(f, "virtual_enabled set while in Machine mode")
             }
@@ -303,6 +306,8 @@ pub struct State {
     pub(crate) vstart: u64,
     pub(crate) vxrm: u8,
     pub(crate) vxsat: bool,
+    /// AME (Ztt) v0.6 opt-in pilot state (ADR 0069); serialized only for `ame`.
+    pub(crate) ame: AmeState,
 }
 
 // Transient trap-reporting latches (`two_stage_lookup`, `two_stage_indirect_lookup`,
@@ -396,6 +401,7 @@ impl PartialEq for State {
             && self.vstart == other.vstart
             && self.vxrm == other.vxrm
             && self.vxsat == other.vxsat
+            && self.ame == other.ame
     }
 }
 
@@ -572,6 +578,7 @@ impl State {
             vstart: 0,
             vxrm: 0,
             vxsat: false,
+            ame: AmeState::reset(),
         }
     }
 
@@ -915,6 +922,25 @@ impl State {
                 put_u64(out, value);
             }
         }
+        // AME pilot section (ADR 0069): appended only for the opt-in `ame` profile so
+        // frozen profile checkpoint payloads stay byte-for-byte unchanged.
+        if self.profile.contains(Extension::Ame) {
+            for reg in &self.ame.m {
+                out.extend_from_slice(reg);
+            }
+            out.extend_from_slice(&self.ame.acc);
+            for value in self.ame.md {
+                put_u32(out, value);
+            }
+            for value in self.ame.ad {
+                put_u32(out, value);
+            }
+            out.push(u8::from(self.ame.owned));
+            put_u32(out, self.ame.amestype);
+            out.push(self.ame.amefflags);
+            out.push(u8::from(self.ame.amexsat));
+            out.push(self.ame.amestatus);
+        }
     }
 
     /// Decode a payload produced by [`State::encode_checkpoint`] for `profile` and
@@ -1175,6 +1201,38 @@ impl State {
             debug.dscratch[0] = cur.u64()?;
             debug.dscratch[1] = cur.u64()?;
         }
+        let mut ame = AmeState::reset();
+        if profile.contains(Extension::Ame) {
+            for reg in &mut ame.m {
+                reg.copy_from_slice(cur.take(AME_MREG_BYTES)?);
+            }
+            ame.acc.copy_from_slice(cur.take(AME_ACC_BYTES)?);
+            for slot in &mut ame.md {
+                *slot = cur.u32()?;
+            }
+            for slot in &mut ame.ad {
+                *slot = cur.u32()?;
+            }
+            ame.owned = match cur.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(StateError::InvalidAmeState("owned")),
+            };
+            ame.amestype = cur.u32()?;
+            ame.amefflags = cur.u8()?;
+            if ame.amefflags > AME_FFLAGS_MASK {
+                return Err(StateError::InvalidAmeState("amefflags"));
+            }
+            ame.amexsat = match cur.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(StateError::InvalidAmeState("amexsat")),
+            };
+            ame.amestatus = cur.u8()?;
+            if ame.amestatus & !AME_STATUS_UN != 0 {
+                return Err(StateError::InvalidAmeState("amestatus"));
+            }
+        }
         if cur.pos != bytes.len() {
             return Err(StateError::TrailingBytes);
         }
@@ -1262,6 +1320,14 @@ impl State {
             state.hviprio = hviprio;
         }
         state.senvcfg = senvcfg;
+        if profile.contains(Extension::Ame) {
+            state.ame = ame;
+        }
+        if !profile.contains(Extension::Ame)
+            && state.mstatus & crate::csr::MSTATUS_MS_MASK != 0
+        {
+            return Err(StateError::ProfileMismatch);
+        }
         if profile.contains(Extension::Zve64x) {
             state.v = v;
             state.vtype = vtype;

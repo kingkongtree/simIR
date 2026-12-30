@@ -47,7 +47,7 @@ lives in [performance/baseline.md](../performance/baseline.md).
 ### Profiles and boards
 
 `--profile` accepts `base`, `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`,
-`rvv-fp`, `crypto`, `unpriv`, `sv`, `cmo`, and `debug` (default `base`); extension
+`rvv-fp`, `crypto`, `unpriv`, `sv`, `cmo`, `debug`, and `ame` (default `base`); extension
 composition is defined in [ISA.md §5](../ISA.md#5-runtime-profiles). `--profile aia` without
 `--board` selects `virt-aia` or `virt-aia-1g`; `hypervisor-aia` selects `virt-hypervisor-aia`
 or `virt-hypervisor-aia-1g`; the opt-in `virt-hypervisor-aia-geilen7` / `-1g` GEILEN=7 boards
@@ -55,14 +55,15 @@ are selected with `--board`; the opt-in `virt-aia-pcie` / `-1g` GEILEN=1 AIA boa
 the minimal PCIe host complex and endpoint selected with `--board` (ADR 0053), and
 `virt-aia-pcie-iommu` adds the minimal RISC-V IOMMU platform device and `00:02.0` DMA
 endpoint (ADR 0054);
-`hypervisor`, `rvv`, `rvv-fp`, `crypto`, `unpriv`, `sv`, `cmo`, and `debug` keep `virt`.
+`hypervisor`, `rvv`, `rvv-fp`, `crypto`, `unpriv`, `sv`, `cmo`, `debug`, and `ame` keep `virt`.
 There is no server-platform compliance board preset or RVA23S64 profile alias; the
 RISC-V Server Platform v1.0 assessment and recorded exclusion are in
 [ADR 0050](../adr/0050-server-platform-v1-assessment-and-exclusion.md), the RVA23S64
 composition audit/recorded exclusion is in
-[ADR 0051](../adr/0051-rva23s64-composition-audit-and-exclusion.md), and the opt-in `debug`
-profile (Sdtrig/Sdext) is in [ADR 0052](../adr/0052-sdtrig-sdext-debug-profile.md). The
-profile is part of checkpoint identity and a cross-profile restore fails closed.
+[ADR 0051](../adr/0051-rva23s64-composition-audit-and-exclusion.md), the opt-in `debug`
+profile (Sdtrig/Sdext) is in [ADR 0052](../adr/0052-sdtrig-sdext-debug-profile.md), and the
+opt-in `ame` profile (AME Ztt v0.6 pilot) is in [ADR 0069](../adr/0069-isa13-ame-ztt-pilot-profile.md).
+The profile is part of checkpoint identity and a cross-profile restore fails closed.
 
 | Board | Platform summary |
 |---|---|

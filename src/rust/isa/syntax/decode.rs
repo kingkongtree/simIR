@@ -291,6 +291,7 @@ pub fn decode(word: u32) -> Result<Instruction, DecodeError> {
         0x0f => decode_misc_mem(&f),
         0x73 => decode_system(&f),
         0x2f => decode_atomic(&f),
+        0x2b => decode_ame(&f),
         0x07 => {
             if matches!(f.funct3, 0 | 5 | 6 | 7) {
                 decode_vector_word(&f)
@@ -309,6 +310,88 @@ pub fn decode(word: u32) -> Result<Instruction, DecodeError> {
         0x43 | 0x47 | 0x4b | 0x4f => decode_fma(&f),
         0x53 => decode_op_fp(&f),
         _ => Err(DecodeError::new(word, "unknown opcode")),
+    }
+}
+
+fn ame_r2(f: &Fields, op: Op) -> Instruction {
+    Instruction {
+        raw: f.raw(),
+        op,
+        rd: Some(f.rd),
+        rs1: Some(f.rs1),
+        rs2: None,
+        rs3: None,
+        imm: None,
+        csr: None,
+    }
+}
+
+fn ame_r1(f: &Fields, op: Op) -> Instruction {
+    Instruction {
+        raw: f.raw(),
+        op,
+        rd: Some(f.rd),
+        rs1: None,
+        rs2: None,
+        rs3: None,
+        imm: None,
+        csr: None,
+    }
+}
+
+/// Decode the AME (Ztt) v0.6 opt-in pilot subset (opcode 0x2b, funct3=0). Encodings follow
+/// the pinned v0.6 allocation table and QEMU `ame-0.6` `ztt.decode`; unlisted AME
+/// instructions stay undecoded and therefore illegal.
+fn decode_ame(f: &Fields) -> Result<Instruction, DecodeError> {
+    if f.funct3 != 0 {
+        return Err(DecodeError::new(
+            f.word,
+            "ame instructions require funct3=0",
+        ));
+    }
+    match f.funct7 {
+        // mmulacc.2d acc, ms1, ms2 (R3 funct7=0x4a).
+        0x4a => Ok(f.r(Op::Mmulacc2d)),
+        0x0e => Ok(f.r(Op::MmulaccEw)),
+        // R2 bank 0 (funct7=0x51): xfunct5 in rs2 slot.
+        0x51 => match f.rs2_bits {
+            0x00 => Ok(ame_r2(f, Op::Agettyp)),
+            0x01 => Ok(ame_r2(f, Op::Asettyp)),
+            0x02 => Ok(ame_r2(f, Op::Mgettyp)),
+            0x03 => Ok(ame_r2(f, Op::Msettyp)),
+            0x16 => Ok(ame_r2(f, Op::Mls1r)),
+            0x17 => Ok(ame_r2(f, Op::MlsCm)),
+            0x18 => Ok(ame_r2(f, Op::MlsRm)),
+            0x19 => Ok(ame_r2(f, Op::Mss1r)),
+            0x1a => Ok(ame_r2(f, Op::MssCm)),
+            0x1b => Ok(ame_r2(f, Op::MssRm)),
+            0x1c => Ok(ame_r2(f, Op::MmovMA)),
+            0x1d => Ok(ame_r2(f, Op::MmovAM)),
+            0x1e => Ok(ame_r2(f, Op::MmovMM)),
+            _ => Err(DecodeError::new(f.word, "unimplemented ame r2 bank0")),
+        },
+        // R2 bank 1 (funct7=0x52): ame.acquire + fixed ame.release.
+        0x52 => match f.rs2_bits {
+            0x09 => Ok(ame_r2(f, Op::AmeAcquire)),
+            0x0a if f.word == 0xa4a0_002b => Ok(Instruction {
+                raw: f.raw(),
+                op: Op::AmeRelease,
+                rd: None,
+                rs1: None,
+                rs2: None,
+                rs3: None,
+                imm: None,
+                csr: None,
+            }),
+            _ => Err(DecodeError::new(f.word, "reserved ame r2 bank1")),
+        },
+        // R1 bank (funct7=0x53): mzero.2d.acc / mzero.2d.m (rs2=0, rs1 selector 0/1).
+        0x53 if f.rs2_bits == 0 => match f.rs1_bits {
+            0 => Ok(ame_r1(f, Op::MzeroAcc)),
+            1 => Ok(ame_r1(f, Op::MzeroM)),
+            _ => Err(DecodeError::new(f.word, "reserved ame r1")),
+        },
+        _ => Err(DecodeError::new(f.word, "unimplemented ame instruction")),
     }
 }
 
@@ -1425,5 +1508,66 @@ mod tests {
                 assert_eq!(i.raw.bits, x);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod ame_tests {
+    use super::*;
+    use crate::{encode, format_instruction};
+
+    #[test]
+    fn decodes_encodes_and_formats_ame_pilot_subset() {
+        let samples = [
+            (0xa4a0_002b, Op::AmeRelease, "ame.release"),
+            (0xa495_852b, Op::AmeAcquire, "ame.acquire a0, a1"),
+            (0xa205_852b, Op::Agettyp, "agettyp a0, a11"),
+            (0xa215_852b, Op::Asettyp, "asettyp a10, a1"),
+            (0xa225_852b, Op::Mgettyp, "mgettyp a0, m11"),
+            (0xa235_852b, Op::Msettyp, "msettyp m10, a1"),
+            (0xa600_052b, Op::MzeroAcc, "mzero.2d.acc a10"),
+            (0xa600_852b, Op::MzeroM, "mzero.2d.m m10"),
+            (0xa3c5_852b, Op::MmovMA, "mmov.m.a m10, a11"),
+            (0xa3d5_852b, Op::MmovAM, "mmov.a.m a10, m11"),
+            (0xa3e5_852b, Op::MmovMM, "mmov.m.m m10, m11"),
+            (0x94c5_852b, Op::Mmulacc2d, "mmulacc.2d a10, m11, m12"),
+            (0x1cc5_852b, Op::MmulaccEw, "mmulacc.ew a10, m11, m12"),
+            (0xa385_852b, Op::MlsRm, "mls.rm m10, a1"),
+            (0xa375_852b, Op::MlsCm, "mls.cm m10, a1"),
+            (0xa365_852b, Op::Mls1r, "mls.1r m10, a1"),
+            (0xa3b5_852b, Op::MssRm, "mss.rm m10, a1"),
+            (0xa3a5_852b, Op::MssCm, "mss.cm m10, a1"),
+            (0xa395_852b, Op::Mss1r, "mss.1r m10, a1"),
+        ];
+        for (word, op, text) in samples {
+            let ins = decode(word).unwrap_or_else(|e| panic!("decode 0x{word:08x}: {e}"));
+            assert_eq!(ins.op, op, "0x{word:08x}");
+            assert_eq!(encode(&ins).unwrap(), word, "roundtrip 0x{word:08x}");
+            assert_eq!(format_instruction(&ins), text);
+        }
+    }
+
+    #[test]
+    fn rejects_reserved_and_unimplemented_ame_encodings() {
+        // opcode 0x2b with unimplemented funct7=0x00.
+        assert!(decode(0x0000_002b).is_err());
+        // agettyp with funct3=1.
+        assert!(decode(0xa205_952b).is_err());
+        // mzero with reserved R1 selector 2.
+        assert!(decode(0xa601_052b).is_err());
+        // ame.release with nonzero fixed fields.
+        assert!(decode(0xa4a1_802b).is_err());
+    }
+
+    #[test]
+    fn ame_instructions_are_profile_gated() {
+        let base = crate::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        let ame = crate::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_ame();
+        let ins = decode(0xa4a0_002b).unwrap();
+        assert!(!base.allows(&ins));
+        assert!(ame.allows(&ins));
+        let ins = decode(0x94c5_852b).unwrap();
+        assert!(!base.allows(&ins));
+        assert!(ame.allows(&ins));
     }
 }

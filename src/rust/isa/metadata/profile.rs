@@ -67,10 +67,12 @@ pub enum Extension {
     Sdtrig,
     /// Appended by the `debug` profile (ADR 0052): Sdext architectural debug mode/step.
     Sdext,
+    /// Appended by the `ame` opt-in pilot profile (ADR 0069): AME (Ztt) v0.6 pilot subset.
+    Ame,
 }
 
 impl Extension {
-    pub const ALL: [Extension; 43] = [
+    pub const ALL: [Extension; 44] = [
         Extension::I,
         Extension::M,
         Extension::A,
@@ -135,6 +137,9 @@ impl Extension {
         // unchanged.
         Extension::Sdtrig,
         Extension::Sdext,
+        // Appended by the `ame` opt-in pilot profile (ADR 0069); every earlier profile
+        // bitmask stays unchanged.
+        Extension::Ame,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -182,6 +187,7 @@ impl Extension {
             Extension::Zicbop => "zicbop",
             Extension::Sdtrig => "sdtrig",
             Extension::Sdext => "sdext",
+            Extension::Ame => "ame",
         }
     }
 
@@ -544,6 +550,17 @@ impl Profile {
         }
     }
 
+    /// `ame` opt-in pilot profile (ADR 0069): the base breadth plus the appended AME
+    /// extension (bit 43). Appending the bit keeps every earlier profile bitmask, DTB
+    /// output, frozen board, checkpoint identity and workload pin unchanged.
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_ame() -> Self {
+        Self {
+            extensions: Self::rv64imafdc_zicsr_zifencei_zba_zbb_zbs()
+                .extensions
+                .with(Extension::Ame),
+        }
+    }
+
     pub const fn extensions(self) -> ExtensionSet {
         self.extensions
     }
@@ -757,6 +774,26 @@ impl Profile {
             Op::CboClean | Op::CboFlush | Op::CboInval => Extension::Zicbom,
             Op::CboZero => Extension::Zicboz,
             Op::PrefetchI | Op::PrefetchR | Op::PrefetchW => Extension::Zicbop,
+            // AME (Ztt) v0.6 opt-in pilot subset (ADR 0069).
+            Op::AmeAcquire
+            | Op::AmeRelease
+            | Op::Agettyp
+            | Op::Asettyp
+            | Op::Mgettyp
+            | Op::Msettyp
+            | Op::MzeroAcc
+            | Op::MzeroM
+            | Op::MmovMA
+            | Op::MmovAM
+            | Op::MmovMM
+            | Op::Mmulacc2d
+            | Op::MmulaccEw
+            | Op::MlsRm
+            | Op::MlsCm
+            | Op::Mls1r
+            | Op::MssRm
+            | Op::MssCm
+            | Op::Mss1r => Extension::Ame,
             _ => Extension::I,
         }
     }
@@ -849,18 +886,19 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_svpbmt_svinval_svade_svvptc(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zicbom_zicboz_zicbop(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sdtrig_sdext(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_ame(),
         ] {
             assert_eq!(Profile::from_bits(profile.bits()), Some(profile));
         }
         let all = (1u64 << Extension::ALL.len()) - 1;
         assert!(Profile::from_bits(all).is_some());
-        assert!(Profile::from_bits(all | (1 << 43)).is_none());
-        assert!(ExtensionSet::from_bits(1 << 43).is_none());
-        // 43 contiguous extension bits: cmo (ADR 0049) plus debug (ADR 0052) extend the
-        // frozen range append-only; bit 43 is the first unknown bit.
-        assert_eq!(all, 0x7ff_ffff_ffff);
-        assert!(Profile::from_bits(1 << 43).is_none());
-        for bit in 0..43 {
+        assert!(Profile::from_bits(all | (1 << 44)).is_none());
+        assert!(ExtensionSet::from_bits(1 << 44).is_none());
+        // 44 contiguous extension bits: cmo/debug/ame extend the frozen range
+        // append-only; bit 44 is the first unknown bit.
+        assert_eq!(all, 0xfff_ffff_ffff);
+        assert!(Profile::from_bits(1 << 44).is_none());
+        for bit in 0..44 {
             assert!(Profile::from_bits(1 << bit).is_some());
         }
     }
@@ -945,6 +983,42 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sdtrig_sdext().bits(),
             0x600_0000_0eff
         );
+        assert_eq!(Extension::Ame as u32, 43);
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_ame().bits(),
+            0x800_0000_0eff
+        );
+    }
+
+    #[test]
+    fn ame_profile_is_explicit_and_appended() {
+        let p = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_ame();
+        assert!(p.contains(Extension::Ame));
+        let base = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        assert!(!base.contains(Extension::Ame));
+        for op in [
+            Op::AmeAcquire,
+            Op::AmeRelease,
+            Op::Agettyp,
+            Op::Asettyp,
+            Op::Mgettyp,
+            Op::Msettyp,
+            Op::MzeroAcc,
+            Op::MzeroM,
+            Op::MmovMA,
+            Op::MmovAM,
+            Op::MmovMM,
+            Op::Mmulacc2d,
+            Op::MmulaccEw,
+            Op::MlsRm,
+            Op::MlsCm,
+            Op::Mls1r,
+            Op::MssRm,
+            Op::MssCm,
+            Op::Mss1r,
+        ] {
+            assert_eq!(Profile::required_extension(op), Extension::Ame, "{op:?}");
+        }
     }
 
     #[test]

@@ -784,6 +784,25 @@ impl Hart {
             | Op::FcvtDLu
             | Op::FcvtSD
             | Op::FcvtDS => self.exec_fp(ins, pc, next, bus, obs),
+            Op::AmeAcquire
+            | Op::AmeRelease
+            | Op::Agettyp
+            | Op::Asettyp
+            | Op::Mgettyp
+            | Op::Msettyp
+            | Op::MzeroAcc
+            | Op::MzeroM
+            | Op::MmovMA
+            | Op::MmovAM
+            | Op::MmovMM
+            | Op::Mmulacc2d
+            | Op::MmulaccEw
+            | Op::MlsRm
+            | Op::MlsCm
+            | Op::Mls1r
+            | Op::MssRm
+            | Op::MssCm
+            | Op::Mss1r => self.execute_ame(ins, pc, next, bus, obs),
             Op::Fence | Op::FenceI => Exec::Next(next),
             // Zicbop prefetch hints move no data and raise no exceptions (QEMU maps them
             // to ORI with rd=x0).

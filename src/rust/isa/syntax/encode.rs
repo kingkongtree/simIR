@@ -143,6 +143,27 @@ fn muldiv(ins: &Instruction, funct3: u32, opcode: u32, funct7: u32) -> Result<u3
 }
 
 /// Encode a typed instruction to its 32-bit word.
+fn ame_r3(ins: &Instruction, funct7: u32) -> Result<u32, EncodeError> {
+    if ins.rs3.is_some() || ins.imm.is_some() || ins.csr.is_some() {
+        return Err(EncodeError::BadOperand("ame r3 operands"));
+    }
+    op_r(ins, funct7, 0, 0x2b)
+}
+
+fn ame_r2(ins: &Instruction, funct7: u32, xfunct5: u32) -> Result<u32, EncodeError> {
+    if ins.rs2.is_some() || ins.rs3.is_some() || ins.imm.is_some() || ins.csr.is_some() {
+        return Err(EncodeError::BadOperand("ame r2 operands"));
+    }
+    Ok(enc_r(funct7, xfunct5, rs1(ins)?, 0, rd(ins)?, 0x2b))
+}
+
+fn ame_r1(ins: &Instruction, selector: u32) -> Result<u32, EncodeError> {
+    if ins.rs1.is_some() || ins.rs2.is_some() || ins.rs3.is_some() || ins.imm.is_some() || ins.csr.is_some() {
+        return Err(EncodeError::BadOperand("ame r1 operands"));
+    }
+    Ok(enc_r(0x53, 0, selector, 0, rd(ins)?, 0x2b))
+}
+
 pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
     match ins.op {
         Op::Lui => Ok(enc_u(imm_u(ins)?, rd(ins)?, 0x37)),
@@ -194,6 +215,37 @@ pub fn encode(ins: &Instruction) -> Result<u32, EncodeError> {
         Op::Sllw => op_r(ins, 0x00, 1, 0x3b),
         Op::Srlw => op_r(ins, 0x00, 5, 0x3b),
         Op::Sraw => op_r(ins, 0x20, 5, 0x3b),
+        // AME (Ztt) v0.6 opt-in pilot subset (ADR 0069).
+        Op::Mmulacc2d => ame_r3(ins, 0x4a),
+        Op::MmulaccEw => ame_r3(ins, 0x0e),
+        Op::Agettyp => ame_r2(ins, 0x51, 0x00),
+        Op::Asettyp => ame_r2(ins, 0x51, 0x01),
+        Op::Mgettyp => ame_r2(ins, 0x51, 0x02),
+        Op::Msettyp => ame_r2(ins, 0x51, 0x03),
+        Op::Mls1r => ame_r2(ins, 0x51, 0x16),
+        Op::MlsCm => ame_r2(ins, 0x51, 0x17),
+        Op::MlsRm => ame_r2(ins, 0x51, 0x18),
+        Op::Mss1r => ame_r2(ins, 0x51, 0x19),
+        Op::MssCm => ame_r2(ins, 0x51, 0x1a),
+        Op::MssRm => ame_r2(ins, 0x51, 0x1b),
+        Op::MmovMA => ame_r2(ins, 0x51, 0x1c),
+        Op::MmovAM => ame_r2(ins, 0x51, 0x1d),
+        Op::MmovMM => ame_r2(ins, 0x51, 0x1e),
+        Op::AmeAcquire => ame_r2(ins, 0x52, 0x09),
+        Op::AmeRelease => {
+            if ins.rd.is_some()
+                || ins.rs1.is_some()
+                || ins.rs2.is_some()
+                || ins.rs3.is_some()
+                || ins.imm.is_some()
+                || ins.csr.is_some()
+            {
+                return Err(EncodeError::BadOperand("ame.release operands"));
+            }
+            Ok(0xa4a0_002b)
+        }
+        Op::MzeroAcc => ame_r1(ins, 0),
+        Op::MzeroM => ame_r1(ins, 1),
         Op::Fence => {
             if ins.rd.is_some() || ins.rs1.is_some() || ins.rs2.is_some() || ins.rs3.is_some() {
                 return Err(EncodeError::BadOperand("fence operands"));

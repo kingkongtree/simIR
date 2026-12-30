@@ -74,6 +74,13 @@ pub const VSTART: CsrAddr = CsrAddr(0x008);
 pub const VXSAT: CsrAddr = CsrAddr(0x009);
 pub const VXRM: CsrAddr = CsrAddr(0x00a);
 pub const VCSR: CsrAddr = CsrAddr(0x00f);
+pub const AMESTATUS: CsrAddr = CsrAddr(0x800);
+pub const AMESTYPE: CsrAddr = CsrAddr(0x810);
+pub const AMEFFLAGS: CsrAddr = CsrAddr(0x811);
+pub const AMEXSAT: CsrAddr = CsrAddr(0x812);
+pub const AMENLEN: CsrAddr = CsrAddr(0xcc0);
+pub const AMEUDSZ: CsrAddr = CsrAddr(0xcc1);
+pub const AMEOWN: CsrAddr = CsrAddr(0xcc3);
 pub const VL: CsrAddr = CsrAddr(0xc20);
 pub const VTYPE: CsrAddr = CsrAddr(0xc21);
 pub const VLENB: CsrAddr = CsrAddr(0xc22);
@@ -1039,6 +1046,52 @@ static VLENB_SPEC: CsrSpec = CsrSpec {
 ///   (0x608/0x609/0x646/0x647/0x25c/0xeb0); `H` + (`Smaia` or `Ssaia`):
 ///   `vsiselect`/`vsireg` (0x250/0x251). The `hypervisor` profile has no AIA, so these are absent
 ///   there (ADR 0021).
+// AME (Ztt) v0.6 opt-in pilot CSRs (ADR 0069): provisional user-custom addresses as
+// pinned by QEMU `ame-0.6` (0x800/0x810-0x812/0xcc0-0xcc3). Metadata read-only flags
+// follow the spec field semantics (amenlen/ameudsz/ameown read-only; the rest writable).
+static AMESTATUS_SPEC: CsrSpec = CsrSpec {
+    addr: 0x800,
+    name: "amestatus",
+    min_priv: Privilege::User,
+    read_only: false,
+};
+static AMESTYPE_SPEC: CsrSpec = CsrSpec {
+    addr: 0x810,
+    name: "amestype",
+    min_priv: Privilege::User,
+    read_only: false,
+};
+static AMEFFLAGS_SPEC: CsrSpec = CsrSpec {
+    addr: 0x811,
+    name: "amefflags",
+    min_priv: Privilege::User,
+    read_only: false,
+};
+static AMEXSAT_SPEC: CsrSpec = CsrSpec {
+    addr: 0x812,
+    name: "amexsat",
+    min_priv: Privilege::User,
+    read_only: false,
+};
+static AMENLEN_SPEC: CsrSpec = CsrSpec {
+    addr: 0xcc0,
+    name: "amenlen",
+    min_priv: Privilege::User,
+    read_only: true,
+};
+static AMEUDSZ_SPEC: CsrSpec = CsrSpec {
+    addr: 0xcc1,
+    name: "ameudsz",
+    min_priv: Privilege::User,
+    read_only: true,
+};
+static AMEOWN_SPEC: CsrSpec = CsrSpec {
+    addr: 0xcc3,
+    name: "ameown",
+    min_priv: Privilege::User,
+    read_only: true,
+};
+
 pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpec> {
     if let Some(spec) = lookup(addr) {
         return Some(spec);
@@ -1133,6 +1186,18 @@ pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpe
             _ => {}
         }
     }
+    if profile.contains(Extension::Ame) {
+        match bits {
+            0x800 => return Some(&AMESTATUS_SPEC),
+            0x810 => return Some(&AMESTYPE_SPEC),
+            0x811 => return Some(&AMEFFLAGS_SPEC),
+            0x812 => return Some(&AMEXSAT_SPEC),
+            0xcc0 => return Some(&AMENLEN_SPEC),
+            0xcc1 => return Some(&AMEUDSZ_SPEC),
+            0xcc3 => return Some(&AMEOWN_SPEC),
+            _ => {}
+        }
+    }
     if profile.contains(Extension::H) {
         if bits == VSTIMECMP.bits() {
             // vstimecmp exists only with the Sstc predicate (it is an Sstc CSR).
@@ -1149,6 +1214,33 @@ pub fn lookup_profile(addr: CsrAddr, profile: Profile) -> Option<&'static CsrSpe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ame_csrs_are_gated_by_ame_profile() {
+        let ame = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_ame();
+        let base = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
+        for bits in [0x800u16, 0x810, 0x811, 0x812, 0xcc0, 0xcc1, 0xcc3] {
+            let addr = CsrAddr(bits);
+            assert!(lookup(addr).is_none(), "frozen view stays closed: {addr:?}");
+            assert!(lookup_profile(addr, base).is_none());
+            assert!(lookup_profile(addr, ame).is_some());
+        }
+        let names = [
+            (0x800, "amestatus", false),
+            (0x810, "amestype", false),
+            (0x811, "amefflags", false),
+            (0x812, "amexsat", false),
+            (0xcc0, "amenlen", true),
+            (0xcc1, "ameudsz", true),
+            (0xcc3, "ameown", true),
+        ];
+        for (bits, name, read_only) in names {
+            let spec = lookup_profile(CsrAddr(bits), ame).unwrap();
+            assert_eq!(spec.name, name);
+            assert_eq!(spec.min_priv, Privilege::User);
+            assert_eq!(spec.read_only, read_only);
+        }
+    }
 
     #[test]
     fn vector_csrs_are_gated_by_zve64x() {
