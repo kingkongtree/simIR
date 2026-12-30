@@ -25,7 +25,6 @@ trigger fires or a new issue is opened.
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---:|---:|---:|---:|---|---|
 | [TOOL-05](docs/ISSUES.md#tool-05) | TOOL | Separate-project `iree-ame` fork and conforming trace-bundle exporter | TOOL-04 decision (covered) → TOOL-05 | yes | 3 | 4 | 5 | 2.20 | Open | [TOOL-05](docs/ISSUES.md#tool-05) |
-| [ACCEL-02](docs/ISSUES.md#accel-02) | ACCEL | Programmable NPU/tensor engine prototype and trace-driven feedback | ACCEL-01 contract (covered) → ACCEL-02 | yes | 2 | 5 | 5 | 1.45 | Open | [ACCEL-02](docs/ISSUES.md#accel-02) |
 
 ## Deferred issues
 

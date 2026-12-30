@@ -104,4 +104,4 @@ research/contract closure in ADR 0062 (ISA-12), ADR 0063 (TOOL-04), and ADR 0064
 (ACCEL-01 contract), with the backend/flow/interface refinement in ADR 0065, the
 neutral matrix IR/Linalg-subset/backend-dialect contract in ADR 0066, the host matrix
 kernel leaf/AME-MME pilot mapping in ADR 0067, and the ACCEL-02 offline device-plan
-adapter/v0.2 boundary in ADR 0068, and the ISA-13 opt-in AME (Ztt) v0.6 pilot profile in ADR 0069.
+adapter/v0.2 boundary in ADR 0068, the ISA-13 opt-in AME (Ztt) v0.6 pilot profile in ADR 0069, and the ACCEL-02 trace-driven device engine protocol in ADR 0070.
