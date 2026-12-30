@@ -71,7 +71,7 @@ impl Hart {
             Op::MmovMA => self.state.ame_mmov_ma(rd_idx, rs1_idx).map(|_| None),
             Op::Mmulacc2d => self
                 .state
-                .ame_mmulacc2d(rd_idx, rs1_idx, rs2_idx)
+                .ame_mmulacc2d_simd(rd_idx, rs1_idx, rs2_idx, self.simd)
                 .map(|_| None),
             Op::MmulaccEw => self
                 .state

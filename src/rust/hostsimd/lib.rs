@@ -1,15 +1,18 @@
 // SPDX-FileCopyrightText: 2026 simIR contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Optional bit-exact host-SIMD integer kernels (ACC-03, ADR 0038).
+//! Optional bit-exact host-SIMD integer kernels (ACC-03, ADR 0038) plus a bounded
+//! FP32 16x16 tile FMA kernel used by the AME Ztt pilot host path (v0.6).
 //!
 //! This leaf crate has no project dependency and exposes only safe functions. The
 //! canonical scalar reference stays in the callers (`accel` vector/matrix models and
-//! `hart` RVV execution); callers select a [`Backend`] only under the L2 semantic tier
+//! `hart` RVV/AME execution); callers select a [`Backend`] only under the L2 semantic tier
 //! and only after [`Backend::detect`] reports a usable host feature. Every kernel returns
 //! `false` when its inputs or the requested backend cannot be handled so the caller can
-//! keep the scalar path. All kernels use wrapping integer arithmetic and never touch host
-//! floating point.
+//! keep the scalar path. Integer kernels use wrapping integer arithmetic; the FP32 tile
+//! kernel only runs when AVX2+FMA is available, returns the sticky RISC-V FP flags from
+//! the host MXCSR exception bits, and falls back to the caller's canonical soft-float
+//! loop otherwise.
 //!
 //! `unsafe` is confined to the x86_64 intrinsic module; the crate itself denies it.
 #![deny(unsafe_code)]
@@ -198,6 +201,46 @@ fn scalar_i8_row_mac(
     }
 }
 
+fn tile_finite(bytes: &[u8]) -> bool {
+    for i in (0..bytes.len()).step_by(4) {
+        let bits = u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+        if bits & 0x7f80_0000 == 0x7f80_0000 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Accumulate one FP32 16x16 GEMM tile: `C[i*16+j] += sum_k A[i*16+k] * B[k*16+j]`.
+///
+/// `a`, `b` and `c` are little-endian float32 byte slices of exactly 1024 bytes
+/// (row-major 16x16). On success returns `true`, stores the result in `c`, and writes the
+/// union of the host FMA RISC-V flags (`NX=1, DZ=2, OF=4, UF=8, NV=16`) to `out_flags`.
+/// Only the AVX2+FMA backend is implemented; other backends or hosts return `false` so
+/// the caller keeps the exact scalar `isa::fp::fma_f32` loop.
+pub fn f32_mmulacc_16x16(
+    a: &[u8],
+    b: &[u8],
+    c: &mut [u8],
+    out_flags: &mut u8,
+    backend: Backend,
+) -> bool {
+    if a.len() != 1024 || b.len() != 1024 || c.len() != 1024 || !backend.is_available() {
+        return false;
+    }
+    if backend.is_scalar() || !tile_finite(a) || !tile_finite(b) || !tile_finite(c) {
+        return false;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if let Some(flags) = x86::f32_mmulacc_16x16(a, b, c, backend) {
+            *out_flags = flags;
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +282,70 @@ mod tests {
                 assert!(!vec_u32(VecOp::Add, &a, &a, &a, &mut out, backend));
                 let mut acc = [0i32; 4];
                 assert!(!i8_row_mac(&[1, 2], &[3, 4, 5, 6], 2, &mut acc, backend));
+            }
+        }
+    }
+
+    #[test]
+    fn f32_mmulacc_matches_scalar_fused_and_flags() {
+        let mut a = [0u8; 1024];
+        let mut b = [0u8; 1024];
+        let mut c0 = [0u8; 1024];
+        let mut state = 0x1234_5678_9abc_def1u64;
+        for idx in 0..256 {
+            let av = (((next(&mut state) >> 11) as f32 / (1u64 << 53) as f32) - 0.5) * 3.0;
+            let bv = (((next(&mut state) >> 11) as f32 / (1u64 << 53) as f32) - 0.5) * 3.0;
+            let cv = (((next(&mut state) >> 11) as f32 / (1u64 << 53) as f32) - 0.5) * 3.0;
+            a[idx * 4..idx * 4 + 4].copy_from_slice(&av.to_le_bytes());
+            b[idx * 4..idx * 4 + 4].copy_from_slice(&bv.to_le_bytes());
+            c0[idx * 4..idx * 4 + 4].copy_from_slice(&cv.to_le_bytes());
+        }
+        let mut reference = c0;
+        for i in 0..16 {
+            for j in 0..16 {
+                let mut value =
+                    f32::from_le_bytes(reference[(i * 16 + j) * 4..][..4].try_into().unwrap());
+                for k in 0..16 {
+                    let av = f32::from_le_bytes(a[(i * 16 + k) * 4..][..4].try_into().unwrap());
+                    let bv = f32::from_le_bytes(b[(k * 16 + j) * 4..][..4].try_into().unwrap());
+                    value = av.mul_add(bv, value);
+                }
+                reference[(i * 16 + j) * 4..][..4].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        for backend in backends() {
+            let mut c = c0;
+            let mut flags = 0u8;
+            let ok = f32_mmulacc_16x16(&a, &b, &mut c, &mut flags, backend);
+            if backend.is_scalar() {
+                assert!(!ok);
+                continue;
+            }
+            if !ok {
+                continue;
+            }
+            assert_eq!(c, reference, "backend {}", backend.name());
+            assert_ne!(flags & 1, 0, "random inexact tile should set NX");
+        }
+        let mut nan_in = a;
+        nan_in[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        for backend in backends() {
+            let mut c = c0;
+            let mut flags = 0u8;
+            assert!(!f32_mmulacc_16x16(&nan_in, &b, &mut c, &mut flags, backend));
+        }
+        // Exact identity tile: A=I, B arbitrary, C zero -> flags stay clear.
+        let mut ident = [0u8; 1024];
+        for i in 0..16 {
+            let v = 1.0f32.to_le_bytes();
+            ident[(i * 16 + i) * 4..][..4].copy_from_slice(&v);
+        }
+        for backend in backends() {
+            let mut c = [0u8; 1024];
+            let mut flags = 0xffu8;
+            if f32_mmulacc_16x16(&ident, &b, &mut c, &mut flags, backend) {
+                assert_eq!(flags, 0);
+                assert_eq!(c, b);
             }
         }
     }

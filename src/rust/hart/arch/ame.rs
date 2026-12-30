@@ -486,15 +486,33 @@ impl State {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn ame_mmulacc2d(&mut self, acc: u32, ms1: u32, ms2: u32) -> Result<(), ()> {
-        self.ame_mmulacc(acc, ms1, ms2, false)
+        self.ame_mmulacc(acc, ms1, ms2, false, hostsimd::Backend::Scalar)
+    }
+
+    pub(crate) fn ame_mmulacc2d_simd(
+        &mut self,
+        acc: u32,
+        ms1: u32,
+        ms2: u32,
+        simd: hostsimd::Backend,
+    ) -> Result<(), ()> {
+        self.ame_mmulacc(acc, ms1, ms2, false, simd)
     }
 
     pub(crate) fn ame_mmulacc_ew(&mut self, acc: u32, ms1: u32, ms2: u32) -> Result<(), ()> {
-        self.ame_mmulacc(acc, ms1, ms2, true)
+        self.ame_mmulacc(acc, ms1, ms2, true, hostsimd::Backend::Scalar)
     }
 
-    fn ame_mmulacc(&mut self, acc: u32, ms1: u32, ms2: u32, elementwise: bool) -> Result<(), ()> {
+    fn ame_mmulacc(
+        &mut self,
+        acc: u32,
+        ms1: u32,
+        ms2: u32,
+        elementwise: bool,
+        simd: hostsimd::Backend,
+    ) -> Result<(), ()> {
         enum Kind {
             Int { saturating: bool },
             Float { format: AmeFpFormat, rounding: u8 },
@@ -585,6 +603,22 @@ impl State {
                 }
             }
             Kind::Float { format, rounding } => {
+                // Derived L2 host-SIMD fast path: bounded FP32 RNE 16x16 tile FMA.
+                // Disabled (scalar backend) or non-FMA hosts keep the canonical
+                // soft-float loop below; value bits and sticky flags match it.
+                if matches!(format, AmeFpFormat::Fp32)
+                    && rounding == isa::fp::RM_RNE
+                    && !elementwise
+                    && !simd.is_scalar()
+                {
+                    let mut host_flags = 0u8;
+                    if hostsimd::f32_mmulacc_16x16(&a, &b, &mut self.ame.acc, &mut host_flags, simd)
+                    {
+                        self.ame.amefflags |= host_flags & AME_FFLAGS_MASK;
+                        self.ame_mark_dirty();
+                        return Ok(());
+                    }
+                }
                 let read_elem = |buf: &[u8], idx: usize| -> u32 {
                     match format {
                         AmeFpFormat::Fp32 => {
@@ -1060,5 +1094,35 @@ mod tests {
         bad.ame_msettyp(2, F16).unwrap();
         bad.ame_mmulacc2d(0, 0, 2).unwrap();
         assert_eq!(bad.ame.amestatus & AME_STATUS_UN, AME_STATUS_UN);
+    }
+
+    #[test]
+    fn fp32_mmulacc_host_simd_matches_scalar() {
+        let one32 = |seed: f32| -> Vec<u8> {
+            (0..AME_NELEM)
+                .flat_map(|i| {
+                    let v = ((i as f32 * 0.017 + seed) % 1.75) - 0.875;
+                    v.to_bits().to_le_bytes()
+                })
+                .collect()
+        };
+        let mut base = owned_state();
+        base.ame_asettyp(0, FP32).unwrap();
+        base.ame_msettyp(0, FP32).unwrap();
+        base.ame_msettyp(4, FP32).unwrap();
+        base.ame_group_write(0, 4, &one32(0.125));
+        base.ame_group_write(4, 4, &one32(0.375));
+        base.ame_mzero_acc(0).unwrap();
+        let mut scalar = base.clone();
+        scalar.ame_mmulacc2d(0, 0, 4).unwrap();
+        let backend = hostsimd::Backend::Avx2;
+        if !backend.is_available() || !std::arch::is_x86_feature_detected!("fma") {
+            return;
+        }
+        let mut fast = base;
+        fast.ame_mmulacc2d_simd(0, 0, 4, backend).unwrap();
+        assert_eq!(fast.ame.acc, scalar.ame.acc);
+        assert_eq!(fast.ame.amefflags, scalar.ame.amefflags);
+        assert_eq!(fast.mstatus, scalar.mstatus);
     }
 }

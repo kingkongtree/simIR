@@ -123,6 +123,87 @@ unsafe fn mul_i8_to_i32_pair_avx2(ptr: *const i8, factor: i8) -> (__m256i, __m25
     }
 }
 
+#[inline]
+fn read_mxcsr() -> u32 {
+    let mut value = 0u32;
+    unsafe {
+        std::arch::asm!("stmxcsr [{}]", in(reg) &mut value, options(nostack));
+    }
+    value
+}
+
+#[inline]
+fn write_mxcsr(value: u32) {
+    unsafe {
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &value, options(nostack, readonly));
+    }
+}
+
+#[inline]
+fn map_mxcsr_flags(csr: u32) -> u8 {
+    let mut flags = 0u8;
+    if csr & 0x20 != 0 {
+        flags |= 1; // NX <- PE
+    }
+    if csr & 0x04 != 0 {
+        flags |= 2; // DZ <- ZE
+    }
+    if csr & 0x08 != 0 {
+        flags |= 4; // OF <- OE
+    }
+    if csr & 0x10 != 0 {
+        flags |= 8; // UF <- UE
+    }
+    if csr & 0x01 != 0 {
+        flags |= 16; // NV <- IE
+    }
+    flags
+}
+
+/// AVX2+FMA FP32 16x16 GEMM accumulation. Returns the RISC-V sticky flags mapped from
+/// MXCSR; `None` when the backend/CPU cannot run the fused path.
+pub(crate) fn f32_mmulacc_16x16(a: &[u8], b: &[u8], c: &mut [u8], backend: Backend) -> Option<u8> {
+    if backend != Backend::Avx2
+        || !available(Backend::Avx2)
+        || !std::arch::is_x86_feature_detected!("fma")
+    {
+        return None;
+    }
+    unsafe {
+        let flags = f32_mmulacc_avx2(a, b, c);
+        Some(flags)
+    }
+}
+
+#[target_feature(enable = "avx2,fma")]
+unsafe fn f32_mmulacc_avx2(a: &[u8], b: &[u8], c: &mut [u8]) -> u8 {
+    // Save the host MXCSR, clear sticky exception flags and force RNE with DAZ/FTZ off;
+    // restore the original control/status word before returning.
+    let old = read_mxcsr();
+    let ctl = old & !0x003f & !0x6000 & !(1 << 6) & !(1 << 15);
+    write_mxcsr(ctl);
+    let ap = a.as_ptr().cast::<f32>();
+    let bp = b.as_ptr().cast::<f32>();
+    let cp = c.as_mut_ptr().cast::<f32>();
+    for i in 0..16 {
+        let mut lo = unsafe { _mm256_loadu_ps(cp.add(i * 16)) };
+        let mut hi = unsafe { _mm256_loadu_ps(cp.add(i * 16 + 8)) };
+        for k in 0..16 {
+            let av = _mm256_set1_ps(unsafe { std::ptr::read_unaligned(ap.add(i * 16 + k)) });
+            let brow = unsafe { bp.add(k * 16) };
+            lo = unsafe { _mm256_fmadd_ps(av, _mm256_loadu_ps(brow), lo) };
+            hi = unsafe { _mm256_fmadd_ps(av, _mm256_loadu_ps(brow.add(8)), hi) };
+        }
+        unsafe {
+            _mm256_storeu_ps(cp.add(i * 16), lo);
+            _mm256_storeu_ps(cp.add(i * 16 + 8), hi);
+        }
+    }
+    let csr = read_mxcsr();
+    write_mxcsr(old);
+    map_mxcsr_flags(csr)
+}
+
 /// Accumulate `acc[j] += sum_k a_row[k] * b[k*cols + j]` for as many column blocks as the
 /// backend supports; returns the first unprocessed column.
 pub(crate) fn i8_row_mac(

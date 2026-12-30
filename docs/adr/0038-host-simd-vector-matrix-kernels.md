@@ -5,6 +5,10 @@ acceleration leaf. No third-party crate; `unsafe` is confined to
 [`hostsimd/x86.rs`](../../src/rust/hostsimd/x86.rs); the canonical scalar paths in `accel`
 and `hart` remain the reference and are used by L1 and on hosts without SIMD.
 
+Amended 2026-12-31 by [ADR 0071](0071-v06-ame-rvv-model-workloads-and-host-fp-kernels.md): the
+host-SIMD leaf also hosts a bounded AVX2+FMA FP32 16x16 AME tile kernel with MXCSR flag
+mapping and scalar fallback; all other kernels stay wrapping-integer and host-float-free.
+
 ## Context
 - ACC-03 asks for optional bit-exact integer kernels for selected RVV/matrix operations
   with runtime feature dispatch and scalar fallback, selected through the PERF-03 tier

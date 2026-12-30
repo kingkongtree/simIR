@@ -5,6 +5,16 @@ the published release commits and the GitHub release workflow packages each tag.
 separate archived branches are kept. Each entry records the commit reference, timestamp,
 scope, and lifecycle state for an iteration.
 
+## Release v0.6.0 — real AME+RVV model workloads and host FP32 acceleration
+
+| Field | Value |
+|---|---|
+| Baseline | Release v0.6.0 — real-Linux YOLOv8n and BERT encoder guests on AME FP32 tiles plus RVV, opt-in `rvv-fp-ame` profile, and host AVX2+FMA tile kernels |
+| Release | tag `v0.6.0`, workspace version `0.6.0`; GitHub release attaches the musl binary, source archive, CycloneDX SBOM, and `SHA256SUMS` |
+| Timestamp | 2026-12-31T02:00+08:00 |
+| Scope | `rvv-fp-ame` combined profile with frozen existing bitmasks; documented external OpenSBI/Linux `mstatus.MS` enablement patches; real YOLOv8n 64×64 and 4-layer BERT128 guests using AME FP32 `mmulacc` + RVV intrinsics with stock IREE 3.14 host goldens (YOLOv8n steps 871M → 240M, 148.53 s → 70.66 s; BERT 163.0M steps, 36.96 s); bounded AVX2+FMA `hostsimd::f32_mmulacc_16x16` with scalar value/flag parity; 56-row perf rebaseline within 5% host noise; RVME design-reference mapping (ADR 0071); Open issues 0, Deferred issues 14 |
+| Lifecycle | Released tag baseline; the tagged commit is immutable |
+
 ## Release v0.5.1 — performance closure patch release
 
 | Field | Value |

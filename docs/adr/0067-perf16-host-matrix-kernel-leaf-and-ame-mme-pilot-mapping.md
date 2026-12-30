@@ -6,6 +6,8 @@ crate dependency, or frozen surface change. Consumes the pins of
 [ADR 0062](0062-isa12-c950-mme-ame-feasibility.md), the neutral IR of
 [ADR 0066](0066-neutral-matrix-ir-linalg-subset-and-backend-dialects.md), and the
 host-SIMD leaf of [ADR 0038](0038-host-simd-vector-matrix-kernels.md).
+Amended 2026-12-31 by [ADR 0071](0071-v06-ame-rvv-model-workloads-and-host-fp-kernels.md) for
+the bounded FP32 AME tile host kernel.
 
 ## Context
 

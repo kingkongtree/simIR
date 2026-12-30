@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "accel"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "fabric",
  "hostsimd",
@@ -15,14 +15,14 @@ dependencies = [
 
 [[package]]
 name = "cosim-proto"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "dialect",
 ]
 
 [[package]]
 name = "devices"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "dialect",
  "fabric",
@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "devir"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "dialect",
  "fabric",
@@ -40,25 +40,25 @@ dependencies = [
 
 [[package]]
 name = "dialect"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "fabric"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "platform-ir",
 ]
 
 [[package]]
 name = "ffi"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "machine",
 ]
 
 [[package]]
 name = "hart"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "hostsimd",
  "ir",
@@ -67,22 +67,22 @@ dependencies = [
 
 [[package]]
 name = "hostsimd"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "ir"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "isa",
 ]
 
 [[package]]
 name = "isa"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "machine"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "accel",
  "devices",
@@ -98,14 +98,14 @@ dependencies = [
 
 [[package]]
 name = "matrix-ir"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "dialect",
 ]
 
 [[package]]
 name = "matrix-kernel"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "hostsimd",
  "matrix-ir",
@@ -113,14 +113,14 @@ dependencies = [
 
 [[package]]
 name = "platform-ir"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "dialect",
 ]
 
 [[package]]
 name = "simctl"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "accel",
  "fabric",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "simt"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "fabric",
  "ir",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "timing"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "dialect",
  "ir",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "vhost"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "fabric",
 ]

@@ -1,0 +1,11 @@
+--- a/lib/sbi/sbi_hart.c
++++ b/lib/sbi/sbi_hart.c
+@@ -816,6 +816,8 @@
+ 	val = csr_read(CSR_MSTATUS);
+ 	val = INSERT_FIELD(val, MSTATUS_MPP, next_mode);
+ 	val = INSERT_FIELD(val, MSTATUS_MPIE, 0);
++	/* AME (Ztt) pilot: start guests with MS=Initial (bits 26:25) so user AME works. */
++	val = INSERT_FIELD(val, (_UL(3) << 25), 1);
+ #if __riscv_xlen == 32
+ 	if (misa_extension('H')) {
+ 		valH = csr_read(CSR_MSTATUSH);

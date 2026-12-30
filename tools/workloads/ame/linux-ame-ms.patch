@@ -1,0 +1,21 @@
+--- a/arch/riscv/kernel/process.c
++++ b/arch/riscv/kernel/process.c
+@@ -144,7 +144,8 @@
+ void start_thread(struct pt_regs *regs, unsigned long pc,
+ 	unsigned long sp)
+ {
+-	regs->status = SR_PIE;
++	/* Preserve the AME (Ztt) pilot mstatus.MS bits across user status reset. */
++	regs->status = (csr_read(CSR_SSTATUS) & (3UL << 25)) | SR_PIE;
+ 	if (has_fpu()) {
+ 		regs->status |= SR_FS_INITIAL;
+ 		/*
+@@ -256,7 +257,7 @@
+ 		/* Kernel thread */
+ 		memset(childregs, 0, sizeof(struct pt_regs));
+ 		/* Supervisor/Machine, irqs on: */
+-		childregs->status = SR_PP | SR_PIE;
++		childregs->status = (csr_read(CSR_SSTATUS) & (3UL << 25)) | SR_PP | SR_PIE;
+ 
+ 		p->thread.s[0] = (unsigned long)args->fn;
+ 		p->thread.s[1] = (unsigned long)args->fn_arg;

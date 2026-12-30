@@ -111,7 +111,7 @@ does not change an existing profile.
 - Adds `stimecmp`, the `menvcfg.STCE` enable, and derived `mip.STIP` from the platform time
   source.
 - S-mode use requires `mcounteren.TM` and `menvcfg.STCE`. U-mode access traps.
-- Profiles: `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`.
+- Profiles: `sstc`, `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`, `rvv-fp-ame`.
 
 ### Svadu — Hardware A/D updates
 
@@ -119,7 +119,7 @@ does not change an existing profile.
 - Adds `menvcfg.ADUE` and controls whether leaf A/D bits are updated in hardware.
 - When `ADUE` is clear, missing A/D bits fault without write-back. H-stage two-stage
   translation has independent `henvcfg.ADUE` and `menvcfg.ADUE` gating.
-- Profiles: `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`.
+- Profiles: `svadu`, `aia`, `hypervisor`, `hypervisor-aia`, `rvv`, `rvv-fp`, `rvv-fp-ame`.
 
 ### Svpbmt, Svinval, Svade, and Svvptc — `sv` profile
 
@@ -179,7 +179,7 @@ does not change an existing profile.
   and `mstatus.VS` enabled; every vector FP instruction validates dynamic `frm < 5`.
 - Semantics follow the deterministic integer-only softfloat contract in
   [ADR 0035](adr/0035-vector-fp-full-v-softfloat-determinism.md).
-- Profiles: `rvv-fp`.
+- Profiles: `rvv-fp`, `rvv-fp-ame`.
 
 ## 5. Runtime profiles
 
@@ -203,6 +203,7 @@ and is bound into checkpoint identity. Profiles are not a sequence of developmen
 | `cmo` | `base` + Zicbom/Zicboz/Zicbop | Cache management and prefetch (ADR 0049) |
 | `debug` | `base` + Sdtrig + Sdext | Trigger module and single-step (ADR 0052) |
 | `ame` | `base` + AME (Ztt) v0.6 pilot subset | Opt-in attached-matrix pilot: INT8→INT32/FP32 matmul+elementwise, typed moves/load-store, AME CSRs/ownership; VME/Zvt and unsupported types excluded (ADR 0069) |
+| `rvv-fp-ame` | `rvv-fp` + AME (Ztt) v0.6 pilot subset | Combined opt-in profile for real RVV+AME model guests (ADR 0071); existing profile bitmasks unchanged |
 
 The base composition `base` disables Zicntr, Zihpm, Sstc, Svadu, AIA, H, Zve64x, V, the scalar cryptography set, Sdtrig, Sdext, and all other extensions not listed in the table. Profiles append extensions to the frozen base; a profile that is not listed is not available in this release.
 

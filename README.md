@@ -28,6 +28,10 @@ is reproducible.
   SIMT domain (`virt-simt`: 8-lane lockstep warp, `vec_mac`/`dot_reduce` kernels,
   shared-memory TCM), both with typed events, golden checksums, and checkpoint
   split/resume.
+- **Matrix and transformer model workloads** — opt-in `ame`/`rvv-fp-ame` profiles run a
+  real YOLOv8n (64×64) and a 4-layer BERT encoder on AME FP32 16×16 tiles plus RVV vector
+  ops in real Linux; guest outputs match stock IREE 3.14 goldens, and host AVX2+FMA tile
+  kernels under the semantic `hostsimd` leaf accelerate AME FP32 with scalar parity tests.
 - **Commercial-friendly** — Apache License 2.0; commercial use, modification, and
   closed-source distribution are permitted under the notice and trademark terms.
 
@@ -45,6 +49,7 @@ is reproducible.
 | Scalar cryptography | Zbkb, Zbkc, Zbkx, Zknd, Zkne, Zknh, Zksed, Zksh (`crypto`) |
 | Unprivileged breadth | Zbc, Zicond, Zihintpause, Zihintntl, Zimop, Zacas (`unpriv`) |
 | Cache management and debug | Zicbom, Zicboz, Zicbop (`cmo`); Sdtrig, Sdext (`debug`) |
+| Matrix pilot | AME (Ztt) v0.6 subset: INT8/FP32 16×16 tiles, typed descriptors, `mls`/`mss`/`mmulacc`, AME CSRs; opt-in `ame` and `rvv-fp-ame` (ADR 0069/0071) |
 
 ### Runtime profiles
 
@@ -62,6 +67,8 @@ specification stages are in [docs/ISA.md §5](docs/ISA.md#5-runtime-profiles).
 | `hypervisor-aia` | `hypervisor` + Smaia, Ssaia |
 | `rvv` | `svadu` + Zve64x |
 | `rvv-fp` | `rvv` + V |
+| `ame` | `base` + AME (Ztt) v0.6 pilot subset |
+| `rvv-fp-ame` | `rvv-fp` + AME (Ztt) v0.6 pilot subset |
 | `crypto` | Scalar cryptography set |
 | `unpriv` | Zbc, Zicond, Zihintpause, Zihintntl, Zimop, Zacas |
 | `sv` | Svpbmt, Svinval, Svade, Svvptc |
@@ -87,9 +94,10 @@ specification stages are in [docs/ISA.md §5](docs/ISA.md#5-runtime-profiles).
 
 | Area | Evidence |
 |---|---|
-| Rust test suite | 783 tests (710 unit, 72 integration, 1 doctest; 21 opt-in ignored) |
+| Rust test suite | 818 tests (743 unit, 74 integration, 1 doctest; 21 opt-in ignored) |
 | Linux workloads | 17 manifest workloads (ext4 rootfs, deterministic initramfs, KVM/SMP, and full-config Debian trixie rootfs): markers, checksums, steps, traps, and checkpoint bytes match the frozen QEMU 11.2.0 oracle |
 | Zephyr RTOS | v4.4.3 `hello`, `shell`, and 2-core `smp-pi` images: pinned digests, steps/traps/pc, and marker parity against QEMU 11.2.0 |
+| AME/RVV model guests | Opt-in `rvv-fp-ame` real-Linux guests: YOLOv8n 64×64 (16,553 AME FP32 `mmulacc` tiles, 100,288 RVV ops) and 4-layer BERT128 (4,416 AME tiles, 440,384 RVV ops); both match stock IREE 3.14 host goldens (max_abs 1.43e-4 and 5.36e-7) |
 | Oracle parity | QEMU 11.2.0 frozen oracle: IMSIC DTB and source delta probes; hermetic AIA/GEILEN, Sdtrig, PCIe, and IOMMU checkpoint guests match QEMU 11.2.0 |
 | Sail/Spike and RVVTS | Sail 2026-12-28-63268e3 default reference and Spike 1.1.1-dev fallback: 150-test upstream differential (149 match, 1 classified `sail_vs_spike` deviation); RVVTS VLEN=128 subset 10/10 match across simIR, Sail, and Spike |
 | Random and formal | Seeded random differential vs QEMU 16/16; bounded operand/shamt formal grid 1,668 cases |
@@ -109,6 +117,8 @@ traps, and checksums stay identical across compatible configurations.
 | Real Linux boot (16 default workloads, 4 configs × 3 reps) | `reference+timing`, `semantic+timing`, `native+state` | `native+state` is fastest on all 13 non-SMP rows (1.031×–1.088× reference; `base` 33.735 s → 31.182 s, `kvm-guest` 33.493 s → 31.996 s); SMP rows keep reference fastest; steps/traps/checksums match |
 | Option consistency | 168 `run` + 252 `timing` + 210 `boot` runs | 100% configuration consistency; zero guest-counter drift |
 | Timing model sensitivity | `--branch-resolve id`, `--l1-latency 2` | Modeled cycles drop 25.0% or double on the branch-heavy `spin` loop |
+| Host AVX2+FMA AME FP32 tile kernel | 100k bare tiles, scalar vs semantic `hostsimd` | 25.45 s → 0.180 s (~141×); scalar/host tile values and flags match in pinned tests |
+| Real Linux model guests (`rvv-fp-ame`) | Pre-AME scalar guest vs AME+RVV guest | YOLOv8n 64×64: 871M → 240M steps (3.63× fewer), 148.53 s → 70.66 s (2.10× faster), max_abs 1.43e-4 vs IREE golden; BERT128: 163.0M steps, 36.96 s, max_abs 5.36e-7 |
 
 Baseline tables, boot dimensions, option matrices, and selection guidance are in
 [docs/performance/](docs/performance/README.md).

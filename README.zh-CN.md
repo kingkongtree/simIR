@@ -11,6 +11,7 @@ simIR 是一款面向 ISA、平台、时序与加速器工程的类型化、确�
 - **双轴加速模型** — `--accuracy timing|events|state` 与 `--speed reference|semantic|relaxed|native`（速度档位受门禁约束）组合，并支持按叶子开关微调；非法组合 fail-closed，兼容配置下客户机可见结果保持一致。
 - **全栈平台覆盖** — virt 兼容平台、AIA/IMSIC/APLIC、PCIe、RISC-V IOMMU、Hypervisor、Supervisor 计时与计数器、RVV 向量、标量密码学、缓存管理与调试触发器，由固定的 Linux 7.3（OpenSBI v1.9）与 Zephyr v4.4.3 工作负载端到端验证。
 - **确定性加速器域** — 可选的 NPU 域（`virt-accel`：mailbox、ITCM/DTCM、两阶段 DMA、`mt0..mt15` 矩阵 tile，支持 INT8/BF16/FP32 GEMM）与 GPU SIMT 域（`virt-simt`：8-lane 锁步 warp、`vec_mac`/`dot_reduce` kernel、共享内存 TCM），均具备类型化事件、golden checksum 与 checkpoint 拆分/恢复。
+- **矩阵与 Transformer 模型工作负载** — 可选的 `ame`/`rvv-fp-ame` profile 在真实 Linux 用户态运行 YOLOv8n（64×64）与 4 层 BERT 编码器，GEMM 走 AME FP32 16×16 tile，LayerNorm/GELU/softmax/搬运走 RVV 向量指令；客户机输出与原生 IREE 3.14 golden 对齐，semantic 档 `hostsimd` 叶子用 AVX2+FMA 加速 AME FP32 并通过标量一致性测试。
 - **面向商用友好** — Apache License 2.0，允许商用、修改和闭源分发（遵守 notice 与商标条款）。
 
 ## 支持的 ISA、扩展与 Profile
@@ -27,6 +28,7 @@ simIR 是一款面向 ISA、平台、时序与加速器工程的类型化、确�
 | 标量密码学 | Zbkb、Zbkc、Zbkx、Zknd、Zkne、Zknh、Zksed、Zksh（`crypto`） |
 | 非特权广度 | Zbc、Zicond、Zihintpause、Zihintntl、Zimop、Zacas（`unpriv`） |
 | 缓存管理与调试 | Zicbom、Zicboz、Zicbop（`cmo`）；Sdtrig、Sdext（`debug`） |
+| 矩阵试点 | AME（Ztt）v0.6 子集：INT8/FP32 16×16 tile、类型化描述符、`mls`/`mss`/`mmulacc`、AME CSR；opt-in `ame` 与 `rvv-fp-ame`（ADR 0069/0071） |
 
 ### 运行时 Profile
 
@@ -42,6 +44,8 @@ Profile 是通过 `--profile` 选择的 ISA 组合，并绑定到 checkpoint 身
 | `hypervisor-aia` | `hypervisor` + Smaia、Ssaia |
 | `rvv` | `svadu` + Zve64x |
 | `rvv-fp` | `rvv` + V |
+| `ame` | `base` + AME（Ztt）v0.6 试点子集 |
+| `rvv-fp-ame` | `rvv-fp` + AME（Ztt）v0.6 试点子集 |
 | `crypto` | 标量密码学扩展组 |
 | `unpriv` | Zbc、Zicond、Zihintpause、Zihintntl、Zimop、Zacas |
 | `sv` | Svpbmt、Svinval、Svade、Svvptc |
@@ -59,9 +63,10 @@ Profile 是通过 `--profile` 选择的 ISA 组合，并绑定到 checkpoint 身
 
 | 领域 | 证据 |
 |---|---|
-| Rust 测试集 | 783 个测试（710 unit、72 integration、1 doctest；21 个 opt-in ignored） |
+| Rust 测试集 | 818 个测试（743 unit、74 integration、1 doctest；21 个 opt-in ignored） |
 | Linux 工作负载 | 17 个 manifest 工作负载（ext4 rootfs、确定性 initramfs、KVM/SMP、全配置 Debian trixie rootfs）：markers、checksums、steps、traps 与 checkpoint 字节与冻结的 QEMU 11.2.0 oracle 一致 |
 | Zephyr RTOS | v4.4.3 `hello`、`shell` 与双核 `smp-pi` 镜像：摘要、steps/traps/pc 与 QEMU 11.2.0 marker 对齐 |
+| AME/RVV 模型客户机 | Opt-in `rvv-fp-ame` 真实 Linux 客户机：YOLOv8n 64×64（16,553 次 AME FP32 `mmulacc` tile、100,288 次 RVV 操作）与 4 层 BERT128（4,416 次 AME tile、440,384 次 RVV 操作）；均与原生 IREE 3.14 host golden 对齐（max_abs 1.43e-4 与 5.36e-7） |
 | Oracle 对齐 | QEMU 11.2.0 冻结 oracle：IMSIC DTB 与源码 delta 探针；AIA/GEILEN、Sdtrig、PCIe、IOMMU 等 hermetic 客户机与 QEMU 11.2.0 对齐 |
 | Sail/Spike 与 RVVTS | Sail 2026-12-28-63268e3 默认参考与 Spike 1.1.1-dev 兜底：150 项上游差分（149 match、1 项已分类 `sail_vs_spike` 偏差）；RVVTS VLEN=128 子集 10/10 与 simIR、Sail、Spike 一致 |
 | 随机与形式化 | 种子随机差分 vs QEMU 16/16；有界操作数/shamt 形式化网格 1,668 例 |
@@ -79,6 +84,8 @@ Profile 是通过 `--profile` 选择的 ISA 组合，并绑定到 checkpoint 身
 | 真实 Linux 启动（16 个默认工作负载，4 配置 × 3 次） | `reference+timing`、`semantic+timing`、`native+state` | 13 个非 SMP 负载上 `native+state` 最快（1.031×–1.088× reference；`base` 33.735 s → 31.182 s，`kvm-guest` 33.493 s → 31.996 s）；SMP 负载仍以 reference 最快；steps/traps/checksums 一致 |
 | 选项一致性 | 168 次 `run` + 252 次 `timing` + 210 次 `boot` | 配置一致性 100%，客户机计数器零漂移 |
 | 时序模型敏感度 | `--branch-resolve id`、`--l1-latency 2` | 分支密集的 `spin` 建模周期降低 25.0% 或翻倍 |
+| Host AVX2+FMA AME FP32 tile kernel | 10 万裸机 tile，标量对比 semantic `hostsimd` | 25.45 s → 0.180 s（约 141×）；tile 值与 flags 的标量/主机一致性在固定测试中校验 |
+| 真实 Linux 模型客户机（`rvv-fp-ame`） | AME 前标量客户机对比 AME+RVV 客户机 | YOLOv8n 64×64：871M → 240M steps（减少 3.63×）、148.53 s → 70.66 s（2.10× 加速）、相对 IREE golden max_abs 1.43e-4；BERT128：163.0M steps、36.96 s、max_abs 5.36e-7 |
 
 完整基线、启动维度、选项矩阵与选型建议见 [docs/performance/](docs/performance/README.md)。
 

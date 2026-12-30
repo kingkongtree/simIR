@@ -561,6 +561,20 @@ impl Profile {
         }
     }
 
+    /// Combined `rvv-fp-ame` profile for the matrix/transformer workload gates: the
+    /// `rvv-fp` extension set (Zve64x + full V FP) plus the appended AME pilot bit.
+    /// Existing profile bitmasks, DTB output, frozen boards and checkpoint identities
+    /// stay unchanged; the union is only reachable through this explicit profile.
+    pub const fn rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v_ame() -> Self
+    {
+        Self {
+            extensions:
+                Self::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v()
+                    .extensions
+                    .with(Extension::Ame),
+        }
+    }
+
     pub const fn extensions(self) -> ExtensionSet {
         self.extensions
     }
@@ -879,6 +893,7 @@ mod tests {
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_smaia_ssaia_h(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v(),
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v_ame(),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zksed_zksh(
             ),
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zicond_zihintpause_zihintntl_zimop_zacas(
@@ -987,6 +1002,34 @@ mod tests {
         assert_eq!(
             Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_ame().bits(),
             0x800_0000_0eff
+        );
+        assert_eq!(
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v_ame()
+                .bits(),
+            0x800_000c_7fff
+        );
+    }
+
+    #[test]
+    fn rvv_fp_ame_profile_unions_vector_and_ame() {
+        let p =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v_ame();
+        let rvv_fp =
+            Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_sstc_zicntr_zihpm_svadu_zve64x_v();
+        assert_eq!(p.bits(), rvv_fp.bits() | (1u64 << 43));
+        assert!(p.contains(Extension::Zve64x));
+        assert!(p.contains(Extension::V));
+        assert!(p.contains(Extension::Ame));
+        assert!(!rvv_fp.contains(Extension::Ame));
+        assert!(!Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs_ame().contains(Extension::V));
+        assert_eq!(Profile::required_extension(Op::Mmulacc2d), Extension::Ame);
+        assert_eq!(
+            Profile::required_extension(Op::Vector(VectorInsn::ToF { rd: 0, vs2: 1 })),
+            Extension::V
+        );
+        assert_eq!(
+            Profile::required_extension(Op::Vector(VectorInsn::FromX { vd: 1, rs1: 0 })),
+            Extension::Zve64x
         );
     }
 
