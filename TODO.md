@@ -24,7 +24,6 @@ trigger fires or a new issue is opened.
 
 | ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
 |---|---|---|---|---:|---:|---:|---:|---|---|
-| [PERF-16](docs/ISSUES.md#perf-16) | PERF | Host x86 auto-vectorized/tensorized AME/MME kernel leaf (NEMU-referenced) | ADR 0062 feasibility (covered) → PERF-16 | yes | 3 | 4 | 4 | 2.45 | Open | [PERF-16](docs/ISSUES.md#perf-16) |
 | [TOOL-05](docs/ISSUES.md#tool-05) | TOOL | Separate-project `iree-ame` fork and conforming trace-bundle exporter | TOOL-04 decision (covered) → TOOL-05 | yes | 3 | 4 | 5 | 2.20 | Open | [TOOL-05](docs/ISSUES.md#tool-05) |
 | [ACCEL-02](docs/ISSUES.md#accel-02) | ACCEL | Programmable NPU/tensor engine prototype and trace-driven feedback | ACCEL-01 contract (covered) → ACCEL-02 | yes | 2 | 5 | 5 | 1.45 | Open | [ACCEL-02](docs/ISSUES.md#accel-02) |
 

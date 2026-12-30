@@ -1,0 +1,32 @@
+{
+  "schema": "simir.ame-pilot-delta/0.1",
+  "pins": {
+    "ame_ztt_v06": "8d27acdcee7a189aad4e2907412e0c40a9d4b9e2",
+    "xuantie_v060": "56d280aaa3641e4b935564f48942467018e498af",
+    "nemu_executed": "cfa950f26cd85780a4ee86ecb83d70ca0d45386e",
+    "nemu_research": "812c04b88ee5aaaac6bc97e9b86c188bc8b2bd8a",
+    "qemu_ame06": "6412f1f1cac57f99460cdf689c52c16c62825e0e",
+    "llvm_ame0p6": "6de2070f17efcd683d041aa883c7cb1228d44821"
+  },
+  "pilot_instructions": [
+    "ame.acquire", "ame.release", "agettyp", "asettyp", "mgettyp", "msettyp",
+    "mzero.2d.acc", "mzero.2d.m", "mmov.m.a", "mmov.a.m", "mmov.m.m",
+    "mmulacc.2d", "mmulacc.ew", "mls.rm", "mls.cm", "mls.1r",
+    "mss.rm", "mss.cm", "mss.1r"
+  ],
+  "rows": [
+    {"aspect": "encodings", "class": "exact-ztt", "deviation": "none"},
+    {"aspect": "config-type", "class": "supported-subset", "deviation": "other-types-report-UN"},
+    {"aspect": "alignment-rvwmo", "class": "conservative", "deviation": "base-aligned-to-element-width"},
+    {"aspect": "rounding-flags", "class": "softfloat", "deviation": "integer-rounding-ignored"},
+    {"aspect": "amu-busy-sharing", "class": "single-hart", "deviation": "no-busy-arbitration"},
+    {"aspect": "capability-bits", "class": "pilot-fixed", "deviation": "no-vendor-capability-parity"},
+    {"aspect": "c950-boundary", "class": "bounded", "deviation": "no-vendor-only-encoding"},
+    {"aspect": "excluded-domains", "class": "excluded", "deviation": "vf-zvt-fp8-tf32-fp64-full-draft"}
+  ],
+  "host_kernel_delta": {
+    "int8": "host-kernel stores i8-saturated result; AME accumulates INT32 with optional SAT; pilot workload totals 75..121 fit both before shared bias/ReLU/truncate epilogue",
+    "bf16": "host-kernel BF16 GEMM rounds to BF16; AME FP32 accumulator with BF16 sources; exact all-ones vector matches 16.0",
+    "fp32": "host-kernel FP32 RNE GEMM matches AME FP32 sources/accumulator"
+  }
+}

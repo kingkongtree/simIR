@@ -683,4 +683,109 @@ mod tests {
             Err(KernelError::Buffer)
         );
     }
+
+    #[test]
+    fn ame_pilot_golden_matches_scalar_and_hostsimd_paths() {
+        let golden = hex_bytes("5b5d5f616360626466686567696b6d6a6c5e616467606366696c65686b6e716a6c7063676b6064686c7065696d71756a696b6d5e605d5f616365626466686a67696c6f72645d606366696265686b6e67696d7175795d6165696d62666a6e726766686a6c6e6b5c5e60625f616365676466696c6f726b6e6063665f6265686b64666a6e72766b6f73666a5f63676b6f64636567696b686a6c6e5f5c5e606264616366696c6f686b6e71745c5f6265686163676b6f73686c7074786d6064686c6160626466686567696b6d6a6c5d5f615e606366696c65686b6e716a6d7062655e6064686c7065696d71756a6e7276695e5d5f616365626466686a67696b6d6f5b");
+        let shape = MmaShape::new(16, 16, 16);
+        let a_vals: Vec<i8> = (0..256).map(|i| ((i % 3) + 1) as i8).collect();
+        let b_vals: Vec<i8> = (0..256).map(|i| ((i % 5) + 1) as i8).collect();
+        let bias: Vec<i32> = (0..256).map(|i| (i % 17) as i32).collect();
+        let a = i8_bytes(&a_vals);
+        let b = i8_bytes(&b_vals);
+        let mut reference = vec![0u8; 256];
+        for &backend in &available_backends() {
+            let mut raw = vec![0u8; 256];
+            let used = gemm_accumulate(
+                DType::I8,
+                shape,
+                &a,
+                16,
+                16,
+                &b,
+                16,
+                16,
+                &mut raw,
+                false,
+                false,
+                false,
+                backend,
+            )
+            .unwrap();
+            assert_eq!(used, active_backend(DType::I8, backend));
+            // This workload's INT8 GEMM values (75..121) fit the host leaf's i8 output
+            // and the AME INT32 accumulator without saturation; bias/ReLU/truncate is the
+            // shared epilogue outside the kernel.
+            let mut epilogue = Vec::with_capacity(256);
+            for idx in 0..256 {
+                let acc = raw[idx] as i8 as i32;
+                assert!((75..=121).contains(&acc), "raw acc {acc}");
+                let total = acc + bias[idx];
+                assert!((0..=255).contains(&total));
+                epilogue.push((total & 0xff) as u8);
+            }
+            assert_eq!(epilogue, golden, "backend {}", backend.name());
+            if backend == Backend::Scalar {
+                reference = raw;
+            } else {
+                assert_eq!(raw, reference, "backend {} diverged from scalar", backend.name());
+            }
+        }
+
+        // BF16 and FP32 all-ones 16x16x16: ISA-13 FP subset expectation is 16.0.
+        let bf_ones: Vec<u8> = (0..256)
+            .flat_map(|_| 0x3f80u16.to_le_bytes())
+            .collect();
+        let mut bf_c = vec![0u8; 256 * 2];
+        let used = gemm_accumulate(
+            DType::Bf16,
+            shape,
+            &bf_ones,
+            16,
+            16,
+            &bf_ones,
+            16,
+            16,
+            &mut bf_c,
+            false,
+            false,
+            false,
+            Backend::Scalar,
+        )
+        .unwrap();
+        assert_eq!(used, Backend::Scalar);
+        assert!(bf_c
+            .chunks(2)
+            .all(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]) == 0x4180));
+        let fp_one = 1.0f32.to_bits().to_le_bytes();
+        let fp_ones: Vec<u8> = (0..256).flat_map(|_| fp_one).collect();
+        let mut fp_c = vec![0u8; 256 * 4];
+        let used = gemm_accumulate(
+            DType::Fp32,
+            shape,
+            &fp_ones,
+            16,
+            16,
+            &fp_ones,
+            16,
+            16,
+            &mut fp_c,
+            false,
+            false,
+            false,
+            Backend::Scalar,
+        )
+        .unwrap();
+        assert_eq!(used, Backend::Scalar);
+        assert!(fp_c.chunks(4).all(|chunk| {
+            u32::from_le_bytes(chunk.try_into().unwrap()) == 16.0f32.to_bits()
+        }));
+    }
+
+    fn hex_bytes(hex: &str) -> Vec<u8> {
+        hex.as_bytes()
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    }
 }
