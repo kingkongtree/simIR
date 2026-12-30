@@ -35,9 +35,7 @@ fn golden() -> Vec<u8> {
     GOLDEN_HEX
         .as_bytes()
         .chunks(2)
-        .map(|pair| {
-            u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()
-        })
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect()
 }
 
@@ -51,12 +49,7 @@ fn i(imm: i32, rs1: u32, f3: u32, rd: u32, op: u32) -> u32 {
 
 fn s(imm: i32, rs2: u32, rs1: u32, f3: u32, op: u32) -> u32 {
     let imm = imm as u32;
-    ((imm >> 5) & 0x7f) << 25
-        | (rs2 << 20)
-        | (rs1 << 15)
-        | (f3 << 12)
-        | ((imm & 0x1f) << 7)
-        | op
+    ((imm >> 5) & 0x7f) << 25 | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | ((imm & 0x1f) << 7) | op
 }
 
 fn b(offset: i32, rs2: u32, rs1: u32, f3: u32, op: u32) -> u32 {
@@ -206,9 +199,7 @@ fn pilot_machine() -> Machine {
     let mut machine = Machine::new(&elf, &board).expect("load AME pilot guest");
     let a: Vec<u8> = (0..256).map(|i| ((i % 3) + 1) as u8).collect();
     let b: Vec<u8> = (0..256).map(|i| ((i % 5) + 1) as u8).collect();
-    let bias: Vec<u8> = (0..256u32)
-        .flat_map(|i| (i % 17).to_le_bytes())
-        .collect();
+    let bias: Vec<u8> = (0..256u32).flat_map(|i| (i % 17).to_le_bytes()).collect();
     machine.memory_mut().load_bytes(A_ADDR, &a).unwrap();
     machine.memory_mut().load_bytes(B_ADDR, &b).unwrap();
     machine.memory_mut().load_bytes(BIAS_ADDR, &bias).unwrap();
@@ -217,12 +208,7 @@ fn pilot_machine() -> Machine {
 
 fn output_bytes(machine: &mut Machine) -> Vec<u8> {
     (0..256u64)
-        .map(|offset| {
-            machine
-                .memory_mut()
-                .read(OUT_ADDR + offset, 1)
-                .unwrap() as u8
-        })
+        .map(|offset| machine.memory_mut().read(OUT_ADDR + offset, 1).unwrap() as u8)
         .collect()
 }
 

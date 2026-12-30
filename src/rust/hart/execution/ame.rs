@@ -5,12 +5,12 @@
 
 use isa::{Instruction, Op, Reg};
 
+use crate::Hart;
+use crate::ame::AME_NELEM;
 use crate::bus::Bus;
 use crate::exec::Exec;
 use crate::observe::Observation;
-use crate::ame::AME_NELEM;
 use crate::trap::{Trap, TrapCause};
-use crate::Hart;
 
 fn reg_idx(r: Option<Reg>) -> u32 {
     r.map(|reg| reg.bits()).unwrap_or(0)
@@ -26,7 +26,13 @@ impl Hart {
         bus: &mut impl Bus,
         obs: &mut Observation<'_>,
     ) -> Exec {
-        let illegal = || Exec::Trap(Trap::new(TrapCause::IllegalInstruction, u64::from(ins.raw.bits), pc));
+        let illegal = || {
+            Exec::Trap(Trap::new(
+                TrapCause::IllegalInstruction,
+                u64::from(ins.raw.bits),
+                pc,
+            ))
+        };
         if !self.state.ame_ms_enabled() {
             return illegal();
         }
@@ -74,10 +80,7 @@ impl Hart {
             Op::Mls1r => {
                 let base = self.state.read_x(rs1);
                 match self.ame_load_bytes(base, 1, 256, pc, bus, obs) {
-                    Ok(bytes) => self
-                        .state
-                        .ame_whole_reg_write(rd_idx, &bytes)
-                        .map(|_| None),
+                    Ok(bytes) => self.state.ame_whole_reg_write(rd_idx, &bytes).map(|_| None),
                     Err(trap) => return Exec::Trap(trap),
                 }
             }
@@ -160,7 +163,7 @@ impl Hart {
         bus: &mut impl Bus,
         obs: &mut Observation<'_>,
     ) -> Result<Vec<u8>, Trap> {
-        if base % (elem_bytes as u64) != 0 {
+        if !base.is_multiple_of(elem_bytes as u64) {
             return Err(Trap::new(TrapCause::LoadMisaligned, base, pc));
         }
         let mut bytes = vec![0u8; total_bytes];
@@ -181,7 +184,7 @@ impl Hart {
         bus: &mut impl Bus,
         obs: &mut Observation<'_>,
     ) -> Result<(), Trap> {
-        if base % (elem_bytes as u64) != 0 {
+        if !base.is_multiple_of(elem_bytes as u64) {
             return Err(Trap::new(TrapCause::StoreMisaligned, base, pc));
         }
         for (offset, value) in bytes.iter().enumerate() {

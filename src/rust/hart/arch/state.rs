@@ -8,12 +8,12 @@
 
 use isa::{Extension, Privilege, Profile, Reg};
 
+use crate::ame::{AME_ACC_BYTES, AME_FFLAGS_MASK, AME_MREG_BYTES, AME_STATUS_UN, AmeState};
 use crate::csr::{
     HVICTL_VALID_MASK, HVIEN_WRITABLE_MASK, HVIP_WRITABLE_MASK, HVIPRIO_WRITABLE_IRQS,
     LOCAL_INTERRUPTS, MENVCFG_ADUE, MSTATUS_FS_MASK, MSTATUS_MPP_MASK, MSTATUS_MPRV, MSTATUS_MPV,
     MSTATUS_RESET, MSTATUS_VS, SENVCFG_MASK, default_hviprio, default_iprio_m, default_iprio_s,
 };
-use crate::ame::{AME_ACC_BYTES, AME_FFLAGS_MASK, AME_MREG_BYTES, AME_STATUS_UN, AmeState};
 use crate::debug::{DebugState, NUM_TRIGGERS, Trigger, valid_dcsr, valid_trigger};
 use crate::hooks::TranslationContext;
 use crate::mmu;
@@ -1323,9 +1323,7 @@ impl State {
         if profile.contains(Extension::Ame) {
             state.ame = ame;
         }
-        if !profile.contains(Extension::Ame)
-            && state.mstatus & crate::csr::MSTATUS_MS_MASK != 0
-        {
+        if !profile.contains(Extension::Ame) && state.mstatus & crate::csr::MSTATUS_MS_MASK != 0 {
             return Err(StateError::ProfileMismatch);
         }
         if profile.contains(Extension::Zve64x) {

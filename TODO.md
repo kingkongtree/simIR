@@ -22,9 +22,9 @@ surface.
 Open issues are the active work queue. Deferred issues start only when their named
 trigger fires or a new issue is opened.
 
-| ID | Category | Goal | Dependency (order) | Parallel | P | R | E | Score | Status | Tracker |
-|---|---|---|---|---:|---:|---:|---:|---|---|
-| [TOOL-05](docs/ISSUES.md#tool-05) | TOOL | Separate-project `iree-ame` fork and conforming trace-bundle exporter | TOOL-04 decision (covered) → TOOL-05 | yes | 3 | 4 | 5 | 2.20 | Open | [TOOL-05](docs/ISSUES.md#tool-05) |
+No open issues remain. The next scheduled items are the Deferred rows below; closing
+all open rows does not reclassify deferred work.
+
 
 ## Deferred issues
 

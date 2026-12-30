@@ -573,10 +573,15 @@ impl State {
                 }
                 v
             }
-            csr::AMENLEN | csr::AMEUDSZ | csr::AMESTYPE | csr::AMEOWN | csr::AMEFFLAGS
-            | csr::AMEXSAT | csr::AMESTATUS => {
-                self.ame_csr_read_value(addr).ok_or(CsrError::Unknown(addr))?
-            }
+            csr::AMENLEN
+            | csr::AMEUDSZ
+            | csr::AMESTYPE
+            | csr::AMEOWN
+            | csr::AMEFFLAGS
+            | csr::AMEXSAT
+            | csr::AMESTATUS => self
+                .ame_csr_read_value(addr)
+                .ok_or(CsrError::Unknown(addr))?,
             csr::VSTART => self.vstart,
             csr::VXSAT => u64::from(self.vxsat),
             csr::VXRM => u64::from(self.vxrm),

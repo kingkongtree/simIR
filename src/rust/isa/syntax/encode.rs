@@ -158,7 +158,12 @@ fn ame_r2(ins: &Instruction, funct7: u32, xfunct5: u32) -> Result<u32, EncodeErr
 }
 
 fn ame_r1(ins: &Instruction, selector: u32) -> Result<u32, EncodeError> {
-    if ins.rs1.is_some() || ins.rs2.is_some() || ins.rs3.is_some() || ins.imm.is_some() || ins.csr.is_some() {
+    if ins.rs1.is_some()
+        || ins.rs2.is_some()
+        || ins.rs3.is_some()
+        || ins.imm.is_some()
+        || ins.csr.is_some()
+    {
         return Err(EncodeError::BadOperand("ame r1 operands"));
     }
     Ok(enc_r(0x53, 0, selector, 0, rd(ins)?, 0x2b))

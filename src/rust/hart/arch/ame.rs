@@ -12,9 +12,7 @@
 //! 138-instruction draft stay unsupported and are reported through `amestatus.UN` or an
 //! illegal-instruction trap where the encoding is absent.
 
-use isa::csr::{
-    AMENLEN, AMEOWN, AMESTATUS, AMESTYPE, AMEFFLAGS, AMEXSAT, AMEUDSZ,
-};
+use isa::csr::{AMEFFLAGS, AMENLEN, AMEOWN, AMESTATUS, AMESTYPE, AMEUDSZ, AMEXSAT};
 use isa::{CsrAddr, Extension};
 
 use crate::csr::{MSTATUS_MS_MASK, MSTATUS_MS_SHIFT};
@@ -239,8 +237,7 @@ impl State {
         if self.profile.contains(Extension::H) {
             let vms = self.ame_vs_ms();
             if vms == 1 || vms == 2 {
-                self.vsstatus =
-                    (self.vsstatus & !MSTATUS_MS_MASK) | (3u64 << MSTATUS_MS_SHIFT);
+                self.vsstatus = (self.vsstatus & !MSTATUS_MS_MASK) | (3u64 << MSTATUS_MS_SHIFT);
             }
         }
     }
@@ -351,8 +348,8 @@ impl State {
 
     pub(crate) fn ame_group_read(&self, base: usize, group_size: usize) -> Vec<u8> {
         let mut out = Vec::with_capacity(group_size * AME_MREG_BYTES);
-        for index in base..base + group_size {
-            out.extend_from_slice(&self.ame.m[index]);
+        for reg in self.ame.m.iter().skip(base).take(group_size) {
+            out.extend_from_slice(reg);
         }
         out
     }
@@ -497,13 +494,7 @@ impl State {
         self.ame_mmulacc(acc, ms1, ms2, true)
     }
 
-    fn ame_mmulacc(
-        &mut self,
-        acc: u32,
-        ms1: u32,
-        ms2: u32,
-        elementwise: bool,
-    ) -> Result<(), ()> {
+    fn ame_mmulacc(&mut self, acc: u32, ms1: u32, ms2: u32, elementwise: bool) -> Result<(), ()> {
         enum Kind {
             Int { saturating: bool },
             Float { format: AmeFpFormat, rounding: u8 },
@@ -590,8 +581,7 @@ impl State {
                     self.ame.amexsat = true;
                 }
                 for (idx, value) in c.iter().enumerate() {
-                    self.ame.acc[idx * 4..idx * 4 + 4]
-                        .copy_from_slice(&value.to_le_bytes());
+                    self.ame.acc[idx * 4..idx * 4 + 4].copy_from_slice(&value.to_le_bytes());
                 }
             }
             Kind::Float { format, rounding } => {
@@ -621,15 +611,15 @@ impl State {
                 }
                 let mut flags = 0u8;
                 if elementwise {
-                    for idx in 0..AME_NELEM {
+                    for (idx, slot) in c.iter_mut().enumerate() {
                         let r = isa::fp::fma_f32(
                             read_elem(&a, idx),
                             read_elem(&b, idx),
-                            c[idx],
+                            *slot,
                             rounding,
                         );
                         flags |= r.flags;
-                        c[idx] = r.value;
+                        *slot = r.value;
                     }
                 } else {
                     for i in 0..AME_N {
@@ -652,8 +642,7 @@ impl State {
                 }
                 self.ame.amefflags |= flags & AME_FFLAGS_MASK;
                 for (idx, value) in c.iter().enumerate() {
-                    self.ame.acc[idx * 4..idx * 4 + 4]
-                        .copy_from_slice(&value.to_le_bytes());
+                    self.ame.acc[idx * 4..idx * 4 + 4].copy_from_slice(&value.to_le_bytes());
                 }
             }
         }
@@ -698,12 +687,11 @@ impl State {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use isa::{CsrAddr, Profile};
     use crate::state::{State, StateError};
+    use isa::{CsrAddr, Profile};
 
     const INT8: u32 = 0x4000_0008;
     const INT32: u32 = 0x4000_0020;
@@ -731,13 +719,27 @@ mod tests {
             .csr_write(CsrAddr(isa::csr::MSTATUS.bits()), 1 << MSTATUS_MS_SHIFT)
             .unwrap();
         assert!(state.ame_ms_enabled());
-        assert_eq!(state.csr_read(CsrAddr(isa::csr::AMENLEN.bits())).unwrap(), 16);
-        assert_eq!(state.csr_read(CsrAddr(isa::csr::AMEUDSZ.bits())).unwrap(), 8);
+        assert_eq!(
+            state.csr_read(CsrAddr(isa::csr::AMENLEN.bits())).unwrap(),
+            16
+        );
+        assert_eq!(
+            state.csr_read(CsrAddr(isa::csr::AMEUDSZ.bits())).unwrap(),
+            8
+        );
         assert_eq!(state.csr_read(CsrAddr(isa::csr::AMEOWN.bits())).unwrap(), 0);
         // Capability/own CSRs are readable without ownership; writable context CSRs are not.
         assert!(state.csr_read(CsrAddr(isa::csr::AMESTYPE.bits())).is_err());
-        assert!(state.csr_write(CsrAddr(isa::csr::AMESTYPE.bits()), u64::from(INT8)).is_err());
-        assert!(state.csr_write(CsrAddr(isa::csr::AMEOWN.bits()), 0).is_err());
+        assert!(
+            state
+                .csr_write(CsrAddr(isa::csr::AMESTYPE.bits()), u64::from(INT8))
+                .is_err()
+        );
+        assert!(
+            state
+                .csr_write(CsrAddr(isa::csr::AMEOWN.bits()), 0)
+                .is_err()
+        );
 
         // Invalid descriptor returns BAD_DESC and leaves ownership/MS untouched.
         let bad = state.ame_acquire(0x40);
@@ -752,7 +754,9 @@ mod tests {
         assert_eq!(state.ame_acquire(0), 1);
         assert_eq!(state.ame_mgettyp(0).unwrap(), u64::from(INT8));
 
-        state.csr_write(CsrAddr(isa::csr::AMESTYPE.bits()), u64::from(INT8)).unwrap();
+        state
+            .csr_write(CsrAddr(isa::csr::AMESTYPE.bits()), u64::from(INT8))
+            .unwrap();
         assert_eq!(
             state.csr_read(CsrAddr(isa::csr::AMESTYPE.bits())).unwrap(),
             u64::from(INT8)
@@ -768,10 +772,16 @@ mod tests {
             (3 << MSTATUS_MS_SHIFT) | (1 << 63)
         );
         // Setting MS to Off while owning the backend is illegal and changes nothing.
-        assert!(state.csr_write(CsrAddr(isa::csr::MSTATUS.bits()), 0).is_err());
+        assert!(
+            state
+                .csr_write(CsrAddr(isa::csr::MSTATUS.bits()), 0)
+                .is_err()
+        );
         assert!(state.ame_owned());
 
-        state.csr_write(CsrAddr(isa::csr::AMESTATUS.bits()), 1).unwrap();
+        state
+            .csr_write(CsrAddr(isa::csr::AMESTATUS.bits()), 1)
+            .unwrap();
         assert_eq!(state.ame_acquire(1), 1); // BOUNDED_WAIT SHORT is valid
         state.ame_release();
         assert!(!state.ame_owned());
@@ -799,7 +809,9 @@ mod tests {
         assert_eq!(state.ame_msettyp(1, 0x4000_0010), Ok(()));
         assert_eq!(state.ame_mgettyp(1).unwrap(), 0);
         assert_eq!(state.ame.amestatus & AME_STATUS_UN, AME_STATUS_UN);
-        state.csr_write(CsrAddr(isa::csr::AMESTATUS.bits()), 0).unwrap();
+        state
+            .csr_write(CsrAddr(isa::csr::AMESTATUS.bits()), 0)
+            .unwrap();
         assert_eq!(state.ame.amestatus & AME_STATUS_UN, 0);
         // Misaligned destination is illegal once a valid descriptor exists.
         state.ame.md[2] = INT32;
@@ -869,8 +881,7 @@ mod tests {
         state.encode_checkpoint(&mut payload);
         let base_profile = Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs();
         let mut base_payload = Vec::new();
-        State::new(0, base_profile)
-            .encode_checkpoint(&mut base_payload);
+        State::new(0, base_profile).encode_checkpoint(&mut base_payload);
         assert_eq!(payload.len(), base_payload.len() + 5196);
 
         let profile = ame_profile();
@@ -1021,9 +1032,27 @@ mod tests {
         assert_eq!(f16_to_f32(0x3c00), 1.0f32.to_bits());
         assert_eq!(f16_to_f32(0xbc00), (-1.0f32).to_bits());
         assert_eq!(bf16_to_f32(0x3f80), 1.0f32.to_bits());
-        assert_eq!(parse_dtype(F16).unwrap(), AmeDtype::Float { format: AmeFpFormat::Fp16, rounding: 0 });
-        assert_eq!(parse_dtype(BF16).unwrap(), AmeDtype::Float { format: AmeFpFormat::Bf16, rounding: 0 });
-        assert_eq!(parse_dtype(FP32).unwrap(), AmeDtype::Float { format: AmeFpFormat::Fp32, rounding: 0 });
+        assert_eq!(
+            parse_dtype(F16).unwrap(),
+            AmeDtype::Float {
+                format: AmeFpFormat::Fp16,
+                rounding: 0
+            }
+        );
+        assert_eq!(
+            parse_dtype(BF16).unwrap(),
+            AmeDtype::Float {
+                format: AmeFpFormat::Bf16,
+                rounding: 0
+            }
+        );
+        assert_eq!(
+            parse_dtype(FP32).unwrap(),
+            AmeDtype::Float {
+                format: AmeFpFormat::Fp32,
+                rounding: 0
+            }
+        );
         // FP source with an integer accumulator is unsupported and sets UN.
         let mut bad = owned_state();
         bad.ame_asettyp(0, INT32).unwrap();
