@@ -56,6 +56,7 @@ gaps are closed; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02)
 
 | ID | Title | Category | Status | Priority | P | R | E | Score |
 |---|---|---|---|---:|---:|---:|---:|---:|
+| [COV-15](#cov-15) | Qwen/DeepSeek MCU complete-model and compiler/feedback infra watch | COVERAGE | Deferred | P3 | 2 | 5 | 5 | 1.45 |
 | [ISA-02](#isa-02) | Security and isolation extensions (Smmtt/CoVE/AP-TEE/IOPMP) | ISA | Deferred | P3 | 2 | 5 | 5 | 1.45 |
 | [ISA-06](#isa-06) | Remaining unprivileged ISA breadth | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-08](#isa-08) | Remaining privileged and system ISA breadth | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
@@ -75,6 +76,16 @@ Covered capabilities are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
 
 ## Issue details
+
+### COV-15
+
+**Qwen/DeepSeek MCU-class complete-model and compiler/feedback infrastructure watch**
+
+- Category: COVERAGE | Status: Deferred (ecosystem, reference, and weight-asset trigger) | Priority: P3 | Risk: 5 | Effort: 5
+- Source: [ADR 0072](adr/0072-qwen-deepseek-mcu-model-workloads-and-compiler-feedback-deferral.md), [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md), [ADR 0063](adr/0063-tool04-iree-ame-ecosystem-and-fork.md), [ADR 0071](adr/0071-v06-ame-rvv-model-workloads-and-host-fp-kernels.md)
+- Trigger: an official stable AME (Ztt/MME) specification with a maintained compiler and simulator ecosystem exists, a licensed complete MCU-scale Qwen/DeepSeek-style tokenizer and weight asset or owner-approved reproducible training recipe with golden is available, and community simulation/compiler practice is mature enough to bound scope; owner reopens this issue.
+- TODO: Evaluate and, if triggered, deliver a complete tokenizer/config/weights asset with license and SHA pin; INT8/FP32 tile packing and loader; compiler/IR lowering plus `simir.feedback/0.1` tuning loop; bare-metal MCU guest with AME INT8/FP32 + RVV + hostsimd and AME INT8 host AVX2 kernel; optional embedded-Linux official small Qwen weights tier; IREE/PyTorch golden; counters and checkpoint split/resume for hour-scale simulation.
+- Acceptance: no action until triggered; when reopened, complete tokenizer and weight asset produces deterministic end-to-end generation matching golden within pinned tolerance, with AME/RVV counters and checkpointed long run, without frozen profile, oracle, binary-parity, or license violations.
 
 ### ISA-02
 

@@ -46,6 +46,7 @@ or an open predecessor closes.
 | [COSIM-02](docs/ISSUES.md#cosim-02) | COSIM | TLM, Fast Models, LISA adapters | COSIM-01 → COSIM-02 | no | 2 | 4 | 4 | 2.00 | Deferred | [COSIM-02](docs/ISSUES.md#cosim-02) |
 | [PLAT-05](docs/ISSUES.md#plat-05) | PLATFORM | AOSP Android RVA23 target study | ISA-01 (covered), ISA-06, ISA-08, ISA-09 → PLAT-05; PLAT-01 (covered), COV-12 (covered) | yes | 3 | 5 | 5 | 1.90 | Deferred | [PLAT-05](docs/ISSUES.md#plat-05) |
 | [PLAT-06](docs/ISSUES.md#plat-06) | PLATFORM | QNX 8 RISC-V evaluation watch | vendor BSP trigger | yes | 2 | 5 | 4 | 1.70 | Deferred | [PLAT-06](docs/ISSUES.md#plat-06) |
+| [COV-15](docs/ISSUES.md#cov-15) | COVERAGE | Qwen/DeepSeek MCU complete-model and compiler/feedback infrastructure watch | ecosystem/reference/weight trigger | yes | 2 | 5 | 5 | 1.45 | Deferred | [COV-15](docs/ISSUES.md#cov-15) |
 | [ISA-02](docs/ISSUES.md#isa-02) | ISA | Security and isolation subset after ADR (Smmtt/CoVE/AP-TEE/IOPMP) | ISA-08 → ISA-02 | no | 2 | 5 | 5 | 1.45 | Deferred | [ISA-02](docs/ISSUES.md#isa-02) |
 
 ## Execution order
