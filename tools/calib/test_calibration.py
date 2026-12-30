@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -410,6 +411,66 @@ class OpGraphAdapterTests(unittest.TestCase):
                 str(self.dir / f"bad-graph-{index}.json"),
             )
             self.assertEqual(result.returncode, 2, f"mutation {index}: {result.stdout}")
+
+
+class BundleProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.bundle = ROOT / "tools" / "trace" / "fixtures" / "valid"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_projection_is_deterministic_and_verifies(self):
+        out_a = self.dir / "bundle-a.json"
+        out_b = self.dir / "bundle-b.json"
+        first = run_tool(OPGRAPH, "from-bundle", "--bundle", str(self.bundle), "--out", str(out_a))
+        second = run_tool(OPGRAPH, "from-bundle", "--bundle", str(self.bundle), "--out", str(out_b))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(out_a.read_bytes(), out_b.read_bytes())
+        graph = json.loads(out_a.read_text(encoding="utf-8"))
+        self.assertEqual(graph["schema"], "simir-timing-opgraph-export-v1")
+        self.assertEqual(graph["name"], "bundle:gemm_epilogue_small")
+        self.assertFalse(graph["runtime_inference"])
+        self.assertEqual(
+            [(op["id"], op["class"], op["count"]) for op in graph["ops"]],
+            [("d0.f0", "vector", 2), ("d0.f1", "vector", 1)],
+        )
+        self.assertEqual(
+            graph["edges"],
+            [{"from": "d0.f0", "to": "d0.f1", "kind": "data", "distance": 1}],
+        )
+        features = {item["name"]: item["value"] for item in graph["features"]}
+        self.assertEqual(
+            features,
+            {
+                "dispatch_count": 1,
+                "fusion_count": 2,
+                "fusion_op_count": 3,
+                "routing_count": 1,
+                "mapping_count": 2,
+            },
+        )
+        self.assertEqual(graph["source"]["kind"], "trace-bundle-manifest")
+        self.assertEqual(len(graph["source"]["sha256"]), 64)
+        verify = run_tool(OPGRAPH, "verify", str(out_a))
+        self.assertEqual(verify.returncode, 0, verify.stderr)
+
+    def test_projection_fails_closed_on_invalid_bundle(self):
+        broken = self.dir / "broken"
+        shutil.copytree(self.bundle, broken)
+        (broken / "trace.jsonl").unlink()
+        out = self.dir / "broken-graph.json"
+        result = run_tool(OPGRAPH, "from-bundle", "--bundle", str(broken), "--out", str(out))
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(out.exists())
+
+        missing = run_tool(
+            OPGRAPH, "from-bundle", "--bundle", str(self.dir / "missing"), "--out", str(out)
+        )
+        self.assertEqual(missing.returncode, 2)
 
 
 if __name__ == "__main__":

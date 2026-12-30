@@ -106,3 +106,15 @@ typed fields, the source sha256, and `runtime_inference: false`. IREE stays unli
 unvendored, its dispatch metadata enters only as feature columns, and its timestamps are
 never treated as cycle truth. Absent export path or file prints `[opgraph] SKIP` and exits
 0; malformed existing exports fail closed with exit 2.
+
+`opgraph.py from-bundle --bundle DIR` validates the offline trace bundle (manifest/trace
+digests, canonical bytes, contiguous `seq`, capability rules via
+[bundle.py](../../tools/trace/bundle.py)) and projects `manifest.lowerings` into the same
+`timing-opgraph` document: one `vector` node per fusion group with count equal to source
+op count (or one node per dispatch without fusion), `data` edges for group output/input
+name links at distance 1, count features (`dispatch_count`, `fusion_count`,
+`fusion_op_count`, `routing_count`, `mapping_count`), source kind `trace-bundle-manifest`
+carrying the manifest sha256, and `runtime_inference: false`. The legacy
+`iree-dispatch-export-v1` path above is unchanged; invalid or missing bundles fail closed
+with exit 2. Hermetic projection tests live in
+[test_calibration.py](../../tools/calib/test_calibration.py).

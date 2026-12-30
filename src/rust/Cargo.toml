@@ -4,6 +4,8 @@ members = [
     "ir",
     "hart",
     "dialect",
+    "matrix-ir",
+    "matrix-kernel",
     "platform-ir",
     "fabric",
     "accel",

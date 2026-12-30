@@ -10,6 +10,7 @@ dependencies = [
  "hostsimd",
  "ir",
  "isa",
+ "matrix-kernel",
 ]
 
 [[package]]
@@ -93,6 +94,21 @@ dependencies = [
  "platform-ir",
  "simt",
  "vhost",
+]
+
+[[package]]
+name = "matrix-ir"
+version = "0.5.1"
+dependencies = [
+ "dialect",
+]
+
+[[package]]
+name = "matrix-kernel"
+version = "0.5.1"
+dependencies = [
+ "hostsimd",
+ "matrix-ir",
 ]
 
 [[package]]

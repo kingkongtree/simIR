@@ -1,0 +1,13 @@
+[package]
+name = "matrix-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+matrix-ir = { path = "../matrix-ir" }
+hostsimd = { path = "../hostsimd" }
+
+[lib]
+path = "lib.rs"

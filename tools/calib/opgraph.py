@@ -27,6 +27,9 @@ import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "trace"))
+import bundle as trace_bundle  # noqa: E402
+
 OPCLASSES = (
     "alu",
     "mul_div",
@@ -166,6 +169,84 @@ def export_graph(export: dict, source_sha: str, name_override: str | None) -> di
     }
 
 
+def project_bundle(bundle_dir: Path, name_override: str | None) -> dict:
+    try:
+        manifest, manifest_digest, _trace_digest, _events = trace_bundle.load_bundle(bundle_dir)
+    except trace_bundle.BundleError as error:
+        raise AdapterError(f"bundle: {error}") from error
+    if not manifest_digest.startswith("sha256:"):
+        raise AdapterError("bundle manifest digest must be sha256-tagged")
+    source_sha = manifest_digest.split(":", 1)[1]
+    lowerings = manifest["lowerings"]
+    ops: list[dict] = []
+    edges: list[dict] = []
+    seen_edges: set[tuple[str, str]] = set()
+    fusion_count = 0
+    fusion_op_count = 0
+    routing_count = 0
+    mapping_count = 0
+    for lowering in lowerings:
+        dispatch_id = lowering["dispatch_id"]
+        routing_count += len(lowering["routing"])
+        mapping_count += len(lowering["mapping"])
+        groups = lowering["fusion"]
+        if not groups:
+            ops.append({"id": f"d{dispatch_id}", "class": "vector", "count": 1})
+            continue
+        outputs_owner: dict[str, str] = {}
+        node_ids: dict[int, str] = {}
+        for group in groups:
+            node_id = f"d{dispatch_id}.f{group['fusion_id']}"
+            count = len(group["ops"])
+            if count < 1:
+                raise AdapterError(f"bundle fusion group {node_id} has no source ops")
+            ops.append({"id": node_id, "class": "vector", "count": count})
+            node_ids[group["fusion_id"]] = node_id
+            fusion_count += 1
+            fusion_op_count += count
+            for output in group["outputs"]:
+                outputs_owner.setdefault(output, node_id)
+        for group in groups:
+            node_id = node_ids[group["fusion_id"]]
+            for name in group["inputs"]:
+                source = outputs_owner.get(name)
+                if source is None or source == node_id:
+                    continue
+                key = (source, node_id)
+                if key in seen_edges:
+                    continue
+                seen_edges.add(key)
+                edges.append(
+                    {
+                        "from": source,
+                        "to": node_id,
+                        "kind": "data",
+                        "distance": 1,
+                    }
+                )
+    features = [
+        {"name": "dispatch_count", "unit": "count", "value": len(lowerings)},
+        {"name": "fusion_count", "unit": "count", "value": fusion_count},
+        {"name": "fusion_op_count", "unit": "count", "value": fusion_op_count},
+        {"name": "routing_count", "unit": "count", "value": routing_count},
+        {"name": "mapping_count", "unit": "count", "value": mapping_count},
+    ]
+    graph = {
+        "schema": GRAPH_SCHEMA,
+        "dialect": DIALECT,
+        "version": DIALECT_VERSION,
+        "name": name_override or f"bundle:{manifest['workload']['id']}",
+        "ops": ops,
+        "edges": edges,
+        "features": features,
+        "source": {"kind": "trace-bundle-manifest", "sha256": source_sha},
+        "runtime_inference": False,
+        "note": "Tier 3 read-only feature input projected from a validated trace bundle; never linked, a gate, or cycle truth.",
+    }
+    verify_graph(graph)
+    return graph
+
+
 def verify_graph(graph: dict, label: str = "graph") -> None:
     if graph.get("schema") != GRAPH_SCHEMA:
         raise AdapterError(f"{label}: schema must be {GRAPH_SCHEMA}")
@@ -216,6 +297,23 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_from_bundle(args: argparse.Namespace) -> int:
+    try:
+        graph = project_bundle(Path(args.bundle), args.name)
+        if args.out:
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(graph, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except (AdapterError, OSError, json.JSONDecodeError) as error:
+        print(f"[opgraph] FAIL: {error}", file=sys.stderr)
+        return 2
+    print(
+        f"[opgraph] OK graph={graph['name']} ops={len(graph['ops'])} "
+        f"features={len(graph['features'])} source_sha256={graph['source']['sha256'][:16]}"
+    )
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     try:
         document = json.loads(Path(args.graph).read_text(encoding="utf-8"))
@@ -237,6 +335,13 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("--name", default=None, help="override graph name")
     export.add_argument("--out", default=None, help="output op-graph JSON path")
     export.set_defaults(func=cmd_export)
+    project = sub.add_parser(
+        "from-bundle", help="project a validated trace bundle manifest into an op graph"
+    )
+    project.add_argument("--bundle", required=True, help="bundle directory")
+    project.add_argument("--name", default=None, help="override graph name")
+    project.add_argument("--out", default=None, help="output op-graph JSON path")
+    project.set_defaults(func=cmd_from_bundle)
     verify = sub.add_parser("verify", help="verify an exported op-graph document")
     verify.add_argument("graph")
     verify.set_defaults(func=cmd_verify)

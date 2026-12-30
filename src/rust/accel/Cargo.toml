@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 fabric = { path = "../fabric" }
 hostsimd = { path = "../hostsimd" }
+matrix-kernel = { path = "../matrix-kernel" }
 ir = { path = "../ir" }
 isa = { path = "../isa" }
 

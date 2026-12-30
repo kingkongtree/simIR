@@ -56,12 +56,12 @@ gaps are closed; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02)
 
 | ID | Title | Category | Status | Priority | P | R | E | Score |
 |---|---|---|---|---:|---:|---:|---:|---:|
-| [ISA-12](#isa-12) | XuanTie C950 enhanced MME baseline and community AME feasibility | ISA | Open | P1 | 4 | 4 | 4 | 2.90 |
-| [TOOL-04](#tool-04) | IREE AME ecosystem audit and separate-project fork/upstream decision | TOOL | Open | P1 | 4 | 4 | 4 | 2.90 |
-| [ACCEL-01](#accel-01) | Programmable NPU/tensor accelerator, heterogeneous contract, and trace API | ACCEL | Open | P1 | 4 | 5 | 5 | 2.35 |
-| [TOOL-03](#tool-03) | IREE offline lowering/fusion trace contract, decoupled API, and feedback | TOOL | Open | P3 | 2 | 3 | 4 | 2.30 |
-| [COV-14](#cov-14) | IREE/AME-derived AI/NN/RL workload and trace-driven validation | COV | Open | P3 | 2 | 3 | 4 | 2.30 |
-| [PERF-16](#perf-16) | Host x86 auto-vectorized/tensorized AME/MME kernel leaf (NEMU-referenced) | PERF | Open | P3 | 2 | 4 | 4 | 2.00 |
+| [TOOL-03](#tool-03) | IREE offline lowering/fusion trace contract, decoupled API, and feedback | TOOL | Open | P2 | 3 | 3 | 4 | 2.75 |
+| [COV-14](#cov-14) | IREE/AME-derived AI/NN/RL workload and trace-driven validation | COV | Open | P2 | 3 | 3 | 4 | 2.75 |
+| [PERF-16](#perf-16) | Host x86 auto-vectorized/tensorized AME/MME kernel leaf (NEMU-referenced) | PERF | Open | P2 | 3 | 4 | 4 | 2.45 |
+| [TOOL-05](#tool-05) | Separate-project `iree-ame` fork and conforming trace-bundle exporter | TOOL | Open | P2 | 3 | 4 | 5 | 2.20 |
+| [ISA-13](#isa-13) | AME (Ztt) v0.6 / C950 MME pilot profile, ISA, and oracle | ISA | Open | P2 | 3 | 5 | 5 | 1.90 |
+| [ACCEL-02](#accel-02) | Programmable NPU/tensor engine prototype and trace-driven feedback | ACCEL | Open | P3 | 2 | 5 | 5 | 1.45 |
 | [ISA-02](#isa-02) | Security and isolation extensions (Smmtt/CoVE/AP-TEE/IOPMP) | ISA | Deferred | P3 | 2 | 5 | 5 | 1.45 |
 | [ISA-06](#isa-06) | Remaining unprivileged ISA breadth | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
 | [ISA-08](#isa-08) | Remaining privileged and system ISA breadth | ISA | Deferred | P2 | 3 | 3 | 4 | 2.75 |
@@ -82,71 +82,71 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 ## Issue details
 
-### ISA-12
-
-**XuanTie C950 enhanced MME baseline and community AME feasibility**
-
-- Category: ISA | Status: Open | Priority: P1
-- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0055](adr/0055-accelerator-isa-domain-boundary-exclusion.md), [ADR 0025](adr/0025-x-rvv-appended-cpu-vector-profile.md), [ADR 0035](adr/0035-vector-fp-full-v-softfloat-determinism.md)
-- Goal: make the feasibility decision for an opt-in XuanTie C950 enhanced MME matrix path aligned to community AME evolution, with VME/Zvt and other RVV-based matrix patches explicitly out of scope.
-- Dependency: PROC-01 (covered); ADR 0055 intake boundary; parallel yes with TOOL-04.
-- Steps: pin the C950 enhanced MME manual/outline and public AME draft delta matrix → pin NEMU AME backend revision/license/test corpus and LLVM-MC/toolchain/QEMU-or-golden feasibility probe → define tensor state/CSR/load-store/MMA/elementwise/reduction/special-function, AMU busy/sharing, Zames/FP8 capability, and checkpoint legality → ADR go/no-go.
-- Acceptance: the ADR records the C950/AME delta matrix and benchmark/test oracle; an adopted subset has a pinned revision, LLVM MC/toolchain probe, NEMU-or-golden oracle evidence, decode/execute/CSR/checkpoint legality, and an opt-in profile; otherwise an explicit exclusion is recorded; VME/Zvt RVV patches are recorded out of scope and frozen profiles/boards/DTB/oracle pins stay unchanged.
-
-### TOOL-04
-
-**IREE AME ecosystem audit and separate-project fork/upstream decision**
-
-- Category: TOOL | Status: Open | Priority: P1
-- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0010](adr/0010-dependency-tiers-dialect-first.md), [ADR 0026](adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md)
-- Goal: determine whether IREE/MLIR lacks AME backend support (upstream, XuanTie fork, or community contributions) and decide between upstream contribution, a separate-project IREE fork, or a standalone exporter.
-- Dependency: PROC-01 (covered); parallel yes with ISA-12; informs TOOL-03 and COV-14.
-- Steps: pin IREE/MLIR revision and build an AME support matrix (dialect/pass/backend/emitters/LLVM hooks for RVV/AME) → survey XuanTie forks and community contributions with licenses and process → decision ADR: upstream patches, separate-project fork with pinned base/sync policy/CI, or standalone exporter over the decoupled trace/API.
-- Acceptance: an ecosystem matrix and fork/upstream decision ADR are recorded; a fork is a separate project with pinned base revision, sync policy, and CI plan and adds no core dependency; an upstream or exporter route has a pinned patch/export interface contract; no vendoring or runtime link in the simIR core.
-
 ### TOOL-03
 
 **IREE offline lowering/fusion trace contract, decoupled API, and feedback**
 
-- Category: TOOL | Status: Open | Priority: P3
-- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0026](adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md), [ADR 0043](adr/0043-offline-o3-dse-surrogate-feedback-plugin.md)
-- Goal: define a versioned, decoupled IREE trace/API boundary and deterministic offline feedback flow that lets COV-14 optimize lowering/fusion/routing/mapping from trace-driven feedback.
-- Dependency: ISA-12 → TOOL-04 → ACCEL-01 contract → TOOL-03; parallel yes with COV-14 after schema freeze.
-- Steps: neutral `iree-trace`/feedback schema covering lowering/fusion/routing/mapping manifest, dispatch boundaries, trace events, and AME backend candidates → thin exporter plus standalone replay adapter and feedback report (fusion attribution, dispatch/action cost, accept/reject reason, candidate ranking) → capability negotiation, versioning, unknown-op/fusion quarantine, and backwards-compatibility tests → repeated-run digest and malformed/non-deterministic input rejection tests.
-- Acceptance: the neutral schema versions independently of IREE and simIR internals; the exporter runs offline and replay/feedback works without any IREE runtime; malformed/non-deterministic inputs are rejected and required/optional capabilities negotiate; repeated-run state/event digests match; at least one COV-14 fusion/routing/AME-selection feedback iteration produces a deterministic report; no online plugin/runtime dependency and frozen pins stay unchanged.
+- Category: TOOL | Status: Open | Priority: P2
+- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [ADR 0065](adr/0065-trace-backend-flow-interface-consolidation.md), [ADR 0026](adr/0026-deterministic-timing-rob-local-model-and-offline-feedback.md), [ADR 0043](adr/0043-offline-o3-dse-surrogate-feedback-plugin.md)
+- Goal: implement the ADR 0064/0065 offline bundle (`simir.trace.manifest/0.1`, `simir.trace.events/0.1`, `simir.feedback/0.1`), a stock-IREE exporter baseline, and the decoupled replay/feedback adapter so COV-14 can run trace-driven optimization without any IREE runtime.
+- Dependency: ACCEL-01 contract (covered, ADR 0064) → TOOL-03; contract consolidation (ADR 0065); stock IREE pin from TOOL-04 (ADR 0063); parallel yes with TOOL-05.
+- Steps: add stdlib offline schema/validator/fixtures with canonical JSON, SHA-256 artifact digests (`manifest_digest`/`trace_digest`/payload/`report_digest`), FNV-1a-64 buffer `result_digest`, and the six fail-closed contract cases → stock-IREE exporter baseline from RVV data-tiling/linalg-fusion output, plus additive `manifest.lowerings` projection into the existing `timing-opgraph` schema via `opgraph.py` (legacy export path unchanged) → offline replay adapter and deterministic `feedback.json` with fusion attribution/backend ranking, capability negotiation, version window, optional quarantine, and the v0.1 device command mapping to existing ABI v1 tags → repeated-run digest identity.
+- Acceptance: schema fixtures pass valid/missing-required/unknown-optional/digest-mismatch/`seq`-gap/major-mismatch cases; stock IREE baseline pin from ADR 0063 produces a bundle that replays deterministically with identical repeated-run state/event digests and `feedback.json`; legacy `iree-dispatch-export-v1` projection stays green; tooling is stdlib-only with no IREE runtime/header/dynamic plugin dependency, no new crate/dependency/unsafe, and no frozen profile/board/DTB change.
 
 ### COV-14
 
 **IREE/AME-derived AI/NN/RL workload and trace-driven validation**
 
-- Category: COV | Status: Open | Priority: P3
-- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0058](adr/0058-qemu-11-2-performance-gap-hot-path-profile-and-staged-speed-plan.md)
-- Goal: pin NEMU AME seeds and IREE-derived AI/neural/RL workloads and validate lowering/fusion/routing/mapping plus AME backend selection through the decoupled trace feedback loop.
-- Dependency: TOOL-03 → COV-14; ISA-12 → TOOL-04 → ACCEL-01 contracts first.
-- Steps: start with NEMU AME functional seeds (`nexus-am-ame` ame-mmacc and capability-gated FP8/Zames cases) and the IREE corpus (GEMM+epilogue fusion, conv layout/pack, transformer MLP/attention slice, RL policy/value MLP) → record provenance, compile flags, lowering/fusion manifest, tolerance or integer-exact policy, and dev/debug/demo targets → run offline trace feedback comparisons of fusion/routing/mapping alternatives → validate by NEMU/golden or QEMU where supported, markers/checksums/checkpoint split/resume.
-- Acceptance: each pinned workload records provenance, flags, manifest, oracle/golden marker or tolerance match, and deterministic repeated-run/checkpoint behavior; at least one offline trace-driven fusion/routing/AME-selection feedback iteration yields a deterministic diagnostic report for the development/debug/demo stage; new workloads are opt-in and frozen workload pins stay unchanged until the gate closes.
+- Category: COV | Status: Open | Priority: P2
+- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [ADR 0058](adr/0058-qemu-11-2-performance-gap-hot-path-profile-and-staged-speed-plan.md)
+- Goal: pin the dev/debug/demo workload set and validate lowering/fusion/routing/mapping plus AME backend selection through the decoupled trace feedback path.
+- Dependency: TOOL-03 → COV-14; TOOL-05 for AME-lowering rows; ISA-13/PERF-16 provide AME execution backends; parallel yes.
+- Steps: pin stock-IREE RVV rows (GEMM+epilogue, conv layout/pack, transformer MLP/attention slice, RL policy/value MLP) → add NEMU-style AME functional seeds recreated independently (no `nexus-am-ame` copy until license is resolved) and MIT `AME-operator` cases where applicable → run offline trace feedback comparisons of fusion/routing/mapping candidates → record provenance, flags, manifests, tolerance/integer-exact policy, QEMU/golden marker/checksum and checkpoint split/resume.
+- Acceptance: each workload records provenance, flags, ADR 0064 bundle/manifest, oracle/golden marker or tolerance match and deterministic repeated-run/checkpoint; at least one stock-IREE and one AME-target feedback iteration yields deterministic `feedback.json`; dev/debug/demo targets documented; new workloads opt-in and frozen pins unchanged.
 
 ### PERF-16
 
 **Host x86 auto-vectorized/tensorized AME/MME kernel leaf (NEMU-referenced)**
 
-- Category: PERF | Status: Open | Priority: P3
-- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0038](adr/0038-host-simd-vector-matrix-kernels.md), [ADR 0059](adr/0059-native-lowered-block-leaf.md)
-- Goal: gate a host-side x86 matrix execution/kernel leaf referencing NEMU AME backend semantics, using compiler auto-vectorization/tensorization where available and staying byte-exact with a canonical scalar fallback.
-- Dependency: ISA-12 → TOOL-04 → PERF-16; parallel yes with ACCEL-01/TOOL-03/COV-14.
-- Steps: pin the NEMU AME backend commit/license and extract differential vectors → probe compiler auto-vectorization/tensorization in an isolated bounded crate with runtime CPU dispatch and scalar canonical model → map the tensor-register/load-store/MMA/elementwise/reduction/special-function subset and AMU busy/capability rules onto ACC-02/ACC-03 semantics where shared → byte-exact differential against NEMU/golden, checkpoint/fallback tests, and same-host measured rows.
-- Acceptance: scalar and x86 vector paths are byte-identical on pinned NEMU AME vectors plus matrix workloads; the leaf is opt-in, default off, and holds no unsafe code in the core; same-host measured rows are recorded; NEMU reference revision/license is pinned; frozen profiles remain unchanged.
+- Category: PERF | Status: Open | Priority: P2
+- Source: [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md), [ADR 0066](adr/0066-neutral-matrix-ir-linalg-subset-and-backend-dialects.md), [ADR 0067](adr/0067-perf16-host-matrix-kernel-leaf-and-ame-mme-pilot-mapping.md), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [ADR 0038](adr/0038-host-simd-vector-matrix-kernels.md), [ADR 0059](adr/0059-native-lowered-block-leaf.md)
+- Goal: gate a host-side x86 matrix execution/kernel leaf referencing NEMU AME backend semantics (revision pinned in ADR 0062, Mulan PSL v2), with compiler auto-vectorization/tensorization and byte-exact scalar fallback, implementing the AME/C950 subset defined by ISA-13.
+- Dependency: ADR 0062 feasibility (covered) → PERF-16; ISA-13 delta table and differential vectors; parallel yes with TOOL-03/COV-14/TOOL-05.
+- Steps: pin NEMU commit/license and recreate independent differential vectors from approved sources → isolated bounded `matrix-kernel` crate with scalar canonical model, shared integer-only RNE soft-float primitives, and hostsimd x86 INT8 fast path with byte-exact scalar fallback → map manifest `ame.ztt.v06`/`c950-mme.v06` subset and device-contract adapters where shared → NEMU/ISA-13 differential, x86 FP kernels if required, checkpoint/fallback tests, same-host measured rows.
+- Acceptance: scalar and x86 paths are byte-identical on common NEMU/ISA-13 vectors plus AME workloads; official AME v0.6 vs NEMU/C950 delta mapping is recorded and tested; leaf opt-in/default off, no unsafe in core; same-host measured rows; NEMU revision/license pinned; no frozen profile change.
 
-### ACCEL-01
+### TOOL-05
 
-**Programmable NPU/tensor accelerator, heterogeneous contract, and trace API**
+**Separate-project `iree-ame` fork and conforming trace-bundle exporter**
 
-- Category: ACCEL | Status: Open | Priority: P1
-- Source: [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0036](adr/0036-deterministic-npu-accelerator-domain.md), [ADR 0037](adr/0037-matrix-tile-accelerator-domain.md), [ADR 0039](adr/0039-gpu-simt-domain.md)
-- Goal: define the accelerator/device and decoupled trace/API contract first (determining subsequent TOOL-03/COV-14 work), then prototype behind a gate a programmable NPU/tensor engine and external/heterogeneous accelerator contract for offline feedback optimization.
-- Dependency: ISA-12 → TOOL-04 → ACCEL-01; contract first to determine subsequent work; builds on ADR 0036/0037/0039; parallel yes with PERF-16 after feasibility.
-- Steps: device/API contract ADR (queue, TCM/DMA, backpressure/failure, typed accelerator events, checkpoint identity, decoupled trace command/feedback adapter independent of IREE internals) → trace-driven IREE/NPU workload replay → prototype on `virt-accel` or an opt-in board seam → deterministic golden/differential and measured rows.
-- Acceptance: the ADR selects the protocol/domain extension; a trace-driven workload passes deterministic golden marker/state and checkpoint split/resume; the adapter accepts TOOL-03 trace/feedback versions without linking an IREE runtime; failure/backpressure tests pass; no frozen CPU profile, board, or DTB pin changes before an opt-in board contract is admitted.
+- Category: TOOL | Status: Open | Priority: P2
+- Source: [ADR 0063](adr/0063-tool04-iree-ame-ecosystem-and-fork.md), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md)
+- Goal: bootstrap the separate-project IREE AME fork required because the pinned upstream IREE revision in ADR 0063 has no AME backend/fork, and make it emit content-conforming ADR 0064 bundles for COV-14.
+- Dependency: TOOL-04 decision (covered, ADR 0063) → TOOL-05; independent repository/CI; no simIR core dependency; parallel yes with TOOL-03/ISA-13.
+- Steps: create separate repository/project forked from the pinned IREE base in ADR 0063 with license notices → pin RuyiSDK LLVM `AME`/`ame0p6` or prove minimal upstream LLVM replacement → add AME Ztt v0.6 target/dialect/lowering/fusion/routing/mapping metadata and bundle exporter → validate emitted bundle against TOOL-03 schema/fixtures and at least one AME workload with QEMU `ame-0.6`/ISA-13 golden → document upstream patch/contribution and quarterly rebase/sync policy.
+- Acceptance: separate-project identity, pinned base/LLVM revisions, license notices, CI and sync policy recorded; fork emits ADR 0064-conforming bundle that passes TOOL-03 validation and maps/validates at least one AME workload; no vendoring/runtime/submodule dependency in simIR core; fallback if review rejects fork is recorded.
+
+### ISA-13
+
+**AME (Ztt) v0.6 / C950 MME pilot profile, ISA, and oracle**
+
+- Category: ISA | Status: Open | Priority: P2
+- Source: [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md), [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0055](adr/0055-accelerator-isa-domain-boundary-exclusion.md)
+- Goal: implement the gated opt-in AME Ztt v0.6-first / C950 MME delta pilot subset (decode/execute/CSR/tensor+accumulator state/checkpoint) after feasibility pins, without touching frozen profiles or the QEMU 11.2.0 oracle.
+- Dependency: ISA-12 research (covered, ADR 0062) → ISA-13; TOOL-04 fork pins (covered); parallel yes with TOOL-05/PERF-16.
+- Steps: publish formal AME v0.6 vs XuanTie V0.6.0 vs NEMU delta table (mnemonics, encodings, alignment/RVWMO, rounding/flags, AMU busy/sharing, capability bits, C950 enhancement boundary) → probe pinned LLVM `AME`/`ame0p6` MC and QEMU `ame-0.6` golden behavior → define opt-in profile bit/CSR/tensor+acc state/exception/checkpoint legality → implement pilot subset (config/type, moves/load-store, integer `mmulacc.2d`/elementwise, FP16/BF16/FP32 subset; FP8/TF32/vendor-only later capabilities) with independent tests and checkpoint split/resume.
+- Acceptance: pinned revisions/licenses and delta table recorded; opt-in profile only, frozen profiles/board/DTB/QEMU 11.2.0 pins unchanged; decode/execute/CSR/checkpoint legality covered; QEMU-fork parity or pinned NEMU/golden differential with classified deviations; VME/Zvt excluded; no claim until gates close.
+
+### ACCEL-02
+
+**Programmable NPU/tensor engine prototype and trace-driven feedback**
+
+- Category: ACCEL | Status: Open | Priority: P3
+- Source: [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [ADR 0065](adr/0065-trace-backend-flow-interface-consolidation.md), [ADR 0066](adr/0066-neutral-matrix-ir-linalg-subset-and-backend-dialects.md), [ADR 0068](adr/0068-accel02-device-plan-adapter-and-v02-boundary.md), [ADR 0061](adr/0061-iree-matrix-fusion-npu-codesign.md), [ADR 0036](adr/0036-deterministic-npu-accelerator-domain.md), [ADR 0037](adr/0037-matrix-tile-accelerator-domain.md)
+- Goal: implement the ADR 0064 `simir.device/0.1` boundary and a deterministic programmable NPU/tensor engine prototype driven by offline COV-14 trace bundles, with no CPU ISA claim.
+- Dependency: ACCEL-01 contract (covered, ADR 0064) → ACCEL-02; TOOL-03 schema implementation for bundle input; parallel yes with COV-14/PERF-16.
+- Steps: implement additive device command/event/status/checkpoint fields behind an opt-in board seam (`dma.in/out`, `vec.mac`, `matrix.load/store/mma/transpose`, `fence` mapped to ACCEL ABI v1; `elementwise`/`reduce`/`barrier` only via capability-gated extension ADR; backpressure/failure codes) → map ADR 0064 bundle `device.*` records and typed resource refs to the device boundary without IREE runtime → deterministic golden workload, failure/backpressure, checkpoint contract/ABI/capability identity rejection → same-host measured rows and feedback report.
+- Acceptance: implementation ADR/ABI bump selects protocol/domain extension; trace-driven workload passes deterministic golden marker/state and checkpoint split/resume; adapter consumes ADR 0064 bundles without IREE runtime; failure/backpressure and cross-version/capability checkpoint rejection tests pass; no frozen CPU profile/board/DTB change before opt-in admission.
 
 ### ISA-02
 
@@ -398,6 +398,12 @@ and removed from tracking. This section is a summary index only.
 | Sail/Spike differential and RVVTS vector compliance (DV-02 closure): Sail release 2026-12-28-63268e3 pinned via SIM_SAIL_BIN, Spike 1.1.1-dev fallback pinned, riscv-tests differential 150 tests (149 match, 1 classified sail_vs_spike deviation rv64ui/ma_data), RVVTS pinned f76bff121dce91b6b23e1d37be77a5e44af914c3 with stage2 subset generated at VLEN=128 machine mode: 10/10 match across simIR (--profile rvv), Sail (vlen_exp=7) and Spike, all deviations classified | [closure record](audits/2026-12-29-dv02-sail-spike-rvvts-closure.md), [progress record](audits/2026-12-29-dv02-sail-spike-differential-progress.md), [sail_spike_diff.py](../tools/dv/sail_spike_diff.py), [rvvts_suite.py](../tools/dv/rvvts_suite.py) |
 | QEMU 11.2.0 oracle re-pin and parity re-baseline (DV-06 closure): frozen QEMU 11.2.0 built from the pinned source tarball and installed at the env-level oracle path, oracle fallback paths/toolchain checks/docs updated, delta source probes (IMSIC stride refactor, unchanged G-stage A/D, Svnapot/PBMT, svinval, LCOFI) and IMSIC DTB probes (`aia-guests=1`/`7`) pass, undocumented behavior deltas none, ADR 0057 supersedes ADR 0056 | [ADR 0057](adr/0057-qemu-11-2-oracle-re-pin-and-parity-rebaseline.md), [closure record](audits/2026-12-29-dv06-qemu-11-2-0-oracle-rebaseline.md), [upstream-sync.md](dev/upstream-sync.md) |
 | Hybrid knowledge-base retrieval (TOOL-01 closure): optional `--hybrid` mode fuses lexical BM25 with plural-stem/synonym-expanded query lists by reciprocal rank (1.0/0.70) with identical citations; eval `--queries`/`--hybrid` reports accuracy and MRR; paraphrase benchmark hybrid 100%/0.252 vs lexical 14%/0.029, main corpus 100% both modes, zero invalid citations; K1-K3 gate in check.sh | [tools/kb/README.md](../tools/kb/README.md), [hybrid_questions.json](../tools/kb/eval/hybrid_questions.json), [check-kb-hybrid.sh](../scripts/check-kb-hybrid.sh), [cli-config-testing.md §4](dev/cli-config-testing.md#4-knowledge-base-architecture), [closure record](audits/2026-12-29-r3-dv-and-kb-closures.md) |
+
+| RISC-V AME/C950 MME feasibility (ISA-12 closure): pinned AME (Ztt) v0.6 revision (CC-BY-4.0, 138 encodings, draft), XuanTie proposal V0.6.0 (Apache-2.0), NEMU AME backend revision (Mulan PSL v2), RuyiSDK LLVM `AME`/`ame0p6` and QEMU `ame-0.6` forks, license boundaries, AME-first pilot with C950 MME delta obligation; exact pins in ADR 0062; no VME/Zvt and no frozen profile/decoder/CSR/oracle change | [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md), [docs/adr/README.md](adr/README.md) |
+| IREE AME ecosystem audit and separate-project fork decision (TOOL-04 closure): pinned upstream IREE revision in ADR 0063 has RVV data-tiling/lowering tests but no AME/MME/Ztt backend and no maintained AME fork; stock-IREE exporter baseline retained, AME-specific work routed to separate-project `iree-ame` fork via TOOL-05 with license/upstream/rebase policy; no runtime link or core dependency | [ADR 0063](adr/0063-tool04-iree-ame-ecosystem-and-fork.md) |
+| Decoupled IREE trace/API and accelerator device contract (ACCEL-01 closure): offline `simir.trace.manifest/0.1`, `simir.trace.events/0.1`, `simir.feedback/0.1`, `simir.device/0.1`, canonical bytes/digest rules, capability/versioning/fail-closed/quarantine rules, backend routing (`ame.ztt.v06`/`c950-mme.v06` vs `virt-accel.matrix`), queue/DMA/event/status/checkpoint identity; contract only, no ABI/code/profile change; digest/command/envelope details refined by ADR 0065 | [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md) |
+| Trace/feedback backend, flow, interface consolidation (ADR 0065 refinement): backend candidates/capabilities keep AME draft and fork churn in manifest data; file-only producer→bundle→offline replay→feedback flow with additive legacy opgraph projection; SHA-256 artifact vs FNV-1a-64 buffer digest algebra; canonical compact JSON; v0.1 device command mapping to existing ACCEL ABI v1 tags; closed `ir` event enum and ABIs held; stdlib offline tooling, no new crate/dependency/unsafe/pin change | [ADR 0065](adr/0065-trace-backend-flow-interface-consolidation.md) |
+| Neutral matrix IR dialect, Linalg-subset offline importer, and shared golden sequence (TOOL-06 closure): `matrix-ir` 0.1 leaf schema with closed load/store/mma/transpose/fence ops, static shapes, dtype/accumulator/rounding/layout pairing, abstract tile/accumulator/memory resources, deterministic render, fail-closed verification, and shared INT8 GEMM golden ops; zero-dependency Rust canonical JSON Linalg-subset importer rejects generic/dynamic/unknown/raw-MLIR inputs without MLIR/LLVM/IREE linkage; 11 unit tests | [matrix-ir/lib.rs](../src/rust/matrix-ir/lib.rs), [matrix-ir/schema.rs](../src/rust/matrix-ir/schema.rs), [matrix-ir/linalg.rs](../src/rust/matrix-ir/linalg.rs), [ADR 0066](adr/0066-neutral-matrix-ir-linalg-subset-and-backend-dialects.md), [ir-dialects.md](dev/ir-dialects.md) |
 
 ## Maintenance rule
 

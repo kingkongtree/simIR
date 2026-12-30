@@ -130,8 +130,9 @@ coverage.
 
 ## Consequences
 
-- Six Open issues map the direction in priority order: ISA-12 and TOOL-04 research,
-  ACCEL-01 contract, then TOOL-03 trace/API flow, COV-14 workloads, and PERF-16 host
-  kernels; the first three determine the subsequent work content.
+- P1 research/contract is complete: ISA-12, TOOL-04, and ACCEL-01 close with ADR
+  0062/0063/0064. Subsequent work is tracked in TOOL-03 (contract implementation),
+  COV-14 (workloads), PERF-16 (NEMU-referenced host kernel), TOOL-05 (separate-project
+  IREE AME fork), ISA-13 (AME pilot profile/ISA), and ACCEL-02 (device prototype).
 - Existing RVV/NPU/accelerator functionality and all frozen release pins remain intact;
   work proceeds issue by issue with the acceptance criteria in the issue register.

@@ -35,6 +35,7 @@ and back-edges are defects. Crate roots are linked from the table.
 | ISA contract | [isa](../../src/rust/isa/lib.rs) | Typed instruction model, decode/encode/format, u64 profile bits, CSR metadata, Zve64x vector types | State, memory, files, environment |
 | Instruction IR | [ir](../../src/rust/ir/lib.rs) | Typed instruction-level graph/CFG, effect summaries, observation events | Execution, host time, random state |
 | Dialect spine | [dialect](../../src/rust/dialect/lib.rs) | Dialect identity, schema version, verification errors, deterministic rendering | Concrete schemas, execution |
+| Neutral matrix dialect | [matrix-ir](../../src/rust/matrix-ir/lib.rs) | Closed `matrix-ir` 0.1 semantic ops/resources, verification/render, Linalg-subset offline importer, shared golden ops | MLIR/LLVM dependency, raw MLIR parsing, backend encodings, execution |
 | Platform/device schemas | [platform-ir](../../src/rust/platform-ir/lib.rs) | `device`, `platform`, `passthrough` dialect models and verification | Physical addresses in `DeviceIr`, execution, SDK handles |
 | Schema lowering | [devir](../../src/rust/devir/lib.rs) | Construction-time lowering of `DeviceIr` to compact executable device data | Runtime schema traversal, topology |
 | Device/memory contracts | [fabric](../../src/rust/fabric/lib.rs) | `Device` contract, windows, DMA request, memory stores, typed backend routes | Concrete device behavior, ISA semantics |
@@ -45,13 +46,16 @@ and back-edges are defects. Crate roots are linked from the table.
 | Co-sim protocol | [cosim-proto](../../src/rust/cosim-proto/lib.rs) | TLM/AMBA message dialect, wire codec/stream, loopback and env-gated probe | Host I/O in schema, simulator SDK types |
 | vhost leaf | [vhost](../../src/rust/vhost/lib.rs) | vhost-user-blk master subset with isolated Linux host I/O | Unsafe outside its host leaf, canonical semantics |
 | Host SIMD leaf | [hostsimd](../../src/rust/hostsimd/lib.rs) | Runtime-probed SSE2/AVX2 integer vector/matrix kernels with scalar fallback | Core dependency, FP kernels, unprobed dispatch |
+| Host matrix kernel leaf | [matrix-kernel](../../src/rust/matrix-kernel/lib.rs) | PERF-16 scalar canonical model and x86 INT8 host matrix kernels over raw element buffers, shared integer-only FP32/BF16 soft-float primitives, fail-closed shape/buffer checks | Default runtime path, unsafe, device model, CPU ISA encoding |
 | Accelerator/SIMT leaves | [accel](../../src/rust/accel/lib.rs), [simt](../../src/rust/simt/lib.rs) | Deterministic NPU mailbox/TCM/matrix and GPU warp/shared-memory device models with typed state codecs | Core dependency, CPU ISA extension, host threads |
 | FFI leaf | [ffi](../../src/rust/ffi/lib.rs) | Versioned stable C ABI over opaque machine/checkpoint handles; unsafe confined to [abi.rs](../../src/rust/ffi/abi.rs) | Internal layouts, required by core, semantics changes |
 | Test harness | [simctl tests](../../src/rust/simctl/tests/workloads_linux.rs) | Guest discovery/build, QEMU/simir runners, frozen oracle strings | Production runtime hooks |
 | CLI frontend | [simctl](../../src/rust/simctl/main.rs) | Typed CLI/config, command dispatch, traces, GDB stub, exit codes | ISA/device implementation details |
 
 Dependency direction (acyclic): `isa` ← `ir`; `isa` + `ir` ← `hart`; `dialect` ← `platform-ir` ←
-`fabric` ← `devices`/`devir`; `cosim-proto` → `dialect`; `isa` + `hart` + `ir` + `fabric` +
+`fabric` ← `devices`/`devir`; `matrix-ir` → `dialect`; `matrix-kernel` →
+`matrix-ir`/`hostsimd`; `accel` → `matrix-kernel`; `cosim-proto` → `dialect`;
+`isa` + `hart` + `ir` + `fabric` +
 `devices` + `devir` + `platform-ir` + `vhost` + `accel` + `simt` ← `machine`; `machine` ←
 `ffi`; `isa` + `ir` ← `timing`; `simt` → `fabric`/`ir`/`isa`; `vhost` → `fabric`; `simctl` is
 top. Hart never reads a file or knows `0x100000`; that belongs to machine.
