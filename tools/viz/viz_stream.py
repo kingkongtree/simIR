@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import math
 import subprocess
@@ -40,6 +41,20 @@ def fnv1a(text: str) -> int:
     return h
 
 
+def safe_int(value, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            return int(text, 0)
+        except (ValueError, TypeError):
+            return default
+    return default
+
+
 def parse_events(path: Path) -> tuple[list[dict], int]:
     records = []
     skipped = 0
@@ -56,8 +71,12 @@ def parse_events(path: Path) -> tuple[list[dict], int]:
             if not isinstance(obj, dict) or "seq" not in obj or "kind" not in obj:
                 skipped += 1
                 continue
+            seq = obj.get("seq")
+            if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0 or not isinstance(obj.get("kind"), str):
+                skipped += 1
+                continue
             records.append(obj)
-    records.sort(key=lambda e: (int(e.get("seq", 0)), str(e.get("kind", ""))))
+    records.sort(key=lambda e: (e.get("seq", 0), str(e.get("kind", ""))))
     return records, skipped
 
 
@@ -212,11 +231,11 @@ class Transport:
 
 def role_for(event: dict) -> tuple[str, str]:
     kind = str(event.get("kind", "commit"))
-    domain = event.get("domain") or {}
+    domain = event.get("domain") if isinstance(event.get("domain"), dict) else {}
     lane = (
-        f"accel-{domain.get('dma_id', 0)}"
+        f"accel-{safe_int(domain.get('dma_id'), 0)}"
         if domain.get("kind") == "accelerator"
-        else f"hart-{domain.get('hart', 0)}"
+        else f"hart-{safe_int(domain.get('hart'), 0)}"
     )
     if kind == "trap":
         return "trap", "trap-perc"
@@ -226,11 +245,8 @@ def role_for(event: dict) -> tuple[str, str]:
             return "device", "device-io"
         return "access", f"{lane}-mem"
     text = str(event.get("insn_text", "")).lower()
-    insn = str(event.get("insn", ""))
-    try:
-        word = int(insn, 16) if isinstance(insn, str) else int(insn)
-    except ValueError:
-        word = 0
+    insn = event.get("insn", "")
+    word = safe_int(insn, 0) if not isinstance(insn, str) else safe_int(insn, 0)
     if text.startswith(("v", "vf", "vset", "vl")) or (word & 0x7F) == 0x57:
         return "vector", f"{lane}-simd"
     return "commit", lane
@@ -294,10 +310,11 @@ def build_scene(records: list[dict], mode: str, tempo: int, fps: int, session: s
     blocks: dict[str, int] = {}
     filter_from = seq_from if seq_from is not None else -1
     filter_to = seq_to if seq_to is not None else 1 << 62
-    selected = [e for e in records if filter_from <= int(e.get("seq", 0)) <= filter_to]
+    selected = [e for e in records if filter_from <= safe_int(e.get("seq"), 0) <= filter_to]
     for idx, event in enumerate(selected):
-        seq = int(event.get("seq", idx))
-        nxt = int(selected[idx + 1].get("seq", seq + 1)) if idx + 1 < len(selected) else seq + 1
+        seq = safe_int(event.get("seq"), idx)
+        nxt = safe_int(selected[idx + 1].get("seq"), seq + 1) if idx + 1 < len(selected) else seq + 1
+        pc = safe_int(event.get("pc"), 0)
         role, row_id = role_for(event)
         tick = tick_for_seq(seq, mode)
         duration = max(1, nxt - seq) if mode == "diagnostic" else (240 if role == "vector" else 120)
@@ -312,28 +329,28 @@ def build_scene(records: list[dict], mode: str, tempo: int, fps: int, session: s
             "end_ms": ms_for_tick(tick + duration, tempo),
             "label": str(event.get("insn_text") or event.get("access") or event.get("cause") or role),
             "source_seq": seq,
-            "pc": int(event.get("pc", 0)),
+            "pc": pc,
         }
         spans.append(span)
         if role == "trap":
             rows.setdefault("trap-perc", {"id": "trap-perc", "role": "trap", "color": ROLE_COLORS["trap"], "muted": False})
             edges.append({"from": role_row_for(event), "to": "trap-perc", "source_seq": seq, "tick": tick})
         elif role in ("access", "device"):
-            domain = event.get("domain") or {}
-            src = f"accel-{domain.get('dma_id', 0)}" if domain.get("kind") == "accelerator" else f"hart-{domain.get('hart', 0)}"
-            dst = f"device-0x{int(event.get('addr', 0)):x}" if role == "device" else "memory"
+            domain = event.get("domain") if isinstance(event.get("domain"), dict) else {}
+            src = f"accel-{safe_int(domain.get('dma_id'), 0)}" if domain.get("kind") == "accelerator" else f"hart-{safe_int(domain.get('hart'), 0)}"
+            dst = f"device-0x{safe_int(event.get('addr'), 0):x}" if role == "device" else "memory"
             if dst not in rows:
                 rows[dst] = {"id": dst, "role": role, "color": ROLE_COLORS[role], "muted": False}
             edges.append({"from": src, "to": dst, "source_seq": seq, "tick": tick})
         elif role == "commit":
-            block = int(event.get("pc", 0)) >> 8
+            block = pc >> 8
             lane = role_row_for(event)
             if blocks.get(lane) != block:
                 blocks[lane] = block
                 ftick = tick
                 fdur = 1 if mode == "diagnostic" else 480
                 rows.setdefault("function-phrases", {"id": "function-phrases", "role": "function", "color": ROLE_COLORS["function"], "muted": False})
-                spans.append({"id": f"fn:{seq}:{lane}", "row": "function-phrases", "role": "function", "start_tick": ftick, "end_tick": ftick + fdur, "start_ms": ms_for_tick(ftick, tempo), "end_ms": ms_for_tick(ftick + fdur, tempo), "label": f"{lane} block 0x{block:x}", "source_seq": seq, "pc": int(event.get("pc", 0))})
+                spans.append({"id": f"fn:{seq}:{lane}", "row": "function-phrases", "role": "function", "start_tick": ftick, "end_tick": ftick + fdur, "start_ms": ms_for_tick(ftick, tempo), "end_ms": ms_for_tick(ftick + fdur, tempo), "label": f"{lane} block 0x{block:x}", "source_seq": seq, "pc": pc})
     if dialect_names:
         rows.setdefault("dialect-lowering", {"id": "dialect-lowering", "role": "dialect", "color": ROLE_COLORS["dialect"], "muted": False})
         for idx, label in enumerate(dialect_names):
@@ -370,6 +387,10 @@ def build_scene(records: list[dict], mode: str, tempo: int, fps: int, session: s
         "transformer_graph": "available" if graph_present else "unavailable: pass --graph nodes/edges JSON",
         "raw_evidence": "complete: source_seq retained; scene may be sampled/dropped explicitly",
     }
+    all_edges = len(edges)
+    max_edges = 4096
+    kept_edges = edges[:max_edges]
+    dropped_edges = max(0, all_edges - len(kept_edges))
     scene = {
         "schema": SCENE_SCHEMA,
         "session": session,
@@ -379,9 +400,9 @@ def build_scene(records: list[dict], mode: str, tempo: int, fps: int, session: s
         "ppqn": PPQN,
         "rows": sorted_rows,
         "spans": spans,
-        "edges": edges[:4096],
-        "dropped": {"rows": dropped_rows, "spans": dropped_spans},
-        "limits": {"max_rows": max_rows, "max_spans": max_spans},
+        "edges": kept_edges,
+        "dropped": {"rows": dropped_rows, "spans": dropped_spans, "edges": dropped_edges},
+        "limits": {"max_rows": max_rows, "max_spans": max_spans, "max_edges": max_edges},
         "sampled": sampled,
         "degraded": degraded,
         "accessibility": {
@@ -395,28 +416,67 @@ def build_scene(records: list[dict], mode: str, tempo: int, fps: int, session: s
 
 
 def role_row_for(event: dict) -> str:
-    domain = event.get("domain") or {}
-    return f"accel-{domain.get('dma_id', 0)}" if domain.get("kind") == "accelerator" else f"hart-{domain.get('hart', 0)}"
+    domain = event.get("domain") if isinstance(event.get("domain"), dict) else {}
+    return f"accel-{safe_int(domain.get('dma_id'), 0)}" if domain.get("kind") == "accelerator" else f"hart-{safe_int(domain.get('hart'), 0)}"
+
+
+def frame_stats(scene: dict, fps: int, max_frames: int, start_ms: int) -> dict:
+    spans = scene["spans"]
+    end_ms = max((s["end_ms"] for s in spans), default=0)
+    total_frames = max(1, int(math.ceil(end_ms * fps / 1000.0))) if end_ms > 0 else 1
+    first_frame = start_ms * fps // 1000
+    first_frame = max(0, min(first_frame, max(0, total_frames - 1))) if start_ms > 0 else 0
+    last_frame = min(total_frames, first_frame + max_frames)
+    return {
+        "total_frames": total_frames,
+        "frame_start": first_frame,
+        "frame_end": last_frame - 1 if last_frame > first_frame else first_frame,
+        "frames": max(0, last_frame - first_frame),
+        "truncated": total_frames > max_frames or first_frame > 0,
+        "start_ms": int(round(first_frame * 1000.0 / fps)),
+        "end_ms": int(round((last_frame - 1) * 1000.0 / fps)) if last_frame > first_frame else 0,
+    }
 
 
 def build_frames(scene: dict, tempo: int, fps: int, max_frames: int, start_ms: int = 0) -> list[dict]:
     spans = scene["spans"]
-    end_ms = max((s["end_ms"] for s in spans), default=0)
-    last_frame = min(max_frames, max(1, int(math.ceil(end_ms * fps / 1000.0)) + 1))
-    frames = []
+    stats = frame_stats(scene, fps, max_frames, start_ms)
+    total_frames = stats["total_frames"]
+    first_frame = stats["frame_start"]
+    last_frame = first_frame + stats["frames"]
+    by_id = {s["id"]: s for s in spans}
+    starts = sorted(spans, key=lambda s: (s["start_ms"], s["id"]))
+    ends = sorted(spans, key=lambda s: (s["end_ms"], s["id"]))
+    active: set[str] = set()
     prev_active: set[str] = set()
-    for frame_idx in range(last_frame):
+    si = 0
+    ei = 0
+    frames = []
+    first_ms = int(round(first_frame * 1000.0 / fps))
+    # Initialize active spans at the window start without emitting earlier frames.
+    while si < len(starts) and starts[si]["start_ms"] <= first_ms:
+        active.add(starts[si]["id"])
+        si += 1
+    while ei < len(ends) and ends[ei]["end_ms"] <= first_ms:
+        active.discard(ends[ei]["id"])
+        ei += 1
+    for offset, frame_idx in enumerate(range(first_frame, last_frame)):
         ms = int(round(frame_idx * 1000.0 / fps))
         tick = tick_for_frame(frame_idx, tempo, fps)
-        active = {s["id"] for s in spans if s["start_ms"] <= ms < s["end_ms"]}
-        if frame_idx == 0:
-            frames.append({"schema": FRAME_SCHEMA, "frame": 0, "ms": ms, "tick": tick, "keyframe": True, "spans": [s for s in spans if s["id"] in active], "active_count": len(active), "sampled": scene["sampled"]})
+        if offset > 0:
+            while si < len(starts) and starts[si]["start_ms"] <= ms:
+                active.add(starts[si]["id"])
+                si += 1
+            while ei < len(ends) and ends[ei]["end_ms"] <= ms:
+                active.discard(ends[ei]["id"])
+                ei += 1
+        if offset == 0:
+            frames.append({"schema": FRAME_SCHEMA, "frame": frame_idx, "ms": ms, "tick": tick, "keyframe": True, "spans": [by_id[i] for i in sorted(active)], "active_count": len(active), "sampled": scene["sampled"]})
         else:
             added_ids = active - prev_active
             removed_ids = prev_active - active
-            by_id = {s["id"]: s for s in spans}
             frames.append({"schema": FRAME_SCHEMA, "frame": frame_idx, "ms": ms, "tick": tick, "keyframe": False, "added": [by_id[i] for i in sorted(added_ids)], "removed": sorted(removed_ids), "active_count": len(active), "sampled": scene["sampled"]})
-        prev_active = active
+        prev_active = set(active)
     return frames
 
 
@@ -430,7 +490,8 @@ def render_svg(scene: dict, ms: int | None = None) -> str:
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">', '<rect width="100%" height="100%" fill="#111820"/>']
     row_order = list(rows)
     for idx, row in enumerate(rows.values()):
-        out.append(f'<text x="4" y="{18 + idx * row_h}" fill="#dbe7f3" font-size="10" font-family="monospace">{row["id"]}</text>')
+        label = html.escape(str(row["id"]))
+        out.append(f'<text x="4" y="{18 + idx * row_h}" fill="#dbe7f3" font-size="10" font-family="monospace">{label}</text>')
     for span in scene["spans"]:
         if ms is not None and not (span["start_ms"] <= ms < span["end_ms"]):
             continue
@@ -447,11 +508,18 @@ def render_svg(scene: dict, ms: int | None = None) -> str:
 
 
 def render_html(scene: dict, frames: list[dict]) -> str:
-    payload = json.dumps({"scene": scene, "frames": frames}, sort_keys=True, separators=(",", ":"))
+    payload = (
+        json.dumps({"scene": scene, "frames": frames}, sort_keys=True, separators=(",", ":"))
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+    session = html.escape(str(scene.get("session", "")))
+    mode = html.escape(str(scene.get("mode", "")))
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>simIR viz trace</title>
 <style>body{{margin:0;background:#111820;color:#dbe7f3;font-family:monospace}}canvas{{display:block}}#hud{{padding:6px}}</style></head>
-<body><div id="hud">simIR trace scene ({scene['session']}, {scene['mode']}, rows={len(scene['rows'])}, spans={len(scene['spans'])})</div>
+<body><div id="hud">simIR trace scene ({session}, {mode}, rows={len(scene['rows'])}, spans={len(scene['spans'])})</div>
 <canvas id="c" width="1200" height="400"></canvas>
 <script id="data" type="application/json">{payload}</script>
 <script>
@@ -495,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-rows", type=int, default=64)
     parser.add_argument("--max-spans", type=int, default=200000)
     parser.add_argument("--max-frames", type=int, default=120)
+    parser.add_argument("--start-ms", type=int, default=0, help="frame window start in milliseconds (absolute transport frame numbering)")
     parser.add_argument("--seq-from", type=int)
     parser.add_argument("--seq-to", type=int)
     parser.add_argument("--with-audio", action="store_true", help="invoke tools/sonify --stream and save audio.jsonl")
@@ -503,8 +572,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.tempo < 20 or args.tempo > 400 or args.fps < 1 or args.fps > 120:
         die("invalid_argument", "invalid tempo/fps", "use tempo 20..400 and fps 1..120")
-    if args.max_rows < 1 or args.max_spans < 1 or args.max_frames < 1:
-        die("invalid_argument", "limits must be positive", "max_rows/max_spans/max_frames must be >= 1")
+    if args.max_rows < 1 or args.max_spans < 1 or args.max_frames < 1 or args.start_ms < 0:
+        die("invalid_argument", "limits must be positive", "max_rows/max_spans/max_frames >= 1 and start_ms >= 0")
+    if args.seq_from is not None and args.seq_from < 0:
+        die("invalid_argument", "seq_from must be >= 0", "use a non-negative seq window")
+    if args.seq_to is not None and args.seq_to < 0:
+        die("invalid_argument", "seq_to must be >= 0", "use a non-negative seq window")
+    if args.seq_from is not None and args.seq_to is not None and args.seq_to < args.seq_from:
+        die("invalid_argument", "seq_to < seq_from", "ensure seq_to >= seq_from")
     dialect_path = Path(args.dialect) if args.dialect else None
     session_dir = Path(args.session) if args.session else None
     if session_dir is not None:
@@ -529,14 +604,15 @@ def main(argv: list[str] | None = None) -> int:
     dialect_names = load_dialect(dialect_path)
     graph_nodes, graph_edges, graph_present = load_graph(Path(args.graph) if args.graph else None)
     scene, stats = build_scene(records, args.mode, args.tempo, args.fps, session_id, dialect_names, graph_nodes, graph_edges, graph_present, args.max_rows, args.max_spans, args.seq_from, args.seq_to)
-    frames = build_frames(scene, args.tempo, args.fps, args.max_frames)
+    frames = build_frames(scene, args.tempo, args.fps, args.max_frames, args.start_ms)
+    fstats = frame_stats(scene, args.fps, args.max_frames, args.start_ms)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     scene_path = out / "scene.json"
     transport_path = out / "transport.json"
     frames_path = out / "frames.jsonl"
     manifest_path = out / "manifest.json"
-    scene_text = json.dumps(scene, indent=2, sort_keys=True) + "\n"
+    scene_text = json.dumps(scene, sort_keys=True, separators=(",", ":")) + "\n"
     scene_path.write_text(scene_text, encoding="utf-8")
     transport_path.write_text(json.dumps(transport.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     frames_path.write_text("".join(json.dumps(f, sort_keys=True, separators=(",", ":")) + "\n" for f in frames), encoding="utf-8")
@@ -563,6 +639,14 @@ def main(argv: list[str] | None = None) -> int:
         "scene_sha256": hashlib.sha256(scene_text.encode("utf-8")).hexdigest(),
         "sampled": scene["sampled"],
         "dropped": scene["dropped"],
+        "frames_total": fstats["total_frames"],
+        "frames_truncated": fstats["truncated"],
+        "frame_window": {
+            "start_frame": fstats["frame_start"],
+            "end_frame": fstats["frame_end"],
+            "start_ms": fstats["start_ms"],
+            "end_ms": fstats["end_ms"],
+        },
         "sample_stride": stats["sample_stride"],
         "degraded": scene["degraded"],
         "sources": {"events": str(events_path), "dialect": str(dialect_path) if dialect_path else None, "graph": str(args.graph) if args.graph else None},

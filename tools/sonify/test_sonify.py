@@ -243,6 +243,53 @@ class SonifyTests(unittest.TestCase):
         self.assertTrue(all(n["tick"] % 120 == 0 for n in art_notes))
         self.assertTrue(any(n["role"] == "vector" for n in art_notes))
 
+    def test_malformed_stream_and_offline_inputs_skip_explicitly(self) -> None:
+        bad = self.dir / "malformed.jsonl"
+        raw_lines = [
+            "not json",
+            json.dumps(["not", "an", "object"]),
+            json.dumps({"kind": "commit"}),
+            json.dumps({"seq": True, "kind": "commit"}),
+            json.dumps({"seq": -1, "kind": "commit"}),
+            json.dumps({"seq": "3", "kind": "commit"}),
+            json.dumps({"seq": 3, "kind": 7}),
+            json.dumps({"schema": "simir.trace.view/0.1", "seq": 1, "kind": "commit",
+                        "pc": "0x10", "insn": "not-hex", "insn_text": None, "domain": "hart"}),
+            json.dumps({"schema": "simir.trace.view/0.1", "seq": 2, "kind": "access",
+                        "pc": {}, "addr": [], "attrs": [], "access": {}, "width": "bogus",
+                        "domain": {"kind": "hart", "hart": "bad"}}),
+        ]
+        payload = "\n".join(raw_lines) + "\n"
+        bad.write_text(payload, encoding="utf-8")
+        out = self.dir / "malformed.mid"
+        report = self.dir / "malformed.json"
+        res = self.run_cli("--input", str(bad), "--mode", "diagnostic", "--out", str(out), "--report", str(report))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        rep = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(rep["input_events"], 2)
+        self.assertEqual(rep["skipped_lines"], 7)
+        self.assertGreater(rep["notes"], 0)
+        for track in midi_summary(out.read_bytes())["tracks"]:
+            self.assertTrue(all(0 <= pitch <= 127 and 1 <= vel <= 127 for _, pitch, vel in track["notes_on"]))
+        stream = subprocess.run(
+            [sys.executable, str(SCRIPT), "--stream", "--mode", "diagnostic", "--tempo", "120"],
+            input=payload, capture_output=True, text=True,
+        )
+        self.assertEqual(stream.returncode, 0, stream.stderr)
+        self.assertIn("valid_events=2", stream.stderr)
+        self.assertIn("skipped=7", stream.stderr)
+        notes = [json.loads(line) for line in stream.stdout.splitlines() if line.strip()]
+        self.assertTrue(notes)
+        self.assertTrue(all(n["schema"] == "simir.sonify.stream/0.1" for n in notes))
+        self.assertTrue(all(n["seq"] in (1, 2) for n in notes))
+        self.assertTrue(all(0 <= n["pitch"] <= 127 and 1 <= n["velocity"] <= 127 for n in notes))
+        missing = subprocess.run(
+            [sys.executable, str(SCRIPT), "--stream", "--session", str(self.dir / "missing")],
+            input="", capture_output=True, text=True,
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("no events.jsonl", missing.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

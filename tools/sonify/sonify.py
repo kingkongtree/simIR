@@ -38,6 +38,20 @@ def fnv1a(text: str) -> int:
     return h
 
 
+def safe_int(value, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            return int(text, 0)
+        except (ValueError, TypeError):
+            return default
+    return default
+
+
 def stable_unit(seq: int, salt: str) -> float:
     return (fnv1a(f"{seq}:{salt}") % 1000) / 1000.0
 
@@ -91,6 +105,10 @@ def parse_records(path: Path) -> tuple[list[dict], int]:
             if not isinstance(obj, dict) or "seq" not in obj or "kind" not in obj:
                 skipped += 1
                 continue
+            seq = obj.get("seq")
+            if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0 or not isinstance(obj.get("kind"), str):
+                skipped += 1
+                continue
             records.append(obj)
     return records, skipped
 
@@ -117,15 +135,15 @@ def is_vector(event: dict) -> bool:
 
 
 def lane_name(event: dict) -> str:
-    domain = event.get("domain") or {}
+    domain = event.get("domain") if isinstance(event.get("domain"), dict) else {}
     kind = domain.get("kind", "hart")
     if kind == "accelerator":
-        return f"accel-{domain.get('dma_id', 0)}"
-    return f"hart-{domain.get('hart', 0)}"
+        return f"accel-{safe_int(domain.get('dma_id', 0), 0)}"
+    return f"hart-{safe_int(domain.get('hart', 0), 0)}"
 
 
 def privilege(event: dict) -> str:
-    domain = event.get("domain") or {}
+    domain = event.get("domain") if isinstance(event.get("domain"), dict) else {}
     return str(domain.get("privilege", "u"))
 
 
@@ -176,22 +194,22 @@ def build_score(records: list[dict], mode: str, tempo: int, dialect_names: list[
             )
         return lane_tracks[name]
 
-    ordered = sorted(records, key=lambda e: (int(e.get("seq", 0)), str(e.get("kind", ""))))
+    ordered = sorted(records, key=lambda e: (safe_int(e.get("seq", 0), 0), str(e.get("kind", ""))))
     n = len(ordered)
     function_events: list[tuple[int, int, int, str]] = []  # start_seq, end_seq, pc_block, lane
     current_func: tuple[int, int, int, str] | None = None
     for idx, event in enumerate(ordered):
-        seq = int(event.get("seq", idx))
-        nxt = int(ordered[idx + 1].get("seq", seq + 1)) if idx + 1 < n else seq + 1
+        seq = safe_int(event.get("seq", idx), idx)
+        nxt = safe_int(ordered[idx + 1].get("seq", seq + 1), seq + 1) if idx + 1 < n else seq + 1
         kind = str(event.get("kind", "commit"))
-        pc = int(event.get("pc", 0))
+        pc = safe_int(event.get("pc", 0), 0)
         lane = lane_name(event)
         priv = privilege(event)
         tick = seq if diagnostic else (seq // step_div) * quant
         base_dur = max(1, nxt - seq) if diagnostic else 120
         if kind == "trap":
             track = track_for("trap-perc", "trap", 0)
-            cause = int(event.get("cause", 0))
+            cause = safe_int(event.get("cause", 0), 0)
             pitch = 36 + (cause % 12) if diagnostic else 36 + ARTISTIC_SCALE[cause % 5]
             notes.append(Note(track.name, track.channel, tick, base_dur, pitch, 112, 0, "trap", seq))
             roles_seen["trap"] += 1
@@ -204,8 +222,8 @@ def build_score(records: list[dict], mode: str, tempo: int, dialect_names: list[
             role = "device" if device else "access"
             name = "device-io" if device else f"{lane}-mem"
             track = track_for(name, role, 0 if device else 24)
-            addr = int(event.get("addr", 0))
-            width = int(event.get("width", 1))
+            addr = safe_int(event.get("addr", 0), 0)
+            width = safe_int(event.get("width", 1), 1)
             raw_pitch = (addr & 0xFF) ^ (width * 7) ^ (fnv1a(access_kind) % 24)
             pitch = (24 + raw_pitch % 60) if diagnostic else snap_to_scale(ARTISTIC_ROOT, raw_pitch, ARTISTIC_SCALE)
             vel = 70 + min(40, width * 4) + (10 if device else 0) + (10 if access_kind == "store" else 0)
@@ -249,9 +267,9 @@ def build_score(records: list[dict], mode: str, tempo: int, dialect_names: list[
         if current_func is None or current_func[2] != block or current_func[3] != lane:
             if current_func is not None:
                 function_events.append(current_func)
-            current_func = (int(event.get("seq", idx)), int(event.get("seq", idx)), block, lane)
+            current_func = (seq, seq, block, lane)
         else:
-            current_func = (current_func[0], int(event.get("seq", idx)), block, lane)
+            current_func = (current_func[0], seq, block, lane)
     if current_func is not None:
         function_events.append(current_func)
 
@@ -335,8 +353,8 @@ def stream_pad_events(dialect_names: list[str], mode: str, tempo: int) -> list[d
 def stream_event_notes(event: dict, mode: str, tempo: int, blocks: dict[str, int]) -> list[dict]:
     """Map one TraceRecord to real-time stream note events with stable lane/channel mapping."""
     diagnostic = mode == "diagnostic"
-    seq = int(event.get("seq", 0))
-    pc = int(event.get("pc", 0))
+    seq = safe_int(event.get("seq", 0), 0)
+    pc = safe_int(event.get("pc", 0), 0)
     kind = str(event.get("kind", "commit"))
     lane = lane_name(event)
     priv = privilege(event)
@@ -363,7 +381,7 @@ def stream_event_notes(event: dict, mode: str, tempo: int, blocks: dict[str, int
         }
 
     if kind == "trap":
-        cause = int(event.get("cause", 0))
+        cause = safe_int(event.get("cause", 0), 0)
         pitch = 36 + (cause % 12) if diagnostic else 36 + ARTISTIC_SCALE[cause % 5]
         return [emit("trap-perc", "trap", pitch, 112, 0)] + _stream_function_note(event, mode, tempo, blocks, seq, pc, lane)
     if kind == "access":
@@ -372,8 +390,8 @@ def stream_event_notes(event: dict, mode: str, tempo: int, blocks: dict[str, int
         device = "device" in attrs.lower() or "mmio" in attrs.lower()
         role = "device" if device else "access"
         track = "device-io" if device else f"{lane}-mem"
-        addr = int(event.get("addr", 0))
-        width = int(event.get("width", 1))
+        addr = safe_int(event.get("addr", 0), 0)
+        width = safe_int(event.get("width", 1), 1)
         raw_pitch = (addr & 0xFF) ^ (width * 7) ^ (fnv1a(access_kind) % 24)
         pitch = (24 + raw_pitch % 60) if diagnostic else snap_to_scale(ARTISTIC_ROOT, raw_pitch, ARTISTIC_SCALE)
         vel = 70 + min(40, width * 4) + (10 if device else 0) + (10 if access_kind == "store" else 0)
@@ -658,6 +676,10 @@ def run_stream(args: argparse.Namespace, dialect_path: Path | None) -> int:
                 skipped += 1
                 continue
             if not isinstance(event, dict) or "seq" not in event or "kind" not in event:
+                skipped += 1
+                continue
+            seq = event.get("seq")
+            if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0 or not isinstance(event.get("kind"), str):
                 skipped += 1
                 continue
             valid += 1

@@ -57,9 +57,12 @@ transport owns the shared playhead (`tick/ms`), lookahead scheduling (WebAudio o
 synth), backpressure/decimation on overload, while canonical trace evidence stays unchanged.
 `--stream` reads stdin or `--input/--session`, emits dialect padding events at tick 0 when
 `--dialect`/session `dialect.json` is available, and emits per-lane function phrase notes on PC
-block boundaries. Real-time diagnostic mode still preserves lane/channel mapping and SIMD/trap
-semantics; if live event rate exceeds audio scheduling capacity, the GUI must report dropped
-score notes explicitly (raw evidence remains complete).
+block boundaries. Malformed JSONL lines/records and invalid `seq`/`kind` are skipped and counted
+explicitly (`skipped_lines` in offline reports, `skipped=` on stream stderr); malformed
+numeric/domain fields default safely instead of crashing. Real-time diagnostic mode still
+preserves lane/channel mapping and SIMD/trap semantics; if live event rate exceeds audio
+scheduling capacity, the GUI must report dropped score notes explicitly (raw evidence remains
+complete).
 
 ## Verification
 
@@ -70,8 +73,9 @@ bash scripts/check-sonify.sh
 
 Tests cover diagnostic multi-lane MIDI (hart/SMT, SIMD chords, trap channel 9, function
 and dialect layers), artistic grid/scale quantization, deterministic byte-identical
-repeat, Faust/Mojo/all outputs, session-directory input and error paths, and the
-`--stream` JSONL transport (determinism, tick/ms sync, chord/lane/trap/channel mapping).
+repeat, Faust/Mojo/all outputs, session-directory input and error paths, malformed
+offline/stream input recovery with explicit skip counts, and the `--stream` JSONL transport
+(determinism, tick/ms sync, chord/lane/trap/channel mapping).
 
 ## Limits
 
