@@ -1,0 +1,56 @@
+{
+  "schema": "simir.recipe/0.1",
+  "id": "add-guest-test",
+  "title": "Add a guest test or workload and verify it as evidence",
+  "audience": "customizer",
+  "min_version": "0.6.0",
+  "prerequisites": [
+    "README.md quick start and simir --help",
+    "tests/README.md workload rules",
+    "docs/dev/cli-config-testing.md §3 workload gate architecture"
+  ],
+  "doc_refs": [
+    {"locator": "tests/README.md", "anchor": "tests"},
+    {"locator": "docs/dev/cli-config-testing.md", "anchor": "3-workload-gate-architecture"},
+    {"locator": "docs/dev/interfaces.md", "anchor": "4-6-mcp-client-boundary"}
+  ],
+  "steps": [
+    {
+      "id": "inspect-capabilities",
+      "intent": "Confirm available guest workloads, profiles and bounded tool capabilities before editing.",
+      "tools": ["simir.capabilities", "simir.config_schema", "simir.config_validate"],
+      "commands": ["simir --help", "simir doctor"],
+      "evidence": ["capability catalog 25 tools", "validated config schema"],
+      "failure": "stop and fix environment/config validation errors before adding a workload"
+    },
+    {
+      "id": "add-workload",
+      "intent": "Add the guest source under tests/linux or the matching tests layout and register it in the workload gate.",
+      "tools": ["simir.config_validate"],
+      "commands": ["simir --print-config", "cargo test --workspace --release"],
+      "evidence": ["guest test listed in tests/README.md", "Rust integration test invokes workload gate"],
+      "failure": "if the workload is not discovered, check the tests layout and gate registration"
+    },
+    {
+      "id": "run-and-collect",
+      "intent": "Run the workload under the intended accuracy surface and collect bounded evidence.",
+      "tools": ["simir.session_start", "simir.session_status", "simir.trace_summary", "simir.events_query"],
+      "commands": ["simir run --help"],
+      "evidence": ["exit marker/checksum", "event summary with raw drill-down reference"],
+      "failure": "if the guest hangs or traps, open the session log and query trap/memory evidence"
+    },
+    {
+      "id": "record-evidence",
+      "intent": "Update the documented test inventory or coverage evidence only after the gate passes.",
+      "tools": ["simir.render_view"],
+      "commands": ["bash scripts/check-docs.sh", "bash scripts/check.sh"],
+      "evidence": ["docs/dev/cli-config-testing.md §7 updated", "check-docs and full check pass"],
+      "failure": "do not claim coverage; revert or record the uncovered statement with a linked issue"
+    }
+  ],
+  "validation": [
+    "python3 tools/kb/kb.py recipes validate",
+    "bash scripts/check-docs.sh",
+    "bash scripts/check-kb-knowledge.sh"
+  ]
+}

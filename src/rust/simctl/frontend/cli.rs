@@ -78,7 +78,7 @@ fn parse_profile(value: &str) -> Result<ProfileArg, String> {
 }
 
 impl ProfileArg {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             ProfileArg::Base => "base",
             ProfileArg::Sstc => "sstc",
@@ -98,7 +98,7 @@ impl ProfileArg {
         }
     }
 
-    fn profile(self) -> isa::Profile {
+    pub(crate) fn profile(self) -> isa::Profile {
         match self {
             ProfileArg::Base => isa::Profile::rv64imafdc_zicsr_zifencei_zba_zbb_zbs(),
             ProfileArg::Sstc => {
@@ -2829,6 +2829,7 @@ Usage:
                  [--accuracy ...] [--speed ...] [--accel ...] [--no-accel ...]
                  [--symbols FILE]...
                  [--checkpoint-in FILE] [--checkpoint-out FILE]
+  simir mcp [--profile user|developer] [--workspace DIR]     local stdio MCP server (JSON-RPC 2.0)
   simir --version                                  print version, profile and build artifact
   simir --help                                     print this help
 

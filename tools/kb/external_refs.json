@@ -1,0 +1,95 @@
+{
+  "schema": "simir.external_refs/0.1",
+  "refs": [
+    {
+      "id": "riscv-isa-manual",
+      "title": "RISC-V ISA manuals (Unprivileged, Privileged, Cryptography)",
+      "domain": "isa",
+      "version": "manual snapshot 20260120; Crypto v1.0.1",
+      "url": "https://github.com/riscv/riscv-isa-manual",
+      "license": "CC-BY-4.0",
+      "source": "docs/dev/upstream-sync.md",
+      "notes": "Ratified specifications; metadata-only reference, no spec text vendored."
+    },
+    {
+      "id": "riscv-debug-spec",
+      "title": "RISC-V Debug Specification",
+      "domain": "isa",
+      "version": "v1.0 (ratified 2025-02-21)",
+      "url": "https://github.com/riscv/riscv-debug-spec",
+      "license": "CC-BY-4.0",
+      "source": "docs/dev/upstream-sync.md",
+      "notes": "Debug register/trigger semantics reference; metadata only."
+    },
+    {
+      "id": "mlir-llvm",
+      "title": "MLIR / LLVM project",
+      "domain": "compiler",
+      "version": "LLVM 21.1.8",
+      "url": "https://github.com/llvm/llvm-project",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "source": "docs/dev/upstream-sync.md",
+      "notes": "Compiler, dialect lowering and toolchain reference; environment pin, not vendored."
+    },
+    {
+      "id": "iree",
+      "title": "IREE compiler and workload pipeline",
+      "domain": "compiler",
+      "version": "ff95df24 (2026-12-29); 3.14.0rc20261115 env",
+      "url": "https://github.com/iree-org/iree",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "source": "docs/dev/upstream-sync.md",
+      "notes": "Offline fixture and env-level reference; not vendored or built."
+    },
+    {
+      "id": "qemu",
+      "title": "QEMU RISC-V system emulation",
+      "domain": "oracle",
+      "version": "11.2.0 frozen oracle; 11.1.3 previous oracle",
+      "url": "https://github.com/qemu/qemu",
+      "license": "GPL-2.0-only",
+      "source": "docs/dev/upstream-sync.md",
+      "notes": "Differential oracle reference; metadata and probe pins only."
+    },
+    {
+      "id": "gem5",
+      "title": "GEM5 reference simulator",
+      "domain": "oracle",
+      "version": "v26.0.0.0 RiscvO3CPU and RVV presets",
+      "url": "https://github.com/gem5/gem5",
+      "license": "BSD-3-Clause",
+      "source": "docs/dev/upstream-sync.md",
+      "notes": "Reference harness version; metadata only."
+    },
+    {
+      "id": "linux-kernel",
+      "title": "Linux kernel",
+      "domain": "os",
+      "version": "7.3 LTS (lean base and full-config Images)",
+      "url": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
+      "license": "GPL-2.0-only",
+      "source": "docs/dev/upstream-sync.md",
+      "notes": "OS asset pin; sha256 pins live in cli-config-testing.md section 6."
+    },
+    {
+      "id": "opensbi",
+      "title": "OpenSBI firmware",
+      "domain": "firmware",
+      "version": "v1.9 fw_dynamic.bin",
+      "url": "https://github.com/riscv-software-src/opensbi",
+      "license": "BSD-2-Clause",
+      "source": "docs/dev/upstream-sync.md",
+      "notes": "Firmware asset pin; sha256 pin lives in cli-config-testing.md section 6."
+    },
+    {
+      "id": "zephyr",
+      "title": "Zephyr RTOS and SDK",
+      "domain": "os",
+      "version": "Zephyr v4.4.3; SDK 1.0.1",
+      "url": "https://github.com/zephyrproject-rtos/zephyr",
+      "license": "Apache-2.0",
+      "source": "docs/dev/upstream-sync.md",
+      "notes": "RTOS workload target pin; metadata only."
+    }
+  ]
+}

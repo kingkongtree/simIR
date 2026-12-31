@@ -32,6 +32,7 @@ decision on 2026-12-31; closing them does not reclassify deferred work.
 | [HOST-03](docs/ISSUES.md#host-03) | RUNTIME | KVM guest second-vCPU preemption gap | HOST-02 → HOST-03 | no | 3 | 4 | 4 | 2.45 | Open | [HOST-03](docs/ISSUES.md#host-03) |
 | [PLAT-04](docs/ISSUES.md#plat-04) | PLATFORM | OpenHarmony RISC-V platform entry | PLAT-01 (covered) → PLAT-04; COV-12 (covered, standard system) | yes | 3 | 4 | 4 | 2.45 | Open | [PLAT-04](docs/ISSUES.md#plat-04) |
 | [COV-15](docs/ISSUES.md#cov-15) | COVERAGE | Qwen/DeepSeek MCU-style tiny-model and compiler/feedback infrastructure | owner reopened; self-trained/distilled tiny model + llama2.c-like weights | yes | 3 | 4 | 4 | 2.45 | Open | [COV-15](docs/ISSUES.md#cov-15) |
+| [TOOL-07](docs/ISSUES.md#tool-07) | TOOLING | Agent/MCP workbench and direct-manipulation trace/dialect GUI | none | yes | 3 | 4 | 4 | 2.45 | Open | [TOOL-07](docs/ISSUES.md#tool-07) |
 | [ISA-02](docs/ISSUES.md#isa-02) | ISA | Security and isolation subset after ADR (Smmtt/CoVE/AP-TEE/IOPMP) | ISA-08 → ISA-02 | no | 2 | 5 | 5 | 1.45 | Open | [ISA-02](docs/ISSUES.md#isa-02) |
 
 

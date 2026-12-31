@@ -1,0 +1,13 @@
+[package]
+name = "trace-view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+ir = { path = "../ir" }
+isa = { path = "../isa" }
+
+[lib]
+path = "lib.rs"

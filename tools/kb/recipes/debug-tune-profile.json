@@ -1,0 +1,56 @@
+{
+  "schema": "simir.recipe/0.1",
+  "id": "debug-tune-profile",
+  "title": "Debug, profile and tune a guest session from evidence",
+  "audience": "novice",
+  "min_version": "0.6.0",
+  "prerequisites": [
+    "README.md quick start",
+    "docs/dev/cli-config-testing.md frontend/configuration and test harness sections",
+    "docs/performance/README.md mandatory perf workflow"
+  ],
+  "doc_refs": [
+    {"locator": "docs/dev/cli-config-testing.md", "anchor": "1-frontend-and-configuration-architecture"},
+    {"locator": "docs/performance/README.md", "anchor": "mandatory-perf-workflow"},
+    {"locator": "docs/dev/interfaces.md", "anchor": "4-6-mcp-client-boundary"}
+  ],
+  "steps": [
+    {
+      "id": "inspect-status",
+      "intent": "Read session state, progress, logs and capabilities before changing anything.",
+      "tools": ["simir.capabilities", "simir.session_status", "simir.session_log"],
+      "commands": ["simir --help", "simir doctor"],
+      "evidence": ["state machine state", "structured session log entries"],
+      "failure": "if the state is unavailable, start or restore a session before tuning"
+    },
+    {
+      "id": "collect-profile",
+      "intent": "Capture bounded timing/profile summaries and event slices with exact/sampled markers.",
+      "tools": ["simir.trace_summary", "simir.events_query", "simir.render_view"],
+      "commands": ["simir timing", "bash scripts/check-perf.sh"],
+      "evidence": ["timing summary with counters/ranges", "bounded event slices with raw drill-down"],
+      "failure": "if sampled/truncated markers are set, narrow the window or run an offline exact report"
+    },
+    {
+      "id": "isolate-cause",
+      "intent": "Correlate PC/symbol hotspots, memory accesses and traps to isolate the bottleneck or failure.",
+      "tools": ["simir.events_query", "simir.event_detail", "simir.view_spec"],
+      "commands": ["simir --print-config"],
+      "evidence": ["event detail with provenance", "raw evidence references preserved"],
+      "failure": "do not replace raw evidence with a summary; request the referenced range"
+    },
+    {
+      "id": "verify-change",
+      "intent": "Re-run the same workload/config and compare evidence before claiming a tuning result.",
+      "tools": ["simir.session_control", "simir.trace_summary"],
+      "commands": ["bash scripts/check-docs.sh", "bash scripts/check.sh"],
+      "evidence": ["before/after evidence comparison", "quality gates pass"],
+      "failure": "if results are not reproducible, record the environment and avoid claiming a speedup"
+    }
+  ],
+  "validation": [
+    "python3 tools/kb/kb.py recipes validate",
+    "bash scripts/check-docs.sh",
+    "bash scripts/check-kb-knowledge.sh"
+  ]
+}

@@ -21,77 +21,24 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use ir::event::{
-    AccessKind, CommitEvent, DomainKind, DomainTag, Event, EventSink, MemoryAttrs, TrapEvent,
+use ir::Control;
+use ir::event::{CommitEvent, Event, EventSink, TrapEvent};
+use isa::format_instruction;
+use trace_view::render::{
+    access_kind_name, csr_text, domain_fields, insn_hex, render_attrs, render_effects,
 };
-use ir::{Control, Effects};
-use isa::{Privilege, RawInsn, Reg, format_instruction};
 
-pub(crate) const LAYER_IR: u8 = 1 << 0;
-pub(crate) const LAYER_DIALECT: u8 = 1 << 1;
-pub(crate) const LAYER_EVENT: u8 = 1 << 2;
-pub(crate) const ALL_LAYERS: u8 = LAYER_IR | LAYER_DIALECT | LAYER_EVENT;
-
-pub(crate) const CAT_DECODE: u16 = 1 << 0;
-pub(crate) const CAT_EFFECTS: u16 = 1 << 1;
-pub(crate) const CAT_MEMORY: u16 = 1 << 2;
-pub(crate) const CAT_CSR: u16 = 1 << 3;
-pub(crate) const CAT_CONTROL: u16 = 1 << 4;
-pub(crate) const CAT_DEVICE: u16 = 1 << 5;
-pub(crate) const CAT_TRAP: u16 = 1 << 6;
-pub(crate) const CAT_COMMIT: u16 = 1 << 7;
-pub(crate) const ALL_CATEGORIES: u16 = CAT_DECODE
-    | CAT_EFFECTS
-    | CAT_MEMORY
-    | CAT_CSR
-    | CAT_CONTROL
-    | CAT_DEVICE
-    | CAT_TRAP
-    | CAT_COMMIT;
+pub(crate) use trace_view::filter::{
+    ALL_CATEGORIES, ALL_LAYERS, CAT_COMMIT, CAT_CONTROL, CAT_CSR, CAT_DECODE, CAT_DEVICE,
+    CAT_EFFECTS, CAT_MEMORY, CAT_TRAP, LAYER_DIALECT, LAYER_EVENT, LAYER_IR,
+};
+pub(crate) type DumpFilter = trace_view::TraceFilter;
 
 /// Resolved dump filter and destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DumpArgs {
     pub path: PathBuf,
     pub filter: DumpFilter,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DumpFilter {
-    pub layers: u8,
-    pub categories: u16,
-    pub from: Option<u64>,
-    pub to: Option<u64>,
-    /// Emit only every Nth event sequence (`1` = every event; sampling keeps evidence logs small).
-    pub sample: u64,
-}
-
-impl Default for DumpFilter {
-    fn default() -> Self {
-        Self {
-            layers: ALL_LAYERS,
-            categories: ALL_CATEGORIES,
-            from: None,
-            to: None,
-            sample: 1,
-        }
-    }
-}
-
-impl DumpFilter {
-    pub fn layer_enabled(&self, layer: u8) -> bool {
-        self.layers & layer != 0
-    }
-
-    pub fn category_enabled(&self, category: u16) -> bool {
-        self.categories & category != 0
-    }
-
-    pub fn in_range(&self, seq: u64) -> bool {
-        let in_steps =
-            self.from.is_none_or(|from| seq >= from) && self.to.is_none_or(|to| seq <= to);
-        in_steps && (self.sample <= 1 || seq.is_multiple_of(self.sample))
-    }
 }
 
 pub(crate) fn parse_layers(value: &str) -> Result<u8, String> {
@@ -403,87 +350,12 @@ impl EventSink for TeeSink<'_> {
     }
 }
 
-fn access_kind_name(kind: AccessKind) -> &'static str {
-    match kind {
-        AccessKind::Fetch => "fetch",
-        AccessKind::Load => "load",
-        AccessKind::Store => "store",
-    }
-}
-
-fn insn_hex(raw: &RawInsn) -> String {
-    if raw.len == 2 {
-        format!("0x{:04x}", raw.bits)
-    } else {
-        format!("0x{:08x}", raw.bits)
-    }
-}
-
-fn privilege_name(privilege: Privilege) -> &'static str {
-    match privilege {
-        Privilege::User => "u",
-        Privilege::Supervisor => "s",
-        Privilege::Machine => "m",
-    }
-}
-
-fn domain_fields(domain: DomainTag) -> String {
-    match domain.kind {
-        DomainKind::Hart => match domain.privilege {
-            Some(privilege) => format!(" domain=hart priv={}", privilege_name(privilege)),
-            None => " domain=hart".to_string(),
-        },
-        DomainKind::Accelerator => format!(" domain=accel:{}", domain.dma_id.unwrap_or(0)),
-    }
-}
-
-fn render_attrs(attrs: MemoryAttrs) -> String {
-    format!(
-        "cacheable={} shareable={} device={} secure={}",
-        u8::from(attrs.cacheable),
-        u8::from(attrs.shareable),
-        u8::from(attrs.device),
-        u8::from(attrs.secure)
-    )
-}
-
-fn csr_text(csr: Option<isa::CsrAddr>) -> String {
-    match csr {
-        Some(csr) => format!("0x{:03x}", csr.bits()),
-        None => "-".to_string(),
-    }
-}
-
-fn render_regs(set: ir::RegSet) -> String {
-    let regs: Vec<String> = set
-        .iter()
-        .map(|reg| match reg {
-            Reg::X(i) => format!("x{i}"),
-            Reg::F(i) => format!("f{i}"),
-        })
-        .collect();
-    format!("[{}]", regs.join(","))
-}
-
-fn render_effects(effects: &Effects) -> String {
-    format!(
-        "use={} def={} csr_read={} csr_write={} mem_read={} mem_write={} control={}",
-        render_regs(effects.reg_reads),
-        render_regs(effects.reg_writes),
-        csr_text(effects.csr_read),
-        csr_text(effects.csr_write),
-        u8::from(effects.mem_read),
-        u8::from(effects.mem_write),
-        effects.control.name()
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use ir::effects;
-    use ir::event::{AccessEvent, MemoryAttrs};
-    use isa::decode;
+    use ir::event::{AccessEvent, AccessKind, DomainTag, MemoryAttrs};
+    use isa::{Privilege, decode};
 
     fn commit(seq: u64, word: u32) -> CommitEvent {
         let instruction = decode(word).unwrap();

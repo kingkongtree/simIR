@@ -87,6 +87,12 @@ class KbTest(unittest.TestCase):
         data = json.loads(r.stdout)
         self.assertEqual(data["hits"], data["total"])
         self.assertGreaterEqual(data["accuracy"], 1.0)
+        r = self.run_kb("eval", "--strict-citations", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        strict = json.loads(r.stdout)
+        self.assertEqual(strict["invalid_citations"], 0)
+        self.assertTrue(strict["strict_citations"])
+        self.assertIn("tags", strict)
 
     def test_code_query_and_line_citation(self):
         r = self.run_kb("ingest")

@@ -63,7 +63,10 @@ python3 "$ROOT/tools/kb/kb.py" ingest
 echo "[check] kb unit tests"
 python3 "$ROOT/tools/kb/test_kb.py"
 python3 "$ROOT/tools/kb/test_codeindex.py"
+python3 "$ROOT/tools/kb/test_knowledge.py"
 echo "[check] kb eval"
 python3 "$ROOT/tools/kb/kb.py" eval --min 1.0
 echo "[check] kb hybrid retrieval gate"
 "$ROOT/scripts/check-kb-hybrid.sh"
+echo "[check] kb knowledge/recipe eval gate"
+"$ROOT/scripts/check-kb-knowledge.sh"

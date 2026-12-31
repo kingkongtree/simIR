@@ -43,7 +43,8 @@
 use std::fmt::Write as _;
 
 use ir::event::{AccessKind, DomainKind, DomainTag, Event, EventTrace};
-use isa::{Privilege, RawInsn, Reg};
+use isa::{Privilege, Reg};
+use trace_view::render::insn_hex;
 
 /// Byte-enable mask for a memory access of the given width (little-endian low lanes; the
 /// address points at the accessed LSB).
@@ -52,16 +53,6 @@ fn byte_mask(width: u32) -> u64 {
         return 0;
     }
     (1u64 << width) - 1
-}
-
-/// Instruction word as RVFI prints it: the compressed 16-bit word stays 16 bits wide,
-/// 32-bit instructions are 8 hex digits.
-fn insn_hex(raw: &RawInsn) -> String {
-    if raw.len == 2 {
-        format!("0x{:04x}", raw.bits)
-    } else {
-        format!("0x{:08x}", raw.bits)
-    }
 }
 
 fn mode_bits(domain: DomainTag) -> u8 {
@@ -367,7 +358,7 @@ pub fn render_rvfi(trace: &EventTrace) -> String {
 mod tests {
     use super::*;
     use ir::event::{AccessEvent, CommitEvent, EventSink, MemoryAttrs, TrapEvent};
-    use isa::decode;
+    use isa::{RawInsn, decode};
 
     fn domain() -> DomainTag {
         DomainTag::hart(Privilege::Machine)

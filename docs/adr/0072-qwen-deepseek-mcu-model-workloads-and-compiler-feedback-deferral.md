@@ -143,3 +143,14 @@ Qwen/DeepSeek weights, official stable AME compiler/simulator practice, and any 
 Qwen4 claim; COV-15 is now Open for the self-trained/distilled MCU tier. The owner also
 reopened PLAT-04, HOST-02, HOST-03, ISA-02, ISA-06, ISA-08, and ISA-09 in the same issue
 register update.
+
+## Reference signals — 2026-12-31
+
+The SpacemiT AI stack (llama.cpp on K1/K3 with GGUF/text plus ONNX vision split, Q4
+quantizations, RVV/IME/IME2 with TCM and AI-core limits, and ONNX Runtime 1.31.1+spacemit.a0
+with an OpenHarmony musl build) was reviewed as prior art for the reopened MCU direction.
+Official Qwen3/Qwen3.5 models remain 0.6B-30B application-class, consistent with the
+embedded-Linux-scale finding above; the stack provides no MCU-scale weight asset,
+bare-metal guest, AME tile packing, feedback loop, or golden. No trigger, acceptance,
+profile, or asset change follows; details in
+[the reference-signals record](../audits/2026-12-31-spacemit-ai-stack-reference-signals.md).

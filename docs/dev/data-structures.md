@@ -165,7 +165,7 @@ Invariants:
 | `queue::run` | [queue.rs](../../src/rust/timing/model/queue.rs) | Pure decoupled command/uop queue and ROB simulation over parsed trace steps with integer cycle arithmetic. |
 | `Command` / `Config` / `GlobalArgs` | [cli.rs](../../src/rust/simctl/frontend/cli.rs) | Closed CLI command enum, validated config key/value model, and global arguments. |
 | Subcommand args | [cli.rs](../../src/rust/simctl/frontend/cli.rs) | Typed `RunArgs`, `TimingArgs`, `BootArgs`, `InspectArgs`, `CkptArgs`, `DebugArgs`, backend bindings, and `PerfTier`. |
-| Exit mapping | [main.rs](../../src/rust/simctl/main.rs) | Maps typed command errors and guest outcomes to stable CLI exit codes. |
+| Exit mapping | [main.rs](../../src/rust/simctl/app.rs) | Maps typed command errors and guest outcomes to stable CLI exit codes. |
 
 ## 9. Evolution checklist
 

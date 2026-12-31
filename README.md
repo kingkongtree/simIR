@@ -94,7 +94,7 @@ specification stages are in [docs/ISA.md §5](docs/ISA.md#5-runtime-profiles).
 
 | Area | Evidence |
 |---|---|
-| Rust test suite | 818 tests (743 unit, 74 integration, 1 doctest; 21 opt-in ignored) |
+| Rust test suite | 823 tests (748 unit, 74 integration, 1 doctest; 21 opt-in ignored) |
 | Linux workloads | 17 manifest workloads (ext4 rootfs, deterministic initramfs, KVM/SMP, and full-config Debian trixie rootfs): markers, checksums, steps, traps, and checkpoint bytes match the frozen QEMU 11.2.0 oracle |
 | Zephyr RTOS | v4.4.3 `hello`, `shell`, and 2-core `smp-pi` images: pinned digests, steps/traps/pc, and marker parity against QEMU 11.2.0 |
 | AME/RVV model guests | Opt-in `rvv-fp-ame` real-Linux guests: YOLOv8n 64×64 (16,553 AME FP32 `mmulacc` tiles, 100,288 RVV ops) and 4-layer BERT128 (4,416 AME tiles, 440,384 RVV ops); both match stock IREE 3.14 host goldens (max_abs 1.43e-4 and 5.36e-7) |
@@ -134,7 +134,16 @@ scripts/check.sh               # fmt, clippy, docs gate, tests, KB ingest and ev
 scripts/kb.sh ingest           # rebuild the code and documentation index
 scripts/kb.sh query "how does trap entry update mstatus" --limit 5
 target/release/simir --help
+target/release/simir mcp --profile user --workspace .            # local stdio MCP, bounded tools/resources
+target/release/simir mcp --profile developer --workspace .       # + raw trace query and GDB actions
+target/release/simir mcp --profile maintainer --workspace .      # + repo-confined design/lowering/oracle tools
 ```
+
+MCP is the primary agent/user interface: `initialize`, `tools/list`, `tools/call`,
+`resources/list|templates|read`, `prompts/list|get`, bounded pagination/cursors/errors,
+offline session artifacts plus single-hart ELF live control (pause/resume/step/checkpoint/
+restore/dump). `maintainer` is a local open-source role profile (not a paid entitlement);
+commercial value stays in optional hosted services with consent/audit gates.
 
 GitHub Releases attach a statically linked x86_64 Linux `simir` executable (musl),
 `SHA256SUMS`, a CycloneDX SBOM, and a source package with the full tracked tree and

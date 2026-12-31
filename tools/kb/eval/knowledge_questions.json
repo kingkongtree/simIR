@@ -1,0 +1,81 @@
+[
+  {
+    "id": "k-mcp-result-envelope",
+    "question": "What MCP result envelope, page metadata and stable error codes does simIR use?",
+    "expect_paths": [
+      "docs/adr/0074-mcp-interface-contract.md",
+      "docs/dev/interfaces.md"
+    ],
+    "top_k": 5,
+    "tags": ["factual", "citation"]
+  },
+  {
+    "id": "k-knowledge-layers",
+    "question": "What knowledge layers, provenance, audience levels and refusal rules does the MCP-first UI use?",
+    "expect_paths": [
+      "docs/adr/0075-mcp-first-ui-interaction-and-knowledge-surface.md",
+      "docs/dev/interfaces.md"
+    ],
+    "top_k": 5,
+    "tags": ["factual", "citation", "version_mismatch"]
+  },
+  {
+    "id": "k-recipe-add-board",
+    "question": "How do I add a new device or board extension DeviceIr registry IRQ wiring evidence gate?",
+    "expect_paths": [
+      "docs/dev/interfaces.md",
+      "docs/dev/extension-seams.md",
+      "docs/dev/architecture.md"
+    ],
+    "top_k": 5,
+    "tags": ["recipe"]
+  },
+  {
+    "id": "k-recipe-add-guest-test",
+    "question": "How do I add a guest test or workload under tests linux and run it as evidence?",
+    "expect_paths": [
+      "docs/dev/cli-config-testing.md",
+      "docs/dev/core-system-runtime.md"
+    ],
+    "top_k": 5,
+    "tags": ["recipe"]
+  },
+  {
+    "id": "k-recipe-debug-tune",
+    "question": "How do I debug or tune a guest with simctl and performance reports?",
+    "expect_paths": [
+      "docs/dev/cli-config-testing.md",
+      "docs/performance/README.md"
+    ],
+    "top_k": 5,
+    "tags": ["recipe"]
+  },
+  {
+    "id": "k-citation-fields",
+    "question": "What fields does a KnowledgeCitation carry for locator, anchor, version, source and license?",
+    "expect_paths": [
+      "docs/adr/0075-mcp-first-ui-interaction-and-knowledge-surface.md",
+      "docs/dev/interfaces.md",
+      "src/rust/knowledge-view/lib.rs"
+    ],
+    "top_k": 5,
+    "tags": ["citation"]
+  },
+  {
+    "id": "k-external-pinned",
+    "question": "Which external version-pinned references are named for RISC-V, MLIR, IREE, QEMU and GEM5?",
+    "expect_paths": [
+      "docs/adr/0075-mcp-first-ui-interaction-and-knowledge-surface.md",
+      "docs/dev/interfaces.md"
+    ],
+    "top_k": 5,
+    "tags": ["factual", "version_mismatch"]
+  },
+  {
+    "id": "k-refusal-no-evidence",
+    "question": "zzzquantum zzzblockchain zzztensor",
+    "expect_empty": true,
+    "top_k": 3,
+    "tags": ["refusal"]
+  }
+]

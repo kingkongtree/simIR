@@ -1,0 +1,57 @@
+{
+  "schema": "simir.recipe/0.1",
+  "id": "mcp-session-flow",
+  "title": "Drive a complete MCP-first session flow with bounded evidence",
+  "audience": "customizer",
+  "min_version": "0.6.0",
+  "prerequisites": [
+    "ADR 0074 MCP interface contract",
+    "ADR 0075 MCP-first UI/interaction and knowledge surface",
+    "docs/dev/interfaces.md §4.6 MCP client boundary and §4.7 knowledge surface"
+  ],
+  "doc_refs": [
+    {"locator": "docs/adr/0074-mcp-interface-contract.md", "anchor": "decision"},
+    {"locator": "docs/adr/0075-mcp-first-ui-interaction-and-knowledge-surface.md", "anchor": "decision"},
+    {"locator": "docs/dev/interfaces.md", "anchor": "4-6-mcp-client-boundary"},
+    {"locator": "docs/dev/interfaces.md", "anchor": "4-7-mcp-first-interaction-and-knowledge-surface"}
+  ],
+  "steps": [
+    {
+      "id": "discover",
+      "intent": "Discover the profile-filtered capability catalog, bounds and allowed actions.",
+      "tools": ["simir.capabilities"],
+      "commands": ["simir --help"],
+      "evidence": ["capability list including knowledge tools", "page/cursor and error contract identifiers"],
+      "failure": "if a tool is missing, check profile selection and schema version alignment"
+    },
+    {
+      "id": "configure",
+      "intent": "Obtain config schema, validate typed config, and start a session only after validation succeeds.",
+      "tools": ["simir.config_schema", "simir.config_validate", "simir.session_start"],
+      "commands": ["simir doctor", "simir --print-config"],
+      "evidence": ["validated config result and session start acknowledgment"],
+      "failure": "return the validation error with its hint; do not retry with malformed config"
+    },
+    {
+      "id": "control-and-inspect",
+      "intent": "Control the session through request-id actions and inspect status/log/evidence within budgets.",
+      "tools": ["simir.session_control", "simir.session_status", "simir.session_log", "simir.trace_summary"],
+      "commands": ["simir run --help"],
+      "evidence": ["action acknowledgment/state", "structured log entries", "summary evidence references"],
+      "failure": "on invalid_state use the returned allowed actions; on stale_cursor restart the query"
+    },
+    {
+      "id": "drill-down",
+      "intent": "Drill from summary to bounded raw event slices and rendered views without losing provenance.",
+      "tools": ["simir.events_query", "simir.event_detail", "simir.render_view", "simir.view_spec"],
+      "commands": ["bash scripts/check-kb-knowledge.sh"],
+      "evidence": ["bounded query page with next cursor/sampled flags", "raw event detail and render output"],
+      "failure": "if no_evidence or version_mismatch is returned, surface the error and hint to the user"
+    }
+  ],
+  "validation": [
+    "python3 tools/kb/kb.py recipes validate",
+    "bash scripts/check-kb-knowledge.sh",
+    "bash scripts/check-docs.sh"
+  ]
+}

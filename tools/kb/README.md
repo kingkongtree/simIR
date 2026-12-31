@@ -29,8 +29,19 @@ scripts/kb.sh eval --min 1.0
 scripts/kb.sh eval --hybrid --min 1.0
 python3 tools/kb/kb.py eval --queries tools/kb/eval/hybrid_questions.json --hybrid --json
 bash scripts/check-kb-hybrid.sh
+bash scripts/check-kb-knowledge.sh
+python3 tools/kb/kb.py eval --queries tools/kb/eval/knowledge_questions.json --strict-citations --min 1.0
+python3 tools/kb/kb.py meta --path docs/dev/interfaces.md --json
+python3 tools/kb/kb.py meta --validate
+python3 tools/kb/kb.py refs --json
+python3 tools/kb/kb.py refs --validate
+python3 tools/kb/kb.py refs --id qemu --json
+python3 tools/kb/kb.py recipes list --json
+python3 tools/kb/kb.py recipes show add-guest-test --json
+python3 tools/kb/kb.py recipes validate --json
 python3 tools/kb/test_kb.py
 python3 tools/kb/test_codeindex.py
+python3 tools/kb/test_knowledge.py
 ~~~
 Direct: python3 tools/kb/kb.py --root . --db /tmp/kb.sqlite ...
 Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
@@ -55,6 +66,10 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
   reports accuracy and MRR, and scripts/check-kb-hybrid.sh requires hybrid accuracy and MRR
   to improve over the lexical baseline with zero invalid citations while the main corpus
   stays 100% in both modes.
+- Knowledge/recipe eval (K1-K4): tools/kb/eval/knowledge_questions.json holds tag categories factual, recipe/flow, citation correctness, refusal, and version_mismatch; --strict-citations makes any invalid citation fail an item and returns invalid_citations; scripts/check-kb-knowledge.sh requires 100% in every category with zero invalid citations.
+- Sidecar document metadata (no front matter added to maintained Markdown): `meta` derives path/title/audience/prerequisites/tags/anchors/validation commands/version/source/license/sha256 from maintained docs and stores them in `doc_meta`; `meta --path` returns one document, `meta --validate` checks index freshness and no-front-matter.
+- External pinned references: `tools/kb/external_refs.json` registers RISC-V, MLIR/LLVM, IREE, QEMU, GEM5, Linux, OpenSBI, Zephyr metadata with mandatory version pins, source register path, URL, and license; `refs validate` rejects missing fields, unpinned versions, and unknown sources.
+- Recipe registry: `tools/kb/recipes/*.json` are structured `simir.recipe/0.1` contracts with audience, minimum version, prerequisites, doc refs/anchors, steps with backend tool IDs, commands, evidence, failure branches, and validation commands; `recipes validate` checks tool IDs against trace-view schema names, anchors against derived doc metadata, command paths, anchors, uniqueness, and `version_mismatch` against the workspace version.
 - Eval: tools/kb/eval/questions.json (or any --queries file, object or list form); pass if
   an expected path is in top-k, or if expect_empty is set and the query returns nothing
   (negative/no-hit check); JSON includes accuracy and MRR. Every hit's
@@ -72,6 +87,10 @@ Exit codes: 0 ok, 1 no hits (query) / eval below --min, 2 usage/error.
   start_line, end_line.
 - chunks_fts: body, heading, title indexed; metadata + anchor + lang + crate + chunk_id
   unindexed.
+- doc_meta: derived sidecar rows for maintained Markdown (audience/prerequisites/tags/
+  validation_commands/anchors JSON lists, source/license/version/sha256).
+- external_refs: pinned external reference metadata rows loaded from external_refs.json.
+- recipes: recipe summary rows plus full JSON data loaded from recipes/*.json.
 Kinds: architecture, code, adr, feature, isa, doc. Code crates: isa, ir, hart, timing, machine, simctl, workload, scripts.
 Repositories documents carry no metadata header; `kind` and `audience` are inferred from the
 path (`docs/dev/` and `docs/performance/` are `architecture`; `docs/adr/` is `adr`;

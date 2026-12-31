@@ -63,7 +63,7 @@ Profile 是通过 `--profile` 选择的 ISA 组合，并绑定到 checkpoint 身
 
 | 领域 | 证据 |
 |---|---|
-| Rust 测试集 | 818 个测试（743 unit、74 integration、1 doctest；21 个 opt-in ignored） |
+| Rust 测试集 | 823 个测试（748 unit、74 integration、1 doctest；21 个 opt-in ignored） |
 | Linux 工作负载 | 17 个 manifest 工作负载（ext4 rootfs、确定性 initramfs、KVM/SMP、全配置 Debian trixie rootfs）：markers、checksums、steps、traps 与 checkpoint 字节与冻结的 QEMU 11.2.0 oracle 一致 |
 | Zephyr RTOS | v4.4.3 `hello`、`shell` 与双核 `smp-pi` 镜像：摘要、steps/traps/pc 与 QEMU 11.2.0 marker 对齐 |
 | AME/RVV 模型客户机 | Opt-in `rvv-fp-ame` 真实 Linux 客户机：YOLOv8n 64×64（16,553 次 AME FP32 `mmulacc` tile、100,288 次 RVV 操作）与 4 层 BERT128（4,416 次 AME tile、440,384 次 RVV 操作）；均与原生 IREE 3.14 host golden 对齐（max_abs 1.43e-4 与 5.36e-7） |
@@ -100,7 +100,15 @@ scripts/check.sh               # fmt、clippy、文档门禁、测试、知识�
 scripts/kb.sh ingest           # 重建代码与文档索引
 scripts/kb.sh query "how does trap entry update mstatus" --limit 5
 target/release/simir --help
+target/release/simir mcp --profile user --workspace .            # 本地 stdio MCP：受限工具/资源
+target/release/simir mcp --profile developer --workspace .       # 额外原始 trace 查询与 GDB 动作
+target/release/simir mcp --profile maintainer --workspace .      # 额外仓库内 design/lowering/oracle 工具
 ```
+
+MCP 是 Agent/用户的主要界面：支持 `initialize`、`tools/list`、`tools/call`、
+`resources/list|templates|read`、`prompts/list|get`，以及有界分页/游标/错误、离线会话产物与
+单 hart ELF 实时控制（pause/resume/step/checkpoint/restore/dump）。`maintainer` 是本地开源角色
+profile（非付费权益）；商业价值留在可选托管服务，并受显式同意与审计门控。
 
 GitHub Releases 提供静态链接的 x86_64 Linux `simir` 可执行文件（musl）、`SHA256SUMS`、CycloneDX SBOM，以及包含完整受控源码树与 `Cargo.lock` 的源码包。workspace 不依赖任何第三方 crate，源码包可在 Rust 1.88 或更高版本（edition 2024）下离线构建。
 

@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 
 from codeindex import chunk_code, code_crate, code_lang, iter_code
+import knowledge
 
 ROOT_DEFAULT = Path(__file__).resolve().parents[2]
 CORPUS_ROOTS = ["README.md", "TODO.md", "src/rust/README.md", "tests/README.md", "tools/kb/README.md", "docs"]
@@ -308,6 +309,19 @@ def cmd_ingest(args, root: Path, db: Path, quiet=False):
       tracks UNINDEXED, audience UNINDEXED, tags UNINDEXED, anchor UNINDEXED,
       lang UNINDEXED, crate UNINDEXED, status UNINDEXED, chunk_id UNINDEXED, tokenize='unicode61'
     );
+    CREATE TABLE doc_meta (
+      path TEXT PRIMARY KEY, title TEXT, kind TEXT, audience TEXT, prerequisites TEXT,
+      tags TEXT, validation_commands TEXT, anchors TEXT, source TEXT, license TEXT,
+      version TEXT, sha256 TEXT
+    );
+    CREATE TABLE external_refs (
+      id TEXT PRIMARY KEY, title TEXT, domain TEXT, version TEXT, url TEXT,
+      license TEXT, source TEXT, notes TEXT
+    );
+    CREATE TABLE recipes (
+      id TEXT PRIMARY KEY, title TEXT, audience TEXT, prerequisites TEXT,
+      validation TEXT, path TEXT, data TEXT
+    );
     """)
     idmap = {}
     for i, d in enumerate(docs, 1):
@@ -324,6 +338,44 @@ def cmd_ingest(args, root: Path, db: Path, quiet=False):
         con.execute(
             "INSERT INTO chunks_fts(rowid,body,heading,title,doc_path,kind,tracks,audience,tags,anchor,lang,crate,status,chunk_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (i, c["text"], c["heading"], c["doc_title"], c["path"], c["kind"], c["tracks"], c["audience"], c["tags"], c["anchor"], c.get("lang", ""), c.get("crate", ""), c.get("status", "active"), i),
+        )
+    version = knowledge.workspace_version(root) if (root / knowledge.CARGO_PATH).exists() else "0.0.0"
+    for d in docs:
+        rel = d["path"]
+        if not rel.endswith(".md") or not (root / rel).exists():
+            continue
+        try:
+            meta = knowledge.doc_metadata(root, rel, version)
+        except OSError:
+            continue
+        con.execute(
+            "INSERT OR REPLACE INTO doc_meta(path,title,kind,audience,prerequisites,tags,validation_commands,anchors,source,license,version,sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (meta["path"], meta["title"], meta["kind"], json.dumps(meta["audience"]),
+             json.dumps(meta["prerequisites"]), json.dumps(meta["tags"]),
+             json.dumps(meta["validation_commands"]), json.dumps(meta["anchors"]),
+             meta["source"], meta["license"], meta["version"], meta["sha256"]),
+        )
+    try:
+        refs = knowledge.load_external_refs(root)
+    except Exception:
+        refs = []
+    for ref in refs:
+        con.execute(
+            "INSERT OR REPLACE INTO external_refs(id,title,domain,version,url,license,source,notes) VALUES(?,?,?,?,?,?,?,?)",
+            (str(ref.get("id", "")), str(ref.get("title", "")), str(ref.get("domain", "")),
+             str(ref.get("version", "")), str(ref.get("url", "")), str(ref.get("license", "")),
+             str(ref.get("source", "")), str(ref.get("notes", ""))),
+        )
+    try:
+        recipes = knowledge.load_recipes(root)
+    except Exception:
+        recipes = []
+    for recipe in recipes:
+        con.execute(
+            "INSERT OR REPLACE INTO recipes(id,title,audience,prerequisites,validation,path,data) VALUES(?,?,?,?,?,?,?)",
+            (str(recipe.get("id", "")), str(recipe.get("title", "")), str(recipe.get("audience", "")),
+             json.dumps(recipe.get("prerequisites", [])), json.dumps(recipe.get("validation", [])),
+             str(recipe.get("_source", "")), json.dumps(recipe, ensure_ascii=False)),
         )
     con.commit()
     con.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')")
@@ -715,9 +767,10 @@ def cmd_eval(args, root: Path, db: Path):
         die(f"missing {qfile}")
     data = json.loads(qfile.read_text(encoding="utf-8"))
     items = data if isinstance(data, list) else data.get("questions", [])
-    total = hits = 0
+    total = hits = invalid_total = 0
     mrr_sum = 0.0
     results = []
+    tag_stats: dict[str, tuple[int, int]] = {}
     line_cache = {}
     for item in items:
         q = item.get("question", "")
@@ -745,10 +798,13 @@ def cmd_eval(args, root: Path, db: Path):
             ok = any(p in got for p in expect)
         else:
             ok = bool(valid)
+        if getattr(args, "strict_citations", False) and invalid:
+            ok = False
         rank = next((i for i, p in enumerate(got, 1) if p in expect), None)
         if rank:
             mrr_sum += 1.0 / rank
         total += 1
+        invalid_total += len(invalid)
         hits += 1 if ok else 0
         results.append({"id": item.get("id"), "ok": ok, "got": got, "expect": expect,
                         "invalid": invalid, "rank": rank, "tags": item.get("tags", [])})
@@ -764,23 +820,144 @@ def cmd_eval(args, root: Path, db: Path):
                     print("   expected one of: " + ", ".join(expect))
     acc = hits / total if total else 0.0
     mrr = mrr_sum / total if total else 0.0
+    for r in results:
+        for tag in r.get("tags", []):
+            p, t = tag_stats.get(tag, (0, 0))
+            tag_stats[tag] = (p + (1 if r["ok"] else 0), t + 1)
     if args.json:
         print(json.dumps({"hits": hits, "total": total, "accuracy": round(acc, 3),
                           "mrr": round(mrr, 3), "hybrid": bool(getattr(args, "hybrid", False)),
+                          "strict_citations": bool(getattr(args, "strict_citations", False)),
+                          "invalid_citations": invalid_total,
+                          "tags": {tag: {"hits": p, "total": t} for tag, (p, t) in sorted(tag_stats.items())},
                           "results": results}, ensure_ascii=False, indent=2))
     else:
-        print(f"[kb] eval: {hits}/{total} = {acc:.0%} metric=mrr={mrr:.3f} hybrid={bool(getattr(args, 'hybrid', False))}")
+        print(f"[kb] eval: {hits}/{total} = {acc:.0%} metric=mrr={mrr:.3f} hybrid={bool(getattr(args, 'hybrid', False))} invalid_citations={invalid_total}")
         if results:
-            tag_stats: dict[str, tuple[int, int]] = {}
-            for r in results:
-                for tag in r.get("tags", []):
-                    p, t = tag_stats.get(tag, (0, 0))
-                    tag_stats[tag] = (p + (1 if r["ok"] else 0), t + 1)
             for tag in sorted(tag_stats):
                 p, t = tag_stats[tag]
                 print(f"[kb] tag {tag}: {p}/{t}")
+    if getattr(args, "strict_citations", False) and invalid_total:
+        return 1
     if args.min is not None and acc < args.min:
         return 1
+    return 0
+
+
+
+def _open_row_db(db: Path):
+    if not db.exists():
+        die("index missing; run ingest first")
+    con = connect(db)
+    return con
+
+
+def cmd_meta(args, root: Path, db: Path):
+    if args.validate:
+        con = _open_row_db(db)
+        try:
+            result = knowledge.validate_doc_metadata(root, con)
+        finally:
+            con.close()
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(f"[kb] meta validate: {'OK' if result['ok'] else 'FAIL'} docs={result['docs']} version={result['version']}")
+            for problem in result["problems"]:
+                print(f"[kb] {problem['code']}: {problem['path']} - {problem['message']}")
+        return 0 if result["ok"] else 1
+    con = _open_row_db(db)
+    try:
+        if args.path:
+            row = con.execute("SELECT * FROM doc_meta WHERE path = ?", (args.path,)).fetchone()
+            if row is None:
+                die(f"metadata not found for {args.path}", 1)
+            meta = _meta_row(row)
+            if args.json:
+                print(json.dumps(meta, ensure_ascii=False, indent=2))
+            else:
+                print(f"{meta['path']} audience={','.join(meta['audience'])} version={meta['version']} anchors={len(meta['anchors'])}")
+            return 0
+        rows = con.execute("SELECT * FROM doc_meta ORDER BY path").fetchall()
+    finally:
+        con.close()
+    metas = [_meta_row(r) for r in rows]
+    if args.json:
+        print(json.dumps(metas, ensure_ascii=False, indent=2))
+    else:
+        for meta in metas:
+            print(f"{meta['path']}  audience={','.join(meta['audience'])}  anchors={len(meta['anchors'])}  cmd={len(meta['validation_commands'])}")
+    return 0
+
+
+def _meta_row(row) -> dict:
+    out = dict(row)
+    for key in ("audience", "prerequisites", "tags", "validation_commands", "anchors"):
+        out[key] = json.loads(out.get(key) or "[]")
+    return out
+
+
+def cmd_refs(args, root: Path, db: Path):
+    if args.validate:
+        result = knowledge.validate_external_refs(root)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(f"[kb] refs validate: {'OK' if result['ok'] else 'FAIL'} refs={result['refs']}")
+            for problem in result["problems"]:
+                print(f"[kb] {problem['code']}: {problem.get('id', '')} - {problem['message']}")
+        return 0 if result["ok"] else 1
+    refs = knowledge.load_external_refs(root)
+    if args.id:
+        match = [r for r in refs if str(r.get("id")) == args.id]
+        if not match:
+            die(f"external reference not found: {args.id}", 1)
+        if args.json:
+            print(json.dumps(match[0], ensure_ascii=False, indent=2))
+        else:
+            r = match[0]
+            print(f"{r.get('id')}  version={r.get('version')}  license={r.get('license')}  url={r.get('url')}")
+        return 0
+    if args.json:
+        print(json.dumps({"schema": "simir.external_refs/0.1", "refs": refs}, ensure_ascii=False, indent=2))
+    else:
+        for r in refs:
+            print(f"{r.get('id')}  domain={r.get('domain')}  version={r.get('version')}  license={r.get('license')}")
+    return 0
+
+
+def cmd_recipes(args, root: Path, db: Path):
+    if args.action == "validate":
+        result = knowledge.validate_recipes(root)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(f"[kb] recipes validate: {'OK' if result['ok'] else 'FAIL'} recipes={result['recipes']} version={result['version']}")
+            for problem in result["problems"]:
+                print(f"[kb] {problem['code']}: {problem.get('recipe', '')} - {problem['message']}")
+        return 0 if result["ok"] else 1
+    recipes = knowledge.load_recipes(root)
+    if args.action == "show":
+        if not args.target:
+            die("recipes show requires an id")
+        match = [r for r in recipes if str(r.get("id")) == args.target]
+        if not match:
+            die(f"recipe not found: {args.target}", 1)
+        recipe = dict(match[0])
+        recipe["path"] = recipe.pop("_source", "")
+        if args.json:
+            print(json.dumps(recipe, ensure_ascii=False, indent=2))
+        else:
+            print(f"{recipe.get('id')}  audience={recipe.get('audience')}  steps={len(recipe.get('steps', []))}")
+            for idx, step in enumerate(recipe.get("steps", []), 1):
+                print(f"  {idx}. [{step.get('id')}] {step.get('intent')}")
+        return 0
+    summaries = [knowledge.recipe_summary(r) for r in recipes]
+    if args.json:
+        print(json.dumps(summaries, ensure_ascii=False, indent=2))
+    else:
+        for s in summaries:
+            print(f"{s['id']}  audience={s['audience']}  validation={len(s['validation'])}  path={s['path']}")
     return 0
 
 
@@ -805,6 +982,19 @@ def main(argv=None):
     ev.add_argument("--json", action="store_true")
     ev.add_argument("--queries", default=None)
     ev.add_argument("--hybrid", action="store_true")
+    ev.add_argument("--strict-citations", action="store_true")
+    meta = sub.add_parser("meta")
+    meta.add_argument("--json", action="store_true")
+    meta.add_argument("--path", default=None)
+    meta.add_argument("--validate", action="store_true")
+    refs = sub.add_parser("refs")
+    refs.add_argument("--json", action="store_true")
+    refs.add_argument("--id", default=None)
+    refs.add_argument("--validate", action="store_true")
+    rec = sub.add_parser("recipes")
+    rec.add_argument("action", choices=["list", "show", "validate"])
+    rec.add_argument("target", nargs="?", default=None)
+    rec.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     root = Path(args.root).resolve() if args.root else ROOT_DEFAULT
     db = Path(args.db).resolve() if args.db else root / "tools/kb/index.sqlite"
@@ -819,6 +1009,12 @@ def main(argv=None):
         return cmd_list(args, root, db)
     if args.cmd == "eval":
         return cmd_eval(args, root, db)
+    if args.cmd == "meta":
+        return cmd_meta(args, root, db)
+    if args.cmd == "refs":
+        return cmd_refs(args, root, db)
+    if args.cmd == "recipes":
+        return cmd_recipes(args, root, db)
     die("unknown command")
 
 

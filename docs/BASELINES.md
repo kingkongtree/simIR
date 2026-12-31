@@ -5,6 +5,14 @@ the published release commits and the GitHub release workflow packages each tag.
 separate archived branches are kept. Each entry records the commit reference, timestamp,
 scope, and lifecycle state for an iteration.
 
+## Release v0.7.0 — MCP-first UI backend, knowledge and GUI interaction controller
+| Field | Value |
+|---|---|
+| Baseline | Release v0.7.0 — local stdio MCP server (offline artifacts and single-hart ELF live control), bounded knowledge/recipe/external layers, maintainer internal profile, gateway policy, and tested direct-manipulation GUI interaction backend |
+| Release | tag `v0.7.0`, workspace version `0.7.0`; GitHub release attaches the musl binary, source archive, CycloneDX SBOM, and `SHA256SUMS` |
+| Scope | ADR 0073–0076; 32-capability catalog (user/developer/maintainer), prompts, view resources for all 9 ViewKind values, WorkbenchController bounds/invariants, strict-citation four-category KB eval, observer-off/dump equivalence; v0.7.1 tracks GUI frontend layout/design and real Mac/Linux verification (TOOL-07 remains open) |
+| Lifecycle | Released tag baseline; the tagged commit is immutable |
+
 ## Release v0.6.0 — real AME+RVV model workloads and host FP32 acceleration
 
 | Field | Value |

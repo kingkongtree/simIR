@@ -1,0 +1,57 @@
+{
+  "schema": "simir.recipe/0.1",
+  "id": "add-board-device",
+  "title": "Add a board or device extension with schema, routing and evidence checks",
+  "audience": "developer",
+  "min_version": "0.6.0",
+  "prerequisites": [
+    "docs/dev/extension-seams.md dependency and extension rules",
+    "docs/dev/interfaces.md §3.2 Device contract and §4.4 DeviceIr lower/verify path",
+    "docs/dev/architecture.md §4.2 device and platform flow"
+  ],
+  "doc_refs": [
+    {"locator": "docs/dev/interfaces.md", "anchor": "3-2-fabric-device-contract"},
+    {"locator": "docs/dev/interfaces.md", "anchor": "4-4-device-ir-lower-and-verify-path"},
+    {"locator": "docs/dev/extension-seams.md", "anchor": "1-adding-a-new-peripheral-native-path-the-production-default"},
+    {"locator": "docs/dev/architecture.md", "anchor": "4-2-device-and-platform-flow"}
+  ],
+  "steps": [
+    {
+      "id": "choose-path",
+      "intent": "Choose the native device path or the typed DeviceIr/platform-ir path and record the routing/IRQ/clock contract.",
+      "tools": ["simir.config_schema", "simir.dialect_snapshot", "simir.view_spec"],
+      "commands": ["simir --accel-list", "simir --print-config"],
+      "evidence": ["typed DeviceIr/PlatformIr snapshot and verified dialect render"],
+      "failure": "if the dialect verification fails, do not bypass it by editing plan internals"
+    },
+    {
+      "id": "implement-device",
+      "intent": "Implement the device behind the fabric Device contract with deterministic effect/IRQ/checkpoint integration.",
+      "tools": ["simir.dialect_snapshot"],
+      "commands": ["cargo test --workspace --release"],
+      "evidence": ["device unit/integration tests", "deterministic render and verification output"],
+      "failure": "if host edges or DMA paths are missing, check passthrough/routing contracts before adding ad hoc hooks"
+    },
+    {
+      "id": "validate-events",
+      "intent": "Validate MMIO/IRQ/clock events and raw evidence through bounded queries and rendered views.",
+      "tools": ["simir.config_validate", "simir.events_query", "simir.event_detail", "simir.render_view"],
+      "commands": ["simir doctor"],
+      "evidence": ["bounded event query hits for device accesses/IRQs", "event detail provenance"],
+      "failure": "if accesses are not observable, check observer wiring and event category mapping"
+    },
+    {
+      "id": "close-gates",
+      "intent": "Close documentation, dependency and test gates with explicit provenance.",
+      "tools": ["simir.capabilities"],
+      "commands": ["bash scripts/check-docs.sh", "bash scripts/check.sh"],
+      "evidence": ["docs/dev architecture/interfaces updated", "all quality gates pass"],
+      "failure": "do not relax dependency tiers or docs rules; record a new ADR for contract changes"
+    }
+  ],
+  "validation": [
+    "python3 tools/kb/kb.py recipes validate",
+    "bash scripts/check-docs.sh",
+    "bash scripts/check-kb-knowledge.sh"
+  ]
+}

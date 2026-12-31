@@ -71,6 +71,7 @@ gaps are closed; remaining uncovered ISA breadth is tracked by [ISA-02](#isa-02)
 | [PLAT-05](#plat-05) | AOSP Android RVA23 target study | PLATFORM | Deferred | P2 | 3 | 5 | 5 | 1.90 |
 | [PLAT-06](#plat-06) | QNX 8 RISC-V evaluation watch | PLATFORM | Deferred | P3 | 2 | 5 | 4 | 1.70 |
 | [PLAT-07](#plat-07) | Community and vendor platform direction watchlist | PLATFORM | Deferred | P3 | 2 | 3 | 2 | 2.80 |
+| [TOOL-07](#tool-07) | Agent/MCP workbench and direct-manipulation trace/dialect GUI | TOOLING | Open | P2 | 3 | 4 | 4 | 2.45 |
 
 Covered capabilities are closed and described by the release documents; the
 largest completed groups are summarized in the [covered section](#covered-capabilities).
@@ -83,6 +84,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 - Category: COVERAGE | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
 - Source: [ADR 0072](adr/0072-qwen-deepseek-mcu-model-workloads-and-compiler-feedback-deferral.md), [ADR 0062](adr/0062-isa12-c950-mme-ame-feasibility.md), [ADR 0063](adr/0063-tool04-iree-ame-ecosystem-and-fork.md), [ADR 0071](adr/0071-v06-ame-rvv-model-workloads-and-host-fp-kernels.md)
+- Reference: [SpacemiT AI stack reference signals](audits/2026-12-31-spacemit-ai-stack-reference-signals.md) (prior art only; trigger and acceptance unchanged).
 - Trigger: reopened by owner decision 2026-12-31; accepts a self-trained or distilled Qwen/DeepSeek-style MCU-scale tiny model with complete tokenizer and complete weights plus llama2.c-like weights and complete inference/infrastructure assets. Official large Qwen/DeepSeek weights, AME compiler/simulator ecosystem maturity, and full Qwen4 simulation remain deferred triggers.
 - TODO: Deliver a complete MCU-scale Qwen/DeepSeek-style tiny model with complete tokenizer/config/weights and SHA-deterministic generated assets, plus a llama2.c-style reference weight/tokenizer path; INT8/FP32 tile packing and loader; compiler/IR lowering and `simir.feedback/0.1` tuning loop; bare-metal MCU guest with AME INT8/FP32 + RVV + hostsimd and AME INT8 host AVX2 kernel; IREE/PyTorch golden; counters, full generation, and checkpoint split/resume for hour-scale simulation.
 - Acceptance: complete tokenizer and complete weight assets produce deterministic end-to-end MCU-scale generation matching pinned golden within tolerance, with AME/RVV counters and checkpointed long run, without frozen profile/oracle/license violations; no full Qwen4 or C950 binary-parity claim.
@@ -105,6 +107,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 
 - Category: ISA | Status: Open | Priority: P2
 - Source: [docs/ISA.md §6](ISA.md#6-not-included-in-this-release-and-known-limitations), [docs/ISA.md §7](ISA.md#7-isa-completeness-and-specification-stages), [ADR 0048](adr/0048-unpriv-sv-breadth-and-u64-extension-bits.md)
+- Reference: [SpacemiT AI stack reference signals](audits/2026-12-31-spacemit-ai-stack-reference-signals.md) (candidate Zfh/Zvfh consumer signal only; no trigger, profile, or acceptance change).
 - Trigger: a concrete RV64 guest or workload needs a remaining ratified unprivileged group;
   RV32I/RV32E/RV64E also require an architecture-width ADR before intake.
 - TODO: Gap GAP-10 — RV32I/RV32E/RV64E, Q 2.2, Zfh/Zfhmin, BF16, Zfa, Zfinx family,
@@ -229,6 +232,7 @@ largest completed groups are summarized in the [covered section](#covered-capabi
   → P3 standard-system boot gate → P4 evidence and limitations.
 - Acceptance: gap matrix published; a gate or recorded exclusion; no bundled image.
 - Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
+- Reference: [SpacemiT AI stack reference signals](audits/2026-12-31-spacemit-ai-stack-reference-signals.md) (P1 gap-matrix signal: OHOS support-status discrepancy and userspace stack-depth constraint; no trigger or gate change).
 
 ### PLAT-05
 
@@ -285,6 +289,24 @@ largest completed groups are summarized in the [covered section](#covered-capabi
 - Acceptance: watchlist rows in the assessment stay current at each phase review; every
   trigger decision is recorded.
 - Assessment: [platform workload ambition assessment](audits/2026-12-27-platform-workload-ambition-assessment.md).
+- Reference: [SpacemiT AI stack reference signals](audits/2026-12-31-spacemit-ai-stack-reference-signals.md) (vendor AI-stack watch signal only; no spin-off trigger).
+
+
+### TOOL-07
+
+**Agent/MCP workbench and direct-manipulation trace/dialect GUI**
+
+- Category: TOOLING | Status: Open | Priority: P2 | Risk: 4 | Effort: 4
+- Source: [ADR 0073](adr/0073-agent-mcp-workbench-and-direct-manipulation-gui-boundary.md)
+- Contract: [ADR 0074](adr/0074-mcp-interface-contract.md)
+- Trigger: owner direction 2026-12-31: agent+MCP as the primary user surface with a direct-manipulation GUI for long timelines, deep stacks, thread/task lanes, wait/causal chains, state transitions, and large relationship graphs.
+- Goal: deliver the shared typed trace-view/selection/view/action/evidence/capability contract, a constrained headless/MCP backend with user/developer profiles, and a direct-manipulation GUI workbench that keeps raw evidence visible and local interaction low-latency.
+- Dependency: none internal; PROC-01 (covered) keeps source pins; dependency-tier rules in ADR 0010 apply to any non-core package.
+- Steps: S0 contract seed and CLI dump render reuse → S1 headless/MCP queries with budgets, pagination, and read-only status/evidence page → S2 live control and structured session log with observer-off equivalence gates → S3 direct-manipulation GUI (timeline, selection, breakpoint drag, spatial bookmarks, lanes, raw inspector) → S4 deep views (stacks, thread/task lanes, waits/causals, state transitions, large graphs, rollups/correlation).
+- Acceptance: shared contract and MCP render/query/budget rules keep user capabilities a strict subset of developer capabilities; GUI supports long-timeline drag/box selection, breakpoint dragging, persistent bookmarks/workspace restore, lane pinning, raw-evidence drilldown from every summary, and causal/state/graph views; observation-off fast path, guest results, exit codes, and checkpoints are unchanged; all new public interfaces stay zero-dependency in core and documented.
+- Seed: [trace-view](../src/rust/trace-view/lib.rs) owns shared filter masks, deterministic render helpers, and typed trace/selection/view/action/evidence/capability JSON contracts; [dump.rs](../src/rust/simctl/dump.rs) and [trace.rs](../src/rust/simctl/trace.rs) consume the shared leaf while `--dump` output stays byte-compatible.
+- v0.7.0 backend seed: [workbench.rs](../src/rust/trace-view/workbench.rs) implements tested `WorkbenchController` interaction logic (viewport/selection/pins/bookmarks/optimistic breakpoints/restore invariants, 5 tests); view resources cover all 9 ViewKind values; live MCP session control/dump/log and observer equivalence are covered by [mcp_live.rs](../src/rust/simctl/tests/mcp_live.rs). Frontend layout/design/renderer and real Mac/Linux verification remain the v0.7.1 scope tracked here.
+
 
 ## Covered capabilities
 
@@ -349,6 +371,8 @@ and removed from tracking. This section is a summary index only.
 | Host x86/auto-vectorized AME/MME matrix kernel leaf (PERF-16 closure): unsafe-free `matrix-kernel` scalar canonical model + INT8 SSE2/AVX2 fast path with byte-exact scalar fallback, shared integer-only RNE soft-float BF16/FP32 primitives, fail-closed shape/buffer checks; AME-pilot shared golden across scalar/x86 paths equals the IREE/NEMU digest after shared bias/ReLU/truncate epilogue; BF16/FP32 all-ones match ISA-13 vectors; machine-readable AME/Ztt/XuanTie/NEMU delta record plus tests; same-host measured rows; NEMU pin/license recorded, no code copied; opt-in/default off, no frozen profile/board/DTB/oracle change | [ADR 0067](adr/0067-perf16-host-matrix-kernel-leaf-and-ame-mme-pilot-mapping.md), [closure record](audits/2026-12-30-perf16-host-matrix-kernel-and-measured-rows.md), [matrix-kernel/lib.rs](../src/rust/matrix-kernel/lib.rs), [bench.rs](../src/rust/matrix-kernel/examples/bench.rs), [ame-delta.json](../tools/trace/workloads/ame-delta.json), [test_ame_delta.py](../tools/trace/test_ame_delta.py), [ISA-13 closure](audits/2026-12-30-isa13-ame-ztt-pilot-closure.md) |
 | Trace-driven programmable NPU/tensor device engine prototype and feedback (ACCEL-02 closure): `simir.device-engine/0.1` protocol consumes ADR 0064 bundles/`simir.device-plan/0.1` without IREE runtime, maps all eight ACCEL ABI v1 commands to a bounded deterministic device model (16×16 INT8 tiles, INT32 accs, 8-lane vec.mac, 4096-byte memories, 8-entry queue), executes the COV-14 pilot device workload to the IREE/NEMU golden marker and a deterministic state/feedback report, passes checkpoint split/resume byte identity, and fails closed on backpressure/command/event/digest/operand/queue-full errors and contract/ABI/state/capability/geometry/bundle/corruption checkpoint mismatches; same-host measured rows recorded; no frozen profile/board/DTB/ABI/checkpoint/oracle change | [ADR 0068](adr/0068-accel02-device-plan-adapter-and-v02-boundary.md), [ADR 0070](adr/0070-accel02-trace-driven-device-engine-protocol.md), [closure record](audits/2026-12-30-accel02-device-engine-closure.md), [device_engine.py](../tools/trace/device_engine.py), [fixture](../tools/trace/fixtures/accel02-device/manifest.json), [workload](../tools/trace/workloads/accel02-device.json), [test_device_engine.py](../tools/trace/test_device_engine.py) |
 | Separate-project `iree-ame` bootstrap, AME Ztt v0.6 metadata and ADR 0064 bundle exporter (TOOL-05 closure): sibling git project outside simIR core with own pins, Apache-2.0 LICENSE/NOTICE, CI workflow, quarterly sync/rebase policy, upstream probe and recorded review-rejection fallback; stdlib exporter emits deterministic canonical `simir.trace.manifest/0.1` bundles for the COV-14 `ame_gemm_epilogue_pilot` workload with AME Ztt v0.6 fusion/routing/mapping metadata and pinned golden payload, validated by TOOL-03 `bundle.py verify`, `feedback` (selects `ame.ztt.v06`), and `device-plan`; no vendoring/submodule/runtime/crate dependency in simIR core; env-gated smoke test SKIPs without sibling checkout | [ADR 0063](adr/0063-tool04-iree-ame-ecosystem-and-fork.md), [ADR 0064](adr/0064-accel01-decoupled-trace-api-and-device-contract.md), [closure record](audits/2026-12-30-tool05-iree-ame-fork-exporter-closure.md), [test_iree_ame_bundle.py](../tools/trace/test_iree_ame_bundle.py) |
+| MCP-first UI/interaction, knowledge/recipe surface, and commercial boundary (TOOL-08 closure): local stdio MCP server (offline artifacts + single-hart ELF live control, prompts, view resources), knowledge/recipe/external layers with strict-citation four-category eval, workspace/live equivalence gate, client `WorkbenchState`/view resources, and gateway privacy/entitlement/audit policy with no local licensing check | [audit](audits/2026-12-31-ui-mcp-release-readiness.md), [ADR 0075](adr/0075-mcp-first-ui-interaction-and-knowledge-surface.md), [interfaces §4.7](dev/interfaces.md#47-mcp-first-interaction-and-knowledge-surface), [knowledge-view](../src/rust/knowledge-view/lib.rs) |
+| Maintainer internal MCP profile (TOOL-09 closure): open-source `developer` superset (32 capabilities vs 25/23) with 7 repo-confined read-only design/lowering/comment/test/oracle tools; explicit profile/action gates, path-escape rejection, bounded evidence and oracle pin/license metadata | [audit](audits/2026-12-31-ui-mcp-release-readiness.md), [ADR 0076](adr/0076-maintainer-profile-and-license-boundary.md), [interfaces §4.6](dev/interfaces.md#46-mcp-client-boundary), [mcp/internals.rs](../src/rust/simctl/mcp/internals.rs) |
 
 ## Maintenance rule
 
@@ -356,3 +380,4 @@ Each documentation update either closes and removes one or more issues, or aboli
 splits, or adjusts existing issues so this list stays identical to the current repository
 state. Release documents never carry free-floating TODO items; every uncovered statement
 links to an issue above. Open work is mirrored in [TODO.md](../TODO.md).
+

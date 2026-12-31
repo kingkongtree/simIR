@@ -2,7 +2,7 @@
 
 - Crates: [hart](../../src/rust/hart/lib.rs), [machine](../../src/rust/machine/lib.rs),
   [fabric](../../src/rust/fabric/lib.rs), [devices](../../src/rust/devices/lib.rs), the
-  runtime half of [simctl](../../src/rust/simctl/main.rs).
+  runtime half of [simctl](../../src/rust/simctl/app.rs).
 - Decisions: ADR 0004 (privilege/MMU/PMP), 0005 (boot + Linux), 0006 (SMP), 0011 (checkpoint),
   0012/0016 (GDB), 0013 (TLB), 0015/0017/0019/0020/0021 (profiles).
 - Gap list: [docs/ISA.md](../ISA.md).

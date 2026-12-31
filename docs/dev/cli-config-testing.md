@@ -10,7 +10,7 @@ lives in [performance/baseline.md](../performance/baseline.md).
 ## 1. Frontend and configuration architecture
 
 - Modules: [simctl/frontend/cli.rs](../../src/rust/simctl/frontend/cli.rs),
-  [simctl/main.rs](../../src/rust/simctl/main.rs).
+  [simctl/main.rs](../../src/rust/simctl/app.rs), [simctl/mcp.rs](../../src/rust/simctl/mcp.rs).
 - Commands: `run`, `boot linux|smp`, `timing`, `inspect decode|elf|isa|dtb`,
   `ckpt read|verify`, `debug gdb`, `doctor`, `--accel-list`, `--version`, `--help`.
 - `simir --help` is the authoritative generated option reference: verbs, options, defaults,
@@ -177,7 +177,7 @@ Source: [scripts/check.sh](../../scripts/check.sh), [scripts/check-perf.sh](../.
   docs gate, docs-gate self-tests, performance, GEM5 harness, calibration, DSE, and
   bare-metal fuzzy/stress timing tests, the optional performance drift/FFI/GEM5/QEMU
   delta probe, DV probe, and MSRV gates, workspace tests, KB ingest, KB tests, KB lexical
-  and hybrid evaluation gates at 100 percent, and the hybrid KB quality gate.
+  and hybrid evaluation gates at 100 percent, the hybrid KB quality gate, and the knowledge/recipe eval gate.
 - [scripts/check-perf.sh](../../scripts/check-perf.sh) is the optional performance drift
   gate. It compares a candidate capture with the frozen baseline capture and skips cleanly
   when the candidate or baseline is absent.
@@ -393,15 +393,15 @@ and [tools/kb/README.md](../../tools/kb/README.md).
   SQLite database. The index file is gitignored and rebuilt by ingest.
 - Documentation chunks carry heading anchors. Code chunks carry file paths and line
   references so a query can point back to the source.
-- Evaluation questions live in [tools/kb/eval/questions.json](../../tools/kb/eval/questions.json)
-  and [tools/kb/eval/hybrid_questions.json](../../tools/kb/eval/hybrid_questions.json) and
-  report accuracy and MRR; the main corpus requires 100 percent retrieval in both modes,
-  and the paraphrase benchmark spans 19 stem/synonym queries across docs, code, and tools.
-- The KB is a retrieval aid. The source documents and code remain the source of truth.
-- Default retrieval is lexical and metadata-based with a zero-hit stem/synonym fallback;
-  the optional `--hybrid` mode fuses the lexical list with the stem/synonym-expanded query
-  list by reciprocal rank, keeping the same citations. Embedding search is not included;
-  [scripts/check-kb-hybrid.sh](../../scripts/check-kb-hybrid.sh) is the quality gate.
+- Evaluation questions live in [tools/kb/eval/questions.json](../../tools/kb/eval/questions.json),
+  [tools/kb/eval/hybrid_questions.json](../../tools/kb/eval/hybrid_questions.json), and
+  [tools/kb/eval/knowledge_questions.json](../../tools/kb/eval/knowledge_questions.json) and
+  report accuracy, MRR, tag categories, and invalid-citation counts; the knowledge/recipe gate checks strict citations.
+- The KB is a retrieval aid; sidecar metadata (no Markdown front matter), pinned external references, and executable recipes live in [tools/kb](../../tools/kb/README.md), while source documents and code remain the source of truth.
+- Default retrieval is lexical and metadata-based with a zero-hit stem/synonym fallback; the
+  optional `--hybrid` mode fuses the lexical list with the stem/synonym-expanded query list
+  by reciprocal rank with the same citations; embedding search is not included and
+  [scripts/check-kb-hybrid.sh](../../scripts/check-kb-hybrid.sh) with [scripts/check-kb-knowledge.sh](../../scripts/check-kb-knowledge.sh) are the quality gates.
 
 ## 5. Adding or fixing tests
 
@@ -505,6 +505,8 @@ External code is never copied into the repository; borrowing and dependency-tier
 | `isa` | 85 | — | — |
 | `hart` | 166 | — | — |
 | `ir` | 19 | — | — |
+| `trace-view` | 19 | — | — |
+| `knowledge-view` | 8 | — | — |
 | `devices` | 124 | — | — |
 | `fabric` | 14 | — | — |
 | `timing` | 58 | — | — |
@@ -512,12 +514,13 @@ External code is never copied into the repository; borrowing and dependency-tier
 | `platform-ir` / `devir` / `dialect` | 8 / 3 / 1 | — | — |
 | `accel` / `simt` / `hostsimd` | 20 / 9 / 4 | — | — |
 | `vhost` / `cosim-proto` / `ffi` | 11 / 13 / 0 | 1 / 1 / 2 | — |
-| `simctl` | 63 | 43 (`checkpoint_cli`, `config_doctor`, `counter_batch_gates`, `gdb`, `isa10_debug`, `mc_xcheck`, `perf`, `plat09_pcie`, `plat10_iommu`, `platform_cli`, `trace_golden`) | 20 (`perf` 14 + `cov12_distro_linux` 1 + `plat09_pcie_linux` 1 + `workloads_linux` 3 + `workloads_zephyr` 1) |
-| **Total** | **710** | **72** | **21** |
+| `simctl` | 74 | 45 (`checkpoint_cli`, `config_doctor`, `counter_batch_gates`, `gdb`, `isa10_debug`, `mcp_live`, `mc_xcheck`, `perf`, `plat09_pcie`, `plat10_iommu`, `platform_cli`, `trace_golden`) | 20 (`perf` 14 + `cov12_distro_linux` 1 + `plat09_pcie_linux` 1 + `workloads_linux` 3 + `workloads_zephyr` 1) |
+| **Total** | **748** | **74** | **21** |
 
 Counts come from `cargo test --workspace --release` (excluding doc-tests; plus one `machine`
-doc-test). `simctl` unit tests cover dump filters and CLI rejection; `trace_golden` covers
-the filterable `--dump` log on `run`, `timing`, and single-hart `boot`.
+doc-test). `simctl` unit tests cover dump filters, CLI rejection, and offline MCP contract/golden tests; `trace_golden` covers
+the filterable `--dump` log on `run`, `timing`, and single-hart `boot`; `trace-view` unit
+tests cover shared filter masks, render helpers, and typed view/action JSON contracts.
 
 Coverage evidence by area:
 
