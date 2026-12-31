@@ -31,8 +31,9 @@ open for that frontend scope.
 
 - Direct-manipulation GUI frontend (long timeline canvas, browser drag/box/breakpoint
   gestures, deep stack/lanes/causal/state/graph panels, layout/design, and real Mac/Linux
-  verification) is scheduled for v0.7.1 and stays tracked by TOOL-07; v0.7.0 delivers its
-  typed state/view resources, MCP backend and tested interaction controller.
+  verification) moved to **v0.7.2** by ADR 0078 and stays tracked by TOOL-07; v0.7.1 is the
+  backend-only audio/video transport/scene/frame/sonify integration release (TOOL-11). v0.7.0
+  delivers the typed state/view resources, MCP backend and tested interaction controller.
 - Live MCP runner supports single-hart ELF sessions; SMP/boot/stop_marker/append and live
   GDB attach remain explicit `unavailable`/hint paths using the CLI.
 - Hosted paid MCP gateway/billing is an external service boundary; this repository ships

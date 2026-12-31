@@ -379,6 +379,27 @@ evidence checks, never by parsing prose. An optional small model may route or su
 citations but is non-authoritative; a hosted paid gateway reuses the same MCP contract with
 entitlement/privacy/audit controls while local core stays complete offline.
 
+## 4.8 v0.7.1 audio/video backend contract
+
+Implemented by [tools/viz/viz_stream.py](../../tools/viz/viz_stream.py) and
+[tools/sonify/sonify.py](../../tools/sonify/sonify.py) per ADR 0078 / TOOL-11 (v0.7.1
+backend-only release; frontend HCI/rendering is v0.7.2 TOOL-07):
+
+- `simir.transport.state/0.2`: one transport maps `seq -> tick -> ms -> frame` (diagnostic
+  `tick=seq`; artistic quantized 1/16 grid) and validates actions
+  `play/pause/seek_seq/seek_ms/seek_frame/set_loop/clear_loop/set_speed/mute/unmute/set_solo/set_viewport`.
+- `simir.viz.scene/0.1`: deterministic rows/spans/edges/legend for lanes, SIMD, memory/device,
+  traps, function phrases, dialect lowering and optional graph nodes; `source_seq` provenance,
+  explicit `sampled`/`dropped`/`limits`, `accessibility` metadata and `degraded` metadata for
+  unavailable per-cycle pipeline/runtime routing/Transformer details.
+- `simir.viz.frame/0.1`: frame 0 keyframe plus deterministic add/remove deltas bounded by
+  `--max-frames`; `simir.viz.manifest/0.1` records sources, counts, scene SHA-256 and audio
+  path; `simir.viz.error/0.1` gives structured `code/message/hint` CLI errors.
+- Audio alignment: `--with-audio` invokes `sonify --stream` and shares the same `tick/ms`
+  mapping and stable track/channel hashes; offline export hooks cover deterministic
+  `viewer.html` and `timeline.svg` (ffmpeg/WebCodecs encode and browser scheduler remain
+  v0.7.2 frontend scope).
+
 ## 5. Extension recipes
 
 | Extension | Required touch points | Evidence gate |

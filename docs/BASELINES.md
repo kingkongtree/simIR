@@ -1,10 +1,15 @@
 # Version baselines
-
 Baselines are recorded as commits on the single `main` branch; release tags (`vX.Y.Z`) mark
 the published release commits and the GitHub release workflow packages each tag. No
 separate archived branches are kept. Each entry records the commit reference, timestamp,
 scope, and lifecycle state for an iteration.
-
+## Release v0.7.1 — audio/video trace backend, transport and HCI review closure
+| Field | Value |
+|---|---|
+| Baseline | Release v0.7.1 — v0.7.1 backend-only audio/video trace presentation: unified transport clock, `simir.viz.scene/frame` projection, `simir.sonify.stream` alignment, explicit LOD/drop/degraded metadata and structured errors |
+| Release | tag `v0.7.1`, workspace version `0.7.1`; GitHub release attaches the musl binary, source archive, CycloneDX SBOM, and `SHA256SUMS` |
+| Scope | ADR 0077/0078, TOOL-10/TOOL-11 closure; `tools/viz` 6 tests + `tools/sonify` 5 tests; HCI expert review HCI-1..4/6 fixed; frontend layout/rendering/real Mac-Linux verification remains v0.7.2 (TOOL-07) |
+| Lifecycle | Released tag baseline; the tagged commit is immutable |
 ## Release v0.7.0 — MCP-first UI backend, knowledge and GUI interaction controller
 | Field | Value |
 |---|---|
@@ -12,7 +17,6 @@ scope, and lifecycle state for an iteration.
 | Release | tag `v0.7.0`, workspace version `0.7.0`; GitHub release attaches the musl binary, source archive, CycloneDX SBOM, and `SHA256SUMS` |
 | Scope | ADR 0073–0076; 32-capability catalog (user/developer/maintainer), prompts, view resources for all 9 ViewKind values, WorkbenchController bounds/invariants, strict-citation four-category KB eval, observer-off/dump equivalence; v0.7.1 tracks GUI frontend layout/design and real Mac/Linux verification (TOOL-07 remains open) |
 | Lifecycle | Released tag baseline; the tagged commit is immutable |
-
 ## Release v0.6.0 — real AME+RVV model workloads and host FP32 acceleration
 
 | Field | Value |
@@ -22,7 +26,6 @@ scope, and lifecycle state for an iteration.
 | Timestamp | 2026-12-31T02:00+08:00 |
 | Scope | `rvv-fp-ame` combined profile with frozen existing bitmasks; documented external OpenSBI/Linux `mstatus.MS` enablement patches; real YOLOv8n 64×64 and 4-layer BERT128 guests using AME FP32 `mmulacc` + RVV intrinsics with stock IREE 3.14 host goldens (YOLOv8n steps 871M → 240M, 148.53 s → 70.66 s; BERT 163.0M steps, 36.96 s); bounded AVX2+FMA `hostsimd::f32_mmulacc_16x16` with scalar value/flag parity; 56-row perf rebaseline within 5% host noise; RVME design-reference mapping (ADR 0071); Open issues 0, Deferred issues 14 |
 | Lifecycle | Released tag baseline; the tagged commit is immutable |
-
 ## Release v0.5.1 — performance closure patch release
 
 | Field | Value |
@@ -32,7 +35,6 @@ scope, and lifecycle state for an iteration.
 | Timestamp | 2026-12-30T08:10+08:00 |
 | Scope | PERF-14 gated safe-Rust `dbt` leaf under `--speed native` (ADR 0059), generalized WFI/ACLINT/RTC/Sstc idle-deadline fast-forward and parked SMP slot skip, PERF-15 intra-machine thread rejection with pinned makespan/equivalence evidence (ADR 0060); refreshed 3-rep 16-workload × 4-config baseline (native fastest on 13 non-SMP rows at 1.031–1.088x; `kvm-guest` 31.996 s), frozen perf capture baseline, and Linux `base` checkpoint evidence (150M save 0.636 s, 7.28 s resume including final save); tooling native config/initrd alias/early-CSR rc fixes; Open issues 0, Deferred issues 14 |
 | Lifecycle | Released tag baseline; the tagged commit is immutable |
-
 ## Release v0.5.0 — final main-development release
 
 | Field | Value |
@@ -52,7 +54,6 @@ scope, and lifecycle state for an iteration.
 | Timestamp | 2026-12-29T01:50+08:00 |
 | Scope | DV closures (`DV-05` kvm-smp `-smp 2` oracle parity, `DV-04` QEMU 11.2.0 delta probe keeping frozen 11.1.3, `DV-01` riscv-tests adapter, random differential, bounded formal/Sail hooks, `slli.uw` decode fix), tooling closures (`TOOL-02` renderer-safe gate, `PROC-02` register-drift gate and walkthrough, `PROC-01` upstream source register, `TOOL-01` hybrid KB retrieval), declared MSRV 1.88 with the optional repeatable `check-msrv.sh` gate, and the expanded 19-question hybrid paraphrase benchmark |
 | Lifecycle | Released tag baseline; the tagged commit is immutable |
-
 ## Release v0.4.0
 
 | Field | Value |
@@ -62,7 +63,6 @@ scope, and lifecycle state for an iteration.
 | Timestamp | 2026-12-28T23:59+08:00 |
 | Scope | Platform presets and devices (`PLAT-01` `virt-256m`, `PLAT-03` Zephyr RTOS gate, `PLAT-08` AIA GEILEN>=5 boards, `PLAT-09` PCIe minimal subsystem, `PLAT-10` RISC-V IOMMU subset), Linux workload coverage (`COV-09` scalar crypto Zk, `COV-12` full-kernel/distro rootfs, `COV-13` real-data), ISA breadth and profiles (`ISA-01` CMO, `ISA-03`/`ISA-04`/`ISA-05` unprivileged and supervisor breadth, `ISA-10` Sdtrig/Sdext debug profile), and `HOST-01` KVM host completeness; `ISA-07`, `ISA-11`, and `PLAT-02` closed by recorded exclusions; the ADR 0046 lane (TIM-05 vector timing, TIM-08 fuzzy/stress timing, real Linux SMP/SIMT/SIMD gates) delivered |
 | Lifecycle | Released tag baseline; the tagged commit is immutable |
-
 ## Release v0.3.0
 
 | Field | Value |
